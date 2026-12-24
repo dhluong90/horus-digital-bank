@@ -54,6 +54,16 @@ async function enterAmount(user: ReturnType<typeof userEvent.setup>, digits: str
 }
 
 describe('sign in (#10)', () => {
+  it('a lost connection at sign-in says so instead of failing without a word', async () => {
+    const user = userEvent.setup();
+    server.use(http.post('*/v1/sessions', () => HttpResponse.error()));
+    renderApp();
+    await user.type(await screen.findByLabelText('Username'), 'satish');
+    await user.type(screen.getByLabelText('Password'), 'x');
+    await user.click(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+
   it('a wrong password shows an error and no session', async () => {
     const user = userEvent.setup();
     renderApp();
@@ -209,7 +219,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
       return HttpResponse.json({ title: 'Unavailable', status: 503, code: 'UNAVAILABLE' }, { status: 503 });
     }, { once: true }));
     await user.click(screen.getByRole('button', { name: 'Move S$100.00' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was moved');
+    expect(await screen.findByRole('alert')).toHaveTextContent('We do not know yet if this was sent.');
     await user.click(screen.getByRole('button', { name: 'Move S$100.00' }));
     await screen.findByText('Moving S$100.00');
     const [first, second] = bank.seen.idempotencyKeys;

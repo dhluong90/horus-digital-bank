@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { useAddPayee, useBanks, useDeletePayee, usePayees, useRenamePayee, type Guarded } from '../../api/payeesApi';
 import type { Participant, Payee } from '../../api/types';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { NoticeView } from '../../components/NoticeView';
-import { useCooldown } from '../../components/useCooldown';
-import { t } from '../../i18n';
-import { noticeFor, retryAfterOf, tooManyLine } from '../payacct/problems';
+import { t, type MessageKey } from '../../i18n';
+import { FailureLine } from '../payacct/FailureLine';
+import { noticeFor } from '../payacct/problems';
+import { useAttempt } from '../payacct/useAttempt';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type View =
@@ -19,9 +20,10 @@ type View =
 
 /** What a guarded write needs after the server said "confirm it's you". */
 interface Pending {
+  doing: 'save' | 'change';
   action: string;
   binding: Record<string, string>;
-  run: (token: string) => Promise<void>;
+  run: (token: string, key: string) => Promise<void>;
   back: View;
 }
 
@@ -61,8 +63,9 @@ export function Payees({ onPay, onSubview }: Props) {
       <ConfirmItsYou
         action={pending.action}
         binding={pending.binding}
-        onToken={async (token) => {
-          await pending.run(token);
+        doing={pending.doing}
+        onToken={async (token, key) => {
+          await pending.run(token, key);
           setPending(null);
         }}
         onCancel={() => {
@@ -176,42 +179,49 @@ function Detail(props: { payee: Payee; subtitle: string; onBack: () => void; onP
 /** Runs a guarded write. The first call goes without a token; if the server wants a step-up, the screen asks and runs it again. */
 function useGuarded<I, R>(
   mutate: (g: Guarded<I>) => Promise<R>,
-  step: (input: I, run: (token: string) => Promise<void>) => void,
+  step: (input: I, run: (token: string, key: string) => Promise<void>) => void,
   done: (r: R) => void,
+  failed: MessageKey,
+  doing: Pending['doing'],
 ) {
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const cooldown = useCooldown();
+  const attempt = useAttempt(doing);
+  // The same details tried again carry the same key; other details are another request.
+  const first = useRef({ details: '', key: '' });
   const run = async (input: I) => {
     setBusy(true);
-    setError(null);
+    const details = JSON.stringify(input);
+    if (details !== first.current.details) {
+      first.current = { details, key: crypto.randomUUID() };
+      attempt.fresh();
+    }
+    attempt.clear();
     try {
-      done(await mutate({ input, idempotencyKey: crypto.randomUUID() }));
+      done(await mutate({ input, idempotencyKey: first.current.key }));
     } catch (e) {
       if (e instanceof ApiError && e.code === 'STEP_UP_REQUIRED') {
-        step(input, async (token) => {
-          done(await mutate({ input, idempotencyKey: crypto.randomUUID(), stepUpToken: token }));
+        step(input, async (token, key) => {
+          done(await mutate({ input, idempotencyKey: key, stepUpToken: token }));
         });
       } else {
-        const wait = retryAfterOf(e);
-        if (wait) cooldown.start(wait);
-        setError(failure(e));
+        attempt.fail(e, refusal(e) ?? t(failed));
       }
     } finally {
       setBusy(false);
     }
   };
-  return { run, error, busy: busy || cooldown.active, working: busy };
+  return { run, notice: attempt.notice, busy: busy || attempt.waiting, working: busy };
 }
 
-function failure(e: unknown): string {
+/** What the customer can do about a refusal, where it is known. */
+function refusal(e: unknown): string | null {
   if (e instanceof ApiError) {
     if (e.code === 'PAYEE_EXISTS') return t('payees.exists');
     if (e.code === 'PAYEE_LIMIT_REACHED') return t('payees.limit');
     if (e.code === 'PAYEE_NOT_FOUND') return t('payees.gone');
-    if (e.code === 'PROXY_NOT_FOUND') return noticeFor(e).title;
+    if (e.code === 'PROXY_NOT_FOUND') return noticeFor(e, 'save').title;
   }
-  return tooManyLine(e) ?? t('payees.fail');
+  return null;
 }
 
 function AddPayee(props: { banks: Participant[]; onBack: () => void; onSaved: () => void; onNeedStepUp: (p: Pending) => void }) {
@@ -224,12 +234,15 @@ function AddPayee(props: { banks: Participant[]; onBack: () => void; onSaved: ()
     (g: Guarded<{ name: string; accountNumber: string; bankCode: string }>) => add.mutateAsync(g),
     (input, run) =>
       props.onNeedStepUp({
+        doing: 'save',
         action: 'PAYEE_ADD',
         binding: { payeeType: 'ACCOUNT', payeeRef: `${input.bankCode}:${input.accountNumber}` },
         run,
         back: { name: 'add' },
       }),
     () => props.onSaved(),
+    'payees.fail',
+    'save',
   );
 
   if (choosing) {
@@ -286,7 +299,7 @@ function AddPayee(props: { banks: Participant[]; onBack: () => void; onSaved: ()
         <div className="field">
           <input id="payee-number" placeholder={bank ? t('acct.numberPh', { min: String(bank.minLength), max: String(bank.maxLength) }) : t('acct.numberPhNoBank')} inputMode="numeric" autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} />
         </div>
-        {guarded.error ? <ErrorBanner>{guarded.error}</ErrorBanner> : null}
+        <FailureLine notice={guarded.notice} />
       </div>
       <Dock>
         <button
@@ -309,12 +322,15 @@ function Rename(props: { payee: Payee; onBack: () => void; onDone: (p: Payee) =>
     (g: Guarded<{ payeeId: string; name: string }>) => rename.mutateAsync(g),
     (input, run) =>
       props.onNeedStepUp({
+        doing: 'save',
         action: 'PAYEE_RENAME',
         binding: { payeeId: input.payeeId, name: input.name },
         run,
         back: { name: 'rename', payee: props.payee },
       }),
     (p) => props.onDone(p),
+    'payees.renameFail',
+    'save',
   );
   const changed = name.trim() !== '' && name.trim() !== props.payee.name;
   return (
@@ -328,7 +344,7 @@ function Rename(props: { payee: Payee; onBack: () => void; onDone: (p: Payee) =>
           <input id="payee-rename" maxLength={140} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <p className="hint">{t('payees.nameHint')}</p>
-        {guarded.error ? <ErrorBanner>{guarded.error === t('payees.fail') ? t('payees.renameFail') : guarded.error}</ErrorBanner> : null}
+        <FailureLine notice={guarded.notice} />
       </div>
       <Dock>
         <button type="button" className="btn primary" disabled={!changed || guarded.busy} onClick={() => void guarded.run({ payeeId: props.payee.payeeId, name: name.trim() })}>
@@ -345,18 +361,21 @@ function Delete(props: { payee: Payee; onBack: () => void; onDone: () => void; o
     (g: Guarded<{ payeeId: string }>) => del.mutateAsync(g),
     (input, run) =>
       props.onNeedStepUp({
+        doing: 'change',
         action: 'PAYEE_DELETE',
         binding: { payeeId: input.payeeId },
         run,
         back: { name: 'delete', payee: props.payee },
       }),
     () => props.onDone(),
+    'payees.deleteFail',
+    'change',
   );
-  if (guarded.error) {
+  if (guarded.notice) {
     return (
       <NoticeView
-        title={t('payees.fail')}
-        body={guarded.error === t('payees.fail') ? t('err.server.body') : guarded.error}
+        title={guarded.notice.title || t('payees.deleteFailTitle')}
+        body={guarded.notice.body}
         tone="wait"
         primary={{ label: t('common.retry'), disabled: guarded.busy, onClick: () => void guarded.run({ payeeId: props.payee.payeeId }) }}
         secondary={{ label: t('payees.keep'), onClick: props.onBack }}

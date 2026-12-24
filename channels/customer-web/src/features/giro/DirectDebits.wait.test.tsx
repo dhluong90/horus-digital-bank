@@ -76,19 +76,19 @@ async function approve250() {
 }
 
 describe('direct debit approval refused because there were too many tries', () => {
-  it('says nothing changed and how long to wait, then sends the same approval again', async () => {
+  it('says this try did not go through and how long to wait, then sends the same approval again', async () => {
     answers = [() => refused(2)];
     await approve250();
 
     const notice = await screen.findByRole('alert');
     expect(notice).toHaveTextContent('Too many tries');
-    expect(notice).toHaveTextContent('Nothing was sent or changed. Wait 2 seconds, then try again.');
+    expect(notice).toHaveTextContent('This try did not go through. Wait 2 seconds, then try again.');
     expect(notice).not.toHaveTextContent(/Retry after/);
     const retry = screen.getByRole('button', { name: 'Try again' });
     expect(retry).toBeDisabled();
 
     // The wait is announced once, and once more when it is over: no second-by-second count.
-    expect(await screen.findByText('Nothing was sent or changed. You can try again now.', undefined, { timeout: 4000 })).toBeVisible();
+    expect(await screen.findByText('This try did not go through. You can try again now.', undefined, { timeout: 4000 })).toBeVisible();
     expect(retry).toBeEnabled();
     await userEvent.click(retry);
 
@@ -110,7 +110,7 @@ describe('direct debit approval refused because there were too many tries', () =
   it('asks to confirm again when the first confirmation ran out during the wait', async () => {
     answers = [() => refused(1), () => HttpResponse.json({ status: 422, code: 'STEP_UP_INVALID', title: 'Invalid' }, { status: 422 })];
     await approve250();
-    await screen.findByText('Nothing was sent or changed. You can try again now.', undefined, { timeout: 3000 });
+    await screen.findByText('This try did not go through. You can try again now.', undefined, { timeout: 3000 });
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await confirmCode();
     expect(await screen.findByRole('heading', { name: 'Direct debit approved' })).toBeVisible();
@@ -131,7 +131,7 @@ describe('direct debit approval refused because there were too many tries', () =
     const note = await screen.findByRole('alert');
     expect(note).toHaveTextContent('Too many tries');
     expect(note).not.toHaveTextContent(/Retry after/);
-    expect(await screen.findByText('You can try again now.', undefined, { timeout: 3000 })).toBeVisible();
+    expect(await screen.findByText('This try did not go through. You can try again now.', undefined, { timeout: 3000 })).toBeVisible();
     expect(sent).toHaveLength(0);
     server.resetHandlers();
   });

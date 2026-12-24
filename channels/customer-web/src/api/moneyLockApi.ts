@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, paymentsApi, toApiError } from './client';
+import { ApiError, isTooMany, isUnknown, paymentsApi, toApiError } from './client';
 import type { Money, MoneyLock, MoneyLockAvailability, MoneyLockPolicy, MoneyLockRead } from './types';
 
 export const moneyLockKeys = {
@@ -131,8 +131,8 @@ export function useCancelUnlock() {
 
 /** The BFF's own sentence for a refusal, as given: its `detail`, else its `title`. Offline or an unreadable answer has none, so null. */
 export function bffWording(e: unknown): string | null {
-  // A rate limit is worded by the app: the edge's own text ("Retry after 42 seconds") is not for customers.
-  if (!(e instanceof ApiError) || e.problem.status === 429) return null;
+  // Worded by the app: the edge's own text for a rate limit is not for customers, and a 503 cannot know that nothing was done.
+  if (!(e instanceof ApiError) || isTooMany(e) || isUnknown(e)) return null;
   const { detail, title } = e.problem;
   for (const text of [detail, title]) if (typeof text === 'string' && text.trim() !== '') return text;
   return null;

@@ -277,15 +277,15 @@ const openGreatline = async (page: Page) => {
   await page.getByRole('button', { name: 'Approve' }).click();
 };
 
-test('too many tries on an approval: the wait is said, nothing changed, and the same approval goes through after it (#642)', async ({ page }) => {
+test('too many tries on an approval: the wait is said, and the same approval goes through after it (#642)', async ({ page }) => {
   await tooManyApprovals(page, 3, 1);
   await openGreatline(page);
   await confirm(page);
   await expect(page.getByRole('heading', { name: 'Too many tries' })).toBeVisible();
-  await expect(page.getByText('Nothing was sent or changed. Wait 3 seconds, then try again.')).toBeVisible();
+  await expect(page.getByText('This try did not go through. Wait 3 seconds, then try again.')).toBeVisible();
   const again = page.getByRole('button', { name: /^Try again/ });
   await expect(again).toBeDisabled();
-  await expect(page.getByText('Nothing was sent or changed. You can try again now.')).toBeVisible({ timeout: 6_000 });
+  await expect(page.getByText('This try did not go through. You can try again now.')).toBeVisible({ timeout: 6_000 });
   await expect(again).toBeEnabled();
   await again.click();
   // The same approval, with no second code.

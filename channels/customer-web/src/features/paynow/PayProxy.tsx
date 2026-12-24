@@ -3,17 +3,17 @@ import { ApiError } from '../../api/client';
 import { createLookup, QR_METHOD, type ProxyMethod } from '../../api/proxyApi';
 import { useCreatePayment } from '../../api/queries';
 import type { Account, Payee, ProxyLookup } from '../../api/types';
-import { AppBar, Dock, ErrorBanner, JourneyView } from '../../components/Chrome';
+import { AppBar, Dock, JourneyView } from '../../components/Chrome';
 import { MoneyDisplay } from '../../components/Money';
 import { NoticeView } from '../../components/NoticeView';
 import { SourcePicker, SourceRow } from '../../components/SourcePicker';
-import { useCooldown } from '../../components/useCooldown';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
 import { PayAmount, Sending } from '../payacct/PayAccount';
 import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import type { Rejection } from '../refusal/refusal';
-import { noticeFor, type Notice } from '../payacct/problems';
+import { FailureLine } from '../payacct/FailureLine';
+import { useAttempt } from '../payacct/useAttempt';
 import { Row, type SavePayee } from '../payacct/Sent';
 import { ProxyEntry, proxyValueOf, type ProxyDraft } from './ProxyEntry';
 import { QrEntry } from './QrEntry';
@@ -46,8 +46,8 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
   const [qrText, setQrText] = useState('');
   const [lookup, setLookup] = useState<ProxyLookup | null>(null);
   const [checking, setChecking] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const cooldown = useCooldown();
+  const attempt = useAttempt('check');
+  const { notice } = attempt;
   const [text, setText] = useState('');
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
@@ -65,7 +65,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
   /** Checks the name; a used name check cannot pay again, so a new amount after a refusal checks it once more. */
   const check = (next: Step = 'name') => {
     setChecking(true);
-    setNotice(null);
+    attempt.dismiss();
     lookupKey.current ??= crypto.randomUUID();
     const body = mode === 'qr' ? { method: QR_METHOD, qrPayload: qrText.trim() } : { method: proxyMethod, value };
     createLookup(body, lookupKey.current).then(
@@ -78,9 +78,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
       (e: unknown) => {
         lookupKey.current = null;
         setChecking(false);
-        const n = noticeFor(e);
-        setNotice(n);
-        if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
+        attempt.fail(e);
       },
     );
   };
@@ -95,7 +93,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
     setLookup(null);
     setPaymentId(null);
     setRejection(null);
-    setNotice(null);
+    attempt.dismiss();
     if (!fixed) setText('');
     setStep('to');
     if (payee?.proxyValue) setTimeout(check, 0);
@@ -119,7 +117,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
         title={notice.title}
         body={notice.body}
         tone={notice.tone}
-        primary={{ label: retry ? t('common.retry') : t(mode === 'qr' ? 'reject.scanAgain' : 'acct.changeNumber'), disabled: retry && cooldown.active, onClick: retry && step === 'to' ? () => check() : restart }}
+        primary={{ label: retry ? t('common.retry') : t(mode === 'qr' ? 'reject.scanAgain' : 'acct.changeNumber'), disabled: retry && attempt.waiting, onClick: retry && step === 'to' ? () => check() : restart }}
         secondary={{ label: t('reject.close'), onClick: onExit }}
       />
     );
@@ -216,7 +214,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
           intentKey={intentKey}
           onBack={() => setStep(fixed ? 'name' : 'amount')}
           onPickSource={() => setStep('source')}
-          onGone={(n) => setNotice(n)}
+          onGone={(e) => attempt.fail(e)}
           onAccepted={(id) => {
             setPaymentId(id);
             setStep('sending');
@@ -284,21 +282,18 @@ function Review(props: {
   intentKey: { current: string | null };
   onBack: () => void;
   onPickSource: () => void;
-  onGone: (n: Notice) => void;
+  onGone: (e: ApiError) => void;
   onAccepted: (paymentId: string) => void;
 }) {
   const { from, amount, lookup } = props;
   const create = useCreatePayment();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<Notice | null>(null);
-  const cooldown = useCooldown();
+  const attempt = useAttempt('payment');
 
   const fail = (e: unknown) => {
     setBusy(false);
-    const n = noticeFor(e);
-    if (e instanceof ApiError && e.code && LOOKUP_GONE.includes(e.code)) return props.onGone(n);
-    setError(n);
-    if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
+    if (e instanceof ApiError && e.code && LOOKUP_GONE.includes(e.code)) return props.onGone(e);
+    attempt.fail(e);
   };
 
   const pay = () => {
@@ -331,9 +326,9 @@ function Review(props: {
       onBack={props.onBack}
       after={
         <Dock>
-          <button type="button" className="btn primary" disabled={busy || create.isPending || cooldown.active} onClick={() => {
+          <button type="button" className="btn primary" disabled={busy || create.isPending || attempt.waiting} onClick={() => {
               setBusy(true);
-              setError(null);
+              attempt.clear();
               pay();
             }}>
             {busy || create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
@@ -350,11 +345,7 @@ function Review(props: {
           <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
           <Row k={t('acct.arrives')} v={t('acct.instantly')} />
         </dl>
-        {error ? (
-          <ErrorBanner>
-            {error.title}. {error.body}
-          </ErrorBanner>
-        ) : null}
+        <FailureLine notice={attempt.notice} />
     </JourneyView>
   );
 }

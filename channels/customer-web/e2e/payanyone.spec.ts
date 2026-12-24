@@ -236,7 +236,7 @@ test('Confirm it’s you: wrong code, too many tries, then the right code', asyn
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('Too many tries')).toBeVisible();
   await expect(page.getByLabel('Code')).toHaveValue('');
-  await expect(page.getByText(/Wait \d seconds, then try again\./)).toBeVisible();
+  await expect(page.getByText(/Wait \d\sseconds, then try again\./)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
   await snap(page, 'stepup-03-rate-limited');
   await page.getByLabel('Code').fill(code);

@@ -76,7 +76,7 @@ describe('Limits screens', () => {
     expect(screen.getByRole('button', { name: 'Save limit' })).toBeEnabled();
   });
 
-  it('too many tries: says nothing changed and when to try again, never the raw answer, and holds Save until then', async () => {
+  it('too many tries: says when to try again, never the raw answer, and holds Save until then', async () => {
     server.use(
       http.post('*/v1/payments/limits/:type\\:set', () => HttpResponse.json({ status: 429, code: 'RATE_LIMITED', title: 'Too many requests', detail: 'Retry after 1 seconds' }, { status: 429, headers: { 'Retry-After': '1' } }), { once: true }),
     );
@@ -84,7 +84,7 @@ describe('Limits screens', () => {
     await userEvent.click(await screen.findByRole('button', { name: /PayNow/ }));
     for (const d of '150') await key(d);
     await userEvent.click(screen.getByRole('button', { name: 'Save limit' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Too many tries. Nothing was sent or changed. Wait 1 second, then try again.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many tries. This try did not go through. Wait 1 second, then try again.');
     expect(screen.queryByText(/Retry after/)).toBeNull();
     const save = screen.getByRole('button', { name: 'Save limit' });
     expect(save).toBeDisabled();

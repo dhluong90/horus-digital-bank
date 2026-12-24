@@ -64,3 +64,35 @@ test('the shell is installable: manifest and service worker, and API data is nev
   const sw = await page.request.get('/sw.js');
   expect(await sw.text()).toContain("pathname.startsWith('/v1/')");
 });
+
+// SHOTS642=<folder> writes a transfer with no answer, then the wait after it, then the wait when it is over.
+test('pictures of a transfer with no answer, then too many tries', async ({ page }) => {
+  const folder = process.env['SHOTS642'];
+  test.skip(!folder, 'pictures are taken on request');
+  await signIn(page);
+  await transfer(page, '20');
+  let sends = 0;
+  await page.route(/\/v1\/payments$/, (route) =>
+    route.request().method() !== 'POST'
+      ? route.continue()
+      : ++sends === 1
+        ? route.abort('connectionreset')
+        : route.fulfill({ status: 429, contentType: 'application/problem+json', headers: { 'Retry-After': '6' }, body: JSON.stringify({ status: 429, code: 'RATE_LIMITED', title: 'Too many requests' }) }),
+  );
+  const shoot = async (name: string) => {
+    for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: `${folder}/${w}x${h}-${name}.jpg`, type: 'jpeg', quality: 82, scale: 'css' });
+    }
+  };
+  const send = page.getByRole('button', { name: /^Move S\$/ });
+  await send.click();
+  await expect(page.getByRole('alert')).toContainText('We do not know yet if this was sent.');
+  await shoot('transfer-no-answer');
+  await send.click();
+  await expect(page.getByRole('alert')).toContainText('Too many tries');
+  await shoot('transfer-wait');
+  await expect(send).toBeEnabled({ timeout: 10_000 });
+  await shoot('transfer-wait-over');
+});

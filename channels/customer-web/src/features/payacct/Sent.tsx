@@ -4,12 +4,12 @@ import { useAddPayee, type AddPayeeInput } from '../../api/payeesApi';
 import { Dock, JourneyView } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
-import { useCooldown } from '../../components/useCooldown';
 import { BANK_TIME_ZONE } from '../../clock';
 import { t } from '../../i18n';
 import type { Money } from '../../money';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
-import { isTooMany, retryAfterOf } from './problems';
+import { FailureHint } from './FailureLine';
+import { useAttempt } from './useAttempt';
 
 export type Rows = ReadonlyArray<readonly [label: string, value: string]>;
 
@@ -53,9 +53,9 @@ interface Props {
 /** The result of a payment that arrived, with the next steps: save the payee, done. */
 export function Sent({ amount, name, rows, completedAt, hubReference, save, copy, onDone }: Props) {
   const add = useAddPayee();
-  const cooldown = useCooldown();
+  const attempt = useAttempt('save');
+  const saveKey = useRef(crypto.randomUUID());
   const [phase, setPhase] = useState<'idle' | 'working' | 'stepup' | 'saved' | 'error'>('idle');
-  const [saveError, setSaveError] = useState<string | null>(null);
   const aborted = useRef(false);
 
   const done = () => setPhase('saved');
@@ -63,19 +63,17 @@ export function Sent({ amount, name, rows, completedAt, hubReference, save, copy
     if (!save) return;
     aborted.current = false;
     setPhase('working');
+    attempt.clear();
     try {
       await add.mutateAsync({
         input: save.input,
-        idempotencyKey: crypto.randomUUID(),
+        idempotencyKey: saveKey.current,
       });
       done();
     } catch (e) {
       if (e instanceof ApiError && e.code === 'PAYEE_EXISTS') return done();
       if (e instanceof ApiError && e.code === 'STEP_UP_REQUIRED') return setPhase('stepup');
-      const wait = retryAfterOf(e);
-      if (wait) cooldown.start(wait);
-      // The payment on this screen was sent, so the shared "nothing was sent" words would be wrong here.
-      setSaveError(isTooMany(e) ? `${t('stepup.err.RATE.title')}. ${wait ? t('stepup.err.RATE.body', { seconds: String(wait) }) : t('stepup.err.RATE.noWait')}` : t('save.fail'));
+      attempt.fail(e, t('save.fail'));
       setPhase('error');
     }
   };
@@ -85,11 +83,12 @@ export function Sent({ amount, name, rows, completedAt, hubReference, save, copy
       <ConfirmItsYou
         action="PAYEE_ADD"
         binding={save.binding}
-        onToken={async (token) => {
+        doing="save"
+        onToken={async (token, key) => {
           try {
             await add.mutateAsync({
               input: save.input,
-              idempotencyKey: crypto.randomUUID(),
+              idempotencyKey: key,
               stepUpToken: token,
             });
           } catch (e) {
@@ -117,12 +116,8 @@ export function Sent({ amount, name, rows, completedAt, hubReference, save, copy
               </p>
             ) : (
               <>
-                {phase === 'error' ? (
-                  <p className="hint error" role="alert" style={{ textAlign: 'center' }}>
-                    {saveError}
-                  </p>
-                ) : null}
-                <button type="button" className="savepayee" disabled={phase === 'working' || cooldown.active} onClick={() => void trySave()}>
+                {phase === 'error' && attempt.notice ? <FailureHint notice={attempt.notice} /> : null}
+                <button type="button" className="savepayee" disabled={phase === 'working' || attempt.waiting} onClick={() => void trySave()}>
                   {phase === 'working' ? t('save.saving') : t('save.link', { name: save.label })}
                 </button>
               </>

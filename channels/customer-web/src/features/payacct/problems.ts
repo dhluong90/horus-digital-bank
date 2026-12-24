@@ -1,4 +1,4 @@
-import { ApiError } from '../../api/client';
+import { ApiError, isTooMany, isUnknown, NotSentError } from '../../api/client';
 import { t, type MessageKey } from '../../i18n';
 
 /** What to tell the customer. `wait` is grey (not their mistake), `error` is red (something must change). */
@@ -6,36 +6,64 @@ export interface Notice {
   title: string;
   body: string;
   tone: 'wait' | 'error';
-  retryAfterSeconds: number | null;
 }
 
+/** A notice on one line, for screens that show a failure under what the customer entered. */
+export const lineOf = (n: Notice): string => (n.title ? `${n.title}. ${n.body}` : n.body);
+
+/**
+ * What the customer was doing, because the same failure means different things. A `check` sends nothing. For the others an
+ * answer that never came leaves the result open; each says where to look, and that trying again is safe where the key is kept.
+ */
+export type Doing = 'check' | 'payment' | 'order' | 'schedule' | 'answer' | 'save' | 'change';
+
+/** An hour at most: a wait longer than that is a fault, not something to ask of a customer. */
+const MAX_WAIT_SECONDS = 3600;
+
+/** Whole seconds to wait after a rate limit; null when the bank did not say. */
 export function retryAfterOf(e: unknown): number | null {
-  const v = e instanceof ApiError ? e.problem.retryAfterSeconds : undefined;
-  return typeof v === 'number' && v > 0 ? v : null;
+  const v = e instanceof ApiError && isTooMany(e) ? e.problem.retryAfterSeconds : undefined;
+  return typeof v === 'number' && v > 0 ? Math.min(Math.ceil(v), MAX_WAIT_SECONDS) : null;
 }
 
-/** The bank stopped the call because there were too many in a short time: the edge limiter or one of the services. The call did nothing. */
-export const isTooMany = (e: unknown): boolean => e instanceof ApiError && e.problem.status === 429;
-
-function tooManyBody(seconds: number | null): string {
-  if (seconds === null) return t('err.tooMany.body');
+function waitWords(seconds: number | null): string {
+  if (seconds === null) return t('err.tooMany.wait');
   if (seconds === 1) return t('err.tooMany.second');
   return seconds <= 90 ? t('err.tooMany.seconds', { seconds: String(seconds) }) : t('err.tooMany.minutes', { minutes: String(Math.ceil(seconds / 60)) });
 }
 
-/** One line for screens that show a failure as a sentence: too many tries and when to try again, or null for any other failure. */
-export function tooManyLine(e: unknown): string | null {
-  if (!isTooMany(e)) return null;
-  const n = noticeFor(e);
-  return `${n.title}. ${n.body}`;
+const UNKNOWN_BODY: Record<Exclude<Doing, 'check'>, MessageKey> = {
+  payment: 'err.unknown.payment',
+  order: 'err.unknown.order',
+  schedule: 'err.unknown.schedule',
+  answer: 'err.unknown.answer',
+  save: 'err.unknown.save',
+  change: 'err.unknown.change',
+};
+/** Where to look before starting over. */
+const LOOK_FIRST: Partial<Record<Doing, MessageKey>> = { payment: 'err.look.payment', order: 'err.look.payment', schedule: 'err.look.schedule' };
+
+interface Past {
+  /** An earlier try at the same thing had no answer, so it may have gone through. */
+  unsure?: boolean;
+  /** The wait after a rate limit has passed. */
+  waited?: boolean;
 }
 
 /** Maps an API or network failure to the plain wording of the design. Codes never reach the screen. */
-export function noticeFor(e: unknown): Notice {
-  const retry = retryAfterOf(e);
-  const make = (title: MessageKey, body: MessageKey, tone: Notice['tone']): Notice => ({ title: t(title), body: t(body), tone, retryAfterSeconds: retry });
+export function noticeFor(e: unknown, doing: Doing, { unsure = false, waited = false }: Past = {}): Notice {
+  const make = (title: MessageKey, body: MessageKey, tone: Notice['tone']): Notice => ({ title: t(title), body: t(body), tone });
+  if (isTooMany(e)) {
+    // Speaks about this try only: an earlier one may have been accepted while its answer was lost.
+    const look = unsure ? LOOK_FIRST[doing] : undefined;
+    // A saved payee is offered on the receipt of a payment that did go through, so "this try" would be misread there.
+    const lead = doing === 'save' ? [] : [t('err.tooMany.lead')];
+    return { title: t('err.tooMany.title'), body: [...lead, waited ? t('err.tooMany.over') : waitWords(retryAfterOf(e)), ...(look ? [t(look)] : [])].join(' '), tone: 'wait' };
+  }
+  if (doing !== 'check' && (isUnknown(e) || (unsure && e instanceof NotSentError))) {
+    return make(e instanceof NotSentError ? 'err.offline.title' : 'err.unknown.title', UNKNOWN_BODY[doing], 'wait');
+  }
   if (!(e instanceof ApiError)) return make('err.offline.title', 'err.offline.body', 'wait');
-  if (isTooMany(e)) return { title: t('err.tooMany.title'), body: tooManyBody(retry), tone: 'wait', retryAfterSeconds: retry };
   const status = e.problem.status;
   switch (e.code) {
     case 'NAME_CHECK_TIMEOUT':
@@ -72,6 +100,7 @@ export function noticeFor(e: unknown): Notice {
     case 'CORE_UNAVAILABLE':
       return make('err.unavailable.title', 'err.unavailable.body', 'wait');
     default:
+      if (doing !== 'check') return make('err.server.title', 'err.refused.body', 'wait');
       return status === 503 ? make('err.unavailable.title', 'err.unavailable.body', 'wait') : make('err.server.title', 'err.server.body', 'wait');
   }
 }

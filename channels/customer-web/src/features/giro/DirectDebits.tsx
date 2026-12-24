@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ApiError } from '../../api/client';
+import { ApiError, isTooMany, isUnknown, NotSentError } from '../../api/client';
 import { useDirectDebits, useGiroAction, type GiroAction } from '../../api/giroApi';
 import type { Account, DirectDebit, Money } from '../../api/types';
 import { AmountPad } from '../../components/AmountPad';
@@ -14,8 +14,7 @@ import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
 import { maskReference } from '../bills/mask';
 import { Row } from '../payacct/Sent';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
-import { isTooMany, noticeFor } from '../payacct/problems';
-import { useCooldown } from '../../components/useCooldown';
+import { useAttempt } from '../payacct/useAttempt';
 
 type Screen =
   | { name: 'list' }
@@ -28,7 +27,7 @@ type Screen =
   | { name: 'declined'; who: string }
   | { name: 'cancelled'; who: string }
   | { name: 'notice'; body: string; back: Screen }
-  | { name: 'tooMany'; title: string; body: string; timed: boolean; retry: () => void; back: Screen };
+  | { name: 'held'; retry: () => void; back: Screen };
 
 interface Props {
   accounts: ReadonlyArray<Account>;
@@ -68,7 +67,7 @@ function wording(e: unknown): string {
 export function DirectDebits({ accounts, onExit }: Props) {
   const list = useDirectDebits();
   const act = useGiroAction();
-  const cooldown = useCooldown();
+  const attempt = useAttempt('change');
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
   // The limit the customer is choosing for a request or an existing direct debit; null until they change it.
   const [chosen, setChosen] = useState<Money | null>(null);
@@ -84,23 +83,22 @@ export function DirectDebits({ accounts, onExit }: Props) {
     setScreen({ name: 'list' });
   };
 
-  /** `confirmAgain` is set on a retry with a step-up token: if the token ran out during the wait, the customer confirms once more. */
-  const run = async (k: string, action: GiroAction, ok: (after: DirectDebit) => void, back: Screen, asks?: Screen, confirmAgain = false): Promise<void> => {
+  /** `asks` is the code sheet, for a call that carries its token: if the token ran out before a retry, the customer confirms once more. */
+  const run = async (key: string, action: GiroAction, ok: (after: DirectDebit) => void, back: Screen, asks?: Screen, again = false): Promise<void> => {
+    if (!again) attempt.fresh();
     try {
-      const after = await act.mutateAsync({ action, idempotencyKey: keyFor(k) });
-      done(k);
+      const after = await act.mutateAsync({ action, idempotencyKey: key });
+      attempt.dismiss();
       ok(after);
     } catch (e) {
-      if (isTooMany(e)) {
-        const n = noticeFor(e);
-        if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
-        // The bank did nothing with the call, so the same call with the same key and token is sent again.
-        return setScreen({ name: 'tooMany', title: n.title, body: n.body, timed: n.retryAfterSeconds !== null, retry: () => void run(k, action, ok, back, asks, true), back });
+      const refusal = e instanceof ApiError ? e.code : undefined;
+      // When the direct debit network did not answer, only the direct debit itself can say how it ended.
+      if (refusal !== 'MANDATE_RESULT_UNKNOWN' && (isTooMany(e) || isUnknown(e) || e instanceof NotSentError)) {
+        // The same key and token go again: if an earlier try was done after all, the bank answers with its result.
+        attempt.fail(e);
+        return setScreen({ name: 'held', retry: () => void run(key, action, ok, back, asks, true), back });
       }
-      if (confirmAgain && asks && e instanceof ApiError && e.code === 'STEP_UP_INVALID') {
-        done(k);
-        return setScreen(asks);
-      }
+      if (again && asks && refusal === 'STEP_UP_INVALID') return setScreen(asks);
       setScreen({ name: 'notice', body: wording(e), back });
     }
   };
@@ -229,7 +227,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
               type="button"
               className="btn quiet"
               disabled={act.isPending}
-              onClick={() => void run(`reject-${d.mandateId}`, { kind: 'reject', mandateId: d.mandateId }, () => setScreen({ name: 'declined', who: d.billerName }), screen)}
+              onClick={() => void run(keyFor(`reject-${d.mandateId}`), { kind: 'reject', mandateId: d.mandateId }, () => setScreen({ name: 'declined', who: d.billerName }), screen)}
             >
               {t('giro.decline')}
             </button>
@@ -256,7 +254,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
             }
             const raise = m.amountMinor > (d.perDebitLimit?.amountMinor ?? 0);
             if (raise) return setScreen({ name: 'stepup', id: d.mandateId, what: 'raise', limit: m });
-            void run(`limit-${d.mandateId}-${m.amountMinor}`, { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { setChosen(null); setScreen({ name: 'detail', id: d.mandateId }); }, { name: 'detail', id: d.mandateId });
+            void run(keyFor(`limit-${d.mandateId}-${m.amountMinor}`), { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { done(`limit-${d.mandateId}-${m.amountMinor}`); setChosen(null); setScreen({ name: 'detail', id: d.mandateId }); }, { name: 'detail', id: d.mandateId });
           }}
         />
       );
@@ -273,7 +271,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
           action={what === 'approve' ? 'MANDATE_APPROVE' : what === 'raise' ? 'MANDATE_LIMIT_RAISE' : 'MANDATE_CANCEL'}
           binding={binding}
           onCancel={() => setScreen(back)}
-          onToken={async (token) => {
+          onToken={async (token, key) => {
             const action: GiroAction =
               what === 'approve'
                 ? { kind: 'approve', mandateId: d.mandateId, limit, stepUpToken: token }
@@ -281,7 +279,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
                   ? { kind: 'set-limit', mandateId: d.mandateId, limit, stepUpToken: token }
                   : { kind: 'cancel', mandateId: d.mandateId, stepUpToken: token };
             await run(
-              `${what}-${d.mandateId}-${limit.amountMinor}`,
+              key,
               action,
               () => {
                 setChosen(null);
@@ -415,15 +413,15 @@ export function DirectDebits({ accounts, onExit }: Props) {
           dock={<ListDock onList={toList} onDone={onExit} />}
         />
       );
-    case 'tooMany': {
+    case 'held': {
       const { back, retry } = screen;
-      // Said once when the call is refused and once when the wait is over; nothing counts down in between.
+      // Said once when the call fails and once when the wait is over; nothing counts down in between.
       return (
         <NoticeView
-          title={screen.title}
-          body={screen.timed && !cooldown.active ? t('err.tooMany.over') : screen.body}
+          title={attempt.notice?.title ?? ''}
+          body={attempt.notice?.body ?? ''}
           tone="wait"
-          primary={{ label: t('common.retry'), disabled: cooldown.active || act.isPending, onClick: retry }}
+          primary={{ label: t('common.retry'), disabled: attempt.waiting || act.isPending, onClick: retry }}
           secondary={{ label: t('common.back'), onClick: () => setScreen(back) }}
         />
       );

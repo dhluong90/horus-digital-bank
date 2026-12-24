@@ -12,8 +12,8 @@ import { Outcome } from '../../components/Outcome';
 import { formatDay, formatInstant } from '../../clock';
 import { t, type MessageKey } from '../../i18n';
 import { formatMoney, parseAmountInput, sharePercent } from '../../money';
-import { noticeFor } from '../payacct/problems';
-import { useTooMany } from '../payacct/useTooMany';
+import { FailureHint, FailureLine } from '../payacct/FailureLine';
+import { useAttempt } from '../payacct/useAttempt';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type View =
@@ -78,15 +78,16 @@ export function Limits({ onExit }: { onExit: () => void }) {
   const [view, setView] = useState<View | null>(null);
   const [text, setText] = useState('');
   const [overText, setOverText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const tooMany = useTooMany();
+  const attempt = useAttempt('change');
   const saveKey = useRef<string | null>(null);
+  // One key per waiting raise, so trying again never cancels a later one or skips it.
+  const keepKey = useRef({ raise: '', key: '' });
 
   const toList = () => {
     setView(null);
     setText('');
     setOverText(null);
-    setError(null);
+    attempt.fresh();
     saveKey.current = null;
   };
   const afterSet = (next: CustomerLimit) => {
@@ -104,9 +105,9 @@ export function Limits({ onExit }: { onExit: () => void }) {
       <ConfirmItsYou
         action="CUSTOMER_LIMIT_RAISE"
         binding={{ limitType: limit.limitType, currency: asked.currency, amountMinor: String(asked.amountMinor) }}
-        onToken={async (token) => {
+        onToken={async (token, key) => {
           try {
-            afterSet(await setLimit.mutateAsync({ limitType: limit.limitType, limit: asked, idempotencyKey: crypto.randomUUID(), stepUpToken: token }));
+            afterSet(await setLimit.mutateAsync({ limitType: limit.limitType, limit: asked, idempotencyKey: key, stepUpToken: token }));
           } catch (e) {
             // A refusal about the limit itself ends here with the BFF's own sentence; step-up problems stay on the sheet.
             const wording = bffWording(e);
@@ -156,10 +157,11 @@ export function Limits({ onExit }: { onExit: () => void }) {
         ]}
         dock={
           <>
+            <FailureLine notice={attempt.notice} />
             <button type="button" className="btn primary" onClick={toList}>
               {t('limits.seeAll')}
             </button>
-            <button type="button" className="btn quiet" disabled={cancelRaise.isPending || tooMany.waiting} onClick={() => keepLower(limit)}>
+            <button type="button" className="btn quiet" disabled={cancelRaise.isPending || attempt.waiting} onClick={() => keepLower(limit)}>
               {cancelRaise.isPending ? t('limits.keeping') : t('limits.keep')}
             </button>
           </>
@@ -169,13 +171,15 @@ export function Limits({ onExit }: { onExit: () => void }) {
   }
 
   function keepLower(limit: CustomerLimit) {
-    setError(null);
+    attempt.clear();
+    const raise = `${limit.limitType} ${limit.pendingEffectiveAt ?? ''}`;
+    if (raise !== keepKey.current.raise) keepKey.current = { raise, key: crypto.randomUUID() };
     cancelRaise.mutate(
-      { limitType: limit.limitType, idempotencyKey: crypto.randomUUID() },
+      { limitType: limit.limitType, idempotencyKey: keepKey.current.key },
       {
         onSuccess: toList,
         onError: (e) => {
-          setError(tooMany.lineFor(e) ?? bffWording(e) ?? noticeFor(e).body);
+          attempt.fail(e, bffWording(e));
           if (e instanceof ApiError && (e.code === 'LIMIT_NO_RAISE_WAITING' || e.code === 'LIMIT_CHANGED')) void limits.refetch();
         },
       },
@@ -193,7 +197,7 @@ export function Limits({ onExit }: { onExit: () => void }) {
     const save = (token?: string) => {
       if (!money) return;
       saveKey.current ??= crypto.randomUUID();
-      setError(null);
+      attempt.clear();
       setLimit.mutate(
         { limitType: limit.limitType, limit: money, idempotencyKey: saveKey.current, ...(token ? { stepUpToken: token } : {}) },
         {
@@ -207,10 +211,10 @@ export function Limits({ onExit }: { onExit: () => void }) {
             if (e instanceof ApiError && e.code === 'LIMIT_ABOVE_BANK_MAXIMUM') {
               saveKey.current = null;
               setOverText(text);
-              return setError(limit.bankMaximum ? t('limits.over', { amount: formatMoney(limit.bankMaximum) }) : (wording ?? noticeFor(e).body));
+              return attempt.fail(e, limit.bankMaximum ? t('limits.over', { amount: formatMoney(limit.bankMaximum) }) : wording);
             }
             if (e instanceof ApiError && e.code?.startsWith('LIMIT_') && wording) return setView({ name: 'notice', body: wording });
-            setError(tooMany.lineFor(e) ?? wording ?? noticeFor(e).body);
+            attempt.fail(e, wording);
           },
         },
       );
@@ -227,14 +231,12 @@ export function Limits({ onExit }: { onExit: () => void }) {
             currency={limit.currency}
             onChange={(v) => {
               setText(v);
-              setError(null);
+              attempt.fresh();
               saveKey.current = null;
             }}
           />
-          {error ? (
-            <p className="hint error" role="alert">
-              <Icon name="info" /> {error}
-            </p>
+          {attempt.notice ? (
+            <FailureHint notice={attempt.notice} />
           ) : (
             <p className="hint">{t('limits.edit.hint')}</p>
           )}
@@ -266,11 +268,11 @@ export function Limits({ onExit }: { onExit: () => void }) {
           ) : null}
         </div>
         <Dock>
-          <button type="button" className="btn primary" disabled={!money || refused || setLimit.isPending || tooMany.waiting} onClick={() => save()}>
+          <button type="button" className="btn primary" disabled={!money || refused || setLimit.isPending || attempt.waiting} onClick={() => save()}>
             {setLimit.isPending ? t('limits.saving') : t('limits.save')}
           </button>
           {limit.pendingLimit && limit.pendingEffectiveAt ? (
-            <button type="button" className="btn quiet" disabled={cancelRaise.isPending || tooMany.waiting} onClick={() => keepLower(limit)}>
+            <button type="button" className="btn quiet" disabled={cancelRaise.isPending || attempt.waiting} onClick={() => keepLower(limit)}>
               {cancelRaise.isPending ? t('limits.keeping') : t('limits.keep')}
             </button>
           ) : null}
@@ -307,7 +309,7 @@ export function Limits({ onExit }: { onExit: () => void }) {
             ))}
           </div>
         )}
-        {error ? <ErrorBanner>{error}</ErrorBanner> : null}
+        <FailureLine notice={attempt.notice} />
       </div>
     </div>
   );
