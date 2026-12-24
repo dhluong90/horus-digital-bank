@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.15.0
+  version: 0.16.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -89,6 +89,8 @@ channels:
         $ref: '#/components/messages/StandingInstructionChanged'
       RepairChanged:
         $ref: '#/components/messages/RepairChanged'
+      HeldPaymentDecisionChanged:
+        $ref: '#/components/messages/HeldPaymentDecisionChanged'
       MoneyCaseRaised:
         $ref: '#/components/messages/MoneyCaseRaised'
       MatchCompleted:
@@ -745,6 +747,13 @@ components:
               hubReference: HUB-20261209-000123
               hubStatus: ACCP
               statusAt: '2026-12-09T09:12:46Z'
+    HeldPaymentDecisionChanged:
+      name: payments.held-payment-decision.changed.v1
+      title: A decision on a held payment changed
+      summary: Published on every state change of a person's decision on a payment held for a check (payments.held-payment-decision.proposed.v1, .approved.v1, .rejected.v1, .lapsed.v1); the same transaction writes the append-only audit row. Keyed by tenantId:paymentId. Carries no reason and no customer data. The payment's own move is payments.order.screened.v2 or payments.order.blocked.v2 (D-148, D-149)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeHeldPaymentDecisionChanged'
     RepairChanged:
       name: payments.repair.changed.v1
       title: A repair case changed
@@ -2441,6 +2450,50 @@ components:
             - HUB_SETTLEMENT
             - REPAIR
           description: What changed the row; REPAIR only under maker-checker
+    EnvelopeHeldPaymentDecisionChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.held-payment-decision.proposed.v1
+          - payments.held-payment-decision.approved.v1
+          - payments.held-payment-decision.rejected.v1
+          - payments.held-payment-decision.lapsed.v1
+        subject:
+          type: string
+          description: The paymentId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/HeldPaymentDecisionEvent'
     EnvelopeRepairChanged:
       type: object
       required:
@@ -2567,6 +2620,44 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/MatchEvent'
+    HeldPaymentDecisionEvent:
+      type: object
+      required:
+      - decisionId
+      - paymentId
+      - outcome
+      - decisionStatus
+      - proposedBy
+      - holdEndsAt
+      - version
+      properties:
+        decisionId:
+          type: string
+        paymentId:
+          type: string
+        outcome:
+          type: string
+          enum:
+          - RELEASE
+          - REFUSE
+        decisionStatus:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - APPROVED
+          - REJECTED
+          - LAPSED
+        proposedBy:
+          type: string
+        decidedBy:
+          type: string
+          description: Absent when the proposal waits or lapsed
+        holdEndsAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          format: int64
     RepairEvent:
       type: object
       required:

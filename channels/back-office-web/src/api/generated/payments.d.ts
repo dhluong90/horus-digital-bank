@@ -1116,6 +1116,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/held-payment-decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List proposed decisions on held payments
+         * @description Lists the decisions of the caller's tenant, newest first; filter by status to see what waits for a second person. A maker or a checker only.
+         */
+        get: operations["listHeldPaymentDecisions"];
+        put?: never;
+        /**
+         * Propose a decision on a held payment
+         * @description The maker proposes to release a payment held for a check, or to refuse it, and gives a reason. The payment does not move until a different person with the checker role approves. One proposal at most waits per payment (`409 HELD_PAYMENT_DECISION_WAITING`). The hold keeps running while a proposal waits: `holdEndsAt` is its end and `secondsLeft` the time left. After the end nothing can be proposed or decided (`409 HELD_PAYMENT_TIME_ENDED`). An operator who is the paying customer is refused (`403 OPERATOR_IS_PARTY`), as is a token without the linked-customer claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Emits `payments.held-payment-decision.proposed.v1` and writes an audit row.
+         */
+        post: operations["proposeHeldPaymentDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/held-payment-decisions/{decisionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a decision on a held payment
+         * @description Returns who proposed, who decided, when, why, the outcome and the time left. A maker or a checker only.
+         */
+        get: operations["getHeldPaymentDecision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/held-payment-decisions/{decisionId}:approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a proposed decision on a held payment
+         * @description A different person with the checker role approves, and the payment moves in the same transaction: a release moves it to `VALIDATED` (`payments.order.screened.v2`), a refusal to `BLOCKED` (`payments.order.blocked.v2`). Of two approvals at once one succeeds; the other answers `412` or `409`. After `holdEndsAt` the answer is `409 HELD_PAYMENT_TIME_ENDED` and the payment does not move. Emits `payments.held-payment-decision.approved.v1` and writes an audit row with both people.
+         */
+        post: operations["approveHeldPaymentDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/held-payment-decisions/{decisionId}:reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn down a proposed decision on a held payment
+         * @description A different person with the checker role turns the proposal down with a reason. The payment stays held, its time keeps running, and a maker can propose again. Emits `payments.held-payment-decision.rejected.v1` and writes an audit row with both people.
+         */
+        post: operations["rejectHeldPaymentDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/kill-switch-changes": {
         parameters: {
             query?: never;
@@ -3501,6 +3585,67 @@ export interface components {
             version: number;
         };
         /**
+         * @description Where a proposed decision stands. `LAPSED` means the payment left the held state before a second person decided, for example because its time ended. A client must tolerate a value it does not know.
+         * @enum {string}
+         */
+        HeldPaymentDecisionStatus: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "LAPSED";
+        /**
+         * @description RELEASE lets the payment continue; REFUSE ends it.
+         * @enum {string}
+         */
+        HeldPaymentOutcome: "RELEASE" | "REFUSE";
+        ProposeHeldPaymentDecisionRequest: {
+            paymentId: string;
+            outcome: components["schemas"]["HeldPaymentOutcome"];
+            /** @description Why, for the second person and the audit. Never shown to a customer and not in the events. */
+            reason: string;
+        };
+        RejectHeldPaymentDecisionRequest: {
+            reason: string;
+        };
+        HeldPaymentDecision: {
+            decisionId: string;
+            paymentId: string;
+            outcome: components["schemas"]["HeldPaymentOutcome"];
+            status: components["schemas"]["HeldPaymentDecisionStatus"];
+            reason: string;
+            proposedBy: string;
+            proposedByName: string;
+            /** Format: date-time */
+            proposedAt: string;
+            /** @description The second person. Absent while the proposal waits and when it lapsed. */
+            decidedBy?: string;
+            decidedByName?: string;
+            /**
+             * Format: date-time
+             * @description When the second person decided, or when the proposal lapsed.
+             */
+            decidedAt?: string;
+            /** @description Why the second person turned the proposal down. */
+            decisionReason?: string;
+            /**
+             * Format: date-time
+             * @description When the hold began.
+             */
+            heldAt: string;
+            /**
+             * Format: date-time
+             * @description When the hold ends. Nothing can be decided from this moment on.
+             */
+            holdEndsAt: string;
+            /**
+             * Format: int64
+             * @description Whole seconds until `holdEndsAt`, by the server's clock. Present while the proposal waits; 0 after the end.
+             */
+            secondsLeft?: number;
+            /** Format: int64 */
+            version: number;
+        };
+        HeldPaymentDecisionPage: {
+            data: components["schemas"]["HeldPaymentDecision"][];
+            nextCursor?: string;
+        };
+        /**
          * @description Where a proposed change stands. A closed state machine, like BankLimitChangeStatus.
          * @enum {string}
          */
@@ -4398,6 +4543,11 @@ export interface components {
              */
             reasonCode: string;
             reviewCaseId?: string;
+            /**
+             * @description True when the step ends a hold, for example because its time ran out: the order is blocked only while it is still PENDING_REVIEW, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came first then stands (D-149).
+             * @default false
+             */
+            onlyIfHeld: boolean;
         };
         /**
          * @example {
@@ -4851,6 +5001,8 @@ export interface components {
         BillerCode: string;
         /** @description Bank cap change id, bcc_-prefixed ULID. */
         ChangeId: string;
+        /** @description Decision id, hpd_-prefixed ULID. */
+        HeldPaymentDecisionId: string;
         /** @description Kill switch change id, ksc_-prefixed ULID. */
         KillSwitchChangeId: string;
         /** @description ETag version of the resource being modified (AP-09). */
@@ -6763,6 +6915,198 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listHeldPaymentDecisions: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["HeldPaymentDecisionStatus"];
+                paymentId?: string;
+                /** @description The `nextCursor` of the page before. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Decisions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldPaymentDecisionPage"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    proposeHeldPaymentDecision: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposeHeldPaymentDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Idempotent replay of the first answer, with the time left as it was then. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldPaymentDecision"];
+                };
+            };
+            /** @description Proposed and waiting for a second person. */
+            201: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldPaymentDecision"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getHeldPaymentDecision: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Decision id, hpd_-prefixed ULID. */
+                decisionId: components["parameters"]["HeldPaymentDecisionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The decision. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldPaymentDecision"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    approveHeldPaymentDecision: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description ETag version of the resource being modified (AP-09). */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Decision id, hpd_-prefixed ULID. */
+                decisionId: components["parameters"]["HeldPaymentDecisionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approved; the payment has moved. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldPaymentDecision"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            412: components["responses"]["Problem412"];
+            422: components["responses"]["Problem422"];
+            428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    rejectHeldPaymentDecision: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description ETag version of the resource being modified (AP-09). */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Decision id, hpd_-prefixed ULID. */
+                decisionId: components["parameters"]["HeldPaymentDecisionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectHeldPaymentDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Turned down; the payment stays held. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldPaymentDecision"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            412: components["responses"]["Problem412"];
+            422: components["responses"]["Problem422"];
+            428: components["responses"]["Problem428"];
             503: components["responses"]["Problem503"];
         };
     };
