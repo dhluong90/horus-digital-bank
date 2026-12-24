@@ -4493,7 +4493,7 @@ components:
           example: 48
     ActivityResult:
       type: object
-      description: A payments answer passed through. Each payment in it carries progress with headline and detail. Fields are those of payments openapi 0.20.0.
+      description: A payments answer passed through. Each payment in it carries progress with headline and detail. Fields are those of payments openapi 0.32.0.
       additionalProperties: true
     StandingInstructionAmountChange:
       type: object
