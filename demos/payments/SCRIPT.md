@@ -328,7 +328,7 @@ Steps:
    It prints `200 APPROVED`.
 2. Wait 60 seconds. As `satish`: Pay, "Between my accounts", Continue. Type `15`, Review, "Move S$15.00".
 
-Expected: "Nothing was sent", then "This payment is paused", with one button, "Back to home". Everyday stays S$4,990.00. R3 drops this stack, so there is nothing to undo.
+Expected: "Nothing was sent", then "We could not move it", then "The payment could not be completed. No money moved. Please contact us if you need help.", with two buttons, "Change amount" and "Back to home". Everyday stays S$4,990.00. R3 drops this stack, so there is nothing to undo.
 
 ---
 
