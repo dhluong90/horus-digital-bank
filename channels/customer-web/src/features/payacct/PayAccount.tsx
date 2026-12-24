@@ -14,11 +14,13 @@ import { MoneyDisplay } from '../../components/Money';
 import { NoticeView } from '../../components/NoticeView';
 import { SourcePicker, SourceRow } from '../../components/SourcePicker';
 import { OWN_BANK_CODE } from '../../config';
-import { t, type MessageKey } from '../../i18n';
+import { t } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { noticeFor, type Notice } from './problems';
-import { CoolingOff, COOLING_OFF_ACTIVE } from './CoolingOff';
+import { HarbourRefusal } from '../refusal/HarbourRefusal';
+import type { Rejection } from '../refusal/refusal';
+import { rejectionOf } from '../refusal/resolve';
 import { Row, Sent, type Rows, type SavePayee } from './Sent';
 
 type Step = 'to' | 'banks' | 'source' | 'name' | 'amount' | 'review' | 'stepup' | 'sending' | 'rejected';
@@ -28,11 +30,11 @@ interface Props {
   /** Paying a saved payee skips the bank, account and name steps. */
   payee?: Payee | null;
   onExit: () => void;
+  /** Where "Open Money Lock" goes from a refusal about locked money. */
+  onOpenMoneyLock?: (() => void) | undefined;
 }
 
-export const REJECTIONS = ['HUB_REJECTED', 'NAME_MISMATCH', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED', 'HOLD_CANCELLED', 'DUPLICATE_DECLINED', 'DUPLICATE_NOT_CONFIRMED'];
-
-export function PayAccount({ accounts, payee, onExit }: Props) {
+export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock }: Props) {
   const banks = useBanks();
   const [fromId, setFromId] = useState<string | null>(null);
   const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
@@ -45,7 +47,7 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
   const [text, setText] = useState('');
   const [intentKey, setIntentKey] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
-  const [rejection, setRejection] = useState<{ code: string | null; message: string | null } | null>(null);
+  const [rejection, setRejection] = useState<Rejection | null>(null);
 
   const payeeBank = payee?.bankCode ? banks.data?.find((b) => b.bankCode === payee.bankCode) : undefined;
   const bankName = payee ? (payeeBank?.bankName ?? payee.bankCode ?? '') : (bank?.bankName ?? '');
@@ -59,6 +61,14 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
     setPaymentId(null);
     setRejection(null);
     setStep(payee ? 'amount' : 'to');
+  };
+  /** Back to the amount with the same payee, as a new intent. */
+  const changeAmount = (next = '') => {
+    setText(next);
+    setIntentKey(null);
+    setPaymentId(null);
+    setRejection(null);
+    setStep('amount');
   };
 
   if (!from) return null;
@@ -178,30 +188,29 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
             [t('acct.rowFrom'), `${from.name} ••• ${from.maskedNumber}`],
           ]}
           savePayee={payee ? undefined : { label: name, input: { name: name.trim(), accountNumber: accountNumber, bankCode: bank?.bankCode ?? '' }, binding: { payeeType: 'ACCOUNT', payeeRef: `${bank?.bankCode ?? ''}:${accountNumber}` } }}
-          onReject={(code, message) => {
-            setRejection({ code, message });
+          onReject={(r) => {
+            setRejection(r);
             setStep('rejected');
           }}
           onExit={onExit}
         />
       ) : null;
-    case 'rejected': {
-      if (rejection?.code === COOLING_OFF_ACTIVE && paymentId) return <CoolingOff paymentId={paymentId} onDone={onExit} />;
-      const code = rejection?.code && REJECTIONS.includes(rejection.code) ? rejection.code : null;
-      const title = code ? t(`reject.${code}.title` as MessageKey) : t('reject.default.title');
-      const body = code ? t(`reject.${code}.body` as MessageKey) : t('reject.default.body');
+    case 'rejected':
       return (
-        <NoticeView
-          title={title}
-          body={body}
-          detail={code === 'NAME_MISMATCH' ? t('reject.NAME_MISMATCH.entered', { name }) : undefined}
-          icon={code === 'DUPLICATE_DECLINED' || code === 'DUPLICATE_NOT_CONFIRMED' ? 'info' : undefined}
-          tone={code === 'HUB_REJECTED' || code === 'NAME_MISMATCH' || code === 'NEW_PAYEE_CAP_EXCEEDED' ? 'error' : 'wait'}
-          primary={code === 'DUPLICATE_DECLINED' ? { label: t('common.done'), onClick: onExit } : { label: t(code === 'HOLD_CANCELLED' ? 'reject.holdAgain' : 'reject.again'), onClick: restart }}
-          {...(code === 'HOLD_CANCELLED' || code === 'DUPLICATE_DECLINED' ? {} : { secondary: { label: t('reject.close'), onClick: onExit } })}
+        <HarbourRefusal
+          route="account"
+          paymentId={paymentId}
+          rejection={rejection}
+          amount={amount}
+          toName={name}
+          enteredName={name}
+          onSend={changeAmount}
+          onChange={() => changeAmount()}
+          onAgain={restart}
+          onExit={onExit}
+          onOpenMoneyLock={onOpenMoneyLock}
         />
       );
-    }
   }
 }
 
@@ -507,7 +516,7 @@ export function Sending(props: {
   savePayee?: SavePayee | undefined;
   /** Words for a payment that is not an account payment, for example a bill. */
   copy?: { sending: string; sent: string } | undefined;
-  onReject: (code: string | null, message: string | null) => void;
+  onReject: (rejection: Rejection) => void;
   onExit: () => void;
 }) {
   const { paymentId, amount, name } = props;
@@ -520,7 +529,7 @@ export function Sending(props: {
   const signAccount = props.rows.filter(([k]) => k !== t('acct.rowFrom')).at(-1)?.[1];
 
   useEffect(() => {
-    if (state === 'REJECTED') props.onReject(status?.reasonCode ?? null, status?.reasonMessage ?? null);
+    if (state === 'REJECTED') void rejectionOf(paymentId, status).then(props.onReject);
     else if (state === 'COMPLETED') void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);

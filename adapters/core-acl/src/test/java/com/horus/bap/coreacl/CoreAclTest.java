@@ -68,6 +68,7 @@ class CoreAclTest {
 
     static final String SPEC = "../../libs/adapter-sdk/api/core-acl.yaml";
     static final String SATISH = "100-200001-1";   // SGD 5,000.00
+    static final String SATISH_SAVINGS = "100-200002-9"; // SGD 10,000.00
     static final String ROHAN = "100-300001-5";    // SGD 300.00
     static final String RESTRICTED = "100-300004-9";
 
@@ -313,6 +314,24 @@ class CoreAclTest {
         // A reset forgets the bookings with the rest of the tenant's test bank.
         mvc.perform(post("/core/v1/simulator:reset").with(operator(tenant))).andExpect(status().isNoContent());
         book(SATISH, booking("HUB-20261209-000001", "DEBIT", 12000, null)).andExpect(status().isCreated());
+    }
+
+    /** #591, AT-01: S$100.00 from Everyday to Savings is one hub reference with a debit leg and a credit leg, each booked once. */
+    @Test
+    void aBookTransferIsOneReferenceWithADebitLegAndACreditLegEachBookedOnce() throws Exception {
+        book(SATISH, booking("HUB-20261223-000001", "DEBIT", 10000, null)).andExpect(status().isCreated());
+        book(SATISH_SAVINGS, booking("HUB-20261223-000001", "CREDIT", 10000, null)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.replayed").value(false)).andExpect(jsonPath("$.balanceMinor").value(1010000));
+        book(SATISH_SAVINGS, booking("HUB-20261223-000001", "CREDIT", 10000, null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.replayed").value(true));
+        book(SATISH, booking("HUB-20261223-000001", "DEBIT", 10000, null)).andExpect(status().isOk());
+        // The same leg again on another account, or with another amount, is a poison booking.
+        book(SATISH, booking("HUB-20261223-000001", "CREDIT", 10000, null)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CORE_BOOKING_REFERENCE_CONFLICT"));
+        book(SATISH_SAVINGS, booking("HUB-20261223-000001", "CREDIT", 9900, null)).andExpect(status().isConflict());
+
+        view(SATISH).andExpect(jsonPath("$.balanceMinor").value(490000));
+        view(SATISH_SAVINGS).andExpect(jsonPath("$.balanceMinor").value(1010000)); // 490000 + 1010000 = the 1500000 before
     }
 
     @Test

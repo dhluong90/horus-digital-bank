@@ -194,6 +194,8 @@ table.t{width:100%;border-collapse:collapse}
 .t th{text-align:left;font-size:var(--fs-cap);font-weight:600;color:var(--ink-3);padding:10px var(--s4);background:var(--subtle);border-bottom:1px solid var(--line);white-space:nowrap}
 .t td{padding:12px var(--s4);border-bottom:1px solid var(--line);vertical-align:middle}
 .t tr:last-child td{border-bottom:0}
+.t tbody th.grp{font-size:inherit;font-weight:400;color:var(--ink);background:none;padding:12px var(--s4);vertical-align:top;white-space:normal;border-bottom:0}
+.t tbody+tbody tr:first-child>*{border-top:1px solid var(--line)}
 .t tr.click{cursor:pointer}
 .t tr.click:hover td{background:var(--subtle)}
 .t tr.on td{background:var(--pale)}

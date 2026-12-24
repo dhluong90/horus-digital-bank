@@ -75,7 +75,7 @@ final class OpsDtos {
         }
     }
 
-    record CaseDetailDto(CaseDto repairCase, List<HubCheckDto> hubChecks, List<AuditDto> audit, MoneyCaseDto moneyCase) {
+    record CaseDetailDto(CaseDto repairCase, List<HubCheckDto> hubChecks, List<AuditDto> audit, MoneyCaseDto moneyCase, List<String> failedReasons) {
     }
 
     record ClassTotalDto(String statusClass, long count, Map<String, Long> minorByCurrency) {

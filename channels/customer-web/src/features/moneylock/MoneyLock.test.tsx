@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { MoneyLock } from './MoneyLock';
-import { LockedRefusal } from './LockedRefusal';
+import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import { bffWording } from '../../api/moneyLockApi';
 import { ApiError } from '../../api/client';
 import type { Account, MoneyLock as Lock } from '../../api/types';
@@ -143,11 +143,22 @@ describe('Money Lock screens', () => {
 });
 
 describe('locked-money refusal (screen 36)', () => {
-  it('shows the BFF message as given, the lock figures and Available from the availability read', async () => {
+  it('shows our sentence, the lock figures and Available from the availability read', async () => {
     locks = [lock()];
     server.use(http.get('*/v1/home', () => HttpResponse.json({ displayName: 'Satish', accounts })));
-    renderIt(<LockedRefusal message="This payment needs money you have locked. No money moved." onChange={() => undefined} onOpenMoneyLock={() => undefined} />);
-    expect(screen.getByText('This payment needs money you have locked. No money moved.')).toBeVisible();
+    renderIt(
+      <HarbourRefusal
+        route="account"
+        rejection={{ code: 'FUNDS_LOCKED', message: 'This payment needs money you have locked. No money moved.', limit: null }}
+        amount={null}
+        toName="Mei"
+        onChange={() => undefined}
+        onExit={() => undefined}
+        onOpenMoneyLock={() => undefined}
+      />,
+    );
+    expect(screen.getByText('Locked money cannot be sent.')).toBeVisible();
+    expect(screen.queryByText('This payment needs money you have locked. No money moved.')).toBeNull();
     expect(await screen.findByText('S$3,000.00')).toBeVisible();
     expect(await screen.findByText('S$2,000.00')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Open Money Lock' })).toBeVisible();

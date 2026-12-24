@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: core-acl simulator control API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     Control API of the `simulated` core backend, for tests and demos only (acl-contracts section 3). It exists only
     when `acl.core.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the caller's
@@ -166,9 +166,11 @@ paths:
       summary: Book a debit or credit the simulated hub settled
       description: |
         Used by the linked simulated hub (#348): a payment that reaches ACSC is booked as a DEBIT with the hub reference,
-        a return as a CREDIT with the return reference, an inbound credit as a CREDIT with its hub reference. Booked once
-        per `reference` and tenant: a replay with the same body changes nothing and answers 200 with `replayed: true`; the
-        same reference with another body is 409. A DEBIT that names an active `holdId` consumes the hold in the same step.
+        a return as a CREDIT with the return reference, an inbound credit as a CREDIT with its hub reference. A
+        transfer to an account at this bank books both legs under its hub reference: the DEBIT on the debtor's account and
+        the CREDIT on the creditor's; its return reverses both under the return reference. Booked once per `reference`,
+        `direction` and tenant: a replay of that leg with the same body on the same account changes nothing and answers 200
+        with `replayed: true`; the same leg with another body or on another account is 409. A DEBIT that names an active `holdId` consumes the hold in the same step.
         The funds check is the hub's, at submission; the booking does not refuse a debit for funds, except one that would take the balance below the active liens (`CORE_FUNDS_LOCKED`).
       security:
         - oidc: [svc:core-acl.simulate]
@@ -204,7 +206,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '409':
-          description: The reference was booked with another body (CORE_BOOKING_REFERENCE_CONFLICT).
+          description: The leg (reference and direction) was booked with another body or on another account (CORE_BOOKING_REFERENCE_CONFLICT).
           content:
             application/problem+json:
               schema:

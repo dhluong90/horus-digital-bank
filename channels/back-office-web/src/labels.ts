@@ -7,6 +7,11 @@ export function humanize(code: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** The wording of a limit type: its own entry where a limit covers more than one payment type, else the payment type's. */
+export function limitTypeWord(code: string): string {
+  return `limitType.${code}` in en ? t(`limitType.${code}` as MessageKey) : word('paymentType', code);
+}
+
 /** Looks up a wording table entry `<prefix>.<code>`; falls back to a readable form of the code. */
 export function word(prefix: string, code: string | undefined): string {
   if (!code) return '—';
@@ -14,9 +19,12 @@ export function word(prefix: string, code: string | undefined): string {
   return key in en ? t(key as MessageKey) : humanize(code);
 }
 
-/** The person's name when the API sent one; "You" for the caller; otherwise a plain role word. An account id is never shown. */
+/**
+ * The person's name when the API sent one; "You" for the caller; otherwise a plain role word. An account id is never shown:
+ * a "name" that is the id itself (an account without a name claim) counts as no name.
+ */
 export function personName(id: string | undefined, name: string | undefined, me: { subject: string }, fallback: string = t('who.colleague')): string {
-  if (name) return name;
+  if (name && name !== id) return name;
   if (!id) return '—';
   return id === me.subject ? t('who.you') : fallback;
 }

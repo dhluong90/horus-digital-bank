@@ -8,12 +8,13 @@ import { Empty, FourEyes, Kv, LoadError, ProblemNote, Skeleton, Status, type Ton
 import { t, type MessageKey } from '../../i18n';
 import { personName, word } from '../../labels';
 import { formatMoney } from '../../money';
-import { formatClock, formatDuration, formatWhen, secondsUntil } from '../../time';
+import { formatDuration, formatWhen, secondsUntil } from '../../time';
+import { canSend, needsReason, prepareBody } from './prepare';
+import { auditDetail, hubSentence } from './words';
 import { useIntentKey, useRepairAction, useRepairCase, useRepairCases, type PrepareRepair, type RepairCase } from '../../api/queries';
 
 type Tab = 'all' | 'mine' | 'waiting';
 const ACTIONS: readonly PrepareRepair['action'][] = ['RESOLVE_SETTLED', 'RESOLVE_FAILED', 'RELEASE', 'RAISE_MONEY_CASE'];
-
 /** Dot and words for a case in the list. A lease that holds shows who and how long; an overdue case is red. */
 function caseStatus(c: RepairCase): { tone: Tone; text: string } {
   if (c.ageing?.breached) return { tone: 'bad', text: t('repair.pastDeadline') };
@@ -48,7 +49,7 @@ export function RepairScreen({ caseId }: { caseId: string | undefined }) {
     <>
       <div className="phead">
         <h2>{t('repair.title')}</h2>
-        <p>{t('repair.count', { n: open.data?.data.length ?? 0 })}</p>
+        <p>{(open.data?.data.length ?? 0) === 1 ? t('repair.countOne') : t('repair.count', { n: open.data?.data.length ?? 0 })}</p>
       </div>
       <div className="tabs" role="tablist" aria-label={t('repair.title')}>
         {(['all', 'mine', 'waiting'] as const).map((k) => (
@@ -101,6 +102,7 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
   const intent = useIntentKey();
   const [choice, setChoice] = useState<PrepareRepair['action'] | null>(null);
   const [note, setNote] = useState('');
+  const [reasonCode, setReasonCode] = useState('');
   const c = detail.data?.repairCase ?? summary;
   if (!c) {
     return (
@@ -110,6 +112,7 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
     );
   }
   const checks = detail.data?.hubChecks ?? [];
+  const reasons = detail.data?.failedReasons ?? [];
   const latest = [...checks].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt))[0];
   const isMaker = me.scopes.has(SCOPE.make);
   const isChecker = me.scopes.has(SCOPE.check);
@@ -126,12 +129,13 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
     ...(detail.data?.audit ?? []).map((a) => ({
       at: a.at,
       title: word('repair.audit', a.action),
-      sub: [a.actorName, a.detail].filter(Boolean).join(' · '),
+      // An actor without a name of its own is shown by role words, never by the account id.
+      sub: [personName(a.actor, a.actorName, me), auditDetail(a.action, a.detail)].filter(Boolean).join(' · '),
     })),
     ...checks.map((h) => ({
       at: h.checkedAt,
       title: t('repair.hubCheck'),
-      sub: t('repair.hubStored', { ref: h.hubReference ?? '—', status: word('hub.status', h.hubStatus), time: h.hubStatusAt ? formatClock(h.hubStatusAt) : '—' }),
+      sub: hubSentence(h),
     })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
@@ -196,7 +200,7 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
             {latest ? (
               <div className="note" data-testid="hub-latest">
                 <Icon name="check" size="sm" />
-                <span>{t('repair.hubStored', { ref: latest.hubReference ?? '—', status: word('hub.status', latest.hubStatus), time: formatWhen(latest.checkedAt) })}</span>
+                <span>{hubSentence(latest, latest.checkedAt)}</span>
               </div>
             ) : (
               <p className="hint">{t('repair.hubNone')}</p>
@@ -205,6 +209,19 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
               {t('repair.checkHub')}
             </button>
           </div>
+          {choice && needsReason(choice) ? (
+            <div className="field">
+              <label htmlFor="repair-reason">{t('repair.failedReason')}</label>
+              <select id="repair-reason" className="select input" value={reasonCode} onChange={(e) => setReasonCode(e.target.value)} data-testid="reason-code">
+                <option value="">{t('repair.failedReasonChoose')}</option>
+                {reasons.map((r) => (
+                  <option key={r} value={r}>
+                    {word('repair.failedReason', r)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           <div className="field">
             <label htmlFor="repair-note">{t('repair.note')}</label>
             <textarea id="repair-note" className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
@@ -216,12 +233,13 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
           <button
             type="button"
             className="btn primary block"
-            disabled={!choice || act.isPending}
-            onClick={() => choice && run('prepare', { prepare: { action: choice, ...(note.trim() ? { note: note.trim() } : {}), ...(latest ? { hubCheckId: latest.checkId } : {}) } })}
+            disabled={!canSend(choice, reasonCode) || act.isPending}
+            onClick={() => choice && run('prepare', { prepare: prepareBody(choice, reasonCode, note, latest?.checkId) })}
             data-testid="send-approval"
           >
             {t('action.sendForApproval')}
           </button>
+          <ProblemNote error={act.error} testId="repair-problem" />
           <button type="button" className="btn ghost" disabled={act.isPending} onClick={() => run('release')} data-testid="give-up">
             {t('repair.giveUp')}
           </button>
@@ -244,7 +262,7 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
           ) : null}
         </>
       )}
-      <ProblemNote error={act.error} testId="repair-problem" />
+      {mineLease ? null : <ProblemNote error={act.error} testId="repair-problem" />}
     </>
   );
 

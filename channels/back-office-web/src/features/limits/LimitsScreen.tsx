@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useSession } from '../../auth/AuthContext';
-import { ApiError } from '../../api/client';
+import { ApiError, type Schemas } from '../../api/client';
 import { appConfig, SCOPE } from '../../config';
 import { Icon } from '../../components/Icon';
 import { Link } from '../../components/Link';
@@ -8,12 +8,30 @@ import { MoneyInput } from '../../components/MoneyInput';
 import { Panes } from '../../components/Shell';
 import { Empty, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
 import { t } from '../../i18n';
-import { word } from '../../labels';
+import { limitTypeWord, word } from '../../labels';
 import { formatMoney, parseAmountInput } from '../../money';
 import { formatWhen } from '../../time';
 import { useIntentKey, useKillSwitches, useLimitCaps, useProposeKillSwitch, useProposeLimit } from '../../api/queries';
 
 type Form = 'limit' | 'switch';
+type Cap = Schemas['BankLimitCap'];
+
+/** Caps of one payment type sit together, the all-channels cap first, then each channel by name. */
+export function sortCaps(caps: readonly Cap[]): Cap[] {
+  const rank = (c: Cap) => (c.channel === 'ALL' ? 0 : 1);
+  return [...caps].sort((a, b) => a.limitType.localeCompare(b.limitType) || rank(a) - rank(b) || a.channel.localeCompare(b.channel));
+}
+
+/** Caps grouped by limit type, in `sortCaps` order, so the type is named once over its channels. */
+export function groupCaps(caps: readonly Cap[]): { limitType: string; caps: Cap[] }[] {
+  const groups: { limitType: string; caps: Cap[] }[] = [];
+  for (const c of sortCaps(caps)) {
+    const last = groups[groups.length - 1];
+    if (last && last.limitType === c.limitType) last.caps.push(c);
+    else groups.push({ limitType: c.limitType, caps: [c] });
+  }
+  return groups;
+}
 
 /** Current caps and switches, and the two requests a maker can raise. Nothing changes until a second person approves. */
 export function LimitsScreen() {
@@ -72,26 +90,32 @@ export function LimitsScreen() {
           <table className="t">
             <thead>
               <tr>
-                <th>{t('limits.colType')}</th>
-                <th className="r">{t('diff.daily')}</th>
-                <th className="r">{t('diff.perPayment')}</th>
-                <th>{t('limits.colApproved')}</th>
+                <th scope="col">{t('limits.colType')}</th>
+                <th scope="col">{t('limits.colChannel')}</th>
+                <th scope="col" className="r">{t('diff.daily')}</th>
+                <th scope="col" className="r">{t('diff.perPayment')}</th>
+                <th scope="col">{t('limits.colApproved')}</th>
               </tr>
             </thead>
-            <tbody>
-              {caps.data?.data.map((c) => (
-                <tr key={`${c.limitType}/${c.channel}`}>
-                  <td>
-                    <b>{word('paymentType', c.limitType)}</b>
-                  </td>
-                  <td className="r num">{formatMoney(c.dailyLimit)}</td>
-                  <td className="r num">{formatMoney(c.perPaymentLimit)}</td>
-                  <td>
-                    <small>{formatWhen(c.approvedAt)}</small>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
+            {groupCaps(caps.data?.data ?? []).map((group) => (
+              <tbody key={group.limitType} data-testid="cap-group">
+                {group.caps.map((c, i) => (
+                  <tr key={`${c.limitType}/${c.channel}`} data-testid="cap-row">
+                    {i === 0 ? (
+                      <th scope="rowgroup" rowSpan={group.caps.length} className="grp">
+                        <b>{limitTypeWord(c.limitType)}</b>
+                      </th>
+                    ) : null}
+                    <td>{word('channel', c.channel)}</td>
+                    <td className="r num">{formatMoney(c.dailyLimit)}</td>
+                    <td className="r num">{formatMoney(c.perPaymentLimit)}</td>
+                    <td>
+                      <small>{formatWhen(c.approvedAt)}</small>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            ))}
           </table>
         )}
       </div>
@@ -171,7 +195,7 @@ function LimitForm({ knownTypes }: { knownTypes: string[] }) {
           <option value="">{t('limits.choose')}</option>
           {types.map((x) => (
             <option key={x} value={x}>
-              {word('paymentType', x)}
+              {limitTypeWord(x)}
             </option>
           ))}
         </select>

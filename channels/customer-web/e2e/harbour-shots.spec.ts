@@ -12,7 +12,7 @@ test.use({ deviceScaleFactor: 1 });
 const out = resolve(process.env['SHOTS_DIR'] ?? 'design/57-shots');
 type Size = readonly [number, number];
 const ALL: Size[] = [[1440, 900], [1440, 1200], [390, 844], [360, 640]];
-const SOME: Size[] = [[1440, 900], [390, 844], [360, 640]];
+const SOME: Size[] = [[1440, 900], [1440, 1200], [390, 844], [360, 640]];
 const ONE: Size[] = [[390, 844]];
 
 let sizes: Size[] = ALL;
@@ -156,6 +156,8 @@ async function refusalScreens(page: Page) {
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: /^Move S\$/ }).click();
   await expect(page.getByRole('heading', { name: /more than today allows/ })).toBeVisible({ timeout: 15_000 });
+  // Nothing left today: every amount would be refused, so home is the only way on.
+  await expect(page.locator('.result .opts').getByRole('button')).toHaveText(['Back to home']);
   await snap(page, '21-refusal-limit-none-left');
   await page.getByRole('button', { name: 'Back to home' }).click();
 
