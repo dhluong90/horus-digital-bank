@@ -19,9 +19,9 @@ const when = (iso: string) => new Intl.DateTimeFormat('en-SG', { timeZone: BANK_
  */
 export function Tracking({
   paymentId,
-  who,
+  who: whoSent,
   route,
-  gets,
+  gets: getsSent,
   debit,
   doneLabel = t('os.track.home'),
   onBack,
@@ -40,6 +40,9 @@ export function Tracking({
   const q = useTracking(paymentId);
   const order = useOverseasPayment(paymentId);
   const receipt = useReceipt(paymentId);
+  // The screen before may no longer know them, for example after Back: the payment itself does.
+  const who = whoSent || (order.data?.creditor?.nameMasked ?? '');
+  const gets = getsSent ?? order.data?.creditor?.creditAmount ?? null;
   usePaymentPush(paymentId, true);
   const data = q.data;
   const last = data ? currentStep(data.steps) : 0;

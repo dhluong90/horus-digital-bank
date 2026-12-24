@@ -100,6 +100,8 @@ test('bank transfer: quote, masked beneficiary, step-up, on its way, tracking', 
   await page.request.post(`${edge}/__m6/advance`);
   await openAgain();
   await expect(page.getByRole('heading', { name: 'With the intermediary bank' })).toBeVisible();
+  await expect(page.getByText('M*** G***')).toBeVisible();
+  await expect(page.getByText('US$1,000.00').first()).toBeVisible();
   await snap(page, '23-tr-sw2');
   await page.request.post(`${edge}/__m6/late`);
   await openAgain();

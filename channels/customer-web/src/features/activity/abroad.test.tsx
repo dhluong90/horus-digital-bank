@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { FakeEventSource } from '../../test/fakeEventSource';
+import { Tracking } from '../overseas/Tracking';
 import { ActivityHub } from './ActivityHub';
 
 // A payment abroad takes days: the customer finds it again in Activity and follows it from there (#658).
@@ -146,6 +147,16 @@ describe('a payment abroad in Activity (#658)', () => {
     expect(screen.getByText('They get')).toBeInTheDocument();
     // The details list the same steps as the tracking.
     expect(within(screen.getByRole('list', { name: 'Payment' })).getAllByRole('listitem').map((li) => li.querySelector('b')?.textContent)).toEqual(['Sent · Everyday', 'With another bank']);
+  });
+
+  it('tracking opened with no name or amount from the screen before reads them from the payment', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Tracking paymentId={PMT} who="" route="SWIFT" gets={null} debit={sgd(137620)} onBack={() => undefined} onDone={() => undefined} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('M*** G***')).toBeInTheDocument();
+    expect(screen.getByText('US$1,000.00')).toBeInTheDocument();
   });
 
   it('the row says that a bank transfer was sent', async () => {
