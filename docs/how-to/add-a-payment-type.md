@@ -88,7 +88,7 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 ## Limits of this guide
 
 - A type is switched off with the operator kill switch of payments, not by deleting these lines while payments are in flight.
-- The operator can switch the new type off as soon as steps 2 and 3 are done. Add its wording, `paymentType.<TYPE>`, to `channels/back-office-web/src/i18n/en.ts`. If `payments` knows the type by a second name, add that name to `payments.kill-switch.aliases`. `PaymentTypeControlParityTest` fails until the form and the check know the type.
+- The operator can switch the new type off as soon as steps 2 and 3 are done. Add its wording, `paymentType.<TYPE>`, to `channels/back-office-web/src/i18n/en.ts`. If `payments` knows the type by a second name, add that name to `payments.kill-switch.aliases`. An operator block uses the same names. `PaymentTypeControlParityTest` fails until the form and the check know the type.
 - Add the row's `limitType` to `payments.limit-types` in `services/payments/src/main/resources/application.yml`; otherwise a bank cap on it is refused.
 - If the row's `limitType` is not the payment type itself, name the pair in `payments.limit-type-aliases`; otherwise a bank cap on the type has no effect. `PaymentTypeControlParityTest` fails until both are there.
 - The profile line `limits.daily` documents the figure; the row in `pay-limits.yaml` is what the process applies, so change both together.

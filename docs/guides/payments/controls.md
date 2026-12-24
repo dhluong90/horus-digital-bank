@@ -1,6 +1,6 @@
 # Controls: limits and scam protection
 
-Limits, confirmations and holds that stop a bad payment before money leaves. Every control runs again when a scheduled payment falls due. API: [payments openapi](../../../services/payments/api/openapi.yaml).
+Limits, confirmations and holds that stop a bad payment before money leaves. When a scheduled payment falls due, the limits and the scam and screening checks run again; the kill switch and the operator block do not. API: [payments openapi](../../../services/payments/api/openapi.yaml).
 
 ## What it does
 
@@ -54,11 +54,32 @@ A demo stack on an existing volume keeps its old rule sets, because they are see
 
 What a refused customer sees: the limit that refused, and the most they can send now across the payment type, the bank caps and their own limit (`limit.sendable` on `GET /v1/payments/{paymentId}`). A cap for one payment gives `PER_PAYMENT_LIMIT_EXCEEDED` and never speaks of today; a daily cap gives `LIMIT_EXCEEDED`. If the limits cannot be read, no figure is shown.
 
-How to switch off a payment type: `POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. Orders already made are not touched, and that includes a payment the customer scheduled for a later day before the switch: it is still sent. A recurring payment makes a new order each time, so the switch stops it.
+### Stop a payment type, or one customer
 
-In the back office, "Limits and switches", "Stop or resume" offers each type a customer can send once. "Pay Anyone to an account" stops payments to an account at another bank; PayNow has its own switch.
+`POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type then answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. In the back office this is "Limits and switches", "Stop or resume", which offers each type a customer can send once. "Pay Anyone to an account" stops payments to an account at another bank; PayNow has its own switch.
 
-Before #650 the form saved "Pay Anyone" as `SG_FAST` while the app sends `SG_FAST_ACCOUNT`, so the switch stopped nothing. After this update **a switch saved then starts to work at once**. Before you update, read `GET /api/v1/kill-switches`: resume each type you no longer want stopped. A type with two stored names shows once, and stopped wins. Resuming it removes both.
+An operator block (`POST /api/v1/payment-blocks`) does the same for one customer, for one type or for all. It answers `422 PAYMENT_BLOCKED`. It works at once and lapses unless a second operator approves it.
+
+**In an incident, know what a stop does not reach.** The switch and the block are asked when an order is made, and not again:
+
+| Payment | After a switch or a block |
+|---|---|
+| New payment | Refused |
+| Recurring, second payment onwards | Refused: each one is a new order |
+| Recurring, first payment of a plan made before the stop | **Still sent.** It is made together with the plan |
+| Scheduled for a later day before the stop | **Still sent** on its day |
+| Waiting for the customer's signature, a call-back or a review | **Still sent** once signed or released |
+| Direct debit collected by a biller | **Not stopped.** It makes no order here |
+
+To hold one of these, cancel the scheduled payment or do not release the held one. Whether a stop should hold scheduled payments is an open question (#653).
+
+**More than one stop.** A type can be stopped for two reasons at once, for example a fraud case and a maintenance window. `stops` on `GET /api/v1/kill-switches` lists each with its reason and approver, and the approval screen shows them all. Resuming lifts every one, and the audit row and the event name each in `replacedSwitches`. A request to resume lifts only the stops it was asked for: if another stop came in since, approval answers `409 KILL_SWITCH_CHANGED`. Send the request back and ask again. A block is lifted by itself; another block of the same customer stays.
+
+**Before you update to the release with #650.** The form saved "Pay Anyone" as `SG_FAST` while the app sends `SG_FAST_ACCOUNT`, so the switch stopped nothing. An operator block on such a name had the same fault. After the update:
+
+1. **A switch or block saved then starts to work at once.** Read `GET /api/v1/kill-switches` and `GET /api/v1/payment-blocks` before you update, and lift what you no longer want.
+2. **A request to resume that is still waiting cannot be approved** while the type is stopped, because it does not say which stops it lifts. Send it back and ask again.
+3. A waiting request to stop a type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN`. Reject it.
 
 ## Run it
 

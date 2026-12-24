@@ -14,13 +14,13 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - **Limits that hold.** Two operators set a bank cap; a customer can only lower it, and raises wait 24 hours. PRs #481, #484. [Guide](../guides/payments/controls.md).
 - **Step-up by rule.** "Confirm it's you" for a new payee or a large amount, single use. PRs #473, #410.
 - **Scam protection.** Repeat-payment warning, new-device cooling-off, scam score with call-back hold. PRs #482, #483, #486.
-- **Kill switch, block and screening.** Two operators switch off a type or a customer; true hits are blocked. PR #487.
+- **Kill switch, block and screening.** Two operators switch off a type or a customer; true hits are blocked. Switches saved before #650 start to work after the update: [read this first](../guides/payments/controls.md#stop-a-payment-type-or-one-customer). PRs #487, #652.
 - **Money Lock.** The customer locks funds as a lien in the core; unlock needs step-up and a wait. PR #470.
 
 ## Bills and pay later (M3)
 
 - **Pay a biller,** including the bank's own card or loan; a wrong reference is refused before sending. PR #510. [Guide](../guides/payments/bills-and-pay-later.md).
-- **Schedule and repeat.** Every check runs again on the day; a lowered cap refuses the payment. PRs #512, #520.
+- **Schedule and repeat.** Limits and scam checks run again on the day; a lowered cap refuses the payment. PRs #512, #520.
 - **GIRO with eDDA.** The customer approves, limits or cancels a direct debit. PR #509.
 
 ## Status and after payment (M4)
