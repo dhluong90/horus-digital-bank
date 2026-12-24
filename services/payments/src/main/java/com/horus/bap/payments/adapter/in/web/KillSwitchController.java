@@ -125,7 +125,8 @@ class KillSwitchController {
     @GetMapping("/kill-switches")
     @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OPERATOR)
     TypeKillSwitchListDto inForce() {
-        return new TypeKillSwitchListDto(switches.switches(Caller.current().tenantId()).stream().map(TypeKillSwitchDto::of).toList());
+        return new TypeKillSwitchListDto(switches.switches(Caller.current().tenantId()).stream().map(TypeKillSwitchDto::of).toList(),
+            switches.switchableTypes());
     }
 
     private static boolean isBlank(String s) {

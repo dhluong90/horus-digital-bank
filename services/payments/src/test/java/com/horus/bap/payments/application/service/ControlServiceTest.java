@@ -18,6 +18,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Set;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -169,7 +170,8 @@ class ControlServiceTest {
         InMemoryControlStore store = new InMemoryControlStore();
         RecordingEvents events = new RecordingEvents();
         AtomicInteger seq = new AtomicInteger();
-        ControlService service = new ControlService(store, events, clock, () -> String.format("%026d", seq.incrementAndGet()));
+        ControlService service = new ControlService(store, events, clock, () -> String.format("%026d", seq.incrementAndGet()),
+            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()));
 
         PaymentBlock block = service.createBlock(new CreateBlock(
             "bank-a", "C-1001", "SG_P2P", "Suspected social engineering",
@@ -198,7 +200,8 @@ class ControlServiceTest {
         InMemoryControlStore store = new InMemoryControlStore();
         RecordingEvents events = new RecordingEvents();
         AtomicInteger seq = new AtomicInteger();
-        ControlService service = new ControlService(store, events, clock, () -> String.format("%026d", seq.incrementAndGet()));
+        ControlService service = new ControlService(store, events, clock, () -> String.format("%026d", seq.incrementAndGet()),
+            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()));
 
         service.setKillSwitch(new SetKillSwitch("bank-a", "C-1001", 0L, true, "Customer reported lost phone", "C-1001", "corr-1"));
         assertThat(service.evaluate("bank-a", "C-1001", "SG_P2P", "c1").reasonCode()).isEqualTo("DIGITAL_PAYMENTS_FROZEN");

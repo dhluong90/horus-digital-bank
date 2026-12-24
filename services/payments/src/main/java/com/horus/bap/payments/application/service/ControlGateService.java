@@ -4,7 +4,6 @@ import com.horus.bap.payments.application.port.in.ControlGate;
 import com.horus.bap.payments.application.port.out.ControlStore;
 import com.horus.bap.payments.application.port.out.KillSwitchStore;
 import com.horus.bap.payments.domain.model.PaymentControl;
-import com.horus.bap.payments.domain.model.TypeKillSwitch;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
@@ -23,18 +22,19 @@ public class ControlGateService implements ControlGate {
 
     private final ControlStore controls;
     private final KillSwitchStore switches;
+    private final SwitchTypes types;
     private final Clock clock;
 
-    public ControlGateService(ControlStore controls, KillSwitchStore switches, Clock clock) {
+    public ControlGateService(ControlStore controls, KillSwitchStore switches, SwitchTypes types, Clock clock) {
         this.controls = controls;
         this.switches = switches;
+        this.types = types;
         this.clock = clock;
     }
 
     @Override
     public Optional<Refusal> refusal(String tenantId, String partyId, String paymentType) {
-        Optional<TypeKillSwitch> kill = switches.findSwitch(tenantId, paymentType);
-        if (kill.isPresent() && kill.get().switchOff()) {
+        if (types.stops(switches.listSwitches(tenantId), paymentType)) {
             return Optional.of(new Refusal(PAYMENT_TYPE_SUSPENDED, "This payment type is not available right now. Nothing was sent."));
         }
         if (controls.findControl(tenantId, partyId).map(PaymentControl::killSwitch).orElse(false)) {
@@ -42,7 +42,7 @@ public class ControlGateService implements ControlGate {
         }
         Instant now = clock.instant();
         boolean blocked = controls.findEffectiveCandidateBlocks(tenantId, partyId).stream()
-            .anyMatch(b -> b.isEffectiveAt(now) && b.appliesTo(partyId, paymentType));
+            .anyMatch(b -> b.isEffectiveAt(now) && types.covers(b, partyId, paymentType));
         if (blocked) {
             return Optional.of(new Refusal(PAYMENT_BLOCKED, "This payment cannot be made right now. Nothing was sent."));
         }
