@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ApiError } from '../../api/client';
+import { ApiError, isTooMany, isUnknown } from '../../api/client';
 import { useBillers } from '../../api/billsApi';
-import { useCancelScheduled, useOnceScheduled, usePlanAction, useScheduledStatus, useStandingInstructions, type OnceScheduled } from '../../api/scheduledApi';
+import { useCancelScheduled, useOnceScheduled, usePlanAction, useScheduledStatus, useSkipTries, useStandingInstructions, type OnceScheduled } from '../../api/scheduledApi';
 import type { Account, Money, StandingInstruction } from '../../api/types';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
@@ -224,12 +224,14 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
   const nameOf = usePlanName();
   const skip = usePlanAction('skip');
   const stop = usePlanAction('stop');
-  const [sheet, setSheet] = useState<null | 'skip' | 'stop'>(null);
-  const attempt = useAttempt('change');
+  // The skip sheet holds the date it was opened for: reading the plans again must not turn it into a skip of the next one.
+  const [sheet, setSheet] = useState<null | { what: 'skip'; date: string } | { what: 'stop' }>(null);
+  const skipping = useAttempt('change');
+  const stopping = useAttempt('change');
+  const tries = useSkipTries();
+  const asked = useRef<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  // One key per intent: a retry never skips twice, and skipping a later payment is never answered with the earlier skip.
   const stopKey = useRef(crypto.randomUUID());
-  const skipKey = useRef({ run: '', key: '' });
   const plan = plans.data?.find((p) => p.instructionId === id);
   if (!plan) {
     return (
@@ -243,25 +245,41 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
   const live = plan.status === 'ACTIVE' && !!plan.nextRun;
   const next = plan.nextRun;
 
-  const doSkip = () => {
-    attempt.clear();
-    if (next && next !== skipKey.current.run) skipKey.current = { run: next, key: crypto.randomUUID() };
+  const openSkip = (date: string) => {
+    if (asked.current === date) skipping.clear();
+    else skipping.fresh();
+    asked.current = date;
+    tries.of(id, date);
+    setNote(null);
+    setSheet({ what: 'skip', date });
+  };
+  // The plan has moved past the date on the sheet. Only a try with no answer may still go again: its key can bring back that
+  // answer. A first try would skip the next payment instead.
+  const moved = sheet?.what === 'skip' && next !== sheet.date && !skip.isPending && !tries.of(id, sheet.date).lost;
+
+  const doSkip = (date: string) => {
+    skipping.clear();
     skip.mutate(
-      { instructionId: id, idempotencyKey: skipKey.current.key },
+      { instructionId: id, idempotencyKey: tries.of(id, date).key },
       {
         onSuccess: (after) => {
+          tries.setLost(id, date, false);
           setSheet(null);
           setNote(after.nextRun ? t('up.skip.done', { date: formatDate(after.nextRun) }) : t('up.skip.doneLast'));
         },
-        onError: (e) => attempt.fail(e, refusal(e)),
+        onError: (e) => {
+          if (isUnknown(e)) tries.setLost(id, date, true);
+          else if (e instanceof ApiError && !isTooMany(e)) tries.setLost(id, date, false);
+          skipping.fail(e, refusal(e));
+        },
       },
     );
   };
   const doStop = () => {
-    attempt.clear();
+    stopping.clear();
     stop.mutate(
       { instructionId: id, idempotencyKey: stopKey.current },
-      { onSuccess: () => onStopped(name), onError: (e) => attempt.fail(e, refusal(e)) },
+      { onSuccess: () => onStopped(name), onError: (e) => stopping.fail(e, refusal(e)) },
     );
   };
 
@@ -278,10 +296,10 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
             <MoneyInline money={plan.amount} />
           </div>
         </div>
-        {note ? (
+        {note || (moved && next) ? (
           <p className="sline" role="status">
-            <Icon name="check" />
-            <span>{note}</span>
+            <Icon name={note ? 'check' : 'info'} />
+            <span>{note ?? t('up.skip.moved', { date: formatDate(next ?? '') })}</span>
           </p>
         ) : null}
         {live && next ? (
@@ -300,7 +318,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
               </li>
             </ul>
             <div className="panelcard actions">
-              <button type="button" className="lrow" onClick={() => { attempt.fresh(); setSheet('skip'); }}>
+              <button type="button" className="lrow" onClick={() => openSkip(next)}>
                 <span className="tile">
                   <Icon name="send" />
                 </span>
@@ -309,7 +327,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
                 </span>
                 <Icon name="chev" />
               </button>
-              <button type="button" className="lrow" onClick={() => { attempt.fresh(); setSheet('stop'); }}>
+              <button type="button" className="lrow" onClick={() => { stopping.fresh(); setNote(null); setSheet({ what: 'stop' }); }}>
                 <span className="tile">
                   <Icon name="x" />
                 </span>
@@ -324,10 +342,10 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
           <p className="hint">{t(plan.status === 'COMPLETED' ? 'up.complete' : 'up.stopped')}</p>
         )}
       </div>
-      {sheet === 'skip' && next ? (
-        <ConfirmSheet id="skip-h" title={t('up.skip.title', { date: formatDate(next) })} body={t('up.skip.body')} doLabel={t('up.skip.do')} keepLabel={t('up.skip.keep')} pending={skip.isPending} attempt={attempt} onDo={doSkip} onKeep={() => setSheet(null)} />
-      ) : sheet === 'stop' ? (
-        <ConfirmSheet id="stop-h" title={t('up.stop.title', { name })} body={t('up.stop.body')} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={attempt} onDo={doStop} onKeep={() => setSheet(null)} />
+      {sheet?.what === 'skip' && !moved ? (
+        <ConfirmSheet id="skip-h" title={t('up.skip.title', { date: formatDate(sheet.date) })} body={t('up.skip.body')} doLabel={t('up.skip.do')} keepLabel={t('up.skip.keep')} pending={skip.isPending} attempt={skipping} onDo={() => doSkip(sheet.date)} onKeep={() => setSheet(null)} />
+      ) : sheet?.what === 'stop' ? (
+        <ConfirmSheet id="stop-h" title={t('up.stop.title', { name })} body={t('up.stop.body')} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={stopping} onDo={doStop} onKeep={() => setSheet(null)} />
       ) : null}
     </div>
   );

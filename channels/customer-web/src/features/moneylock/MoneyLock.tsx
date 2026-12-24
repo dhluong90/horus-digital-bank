@@ -94,7 +94,9 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
   const keepKey = useRef({ unlock: '', key: '' });
   const lockKey = useRef<string | null>(null);
   const seenUnlocking = useRef<{ lockId: string; accountId: string } | null>(null);
-  const source = accounts[0];
+  // Kept from the start: accounts read again in another order must not change whose money is locked.
+  const [sourceId] = useState(accounts[0]?.accountId);
+  const source = accounts.find((a) => a.accountId === sourceId) ?? accounts[0];
   const waitHours = useUnlockWaitHours();
   const availability = useMoneyLockAvailability(source?.accountId);
 

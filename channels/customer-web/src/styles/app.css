@@ -257,7 +257,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .notice .mark{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--c-mint-2);color:var(--c-ink-2);margin-bottom:8px}
 .notice.error .mark{background:var(--c-error-soft);color:var(--c-error)}
 .notice h2{font-size:var(--t-title);line-height:1.25;font-weight:700}
-.notice p{color:var(--c-ink-2);line-height:1.5;max-width:30ch}
+.notice p{color:var(--c-ink-2);line-height:1.5;max-width:30ch;text-wrap:balance}
 .amountwrap{padding-top:8px}
 .amountwrap .amount{margin:16px 0 4px}
 .who{margin-top:4px}

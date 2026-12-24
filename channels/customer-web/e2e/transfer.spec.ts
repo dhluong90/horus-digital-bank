@@ -86,13 +86,13 @@ test('pictures of a transfer with no answer, then too many tries', async ({ page
       await page.screenshot({ path: `${folder}/${w}x${h}-${name}.jpg`, type: 'jpeg', quality: 82, scale: 'css' });
     }
   };
-  const send = page.getByRole('button', { name: /^Move S\$/ });
-  await send.click();
+  await page.getByRole('button', { name: /^Move S\$/ }).click();
+  const again = page.getByRole('button', { name: 'Try again' });
   await expect(page.getByRole('alert')).toContainText('We do not know yet if this was sent.');
   await shoot('transfer-no-answer');
-  await send.click();
+  await again.click();
   await expect(page.getByRole('alert')).toContainText('Too many tries');
   await shoot('transfer-wait');
-  await expect(send).toBeEnabled({ timeout: 10_000 });
+  await expect(again).toBeEnabled({ timeout: 10_000 });
   await shoot('transfer-wait-over');
 });

@@ -270,7 +270,8 @@ function ReviewStep(props: { from: Account; to: Account; state: FlowState; amoun
                 {t('transfer.working')}
               </>
             ) : (
-              t('transfer.move', { amount: formatMoney(amount) })
+              // The words above say trying again is safe, so the button does not look like a second transfer.
+              attempt.notice?.tone === 'wait' ? t('common.retry') : t('transfer.move', { amount: formatMoney(amount) })
             )}
           </button>
         </Dock>

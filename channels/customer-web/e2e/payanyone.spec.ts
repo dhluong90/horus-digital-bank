@@ -202,7 +202,7 @@ test('name check states: not found, timed out, unavailable, too many', async ({ 
   await page.getByRole('button', { name: 'Change the number' }).click();
   await check('1003000024');
   await expect(page.getByRole('heading', { name: 'We could not check the name' })).toBeVisible();
-  await expect(page.getByText('Nothing was sent. Try again in a moment.')).toBeVisible();
+  await expect(page.getByText('Try again in a moment.')).toBeVisible();
   await snap(page, 'acct-08-name-check-timeout');
   await page.getByRole('button', { name: 'Back' }).click();
   await check('1003000033');
@@ -243,6 +243,32 @@ test('Confirm it’s you: wrong code, too many tries, then the right code', asyn
   await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeEnabled({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
+});
+
+// SHOTS642=<folder> writes the code sheet when the code was accepted and the answer to the payment was lost.
+test('pictures of an accepted code whose payment had no answer', async ({ page }) => {
+  const folder = process.env['SHOTS642'];
+  test.skip(!folder, 'pictures are taken on request');
+  await signIn(page);
+  await openPayByAccount(page);
+  await chooseBank(page, 'DBS Bank Ltd');
+  await page.getByLabel('Account number').fill('0123456789');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByLabel('Name on the account').fill('Lim Mei Ling');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await type(page, '2000');
+  await page.getByRole('button', { name: 'Review' }).click();
+  await page.route(/\/v1\/payments\/[^/]+\/step-up$/, (route) => route.abort('connectionreset'));
+  await page.getByRole('button', { name: 'Send S$2,000.00' }).click();
+  await page.getByLabel('Code').fill(code);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
+  for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: `${folder}/${w}x${h}-code-sheet-no-answer.jpg`, type: 'jpeg', quality: 82, scale: 'css' });
+  }
 });
 
 test('payees: add with step-up, rename, pay a new payee, delete', async ({ page }) => {

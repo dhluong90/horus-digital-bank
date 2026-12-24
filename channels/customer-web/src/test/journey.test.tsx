@@ -220,7 +220,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     }, { once: true }));
     await user.click(screen.getByRole('button', { name: 'Move S$100.00' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('We do not know yet if this was sent.');
-    await user.click(screen.getByRole('button', { name: 'Move S$100.00' }));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('Moving S$100.00');
     const [first, second] = bank.seen.idempotencyKeys;
     expect(first).toBeTruthy();

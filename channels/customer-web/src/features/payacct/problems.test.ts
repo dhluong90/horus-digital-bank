@@ -9,10 +9,10 @@ const COMMANDS: Doing[] = ['payment', 'order', 'schedule', 'answer', 'save', 'ch
 const CLAIM = /nothing|not sent|not moved/i;
 
 describe('plain wording for failures', () => {
-  it('a name check that timed out or could not be reached says nothing was sent, in grey', () => {
+  it('a name check that timed out or could not be reached is calm, and claims nothing about earlier tries', () => {
     for (const code of ['NAME_CHECK_TIMEOUT', 'NAME_CHECK_UNAVAILABLE']) {
       const n = noticeFor(err(code === 'NAME_CHECK_TIMEOUT' ? 504 : 503, code), 'check');
-      expect(n).toMatchObject({ title: 'We could not check the name', body: 'Nothing was sent. Try again in a moment.', tone: 'wait' });
+      expect(n).toMatchObject({ title: 'We could not check the name', body: 'Try again in a moment.', tone: 'wait' });
     }
   });
 
@@ -54,7 +54,7 @@ describe('plain wording for failures', () => {
   });
 
   it('a device that was offline before sending is certain, unless an earlier try had no answer', () => {
-    expect(noticeFor(new NotSentError(), 'payment')).toMatchObject({ title: 'No internet connection', body: expect.stringContaining('Nothing was sent') });
+    expect(noticeFor(new NotSentError(), 'payment')).toMatchObject({ title: 'No internet connection', body: 'This try was not sent. Connect, then try again.' });
     expect(lineOf(noticeFor(new NotSentError(), 'payment', { unsure: true }))).not.toMatch(CLAIM);
   });
 

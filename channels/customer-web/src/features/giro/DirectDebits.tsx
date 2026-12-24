@@ -74,7 +74,10 @@ export function DirectDebits({ accounts, onExit }: Props) {
   // One key per intent so a retry never acts twice.
   const keys = useRef<Record<string, string>>({});
   const keyFor = (k: string) => (keys.current[k] ??= crypto.randomUUID());
-  const done = (k: string) => delete keys.current[k];
+  /** A limit that was changed: choosing an earlier one again is a new request, so none of its old keys may answer for it. */
+  const limitChanged = (id: string) => {
+    for (const k of Object.keys(keys.current)) if (k.startsWith(`limit-${id}-`)) delete keys.current[k];
+  };
 
   const all = list.data ?? [];
   const byId = (id: string) => all.find((d) => d.mandateId === id);
@@ -254,7 +257,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
             }
             const raise = m.amountMinor > (d.perDebitLimit?.amountMinor ?? 0);
             if (raise) return setScreen({ name: 'stepup', id: d.mandateId, what: 'raise', limit: m });
-            void run(keyFor(`limit-${d.mandateId}-${m.amountMinor}`), { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { done(`limit-${d.mandateId}-${m.amountMinor}`); setChosen(null); setScreen({ name: 'detail', id: d.mandateId }); }, { name: 'detail', id: d.mandateId });
+            void run(keyFor(`limit-${d.mandateId}-${m.amountMinor}`), { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { limitChanged(d.mandateId); setChosen(null); setScreen({ name: 'detail', id: d.mandateId }); }, { name: 'detail', id: d.mandateId });
           }}
         />
       );
@@ -283,6 +286,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
               action,
               () => {
                 setChosen(null);
+                limitChanged(d.mandateId);
                 if (what === 'approve') setScreen({ name: 'approved', who: d.billerName, limit });
                 else if (what === 'raise') setScreen({ name: 'detail', id: d.mandateId });
                 else setScreen({ name: 'cancelled', who: d.billerName });

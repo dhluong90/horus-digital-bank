@@ -1,6 +1,6 @@
-import type { ReactElement } from 'react';
+import { cloneElement, type ReactElement } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -33,7 +33,7 @@ const accounts: Account[] = [
 const payee = { payeeId: 'pye_1', name: 'Mei Lin', bankCode: 'DBSSSGSG', accountId: '1234567890', createdAt: '2026-12-01T00:00:00Z', newPayee: false } as unknown as Payee;
 const proxyPayee = { payeeId: 'pye_2', name: 'Mei Lin', proxyType: 'MOBILE', proxyValue: '+6591234567', createdAt: '2026-12-01T00:00:00Z', newPayee: false } as unknown as Payee;
 const mandate = (over: object) => ({ mandateId: 'mdt_1', accountId: 'a1', billerId: 'b1', billerName: 'City Water', requestedLimit: sgd(30000), requestedAt: '2026-12-01T00:00:00Z', requestExpiresAt: '2099-12-08T00:00:00Z', suspended: false, cancelling: false, recentDebits: [], ...over });
-const plan = { instructionId: 'sti_1', status: 'ACTIVE', paymentType: 'SG_BILL', fromAccountId: 'a1', amount: sgd(5000), payeeLabel: 'SUNRISE', frequency: 'MONTHLY', nextRun: '2027-01-05', startDate: '2027-01-05' };
+const firstPlan = { instructionId: 'sti_1', status: 'ACTIVE', paymentType: 'SG_BILL', fromAccountId: 'a1', amount: sgd(5000), payeeLabel: 'SUNRISE', frequency: 'MONTHLY', nextRun: '2027-01-05', startDate: '2027-01-05' };
 
 const later = (ms: number) => new Date(Date.now() + ms).toISOString();
 const challenge = () => ({ challengeId: 'sup_1', action: 'X', method: 'SMS_OTP', status: 'PENDING', expiresAt: later(300_000), attemptsRemaining: 3 });
@@ -41,13 +41,15 @@ const problem = (status: number, code: string, headers: Record<string, string> =
   HttpResponse.json({ status, code, title: 'Raw title', detail: status >= 500 ? 'Payments are busy. Nothing was sent.' : `Raw words ${code}` }, { status, headers: { 'Content-Type': 'application/problem+json', ...headers } });
 const tooMany = () => problem(429, 'RATE_LIMITED', { 'Retry-After': '1' });
 
+let plan = firstPlan;
+let payees = [payee];
 let limit: object;
 let locks: object[];
 let mandates: object[];
 let verified = 0;
 const reads = [
   http.get('*/v1/payments/fast-participants', () => HttpResponse.json({ data: [{ bankCode: 'DBSSSGSG', bankName: 'Other Bank', active: true }] })),
-  http.get('*/v1/payments/payees', () => HttpResponse.json({ data: [payee] })),
+  http.get('*/v1/payments/payees', () => HttpResponse.json({ data: payees })),
   http.get('*/v1/payments/billers', () => HttpResponse.json({ data: [{ billerCode: 'SUNRISE', billerName: 'Sunrise Utilities', kind: 'UTILITY', referenceRegex: '^[0-9]{10}$' }] })),
   http.post(/\/billers\/SUNRISE:check-reference$/, () => new HttpResponse(null, { status: 204 })),
   http.post('*/v1/payments/proxy-lookups', () => HttpResponse.json({ lookupId: 'pxl_1', method: 'PAYNOW_MOBILE', proxyType: 'MOBILE', proxyValueMasked: '****4567', payeeNameMasked: 'Mei L***', onUs: false, status: 'PENDING', expiresAt: later(900_000), createdAt: later(0) })),
@@ -68,6 +70,9 @@ afterAll(() => server.close());
 afterEach(() => {
   cleanup();
   server.resetHandlers();
+  vi.restoreAllMocks();
+  plan = firstPlan;
+  payees = [payee];
   limit = {};
   locks = [];
   mandates = [];
@@ -92,7 +97,24 @@ function command(path: RegExp, answers: Array<() => Response>): Seen[] {
 }
 const lost = () => HttpResponse.error();
 
-const show = (ui: ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
+let shown: { ui: ReactElement; client: QueryClient; view: ReturnType<typeof render> };
+const show = (ui: ReactElement, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) => {
+  shown = { ui, client, view: render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>) };
+};
+/** The app comes back into focus: everything is read again, and the bank has moved on in the meantime. */
+const readAgain = async () => {
+  plan = { ...plan, nextRun: '2027-02-05' };
+  payees = [{ ...payee, name: 'M Lin' }];
+  limit = { ...limit, limit: sgd(180000), used: sgd(100) };
+  mandates = mandates.map((m) => ({ ...m, requestedLimit: sgd(40000) }));
+  const { ui, client, view } = shown;
+  const next = (ui.props as { accounts?: Account[] }).accounts ? cloneElement(ui, { accounts: [...accounts].reverse() } as object) : ui;
+  await act(async () => {
+    view.rerender(<QueryClientProvider client={client}>{next}</QueryClientProvider>);
+    await client.refetchQueries();
+  });
+};
+const offline = () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
 /** The last match: a confirmation sheet sits after the row that opened it, sometimes with the same words. */
 const button = (name: string | RegExp) => screen.getAllByRole('button', { name }).at(-1) as HTMLElement;
 const press = async (name: string | RegExp) => {
@@ -116,6 +138,8 @@ interface Case {
   start: () => Promise<void>;
   /** The button that sends it, and sends it again. */
   send: string | RegExp;
+  /** The retry has its own words. */
+  retry?: string;
   /** The first send happens inside `start` (the code sheet), and `send` is only the retry. */
   sentByStart?: boolean;
   /** Where the customer is told to look before starting over. */
@@ -124,7 +148,7 @@ interface Case {
 
 const PAYMENT = /\/v1\/payments$/;
 const cases: Case[] = [
-  { screen: 'move money', path: PAYMENT, look: 'Check Activity', send: 'Move S$5.00', start: async () => { show(<TransferFlow accounts={accounts} onExit={nothing} />); await press('Continue'); await digits('5'); await press('Review'); } },
+  { screen: 'move money', path: PAYMENT, look: 'Check Activity', send: 'Move S$5.00', retry: 'Try again', start: async () => { show(<TransferFlow accounts={accounts} onExit={nothing} />); await press('Continue'); await digits('5'); await press('Review'); } },
   { screen: 'pay an account', path: PAYMENT, look: 'Check Activity', send: /^Send S\$5/, start: async () => { show(<PayAccount accounts={accounts} payee={payee} onExit={nothing} />); await digits('5'); await press('Review'); } },
   { screen: 'pay with PayNow', path: PAYMENT, look: 'Check Activity', send: /^(Send|Pay) S\$5/, start: async () => { show(<PayProxy mode="proxy" accounts={accounts} payee={proxyPayee} onExit={nothing} />); await press('Continue'); await digits('5'); await press('Review'); } },
   { screen: 'pay a bill', path: PAYMENT, look: 'Check Activity', send: 'Pay S$5.00', start: async () => { show(<PayBill accounts={accounts} onExit={nothing} onUpcoming={nothing} />); await press(/Sunrise/); await userEvent.type(await screen.findByLabelText('Account number'), '4821009317'); await press('Continue'); await digits('5'); await press('Review'); } },
@@ -148,6 +172,7 @@ const cases: Case[] = [
 describe('an answer that never came, then too many tries', () => {
   it.each(cases)('$screen: neither message says nothing happened, and every try has the same key', async (c) => {
     const seen = command(c.path, [lost, tooMany]);
+    const again = c.retry ?? c.send;
     await c.start();
     if (!c.sentByStart) await press(c.send);
 
@@ -156,20 +181,32 @@ describe('an answer that never came, then too many tries', () => {
     expect(screen.getByRole('alert')).not.toHaveTextContent(FALSE_CLAIM);
     if (c.look) expect(screen.getByRole('alert')).toHaveTextContent(c.look);
 
-    await press(c.send);
+    await press(again);
     await screen.findByText(/Too many tries/);
     const wait = screen.getByRole('alert');
     expect(wait).toHaveTextContent('Wait 1 second, then try again.');
     expect(wait).not.toHaveTextContent(FALSE_CLAIM);
     if (c.look) expect(wait).toHaveTextContent(c.look);
-    expect(button(c.send)).toBeDisabled();
+    expect(button(again)).toBeDisabled();
 
     // When the button is back, the line no longer tells the customer to wait.
-    await waitFor(() => expect(button(c.send)).toBeEnabled(), { timeout: 3000 });
+    await waitFor(() => expect(button(again)).toBeEnabled(), { timeout: 3000 });
     expect(screen.getByRole('alert')).toHaveTextContent('You can try again now.');
     expect(screen.getByRole('alert')).not.toHaveTextContent(/Wait \d/);
 
     expect(seen).toHaveLength(2);
+    expect(seen[0]?.key).toBeTruthy();
+    expect(seen[1]).toEqual(seen[0]);
+  });
+
+  it.each(cases)('$screen: everything read again in between changes neither the request nor its key', async (c) => {
+    const seen = command(c.path, [lost, tooMany]);
+    await c.start();
+    if (!c.sentByStart) await press(c.send);
+    await screen.findByText(/We did not get an answer/);
+    await readAgain();
+    await press(c.retry ?? c.send);
+    await waitFor(() => expect(seen).toHaveLength(2));
     expect(seen[0]?.key).toBeTruthy();
     expect(seen[1]).toEqual(seen[0]);
   });
@@ -251,5 +288,179 @@ describe('the code sheet, after the code was accepted', () => {
     expect(screen.getByRole('alert')).not.toHaveTextContent(FALSE_CLAIM);
     expect(screen.getByRole('alert')).toHaveTextContent('Check Activity');
     expect(seen[1]).toEqual(seen[0]);
+  });
+
+  it('no longer asks for the confirmation it has, and its way out does not say cancel', async () => {
+    command(/\/pmt_1\/step-up$/, [lost]);
+    sheet((token, key) => deliverToPayment('pmt_1', token, key));
+    await screen.findByLabelText('Code');
+    expect(screen.getByText('Confirm it’s you to continue.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    await enterCode();
+    await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByText('Confirm it’s you to continue.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+  });
+
+  it('stops sending when the customer leaves', async () => {
+    const seen = command(/\/pmt_1\/step-up$/, Array.from({ length: 30 }, () => () => problem(409, 'PAYMENT_NOT_PENDING')));
+    show(<ConfirmItsYou action="PAYMENT_ORDER_SIGN" binding={{}} doing="payment" onToken={(token, key, left) => deliverToPayment('pmt_1', token, key, left)} onCancel={nothing} />);
+    await enterCode();
+    await waitFor(() => expect(seen).toHaveLength(1));
+    shown.view.unmount();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(seen).toHaveLength(1);
+  });
+});
+
+describe('a new payee whose payment ended before it was confirmed', () => {
+  const start = async () => {
+    server.use(
+      http.post('*/v1/payments', () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING' }, { status: 202 })),
+      http.get('*/v1/payments/pmt_1', () => HttpResponse.json({ paymentId: 'pmt_1', status: 'REJECTED', amount: sgd(500), reasonCode: 'HUB_REJECTED', createdAt: later(0) })),
+    );
+    show(<PayAccount accounts={accounts} payee={{ ...payee, newPayee: true }} onExit={nothing} />);
+    await digits('5');
+    await press('Review');
+    await press(/^Send S\$5/);
+  };
+
+  it('shows how it ended when the confirmation is not taken', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const seen = command(/\/pmt_1\/step-up$/, Array.from({ length: 30 }, () => () => problem(409, 'PAYMENT_NOT_PENDING')));
+      await start();
+      await enterCode();
+      await act(() => vi.advanceTimersByTimeAsync(25_000));
+      await screen.findByText('The receiving bank did not accept it');
+      expect(seen).toHaveLength(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows how it ended when there is nothing left to confirm', async () => {
+    server.use(http.post('*/v1/payments/step-ups', () => problem(409, 'PAYMENT_NOT_PENDING')));
+    await start();
+    await screen.findByText('The receiving bank did not accept it', {}, { timeout: 3500 });
+  });
+});
+
+describe('skipping one payment of a plan', () => {
+  const upcoming = <Upcoming accounts={accounts} onPay={nothing} onExit={nothing} />;
+  const openSkip = async () => {
+    await press(/S\$50\.00/);
+    await press(/^Skip/);
+  };
+  const skipped = () => HttpResponse.json({ ...plan, nextRun: '2027-02-05' });
+
+  it('keeps its date and key when the plan moves on after a try with no answer', async () => {
+    const seen = command(/:skip$/, [lost, skipped]);
+    show(upcoming);
+    await openSkip();
+    await press('Skip this payment');
+    await screen.findByText(/We did not get an answer/);
+    await readAgain();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Skip Tue, 5 Jan?');
+    await press('Skip this payment');
+    await screen.findByText('Skipped. Next payment Fri, 5 Feb.');
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.key).toBe(seen[0]?.key);
+  });
+
+  it.each([['nothing was tried yet', []], ['the bank refused the try', [() => problem(409, 'STATE_CONFLICT')]]] as Array<[string, Array<() => Response>]>)('closes when the plan moves on and %s', async (_, answers) => {
+    const seen = command(/:skip$/, answers);
+    show(upcoming);
+    await openSkip();
+    if (answers.length) {
+      await press('Skip this payment');
+      await screen.findByText(/This payment has changed/);
+    }
+    await readAgain();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('The next payment is now Fri, 5 Feb.');
+    expect(seen).toHaveLength(answers.length);
+  });
+
+  it('keeps the key for the same date when it is opened again, and takes a new one for the next date', async () => {
+    const seen = command(/:skip$/, [lost, lost, lost, lost]);
+    show(upcoming);
+    await openSkip();
+    await press('Skip this payment');
+    await screen.findByText(/We did not get an answer/);
+    await press('Keep it');
+    await press(/^Skip/);
+    await press('Skip this payment');
+    await waitFor(() => expect(seen).toHaveLength(2));
+    // Out of the whole journey and back in.
+    const { client, view } = shown;
+    view.unmount();
+    show(upcoming, client);
+    await openSkip();
+    await press('Skip this payment');
+    await waitFor(() => expect(seen).toHaveLength(3));
+    expect(new Set(seen.map((s) => s.key)).size).toBe(1);
+    await screen.findByText(/We did not get an answer/);
+    await press('Keep it');
+    await readAgain();
+    await press('Skip Fri, 5 Feb');
+    await press('Skip this payment');
+    await waitFor(() => expect(seen).toHaveLength(4));
+    expect(seen[3]?.key).not.toBe(seen[0]?.key);
+  });
+});
+
+describe('a screen opened again after a try with no answer', () => {
+  const toReview: Record<string, Case> = Object.fromEntries(cases.map((c) => [c.screen, c]));
+  it.each(['move money', 'pay an account', 'pay with PayNow', 'pay a bill'])('%s: a try while offline speaks only about itself', async (name) => {
+    const c = toReview[name] as Case;
+    command(c.path, [lost]);
+    await c.start();
+    await press(c.send);
+    await screen.findByText(/We did not get an answer/);
+    await press('Back');
+    await press('Review');
+    offline();
+    await press(c.send);
+    const alert = await screen.findByText(/No internet connection/);
+    expect(alert).toHaveTextContent('This try was not sent. Connect, then try again.');
+    expect(alert).not.toHaveTextContent(/nothing was/i);
+  });
+
+  it('approve a direct debit: a wrong code speaks only about this try', async () => {
+    command(/:approve$/, [() => problem(504, 'MANDATE_RESULT_UNKNOWN')]);
+    await toReview['approve a direct debit']?.start();
+    await press('Back');
+    server.use(http.post('*/v1/payments/step-ups/sup_1/verify', () => problem(422, 'STEP_UP_PROOF_INVALID')));
+    await press('Approve');
+    await enterCode();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('That did not match');
+    expect(alert).toHaveTextContent('This try was not sent. Try again.');
+  });
+});
+
+describe('a direct debit limit', () => {
+  it('lowered again after another change is a new request', async () => {
+    mandates = [mandate({ status: 'ACTIVE', requestedLimit: sgd(50000), perDebitLimit: sgd(30000), decidedAt: later(-1000) })];
+    const set = (minor: number) => () => { mandates = [{ ...mandates[0], perDebitLimit: sgd(minor) }]; return HttpResponse.json(mandates[0] as object); };
+    const seen = command(/:set-limit$/, [lost, set(20000), set(10000)]);
+    const lower = async (to: string) => {
+      await press('Change the most each time');
+      for (let i = 0; i < 6; i++) await press('Back');
+      await digits(to);
+      await press(/^Save/);
+    };
+    show(<DirectDebits accounts={accounts} onExit={nothing} />);
+    await press(/City Water/);
+    await lower('100');
+    await screen.findByText(/We did not get an answer/);
+    await press('Back');
+    await lower('200');
+    await screen.findByText('S$200.00');
+    await lower('100');
+    await waitFor(() => expect(seen).toHaveLength(3));
+    expect(new Set(seen.map((s) => s.key)).size).toBe(3);
   });
 });

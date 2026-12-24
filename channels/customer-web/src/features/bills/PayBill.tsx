@@ -46,7 +46,8 @@ export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenL
   const [figures, setFigures] = useState<BillerFigures | null>(null);
   const [text, setText] = useState('');
   const [schedule, setSchedule] = useState<Schedule>(PAY_NOW);
-  const [fromId, setFromId] = useState<string | null>(null);
+  // Kept from the start: accounts read again in another order must not change where the money comes from.
+  const [fromId, setFromId] = useState(accounts[0]?.accountId ?? null);
   const [intentKey, setIntentKey] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);

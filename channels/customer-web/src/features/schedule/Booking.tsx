@@ -59,8 +59,8 @@ export function Booking(props: Props) {
         binding={{ paymentId }}
         {...(status?.authentication?.kind === 'SIGNING' ? { signing: { amount, to: who } } : {})}
         doing="schedule"
-        onToken={async (token, key) => {
-          await deliverToPayment(paymentId, token, key);
+        onToken={async (token, key, left) => {
+          await deliverToPayment(paymentId, token, key, left);
           setConfirmed(true);
           await q.refetch();
         }}

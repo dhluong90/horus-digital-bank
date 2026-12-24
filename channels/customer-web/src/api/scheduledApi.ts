@@ -6,6 +6,7 @@ import type { Money, PaymentStatus, StandingInstruction } from './types';
 export const schedKeys = {
   plans: ['standing-instructions'] as const,
   once: ['scheduled-once'] as const,
+  skip: (instructionId: string, date: string) => ['skip-try', instructionId, date] as const,
 };
 
 /** The customer's repeating payments, newest first. The server holds the run dates; the app only shows them. */
@@ -37,6 +38,35 @@ export function usePlanAction(action: PlanAction) {
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: schedKeys.plans }),
   });
+}
+
+/** One try at skipping a plan's payment of one date. */
+export interface SkipTry {
+  key: string;
+  /** The last word on it is missing: it may have been done. */
+  lost: boolean;
+}
+
+/**
+ * The skip command does not name the date it means, so the app ties each key to one: the same date always goes out under the
+ * same key, however often its sheet is opened. Kept in memory for this visit; signing out clears it.
+ */
+export function useSkipTries() {
+  const qc = useQueryClient();
+  return {
+    of(instructionId: string, date: string): SkipTry {
+      const queryKey = schedKeys.skip(instructionId, date);
+      const known = qc.getQueryData<SkipTry>(queryKey);
+      if (known) return known;
+      const first: SkipTry = { key: crypto.randomUUID(), lost: false };
+      qc.setQueryDefaults(queryKey, { gcTime: Infinity });
+      qc.setQueryData(queryKey, first);
+      return first;
+    },
+    setLost(instructionId: string, date: string, lost: boolean) {
+      qc.setQueryData<SkipTry>(schedKeys.skip(instructionId, date), (old) => (old ? { ...old, lost } : old));
+    },
+  };
 }
 
 /** A payment for a later day that this visit scheduled. The contract has no list of these yet, so the app remembers them in memory only. */

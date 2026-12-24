@@ -37,7 +37,8 @@ interface Props {
 
 export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const banks = useBanks();
-  const [fromId, setFromId] = useState<string | null>(null);
+  // Kept from the start: accounts read again in another order must not change where the money comes from.
+  const [fromId, setFromId] = useState(accounts[0]?.accountId ?? null);
   const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>(payee ? 'amount' : 'to');
@@ -171,10 +172,12 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
           action="PAYMENT_ORDER_SIGN"
           binding={{ paymentId }}
           doing="payment"
-          onToken={async (token, key) => {
-            await deliverToPayment(paymentId, token, key);
+          onToken={async (token, key, left) => {
+            await deliverToPayment(paymentId, token, key, left);
             setStep('sending');
           }}
+          // It may have ended before it asked for this. The next step shows how it stands, and asks again if it still has to.
+          onNotPending={() => setStep('sending')}
           onCancel={onExit}
         />
       ) : null;
@@ -546,8 +549,8 @@ export function Sending(props: {
         binding={{ paymentId }}
         {...(status?.authentication?.kind === 'SIGNING' ? { signing: { amount: status.amount, to: name, ...(signAccount ? { account: signAccount } : {}) } } : {})}
         doing="payment"
-        onToken={async (token, key) => {
-          await deliverToPayment(paymentId, token, key);
+        onToken={async (token, key, left) => {
+          await deliverToPayment(paymentId, token, key, left);
           setConfirmed(true);
         }}
         onCancel={props.onExit}

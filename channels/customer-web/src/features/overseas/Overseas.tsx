@@ -25,7 +25,9 @@ const wordsOf = (e: unknown) => (e instanceof ApiError ? e.problem.detail : null
 export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account>; onExit: () => void }) {
   const corridors = useCorridors();
   const create = useCreatePayment();
-  const from = accounts[0];
+  // Kept from the start: accounts read again in another order must not change where the money comes from.
+  const [fromId] = useState(accounts[0]?.accountId);
+  const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
   const [step, setStep] = useState<Step>('country');
   const [corridor, setCorridor] = useState<Corridor | null>(null);
   const [route, setRoute] = useState<CorridorRoute | null>(null);

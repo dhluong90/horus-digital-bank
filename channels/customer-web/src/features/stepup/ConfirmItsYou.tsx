@@ -20,11 +20,14 @@ interface Props {
   /**
    * Runs the guarded request with the one-time token and the key to send it under; resolve when it is done, or handled by
    * the screen. A rejection is shown here. After a wait or a lost answer it is called again with the same token and key.
+   * `left` is aborted when the customer leaves the sheet: nothing more may be sent after that.
    */
-  onToken: (token: string, idempotencyKey: string) => Promise<void>;
+  onToken: (token: string, idempotencyKey: string, left: AbortSignal) => Promise<void>;
   onCancel: () => void;
   /** The bank says what was shown has changed (409 CASE_CHANGED): nothing was started. The screen that showed it shows it again. */
   onCaseChanged?: () => void;
+  /** The payment is not waiting for this confirmation (409 PAYMENT_NOT_PENDING): the screen shows how it stands instead. */
+  onNotPending?: () => void;
 }
 
 interface Problem {
@@ -43,24 +46,27 @@ type Phase = 'starting' | 'ready' | 'working' | 'expired' | 'held';
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const isNotPending = (e: unknown): boolean => e instanceof ApiError && e.code === 'PAYMENT_NOT_PENDING';
+
 /** Few and spread out: every try counts towards the limit on what this device may send in a minute. */
 const PENDING_WAITS_MS = [1000, 3000, 6000, 10_000];
 
 /** The payment is PENDING_AUTH a moment after it starts; until then the answer is 409 PAYMENT_NOT_PENDING. */
-export async function deliverToPayment(paymentId: string, token: string, idempotencyKey: string): Promise<void> {
+export async function deliverToPayment(paymentId: string, token: string, idempotencyKey: string, left?: AbortSignal): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await sendPaymentStepUp(paymentId, token, idempotencyKey);
     } catch (e) {
       const wait = PENDING_WAITS_MS[attempt];
-      if (!(e instanceof ApiError && e.code === 'PAYMENT_NOT_PENDING') || wait === undefined) throw e;
+      if (!isNotPending(e) || wait === undefined) throw e;
       await delay(wait);
+      if (left?.aborted) throw e;
     }
   }
 }
 
 /** "Confirm it's you" (screens 22, 43, 48). The server decided it is needed; this screen only gets the proof. */
-export function ConfirmItsYou({ action, binding, signing, doing = 'change', onToken, onCancel, onCaseChanged }: Props) {
+export function ConfirmItsYou({ action, binding, signing, doing = 'change', onToken, onCancel, onCaseChanged, onNotPending }: Props) {
   const [phase, setPhase] = useState<Phase>('starting');
   const [challenge, setChallenge] = useState<StepUpChallenge | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -75,6 +81,11 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
   const bindingRef = useRef(binding);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+  const left = useRef(new AbortController());
+  useEffect(() => {
+    const open = (left.current = new AbortController());
+    return () => open.abort();
+  }, []);
 
   /** Shows why the confirmation failed; the step-up refusals have their own words. */
   const explain = (e: unknown) => {
@@ -98,6 +109,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
       },
       (e: unknown) => {
         if (onCaseChanged && e instanceof ApiError && e.code === 'CASE_CHANGED') return onCaseChanged();
+        if (onNotPending && isNotPending(e)) return onNotPending();
         explain(e);
         setPhase('expired');
       },
@@ -125,8 +137,10 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
     setProblem(null);
     command.clear();
     try {
-      await onToken(c.token, c.key);
+      await onToken(c.token, c.key, left.current.signal);
     } catch (e) {
+      if (left.current.signal.aborted) return;
+      if (onNotPending && isNotPending(e)) return onNotPending();
       if (isTooMany(e) || isUnknown(e) || e instanceof NotSentError) {
         command.fail(e);
         setConfirmed(c);
@@ -210,7 +224,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
           </button>
         ) : null}
         <button type="button" className="btn quiet" onClick={onCancel}>
-          {t('stepup.cancel')}
+          {t(confirmed ? 'stepup.close' : 'stepup.cancel')}
         </button>
       </Dock>
   );
@@ -222,7 +236,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
       sheetClass="stepsheet"
       after={dock}
     >
-        <p className="steplead">{t(signing ? 'stepup.sign.line' : 'stepup.line')}</p>
+        {signing || !confirmed ? <p className="steplead">{t(signing ? 'stepup.sign.line' : 'stepup.line')}</p> : null}
         {signing ? (
           <dl className="jrows" aria-label={formatMoney(signing.amount)}>
             <JRow label={t('stepup.sign.amount')}>
