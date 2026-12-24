@@ -55,6 +55,12 @@ acl:
         - { id: 100-300002-3, holder-name: Rohan Nair, customer-id: C-1002, product-code: SAVINGS, currency: SGD, balance-minor: 200000 }
         - { id: 100-300003-1, holder-name: Mei Lin Tan, customer-id: C-1003, product-code: EVERYDAY, currency: SGD, balance-minor: 150000 }
         - { id: 100-300004-9, customer-id: C-1004, product-code: EVERYDAY, currency: SGD, balance-minor: 50000, status: RESTRICTED, restrictions: [DEBIT_BLOCKED] }
+        # Collection accounts of the billers settled at this bank. They are the bank's own (BANK-GL), not a customer's, and carry no
+        # holder name, so a name check never confirms one. A bill is credited here; without the account the hub refuses it (AC01).
+        # The first two are the card and loan processor's (billers below); the last is SP Services in payments (V9__billers.sql).
+        - { id: 100-900001-0, customer-id: BANK-GL, product-code: BILLER_COLLECTION, currency: SGD, balance-minor: 0 }
+        - { id: 100-900002-8, customer-id: BANK-GL, product-code: BILLER_COLLECTION, currency: SGD, balance-minor: 0 }
+        - { id: acc_01JD000000000000000000SP01, customer-id: BANK-GL, product-code: BILLER_COLLECTION, currency: SGD, balance-minor: 0 }
       # The card and loan processor behind the bank's own card and loan billers (D-087, D-114). A null figure is one the processor does
       # not return: the loan has no statement balance and no minimum due, so the channel shows no row for them.
       billers:

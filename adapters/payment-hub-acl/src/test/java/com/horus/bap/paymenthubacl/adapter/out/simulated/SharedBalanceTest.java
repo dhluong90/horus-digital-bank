@@ -38,6 +38,7 @@ class SharedBalanceTest {
     static final String TENANT = "bank-a";
     static final String SATISH = "100-200001-1";
     static final String SAVINGS = "100-200002-9";
+    static final String CARD_COLLECTION = "100-900001-0"; // where the OWN-CARD biller is settled
     /** Rohan's SGD account at this bank, where his PayNow mobile +6591230001 is registered. */
     static final String ROHAN = "100-300001-5";
     static final String ROHAN_MOBILE = "+6591230001";
@@ -118,7 +119,7 @@ class SharedBalanceTest {
     }
 
     long booksTotal() {
-        return books.balanceMinor + books.savingsMinor + books.rohanMinor;
+        return books.balanceMinor + books.savingsMinor + books.rohanMinor + books.cardCollectionMinor;
     }
 
     void script(String e2e, String scenario, List<String> sequence) {
@@ -245,6 +246,30 @@ class SharedBalanceTest {
         await().atMost(WAIT).until(() -> books.calls.size() == 2);
         assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 2500",
                 "CREDIT " + ack.hubReference() + " 2500 on " + SAVINGS);
+    }
+
+    /** #622: Satish repays SGD 25.00 on his own card, a biller settled at this bank. The card collection account gets the money. */
+    @Test
+    void aCardRepaymentDebitsTheCustomerAndCreditsTheCardCollectionAccount() {
+        long before = booksTotal();
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, ownTransfer("E2E-CARD-1", 2_500, CARD_COLLECTION, null));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-CARD-1", HubStatus.ACSC));
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 2500",
+                "CREDIT " + ack.hubReference() + " 2500 on " + CARD_COLLECTION);
+        assertThat(books.balanceMinor).isEqualTo(497_500);
+        assertThat(books.cardCollectionMinor).isEqualTo(2_500);
+        assertThat(booksTotal()).isEqualTo(before); // nothing left the bank
+    }
+
+    @Test
+    void aReturnedCardRepaymentTakesTheMoneyBackFromTheCardCollectionAccount() {
+        script("E2E-CARD-2", "RETURN_AFTER_SETTLEMENT", null);
+        hub.submit(TENANT, ownTransfer("E2E-CARD-2", 2_500, CARD_COLLECTION, null));
+
+        await().atMost(WAIT).until(() -> books.calls.size() == 4);
+        assertThat(books.balanceMinor).isEqualTo(500_000);
+        assertThat(books.cardCollectionMinor).isZero();
     }
 
     @Test
@@ -437,6 +462,7 @@ class SharedBalanceTest {
         volatile long balanceMinor = 500_000;
         volatile long savingsMinor = 1_000_000;
         volatile long rohanMinor = 200_000;
+        volatile long cardCollectionMinor;
         final java.util.concurrent.atomic.AtomicInteger creditAttempts = new java.util.concurrent.atomic.AtomicInteger();
         volatile long earmarkedMinor;
         volatile String status = "ACTIVE";
@@ -468,7 +494,8 @@ class SharedBalanceTest {
             if (ROHAN_USD.equals(accountId)) {
                 return "USD".equals(currency) ? AccountCheck.KNOWN : AccountCheck.OTHER_CURRENCY;
             }
-            return SATISH.equals(accountId) || SAVINGS.equals(accountId) || ROHAN.equals(accountId) ? AccountCheck.KNOWN : AccountCheck.UNKNOWN;
+            return SATISH.equals(accountId) || SAVINGS.equals(accountId) || ROHAN.equals(accountId)
+                    || CARD_COLLECTION.equals(accountId) ? AccountCheck.KNOWN : AccountCheck.UNKNOWN;
         }
 
         @Override
@@ -500,6 +527,8 @@ class SharedBalanceTest {
                     savingsMinor += delta;
                 } else if (ROHAN.equals(accountId)) {
                     rohanMinor += delta;
+                } else if (CARD_COLLECTION.equals(accountId)) {
+                    cardCollectionMinor += delta;
                 } else {
                     balanceMinor += delta;
                 }
