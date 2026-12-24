@@ -1,6 +1,10 @@
 server:
   port: ${PORT:8082}
   shutdown: graceful
+  tomcat:
+    accesslog:
+      # Off by default. When it is switched on it logs the path (%U) and never the query, which can name a customer (#628).
+      pattern: '%h %t "%m %U" %s %b'
 
 management:
   endpoints:
