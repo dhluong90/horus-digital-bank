@@ -62,6 +62,7 @@ function Row({ limit, onOpen }: { limit: CustomerLimit; onOpen: () => void }) {
       <span className="sub">
         <MoneyInline money={used} /> {t('limits.usedToday')}
       </span>
+      {shown ? null : <span className="sub">{t('limits.bankStill')}</span>}
       {limit.pendingLimit && limit.pendingEffectiveAt ? (
         <span className="sub wait">
           <Icon name="clock" /> <span><Pending limit={limit} /></span>

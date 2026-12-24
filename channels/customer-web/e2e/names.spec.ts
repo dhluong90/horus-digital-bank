@@ -51,7 +51,7 @@ test('the family allowance row has its own name and says when no limit is set', 
   await page.locator('.limrow').nth(1).waitFor();
   await snap(page, 'limits');
   const row = page.getByRole('button', { name: /Family allowance/ });
-  await expect(row).toContainText('No limit set');
+  await expect(row).toContainText("The bank's own limits still apply.");
   await expect(page.getByText('Daily limit', { exact: true })).toHaveCount(0);
 });
 

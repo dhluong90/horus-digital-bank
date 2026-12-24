@@ -55,13 +55,14 @@ describe('Limits screens', () => {
     expect(screen.queryByText('Daily limit')).toBeNull();
   });
 
-  it('says plainly that no limit is set when neither the customer nor the bank has set one', async () => {
+  it('says the customer has set none, and that the bank's own limits still apply, when no figure is known', async () => {
     more = [{ limitType: 'SG_FAMILY_ALLOWANCE', currency: 'SGD', used: sgd(0) }];
     renderIt();
     const row = await screen.findByRole('button', { name: /Family allowance/ });
-    expect(row).toHaveTextContent('No limit set');
+    expect(row).toHaveTextContent('Not set by you');
+    expect(row).toHaveTextContent("The bank's own limits still apply.");
     // A row that has a figure does not say it.
-    expect(await screen.findByRole('button', { name: /PayNow/ })).not.toHaveTextContent('No limit set');
+    expect(await screen.findByRole('button', { name: /PayNow/ })).not.toHaveTextContent('Not set by you');
   });
 
   it('a lower limit is saved without a step-up and starts now', async () => {
