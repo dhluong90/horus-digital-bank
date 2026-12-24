@@ -20,6 +20,7 @@ import com.horus.bap.payments.application.port.in.ControlUseCase.CreateBlock;
 import com.horus.bap.payments.application.port.in.ControlUseCase.LiftBlock;
 import com.horus.bap.payments.application.port.in.ControlUseCase.SetKillSwitch;
 import com.horus.bap.payments.domain.model.ControlEvaluation;
+import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
 import java.time.Clock;
 import java.time.Instant;
@@ -64,7 +65,7 @@ class ControlController {
     ) {
         String tenantId = Caller.current().tenantId();
         ControlEvaluation eval = tx.execute(status -> controls.evaluate(tenantId, partyId, paymentType, Correlation.current()));
-        return ResponseEntity.ok().eTag(etag(eval.version())).body(ControlsDto.of(eval));
+        return ResponseEntity.ok().eTag(etag(eval.version())).body(ControlsDto.of(eval, controls::namesOf));
     }
 
     @PutMapping("/payment-controls/{partyId}")
@@ -84,7 +85,7 @@ class ControlController {
             PaymentControl updated = controls.setKillSwitch(new SetKillSwitch(
                 caller.tenantId(), partyId, expectedVersion, body.killSwitch(), body.reason(), actorOf(caller), corr));
             ControlEvaluation eval = controls.evaluate(caller.tenantId(), partyId, null, corr);
-            return ControlsDto.fromControl(updated, eval);
+            return ControlsDto.fromControl(updated, eval, controls::namesOf);
         });
         return ResponseEntity.ok().eTag(etag(dto.version())).body(dto);
     }
@@ -104,7 +105,7 @@ class ControlController {
                 : "Payment blocked";
             throw ProblemException.unprocessable(eval.reasonCode(), title, eval.reasonMessage());
         }
-        return ResponseEntity.ok().eTag(etag(eval.version())).body(ControlsDto.of(eval));
+        return ResponseEntity.ok().eTag(etag(eval.version())).body(ControlsDto.of(eval, controls::namesOf));
     }
 
     @PostMapping("/payment-blocks")
@@ -122,7 +123,7 @@ class ControlController {
         String payloadKey = String.join("|", "createBlock", String.valueOf(body.partyId()),
             String.valueOf(body.paymentType()), body.reason().trim(), expiresAt.toString());
         Result<BlockDto> res = idempotent.execute(caller.tenantId(), "createBlock", key, payloadKey, 201, BlockDto.class,
-            () -> BlockDto.of(controls.createBlock(new CreateBlock(
+            () -> dto(controls.createBlock(new CreateBlock(
                 caller.tenantId(), body.partyId(), body.paymentType(), body.reason(), expiresAt, actor, Correlation.current()))));
         return answer(res);
     }
@@ -132,14 +133,14 @@ class ControlController {
     BlockListDto listBlocks(@RequestParam(required = false) String partyId) {
         String tenantId = Caller.current().tenantId();
         var list = tx.execute(status -> controls.listBlocks(tenantId, partyId));
-        return new BlockListDto(list.stream().map(BlockDto::of).toList());
+        return new BlockListDto(list.stream().map(this::dto).toList());
     }
 
     @GetMapping("/payment-blocks/{blockId}")
     @PreAuthorize("hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.read') and @operatorSession.allows(authentication)")
     ResponseEntity<BlockDto> getBlock(@PathVariable String blockId) {
         String tenantId = Caller.current().tenantId();
-        BlockDto dto = BlockDto.of(tx.execute(status -> controls.getBlock(tenantId, blockId)));
+        BlockDto dto = dto(tx.execute(status -> controls.getBlock(tenantId, blockId)));
         return ResponseEntity.ok().eTag(etag(dto.version())).body(dto);
     }
 
@@ -155,7 +156,7 @@ class ControlController {
         String actor = actorOf(caller);
         Result<BlockDto> res = idempotent.execute(caller.tenantId(), "approveBlock", key,
             "approve|" + blockId + "|" + expectedVersion, 200, BlockDto.class,
-            () -> BlockDto.of(controls.approveBlock(
+            () -> dto(controls.approveBlock(
                 new ApproveBlock(caller.tenantId(), blockId, expectedVersion, actor, Correlation.current()))));
         return answer(res);
     }
@@ -174,7 +175,7 @@ class ControlController {
         String reason = body == null ? null : body.reason();
         Result<BlockDto> res = idempotent.execute(caller.tenantId(), "liftBlock", key,
             "lift|" + blockId + "|" + expectedVersion + "|" + String.valueOf(reason), 200, BlockDto.class,
-            () -> BlockDto.of(controls.liftBlock(
+            () -> dto(controls.liftBlock(
                 new LiftBlock(caller.tenantId(), blockId, expectedVersion, reason, actor, Correlation.current()))));
         return answer(res);
     }
@@ -229,6 +230,10 @@ class ControlController {
 
     private static String actorOf(Caller caller) {
         return caller.subject() != null && !caller.subject().isBlank() ? caller.subject() : "operator";
+    }
+
+    private BlockDto dto(PaymentBlock block) {
+        return BlockDto.of(block, controls::namesOf);
     }
 
     private static ResponseEntity<BlockDto> answer(Result<BlockDto> result) {

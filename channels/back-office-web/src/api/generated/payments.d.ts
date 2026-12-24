@@ -3311,7 +3311,18 @@ export interface components {
         PaymentBlock: {
             blockId: string;
             partyId?: string;
+            /**
+             * @description The blocked payment type, when this closed list has a name for it: `SG_FAST` for a block on `SG_FAST_ACCOUNT`. It is left out
+             *     for a type the list has no name for, so a missing `paymentType` alone does not mean every type. Read `orderPaymentType`.
+             */
             paymentType?: components["schemas"]["PaymentType"];
+            /**
+             * @description The blocked payment type under the name its orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), present on
+             *     every block that names a type. Clients must accept a name they do not know. Only a block with neither this field nor
+             *     `paymentType` covers every type.
+             * @example SG_FAST_ACCOUNT
+             */
+            orderPaymentType?: string;
             status: components["schemas"]["BlockStatus"];
             reason: string;
             createdBy: string;

@@ -22,3 +22,5 @@ CREATE TABLE pay_kill_switch_earlier_stop (
 ALTER TABLE pay_control_audit ADD COLUMN replaced_switches jsonb;
 
 -- Rollback: the previous release runs on this schema as it is. A type stopped for two reasons then shows the newest one only.
+-- When it resumes a type, it leaves the rows of pay_kill_switch_earlier_stop. The next release ignores them while the type runs. Only if that
+-- release has also stopped the type again do they show as in force beside the new stop; one resume request then lifts them all.

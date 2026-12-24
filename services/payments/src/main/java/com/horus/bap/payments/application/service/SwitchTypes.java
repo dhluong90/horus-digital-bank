@@ -87,16 +87,12 @@ public final class SwitchTypes {
         return named(block).appliesTo(partyId, paymentType == null ? null : canonical(paymentType));
     }
 
-    /** @return every name of the payment type, the one its switch is kept under first */
+    /** @return every name of the payment type: the one its switch is kept under first, then the others by code */
     public Set<String> names(String paymentType) {
         String canonical = canonical(paymentType);
         Set<String> names = new LinkedHashSet<>();
         names.add(canonical);
-        sentAsByOtherName.forEach((other, sentAs) -> {
-            if (sentAs.equals(canonical)) {
-                names.add(other);
-            }
-        });
+        sentAsByOtherName.entrySet().stream().filter(e -> e.getValue().equals(canonical)).map(Map.Entry::getKey).sorted().forEach(names::add);
         return names;
     }
 

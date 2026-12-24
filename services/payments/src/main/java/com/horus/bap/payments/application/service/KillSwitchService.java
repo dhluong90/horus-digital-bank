@@ -124,9 +124,16 @@ public class KillSwitchService implements KillSwitchUseCase {
         return List.copyOf(types.offered());
     }
 
-    /** Every stop in force for the payment type, stored under any of its names, newest first. */
+    /**
+     * Every stop in force for the payment type, stored under any of its names, newest first. None while the type runs: an earlier stop still
+     * stored then was lifted by the previous release after a rollback, which does not know that table.
+     */
     private List<TypeKillSwitch> stopsOf(String tenantId, String paymentType) {
-        return Stream.concat(store.listSwitches(tenantId).stream().filter(TypeKillSwitch::switchOff), store.listEarlierStops(tenantId).stream())
+        List<TypeKillSwitch> current = store.listSwitches(tenantId);
+        if (!types.stops(current, paymentType)) {
+            return List.of();
+        }
+        return Stream.concat(current.stream().filter(TypeKillSwitch::switchOff), store.listEarlierStops(tenantId).stream())
             .filter(s -> types.canonical(s.paymentType()).equals(paymentType))
             .sorted(Comparator.comparing(TypeKillSwitch::approvedAt).reversed().thenComparing(TypeKillSwitch::changeId)).toList();
     }
@@ -137,7 +144,7 @@ public class KillSwitchService implements KillSwitchUseCase {
 
     /**
      * Makes room for the one row of the type, kept under the name its orders are sent under, so no switch under another name stays behind.
-     * A new stop keeps the stops already there beside it; resuming removes them.
+     * A new stop keeps the stops in force beside it. Resuming, or stopping a type that runs, leaves none behind.
      *
      * @return the switches that are gone, as they were stored
      */
@@ -147,7 +154,7 @@ public class KillSwitchService implements KillSwitchUseCase {
         List<TypeKillSwitch> rows = store.listSwitches(tenantId).stream().filter(s -> names.contains(s.paymentType())).toList();
         List<TypeKillSwitch> on = rows.stream().filter(s -> !s.switchOff()).toList();
         store.deleteSwitches(tenantId, names);
-        if (approved.switchOff()) {
+        if (approved.switchOff() && !stops.isEmpty()) {
             rows.stream().filter(TypeKillSwitch::switchOff).forEach(store::insertEarlierStop);
             return on;
         }

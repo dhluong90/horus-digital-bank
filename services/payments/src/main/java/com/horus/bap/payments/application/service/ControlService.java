@@ -13,6 +13,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -182,6 +183,11 @@ public class ControlService implements ControlUseCase {
     public List<PaymentBlock> listBlocks(String tenantId, String partyId) {
         sweepLapsed(tenantId, clock.instant(), null);
         return store.listBlocks(tenantId, partyId).stream().map(types::named).toList();
+    }
+
+    @Override
+    public Set<String> namesOf(String paymentType) {
+        return types.names(paymentType);
     }
 
     @Override
