@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: iam
-  version: 0.6.0
+  version: 0.7.0
   description: >-
     System domain service: device binding facts for cooling-off checks and party step-up authentication, and the catalogue of
     payments operations roles and scopes (D-124, D-128).
@@ -15,10 +15,10 @@ info:
       that role in its own scope: the API refuses a token without it.
     roles:
     - name: payments-ops-maker
-      scopes: [svc:payments.ops.read, svc:payments.ops.make, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve]
+      scopes: [svc:payments.ops.read, svc:payments.ops.make, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve, svc:payments.held-decisions]
       can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match.
     - name: payments-ops-checker
-      scopes: [svc:payments.ops.read, svc:payments.ops.check, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve]
+      scopes: [svc:payments.ops.read, svc:payments.ops.check, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve, svc:payments.held-decisions]
       can: Approve or reject what another person prepared, release a lease that has run out, export unmasked evidence with a reason. Cannot claim.
     - name: payments-ops-viewer
       scopes: [svc:payments.ops.read]
