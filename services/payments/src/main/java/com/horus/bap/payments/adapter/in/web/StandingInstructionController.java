@@ -148,7 +148,7 @@ class StandingInstructionController {
 
     /** A service that could not start an announced occurrence says so; the customer is told with {@code occurrence-missed.v1}. */
     @PostMapping("/{instructionId}/occurrences/{occurrence}:miss")
-    @PreAuthorize("hasAnyAuthority('SCOPE_payments:write', 'SCOPE_svc:payments.write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
     ResponseEntity<StandingInstructionDto> miss(@PathVariable String instructionId, @PathVariable int occurrence,
                                                 @RequestHeader("Idempotency-Key") String key, @RequestBody MissedV1 b) {
         if (b == null || b.partyId() == null || b.partyId().isBlank() || b.reason() == null || !REASON.matcher(b.reason()).matches()) {

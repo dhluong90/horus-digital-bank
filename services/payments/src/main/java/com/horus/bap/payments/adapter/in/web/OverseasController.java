@@ -27,10 +27,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class OverseasController {
 
-    private static final String WRITE = "hasAnyAuthority('SCOPE_payments:write', 'SCOPE_svc:payments.write', "
+    private static final String WRITE = "hasAnyAuthority('SCOPE_svc:payments.write', "
             + "'SCOPE_svc:payments.customer.write')";
-    private static final String READ = "hasAnyAuthority('SCOPE_payments:read', 'SCOPE_svc:payments.read', "
-            + "'SCOPE_svc:payments.customer.read', 'SCOPE_payments:write', 'SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')";
+    private static final String READ = "hasAnyAuthority('SCOPE_svc:payments.read', "
+            + "'SCOPE_svc:payments.customer.read', 'SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')";
 
     private final FxQuoteUseCase quotes;
     private final OverseasTrackingUseCase tracking;
