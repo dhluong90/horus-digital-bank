@@ -25,6 +25,6 @@ One card before each capability. Title of 6 words or fewer, a 2-line outcome, th
 | 19 | New and changed payment types | A new type is offered by configuration. A maker and a checker change a limit at run time.<br>No code, no rebuild, and the next payment follows the new version. | AT-22, AT-23 |
 | 20 | When the hub fails | No answer goes to repair, a reject ends in plain words.<br>A return after settlement alerts the customer. | AT-24, AT-25, AT-26 |
 
-Run order of the recording: R1 (customer app, customer scripts, back-office repair and search), R2 (Money Lock after a reset), R3 (`tools/demo-m2.sh`), R4 (`tools/demo-payments.sh full`, `demo-m6` last). Cards are cut back into the order above.
+Run order of the recording: R1, R1b, R2, R3, R4, as in `SCRIPT.md`, "Runs and order". Cards are cut back into the order above.
 
 Opening card: "Payments acceptance run. 26 cases, 20 capabilities." Closing card: "Your verdict per case goes in REVIEW-PO.md." The product manager's verdict line is added under each outcome after the product manager's review, before the video goes to the product owner.
