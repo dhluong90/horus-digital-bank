@@ -1,0 +1,62 @@
+# Recording kit of the payments review video
+
+It records the acceptance run of [../SCRIPT.md](../SCRIPT.md) on the running demo stack and builds `../review.mp4` with the cards of [../cards.md](../cards.md).
+
+## Record
+
+Start from a clean commit. Nothing else may use the demo stack, or send commands to the edge from this machine, until the script ends: every run drops the data and starts again.
+
+```
+demos/payments/recording/run-all.sh
+```
+
+Needs what `make demo-up` needs, plus `ffmpeg` and the internet (for the typeface). It ends with the length and the size of the video. The chapter list is in `chapters.txt`.
+
+| Run | What it records |
+|---|---|
+| R1 | Payments in the app, repair and trace, bills, a bill over the bank's limit, "Pay Anyone" switched off and on, a held payment, trying again after a wait |
+| R1b | Approvals that run out, the family allowance type, direct debit, the bank's limit, the customer's own limit |
+| R2 | Money Lock, then a customer whose payments are paused |
+| R3 | `tools/demo-m2.sh` on its own stack, then the limits by channel |
+| R4 | The hub's faults, a rule change, bills, scheduled payments, recall, matching, payments abroad. `demo-m6.sh` is last because it moves the clock of the hub |
+
+If a scene fails, the run stops and leaves a screenshot in `raw/real`. Fix the cause and repeat that run from its own reset, for example `run-all.sh R1b`, then `run-all.sh assemble`. Do not repeat a single scene on a used stack: the bank warns about repeated payments and the balances differ. Optional scenes are skipped when they fail. All clips must come from the same product, or the assembly stops. A commit that changes only `demos/` does not count, so a fix to a scene needs only its own run again.
+
+## Check on the first real run
+
+`plan.mjs` marks three scenes with `check`:
+
+- `type-switch` needs the fix of #650.
+- `bill-cap` shows the refusal of a bill over the bank's limit.
+- `try-again` uses up the ten commands of the minute with requests that book nothing, then shows the refusal and the countdown of the edge.
+
+## What is real in the picture
+
+- Every scene of the app and the back office is the running product at 1440x900. The caption is on a strip of 100 pixels below it, so the video is 1440x1000.
+- The pointer is drawn by the kit at the place of the real mouse events. Waits, sign-ins and page loads are cut.
+- The painted sky of the customer app follows the hour. The kit holds it at daytime so that a long recording has one look. Times and words stay real. `SKY=real` turns this off.
+- A check page lists checks that a script passed in the same recording. Its words are plainer than the script's. The assembly stops if a check is missing from the log or if the script failed.
+- Clips from the mock servers never get into `review.mp4`: each clip knows where it comes from, and the assembly refuses them.
+
+## Change it
+
+Try a scene without a stack. The draft carries "DRAFT, mock data" on every caption.
+
+```
+npm ci --prefix channels/customer-web && npm run build --prefix channels/customer-web
+npm ci --prefix channels/back-office-web && npm run build --prefix channels/back-office-web
+node demos/payments/recording/record.mjs --mock --scene paynow
+node demos/payments/recording/assemble.mjs --draft --card 2
+```
+
+| File | Holds |
+|---|---|
+| `plan.mjs` | The order of the video, the scenes per run, the check pages |
+| `customer.mjs`, `backoffice.mjs` | The scenes and their captions |
+| `run-all.sh`, `capture.sh`, `build-id.sh` | The order of the stacks, the scripts and the waits, and the mark of the product a clip comes from |
+| `at-22.sh`, `block-customer.sh` | Two steps of SCRIPT.md that have no script of their own |
+| `record.mjs`, `assemble.mjs`, `lib/` | Recording, cards, captions, one H.264 file of 40 MB or less |
+
+To add a verdict line to the cards, write `verdicts.json`, for example `{ "1": "Accepted" }`, and run `run-all.sh assemble`.
+
+`raw/` holds frames and logs. It is ignored by git.
