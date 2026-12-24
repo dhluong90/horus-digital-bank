@@ -119,9 +119,9 @@ function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone }
             </li>
           ) : null}
           {returned ? (
+            // `settledAt` is when it reached the other bank, not when it came back: the bank does not say that, so no time is shown.
             <li className="done">
               <b>{t('detail.cameBack')}</b>
-              <span>{clock(p.settledAt)}</span>
             </li>
           ) : null}
         </ol>
