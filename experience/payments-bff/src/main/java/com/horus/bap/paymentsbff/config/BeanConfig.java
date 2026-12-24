@@ -124,8 +124,9 @@ class BeanConfig {
 
     @Bean
     PaymentsUseCase paymentsUseCase(PaymentProcess process, com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter,
-                                    com.horus.bap.paymentsbff.application.port.out.CustomerContacts contacts) {
-        return new PaymentsService(process, limiter, contacts);
+                                    com.horus.bap.paymentsbff.application.port.out.CustomerContacts contacts,
+                                    PaymentsGateway paymentsGateway) {
+        return new PaymentsService(process, limiter, contacts, paymentsGateway);
     }
 
     @Bean

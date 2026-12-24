@@ -4,10 +4,11 @@ import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { t } from '../../i18n';
 import { exponentOf, formatMoney, type Money } from '../../money';
-import { fetchPayment, useCreatePayment, useRefreshBalances } from '../../api/queries';
+import { useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
-import { dailyLimitOf, type Account, type PaymentStatus } from '../../api/types';
-import { RejectedStep } from './Rejected';
+import type { Account, PaymentStatus } from '../../api/types';
+import { HarbourRefusal } from '../refusal/HarbourRefusal';
+import { rejectionOf } from '../refusal/resolve';
 import { amountOf, flowReducer, initialFlow, type FlowState } from './flow';
 
 interface Props {
@@ -65,7 +66,9 @@ export function TransferFlow({ accounts, onExit, onOpenMoneyLock }: Props) {
       return null;
     case 'rejected':
       return (
-        <RejectedStep
+        <HarbourRefusal
+          route="transfer"
+          paymentId={state.paymentId}
           rejection={state.rejection}
           amount={amount}
           toName={to.name}
@@ -304,18 +307,7 @@ function SendingStep(props: { paymentId: string; from: Account; to: Account; amo
 
   useEffect(() => {
     if (state === 'REJECTED') {
-      const code = status?.reasonCode ?? null;
-      const message = status?.reasonMessage ?? null;
-      const pushed = dailyLimitOf(status);
-      if (code === 'LIMIT_EXCEEDED' && !pushed) {
-        // The push carries status and reason only; the limit position is on the payment resource.
-        void fetchPayment(paymentId).then(
-          ({ payment }) => dispatch({ type: 'rejected', code, message, limit: dailyLimitOf(payment) }),
-          () => dispatch({ type: 'rejected', code, message, limit: null }),
-        );
-      } else {
-        dispatch({ type: 'rejected', code, message, limit: pushed });
-      }
+      void rejectionOf(paymentId, status).then((r) => dispatch({ type: 'rejected', ...r }));
     } else if (state === 'COMPLETED') {
       void refresh().then(() => setFresh(true));
     }

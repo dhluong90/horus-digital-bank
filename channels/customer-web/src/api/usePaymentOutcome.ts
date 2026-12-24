@@ -44,6 +44,16 @@ export function usePaymentOutcome(paymentId: string): PaymentOutcome {
       if (isTerminal(next.status)) {
         done.current = true;
         stop();
+        // The pushed update may leave out the hub's reference (#597): read the payment once to show it on the receipt.
+        if (next.status === 'COMPLETED' && !next.hubReference) {
+          fetchPayment(paymentId).then(
+            ({ payment }) => {
+              const ref = payment.hubReference;
+              if (ref) setStatus((s) => (s && s.paymentId === paymentId ? { ...s, hubReference: ref } : s));
+            },
+            () => undefined,
+          );
+        }
       }
     };
 

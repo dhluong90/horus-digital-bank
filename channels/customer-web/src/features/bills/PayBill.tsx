@@ -16,7 +16,8 @@ import { noticeFor, type Notice } from '../payacct/problems';
 import { Sending } from '../payacct/PayAccount';
 import { Row } from '../payacct/Sent';
 import { Booking } from '../schedule/Booking';
-import { Refusal } from '../schedule/Refusal';
+import { HarbourRefusal } from '../refusal/HarbourRefusal';
+import type { Rejection } from '../refusal/refusal';
 import { PAY_NOW, formatDate, isLater, repeatLine, repeatReady, scheduleFields, type Schedule } from '../schedule/schedule';
 import { RepeatScreen, WhenRow, WhenScreen } from '../schedule/When';
 import { fitsFormat, maskReference, normaliseReference } from './mask';
@@ -31,10 +32,12 @@ interface Props {
   accounts: ReadonlyArray<Account>;
   onExit: () => void;
   onUpcoming: () => void;
+  /** Where "Open Money Lock" goes from a refusal about locked money. */
+  onOpenMoneyLock?: (() => void) | undefined;
 }
 
 /** Pay a biller, the bank's own card or loan included. The server decides every check; this flow gathers the answers. */
-export function PayBill({ accounts, onExit, onUpcoming }: Props) {
+export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock }: Props) {
   const billers = useBillers();
   const [step, setStep] = useState<Step>('list');
   const [biller, setBiller] = useState<Biller | null>(null);
@@ -45,7 +48,7 @@ export function PayBill({ accounts, onExit, onUpcoming }: Props) {
   const [fromId, setFromId] = useState<string | null>(null);
   const [intentKey, setIntentKey] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
-  const [rejection, setRejection] = useState<string | null>(null);
+  const [rejection, setRejection] = useState<Rejection | null>(null);
   const remember = useRememberScheduled();
 
   const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
@@ -60,7 +63,9 @@ export function PayBill({ accounts, onExit, onUpcoming }: Props) {
     set(v);
     setIntentKey(null);
   };
-  const restart = () => {
+  /** Back to the amount for the same biller, as a new intent. */
+  const restart = (next?: string) => {
+    if (next !== undefined) setText(next);
     setIntentKey(null);
     setPaymentId(null);
     setRejection(null);
@@ -189,8 +194,8 @@ export function PayBill({ accounts, onExit, onUpcoming }: Props) {
             [t('bill.row.account'), masked],
             [t('acct.rowFrom'), `${from.name} ••• ${from.maskedNumber}`],
           ]}
-          onReject={(code) => {
-            setRejection(code);
+          onReject={(r) => {
+            setRejection(r);
             setStep('refused');
           }}
           onExit={onExit}
@@ -211,8 +216,8 @@ export function PayBill({ accounts, onExit, onUpcoming }: Props) {
             // A repeat is listed by the server; a single payment is remembered here until the contract lists them.
             if (schedule.repeat === 'none') remember({ paymentId, who: biller.billerName, amount, scheduledFor: day });
           }}
-          onReject={(code) => {
-            setRejection(code);
+          onReject={(code, message) => {
+            setRejection({ code, message, limit: null });
             setStep('refused');
           }}
           onSeeUpcoming={onUpcoming}
@@ -220,7 +225,19 @@ export function PayBill({ accounts, onExit, onUpcoming }: Props) {
         />
       ) : null;
     case 'refused':
-      return <Refusal code={rejection} onAgain={restart} onExit={onExit} />;
+      return (
+        <HarbourRefusal
+          route="bill"
+          paymentId={paymentId}
+          rejection={rejection}
+          amount={amount}
+          toName={biller?.billerName ?? ''}
+          onSend={restart}
+          onChange={() => restart()}
+          onExit={onExit}
+          onOpenMoneyLock={onOpenMoneyLock}
+        />
+      );
   }
 }
 

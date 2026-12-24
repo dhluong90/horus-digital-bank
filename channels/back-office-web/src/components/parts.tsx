@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ApiError } from '../api/client';
+import { problemWords } from '../api/problem';
 import { t } from '../i18n';
 import type { Tone } from '../labels';
 import { Icon } from './Icon';
@@ -35,17 +36,16 @@ export function Empty({ title, text }: { title: string; text?: string }) {
   );
 }
 
-/** A refused or failed call: the server's own words (RFC 9457 title and detail), plus a plain line for a 403. */
+/** A refused or failed call, in plain words (see problemWords). The server's validator text is never shown. */
 export function ProblemNote({ error, testId }: { error: unknown; testId?: string }) {
   if (!error) return null;
-  const api = error instanceof ApiError ? error : null;
-  const forbidden = api?.status === 403;
+  const words = problemWords(error);
   return (
     <div className="note stop" role="alert" data-testid={testId ?? 'problem'}>
-      <Icon name={forbidden ? 'lock' : 'warn'} />
+      <Icon name={words.forbidden ? 'lock' : 'warn'} />
       <div>
-        <b>{api?.problem.title ?? t('state.failed')}</b>
-        <div>{api?.problem.detail ?? (forbidden ? t('state.forbiddenText') : api ? '' : error instanceof Error ? error.message : '')}</div>
+        <b>{words.title}</b>
+        <div>{words.text}</div>
       </div>
     </div>
   );
@@ -53,7 +53,8 @@ export function ProblemNote({ error, testId }: { error: unknown; testId?: string
 
 /** A list or page that could not load. A 403 reads "Blocked": the API refused the role, whatever the navigation showed. */
 export function LoadError({ error }: { error: unknown }) {
-  if (error instanceof ApiError && error.status === 403) {
+  const words = problemWords(error);
+  if (words.forbidden) {
     return (
       <div className="empty" role="alert" data-testid="blocked">
         <Icon name="lock" />
@@ -66,7 +67,7 @@ export function LoadError({ error }: { error: unknown }) {
     <div className="empty" role="alert">
       <Icon name="warn" />
       <b>{t('state.failed')}</b>
-      <span>{error instanceof ApiError ? (error.problem.detail ?? error.message) : t('state.failedText')}</span>
+      <span>{error instanceof ApiError ? words.text : t('state.failedText')}</span>
     </div>
   );
 }

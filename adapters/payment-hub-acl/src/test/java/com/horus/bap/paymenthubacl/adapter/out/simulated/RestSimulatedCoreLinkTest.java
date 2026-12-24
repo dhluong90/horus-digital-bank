@@ -75,6 +75,17 @@ class RestSimulatedCoreLinkTest {
     }
 
     @Test
+    void theAccountCheckSaysWhetherTheCoreKnowsTheCreditorAccountInThePaymentCurrency() {
+        assertThat(link.checkAccount("bank-a", "100-200002-9", "SGD")).isEqualTo(SimulatedCoreLink.AccountCheck.KNOWN);
+        assertThat(requests.getFirst()).isEqualTo("GET /core/v1/simulator/accounts/100-200002-9 tenant=bank-a");
+        assertThat(link.checkAccount("bank-a", "100-200002-9", "USD")).isEqualTo(SimulatedCoreLink.AccountCheck.OTHER_CURRENCY);
+        accountStatus = 404;
+        assertThat(link.checkAccount("bank-a", "100-999999-9", "SGD")).isEqualTo(SimulatedCoreLink.AccountCheck.UNKNOWN);
+        accountStatus = 503;
+        assertThat(link.checkAccount("bank-a", "100-200002-9", "SGD")).isEqualTo(SimulatedCoreLink.AccountCheck.UNREACHABLE);
+    }
+
+    @Test
     void bookingsCarryTheReferenceAndAFailureThrowsSoTheHubRetries() {
         link.debit("bank-a", "100-200001-1", Money.ofMinor("SGD", 12_000), "HUB-20261209-000001", "HLD-000001");
         bookingStatus = 200; // already booked: fine

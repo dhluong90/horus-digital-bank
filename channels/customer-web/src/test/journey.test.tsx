@@ -192,7 +192,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     plain.release(PMT1);
     act(() => FakeEventSource.instances[0]?.emit(plain.finalOf(PMT1)));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent("This payment would take today's total above your daily limit.");
+    expect(alert).toHaveTextContent('This payment would take today past your daily limit.');
     expect(screen.getByText('Your limit refills at midnight.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Send S\$/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Change amount' })).toBeInTheDocument();

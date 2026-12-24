@@ -16,13 +16,24 @@ class TokenAuthenticationEntryPointTest {
 
     private final TokenAuthenticationEntryPoint entryPoint = new TokenAuthenticationEntryPoint(JsonMapper.builder().build());
 
+    /** Checks the fixed fields only: the correlation id is random and may contain any letters. */
+    private void assertNoLeak(MockHttpServletResponse res, String... forbidden) throws Exception {
+        var body = JsonMapper.builder().build().readTree(res.getContentAsString());
+        for (String field : new String[] {"type", "title", "code", "detail", "instance"}) {
+            String value = body.path(field).asString("");
+            for (String word : forbidden) {
+                assertFalse(value.contains(word), field + " leaks " + word + ": " + value);
+            }
+        }
+    }
+
     @Test
     void aBadTokenAnswers401WithTheGenericText() throws Exception {
         var res = new MockHttpServletResponse();
         entryPoint.commence(new MockHttpServletRequest("GET", "/x"), res, new InvalidBearerTokenException("Jwt expired at 2026-01-01"));
         assertEquals(401, res.getStatus());
         assertTrue(res.getContentAsString().contains("UNAUTHENTICATED"));
-        assertFalse(res.getContentAsString().contains("expired"));
+        assertNoLeak(res, "expired");
     }
 
     @Test
@@ -32,7 +43,7 @@ class TokenAuthenticationEntryPointTest {
                 new AuthenticationServiceException("Couldn't retrieve remote JWK set: Connection refused"));
         assertEquals(503, res.getStatus());
         assertTrue(res.getContentAsString().contains("IDENTITY_UNAVAILABLE"));
-        assertFalse(res.getContentAsString().contains("JWK"));
+        assertNoLeak(res, "JWK", "Connection refused");
     }
 
     @Test
@@ -52,7 +63,7 @@ class TokenAuthenticationEntryPointTest {
         assertEquals("5", res.getHeader("Retry-After"));
         assertTrue(res.getContentAsString().contains("IDENTITY_UNAVAILABLE"));
         assertTrue(res.getContentAsString().contains("/api/v1/accounts"));
-        assertFalse(res.getContentAsString().contains("JWK"));
+        assertNoLeak(res, "JWK", "Connection refused");
         assertEquals(null, chain.getRequest(), "the request must not go on to the application");
     }
 }

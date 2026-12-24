@@ -8,10 +8,11 @@ import { MoneyDisplay } from '../../components/Money';
 import { NoticeView } from '../../components/NoticeView';
 import { SourcePicker, SourceRow } from '../../components/SourcePicker';
 import { useCooldown } from '../../components/useCooldown';
-import { t, type MessageKey } from '../../i18n';
+import { t } from '../../i18n';
 import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
-import { PayAmount, REJECTIONS, Sending } from '../payacct/PayAccount';
-import { CoolingOff, COOLING_OFF_ACTIVE } from '../payacct/CoolingOff';
+import { PayAmount, Sending } from '../payacct/PayAccount';
+import { HarbourRefusal } from '../refusal/HarbourRefusal';
+import type { Rejection } from '../refusal/refusal';
 import { noticeFor, type Notice } from '../payacct/problems';
 import { Row, type SavePayee } from '../payacct/Sent';
 import { ProxyEntry, proxyValueOf, type ProxyDraft } from './ProxyEntry';
@@ -26,15 +27,16 @@ interface Props {
   /** A saved PayNow payee: the name check runs at once. */
   payee?: Payee | null | undefined;
   onExit: () => void;
+  /** Where "Open Money Lock" goes from a refusal about locked money. */
+  onOpenMoneyLock?: (() => void) | undefined;
 }
 
 const PROXY_TYPE: Record<ProxyMethod, 'MOBILE' | 'NRIC' | 'UEN'> = { PAYNOW_MOBILE: 'MOBILE', PAYNOW_NRIC: 'NRIC', PAYNOW_UEN: 'UEN' };
 const METHOD_OF_TYPE: Record<string, ProxyMethod> = { MOBILE: 'PAYNOW_MOBILE', NRIC: 'PAYNOW_NRIC', UEN: 'PAYNOW_UEN' };
 const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED', 'PROXY_LOOKUP_EXPIRED'];
-const REASONS = [...REJECTIONS, 'QR_AMOUNT_MISMATCH', 'QR_REFERENCE_MISMATCH', 'QR_EXPIRED'];
 
 /** Pay a PayNow proxy or a scanned QR: check the name, then amount, review and pay; the server confirms the lookup. */
-export function PayProxy({ mode, accounts, payee, onExit }: Props) {
+export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock }: Props) {
   const [fromId, setFromId] = useState<string | null>(null);
   const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
   const currency = from?.balance.currency ?? 'SGD';
@@ -46,7 +48,7 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [text, setText] = useState('');
   const [paymentId, setPaymentId] = useState<string | null>(null);
-  const [rejection, setRejection] = useState<{ code: string | null } | null>(null);
+  const [rejection, setRejection] = useState<Rejection | null>(null);
   const lookupKey = useRef<string | null>(null);
   const intentKey = useRef<string | null>(null);
 
@@ -58,7 +60,8 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
   const amount = fixed ?? (minor === null ? null : { currency, amountMinor: minor });
   const shownName = mode === 'qr' ? (qr?.merchantName ?? lookup?.payeeNameMasked ?? '') : (lookup?.payeeNameMasked ?? lookup?.proxyValueMasked ?? '');
 
-  const check = () => {
+  /** Checks the name; a used name check cannot pay again, so a new amount after a refusal checks it once more. */
+  const check = (next: Step = 'name') => {
     setChecking(true);
     setNotice(null);
     lookupKey.current ??= crypto.randomUUID();
@@ -68,7 +71,7 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
         setChecking(false);
         setLookup(l);
         if (l.qr?.amount) setText(toAmountInput(l.qr.amount));
-        setStep('name');
+        setStep(next);
       },
       (e: unknown) => {
         lookupKey.current = null;
@@ -93,6 +96,15 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
     setStep('to');
     if (payee?.proxyValue) setTimeout(check, 0);
   };
+  /** Back to the amount for the same payee, as a new intent, after a fresh name check. */
+  const changeAmount = (next = '') => {
+    lookupKey.current = null;
+    intentKey.current = null;
+    setPaymentId(null);
+    setRejection(null);
+    setText(next);
+    check('amount');
+  };
 
   if (!from) return null;
 
@@ -103,7 +115,7 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
         title={notice.title}
         body={notice.body}
         tone={notice.tone}
-        primary={{ label: retry ? t('common.retry') : t(mode === 'qr' ? 'reject.scanAgain' : 'acct.changeNumber'), onClick: retry && step === 'to' ? check : restart }}
+        primary={{ label: retry ? t('common.retry') : t(mode === 'qr' ? 'reject.scanAgain' : 'acct.changeNumber'), onClick: retry && step === 'to' ? () => check() : restart }}
         secondary={{ label: t('reject.close'), onClick: onExit }}
       />
     );
@@ -120,7 +132,7 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
           }}
           checking={checking}
           onBack={onExit}
-          onNext={check}
+          onNext={() => check()}
         />
       ) : (
         <ProxyEntry
@@ -131,7 +143,7 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
           }}
           checking={checking}
           onBack={onExit}
-          onNext={check}
+          onNext={() => check()}
         />
       );
     case 'name':
@@ -227,31 +239,30 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
             [t('acct.rowFrom'), `${from.name} ••• ${from.maskedNumber}`],
           ]}
           savePayee={save}
-          onReject={(code) => {
-            setRejection({ code });
+          onReject={(r) => {
+            setRejection(r);
             setStep('rejected');
           }}
           onExit={onExit}
         />
       ) : null;
     }
-    case 'rejected': {
-      if (rejection?.code === COOLING_OFF_ACTIVE && paymentId) return <CoolingOff paymentId={paymentId} onDone={onExit} />;
-      const raw = rejection?.code && REASONS.includes(rejection.code) ? rejection.code : null;
-      // The name is never shown again here: a fresh check shows its own.
-      const code = raw === 'NAME_MISMATCH' ? 'CHECK_AGAIN' : raw;
-      const again = code === 'CHECK_AGAIN' || !!code?.startsWith('QR_');
+    case 'rejected':
       return (
-        <NoticeView
-          title={code ? t(`reject.${code}.title` as MessageKey) : t('reject.default.title')}
-          body={code ? t(`reject.${code}.body` as MessageKey) : t('reject.default.body')}
-          tone={code === 'HUB_REJECTED' || again || code === 'NEW_PAYEE_CAP_EXCEEDED' ? 'error' : 'wait'}
-          icon={code === 'DUPLICATE_DECLINED' || code === 'DUPLICATE_NOT_CONFIRMED' ? 'info' : undefined}
-          primary={code === 'DUPLICATE_DECLINED' ? { label: t('common.done'), onClick: onExit } : { label: again ? t(code === 'CHECK_AGAIN' ? 'reject.checkAgain' : 'reject.scanAgain') : t(code === 'HOLD_CANCELLED' ? 'reject.holdAgain' : 'reject.again'), onClick: restart }}
-          {...(code === 'HOLD_CANCELLED' || code === 'DUPLICATE_DECLINED' ? {} : { secondary: { label: t('reject.close'), onClick: onExit } })}
+        <HarbourRefusal
+          route={mode === 'qr' ? 'qr' : 'paynow'}
+          paymentId={paymentId}
+          rejection={rejection}
+          amount={amount}
+          toName={shownName}
+          amountEditable={!fixed}
+          onSend={changeAmount}
+          onChange={() => changeAmount()}
+          onAgain={restart}
+          onExit={onExit}
+          onOpenMoneyLock={onOpenMoneyLock}
         />
       );
-    }
   }
 }
 

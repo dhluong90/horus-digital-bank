@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.23.0
+  version: 0.24.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -2634,6 +2634,7 @@ paths:
                     reference: Top up savings
                     createdAt: '2026-11-27T09:12:44Z'
                     completedAt: '2026-11-27T09:12:45Z'
+                    hubReference: HUB-20261127-000001
                 rejected:
                   value:
                     paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
@@ -3477,6 +3478,15 @@ components:
         completedAt:
           type: string
           format: date-time
+        hubReference:
+          type: string
+          maxLength: 64
+          description: >-
+            The bank's reference for a `COMPLETED` payment, as the payment hub gave it when the payment settled (#597): the reference
+            the customer quotes to the bank, and the one the account activity shows for the same payment. Absent before the payment
+            settles, and absent when payments cannot be asked at that moment; the receipt (`GET /v1/payments/{paymentId}/receipt`)
+            then still carries it. The pushed update may leave it out; read the payment once when it is missing.
+          example: HUB-20261223-000001
         authentication:
           $ref: '#/components/schemas/Authentication'
         duplicate:

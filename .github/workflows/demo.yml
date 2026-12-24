@@ -40,13 +40,16 @@ permissions:
 env:
   # Space-separated. Each milestone appends its own script here, for example "tools/demo-m0.sh tools/demo-m1.sh".
   # m3, m4 and m5 call the payments operator API, which deploy/compose.operator-port.yml publishes on the runner's loopback only.
-  DEMO_SCRIPTS: tools/demo-m0.sh tools/demo-m3.sh tools/demo-m4.sh tools/demo-m5.sh
+  # Order matters (demos/payments/SCRIPT.md): m6 moves the hub clock for good, so it follows m3 to m5. Money Lock needs a clean book and
+  # leaves a lock that would refuse later payments, so the loop resets the stack (down -v, up) before it. m2 builds its own fresh stack
+  # and leaves a lowered customer limit, so it runs last.
+  DEMO_SCRIPTS: tools/demo-m0.sh tools/demo-m3.sh tools/demo-m4.sh tools/demo-m5.sh tools/demo-m6.sh tools/demo-money-lock.sh tools/demo-m2.sh
 
 jobs:
   demo:
     if: github.event_name != 'schedule' && !inputs.full
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60   # m2 rebuilds and restarts the stack on its own (10 to 20 minutes)
     defaults:
       run:
         shell: bash   # runs bash -eo pipefail, so a failure before `| tee` still fails the step
@@ -72,6 +75,7 @@ jobs:
         run: |
           mkdir -p demo-logs
           tools/gen-dev-creditor-keys.sh
+          tools/gen-dev-mtls-certs.sh   # the services talk mTLS (#570); without the dev stores payments cannot start
           docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml up -d --build --wait --wait-timeout 300 2>&1 | tee demo-logs/up.log
           docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml ps | tee demo-logs/ps.log
       - name: Smoke calls
@@ -83,6 +87,11 @@ jobs:
           scripts="${INPUT_SCRIPT:-$DEMO_SCRIPTS}"
           for s in $scripts; do
             [[ "$s" =~ ^tools/demo-[a-z0-9-]+\.sh$ ]] || { echo "refused script name: $s"; exit 1; }
+            if [[ "$s" == tools/demo-money-lock.sh ]]; then
+              echo "== fresh stack for $s"
+              docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml down -v
+              docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml up -d --wait --wait-timeout 300
+            fi
             echo "== $s"
             "$s" 2>&1 | tee "demo-logs/$(basename "$s" .sh).log"
           done

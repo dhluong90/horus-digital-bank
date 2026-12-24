@@ -37,6 +37,14 @@ public interface SimulatedCoreLink {
     /** Reads the account in the core and says whether it can pay {@code amount} now. Never throws for a refusal. */
     FundsCheck checkFunds(String tenantId, String accountId, Money amount);
 
+    /**
+     * Whether the core knows {@code accountId} and holds it in {@code currency}, asked before the hub accepts a transfer to an account
+     * at this bank (#591, #602). The default, for a link that cannot ask, is {@link AccountCheck#KNOWN}.
+     */
+    default AccountCheck checkAccount(String tenantId, String accountId, String currency) {
+        return AccountCheck.KNOWN;
+    }
+
     /** Books a settled payment once; {@code holdId}, when given, is the channel hold the debit consumes. Throws if not booked. */
     void debit(String tenantId, String accountId, Money amount, String reference, String holdId);
 
@@ -62,6 +70,9 @@ public interface SimulatedCoreLink {
     default void credit(String tenantId, String accountId, Money amount, String reference, EntryDetail detail) {
         credit(tenantId, accountId, amount, reference);
     }
+
+    /** The answer of an account check: the core knows the account, does not know it, holds it in another currency, or could not be asked. */
+    enum AccountCheck { KNOWN, UNKNOWN, OTHER_CURRENCY, UNREACHABLE }
 
     /** The answer of a funds check. */
     sealed interface FundsCheck permits Sufficient, Insufficient, Blocked, NotChecked, CoreUnreachable {

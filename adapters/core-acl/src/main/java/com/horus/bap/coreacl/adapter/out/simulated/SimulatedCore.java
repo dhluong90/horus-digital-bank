@@ -393,9 +393,12 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
                 throw ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + accountId + ".");
             }
             Instant now = clock.instant();
-            BookingRequest stored = c.bookings.get(request.reference());
+            // One leg per reference and direction (#591): a book transfer inside the bank is one reference with a debit leg on
+            // one account and a credit leg on another.
+            String leg = request.reference() + " " + request.direction();
+            BookingRequest stored = c.bookings.get(leg);
             if (stored != null) {
-                if (!stored.equals(request) || !accountId.equals(c.bookedOn.get(request.reference()))) {
+                if (!stored.equals(request) || !accountId.equals(c.bookedOn.get(leg))) {
                     throw ProblemException.conflict("CORE_BOOKING_REFERENCE_CONFLICT",
                             "Reference " + request.reference() + " was booked with another body.");
                 }
@@ -423,8 +426,8 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
                     : "CREDIT".equals(request.direction()) ? "CREDIT" : request.holdId() != null ? "HOLD_CAPTURE" : "PAYMENT";
             c.log(a, request.direction(), request.amount(), type, request.reference(), request.holdId(), request.endToEndId(),
                     request.counterpartyName(), request.payerNote(), request.description(), now, businessDate());
-            c.bookings.put(request.reference(), request);
-            c.bookedOn.put(request.reference(), accountId);
+            c.bookings.put(leg, request);
+            c.bookedOn.put(leg, accountId);
             return booking(c, a, request, false, now);
         }
     }
