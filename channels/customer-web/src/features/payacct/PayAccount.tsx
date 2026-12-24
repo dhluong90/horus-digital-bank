@@ -531,8 +531,13 @@ export function Sending(props: {
   const signAccount = props.rows.filter(([k]) => k !== t('acct.rowFrom')).at(-1)?.[1];
 
   useEffect(() => {
-    if (state === 'REJECTED') void rejectionOf(paymentId, status).then(props.onReject);
-    else if (state === 'COMPLETED') void refresh();
+    const left = new AbortController();
+    if (state === 'REJECTED') {
+      void rejectionOf(paymentId, status, left.signal).then((r) => {
+        if (!left.signal.aborted) props.onReject(r);
+      });
+    } else if (state === 'COMPLETED') void refresh();
+    return () => left.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 

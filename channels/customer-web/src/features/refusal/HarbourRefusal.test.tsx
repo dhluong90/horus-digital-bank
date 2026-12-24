@@ -1,13 +1,16 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { useEffect, useState } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { usePaymentOutcome } from '../../api/usePaymentOutcome';
 import { t } from '../../i18n';
 import { formatMoneyShort, type Money } from '../../money';
+import { FakeEventSource } from '../../test/fakeEventSource';
 import { HarbourRefusal } from './HarbourRefusal';
-import { PAY_ROUTES, type PayRoute } from './refusal';
+import { PAY_ROUTES, type PayRoute, type Rejection } from './refusal';
 import { rejectionOf } from './resolve';
 import type { DailyLimit } from '../../api/types';
 
@@ -322,5 +325,78 @@ describe('reading a limit refusal', () => {
     const { perPayment: _one, sendable: _most, ...older } = limit;
     read({ reasonCode: 'LIMIT_EXCEEDED', limit: older });
     expect((await rejectionOf('pmt_1', { paymentId: 'pmt_1', status: 'REJECTED', type: 'SG_FAST_ACCOUNT', amount: sgd(21000), reasonCode: 'LIMIT_EXCEEDED' })).limit).toEqual(older);
+  });
+});
+
+// The push leaves before the payment is closed, so the read that follows it can still answer PENDING, without the time (#639).
+describe('the time payments open again, whichever way the refusal arrives (#639)', () => {
+  const pending = { paymentId: 'pmt_1', status: 'PENDING', type: 'SG_FAST_ACCOUNT', amount };
+  const pushed = { ...pending, status: 'REJECTED', reasonCode: 'COOLING_OFF_ACTIVE', reasonMessage: 'A new device was bound recently.' };
+  const refused = { ...pushed, opensAt: '2026-12-24T04:00:00Z' };
+  const opensAgain = /^Payments open again on 24 Dec, 12:00 pm\.$/;
+
+  afterEach(() => {
+    FakeEventSource.reset();
+    vi.unstubAllGlobals();
+  });
+
+  /** Answers the reads in this order; the last answer repeats. */
+  function reads(...answers: object[]) {
+    let n = 0;
+    server.use(http.get('*/v1/payments/:id', () => HttpResponse.json(answers[Math.min(n++, answers.length - 1)])));
+    return () => n;
+  }
+
+  /** From the outcome to the refusal, as the payment screens do it. */
+  function Paying() {
+    const { status } = usePaymentOutcome('pmt_1');
+    const [rejection, setRejection] = useState<Rejection | null>(null);
+    useEffect(() => {
+      if (status?.status === 'REJECTED') void rejectionOf('pmt_1', status).then(setRejection);
+    }, [status]);
+    const none = () => undefined;
+    return rejection ? <HarbourRefusal route="account" paymentId="pmt_1" rejection={rejection} amount={amount} toName="Mei" onChange={none} onExit={none} /> : null;
+  }
+  function pay() {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    return render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Paying />
+      </QueryClientProvider>,
+    );
+  }
+
+  it('by push, while the payment read still says PENDING', async () => {
+    const count = reads(pending, pending, refused);
+    pay();
+    await vi.waitFor(() => expect(count()).toBe(1));
+    act(() => FakeEventSource.instances[0]?.emit(pushed));
+    expect(await screen.findByText(opensAgain, {}, { timeout: 3000 })).toBeVisible();
+    expect(count()).toBe(3);
+  });
+
+  it('by the payment read', async () => {
+    reads(refused);
+    pay();
+    expect(await screen.findByText(opensAgain, {}, { timeout: 3000 })).toBeVisible();
+  });
+
+  it('a closed payment without a time is the plain refusal, after one read', async () => {
+    const count = reads(pushed);
+    show('account', 'COOLING_OFF_ACTIVE');
+    expect(screen.getByText(t('cool.bodyNoTime'))).toBeVisible();
+    await vi.waitFor(() => expect(count()).toBe(1));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(count()).toBe(1);
+    expect(screen.getByText(t('cool.bodyNoTime'))).toBeVisible();
+  });
+
+  it('stops reading when the screen is left', async () => {
+    const count = reads(pending);
+    show('account', 'COOLING_OFF_ACTIVE');
+    await vi.waitFor(() => expect(count()).toBe(1));
+    cleanup();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(count()).toBe(1);
   });
 });

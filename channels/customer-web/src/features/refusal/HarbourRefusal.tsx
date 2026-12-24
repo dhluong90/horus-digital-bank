@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { fetchPayment } from '../../api/queries';
 import { HarbourScene } from '../../components/Harbour';
 import { Icon } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
@@ -10,6 +9,7 @@ import { formatInstant, now, untilParts } from '../../clock';
 import type { DailyLimit } from '../../api/types';
 import { NothingSent } from './NothingSent';
 import { refusalFor, type PayRoute, type RefusalAction, type RefusalPlan, type Rejection } from './refusal';
+import { closedPayment } from './resolve';
 
 export interface RefusalProps {
   route: PayRoute;
@@ -186,14 +186,15 @@ function Refused(props: RefusalProps & { plan: RefusalPlan }) {
   );
 }
 
-/** A new device is cooling off: only the time payments open again, as the payment read gives it. */
+/** A new device is cooling off: only the time payments open again, from the closed payment (#639). No time when it cannot be read. */
 function CoolingOff(props: RefusalProps & { plan: RefusalPlan }) {
   const { plan, paymentId } = props;
   const read = useQuery({
     queryKey: ['payment', paymentId, 'opens-at'],
     gcTime: 0,
+    staleTime: Infinity, // a time once read stays on the screen
     enabled: !!paymentId,
-    queryFn: () => fetchPayment(paymentId ?? '').then((r) => r.payment.opensAt ?? null),
+    queryFn: ({ signal }) => closedPayment(paymentId ?? '', signal).then((payment) => payment?.opensAt ?? null),
   });
   const at = read.data ? formatInstant(read.data) : null;
   return (
