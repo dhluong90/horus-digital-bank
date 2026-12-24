@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { useSession } from '../../auth/AuthContext';
+import { opensArea } from '../../auth/token';
 import { Link } from '../../components/Link';
 import { Panes } from '../../components/Shell';
-import { Diff, Empty, FourEyes, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
+import { Blocked, Diff, Empty, FourEyes, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
 import { Icon } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
 import { personName, word } from '../../labels';
 import { navigate } from '../../router';
 import { formatWhen } from '../../time';
-import { useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, useRepairAction, useRepairCase } from '../../api/queries';
-import { blockDiff, killSwitchDiff, limitDiff, repairDiff, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind } from './model';
+import { useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, usePaymentBlocks, useRepairAction, useRepairCase } from '../../api/queries';
+import { blockDiff, killSwitchDiff, liftHint, limitDiff, repairDiff, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind } from './model';
 import { useApprovalItems } from './useApprovalItems';
 import { hubSentence } from '../repair/words';
 import { formatMoney } from '../../money';
@@ -23,6 +24,7 @@ const AFTER_APPROVE: Record<ApprovalKind, readonly MessageKey[]> = {
 
 interface Decided {
   key: string;
+  kind: ApprovalKind;
   verb: 'approve' | 'reject';
   title: string;
   /** What is in force now, for a switch that was approved. */
@@ -39,6 +41,16 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
   const mine = (i: ApprovalItem) => i.preparedBy !== '' && i.preparedBy === me.subject;
   const forYou = items.filter((i) => !mine(i));
   const yours = items.filter(mine);
+
+  if (!opensArea(me, 'approvals')) {
+    return (
+      <Panes area="approvals">
+        <div className="card">
+          <Blocked />
+        </div>
+      </Panes>
+    );
+  }
 
   const row = (i: ApprovalItem) => (
     <Link key={i.key} to={`/approvals/${i.kind}/${encodeURIComponent(i.id)}`} className={`row${selected?.key === i.key ? ' on' : ''}`} data-testid="approval-row">
@@ -57,7 +69,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
     <>
       <div className="phead">
         <h2>{t('approvals.title')}</h2>
-        <p>{t('approvals.count', { n: items.length })}</p>
+        {loading || error ? null : <p>{t('approvals.count', { n: items.length })}</p>}
       </div>
       {loading ? <Skeleton rows={3} /> : null}
       {error ? <LoadError error={error} /> : null}
@@ -77,17 +89,18 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
   );
 
   if (decided && !selected) {
+    const lifted = decided.kind === 'block';
     return (
       <Panes area="approvals" detail={t('approvals.decidedCrumb')} list={list} side={<div />}>
         <div className="mh">
           <h1>{decided.title}</h1>
-          <p data-testid="decided">{t(decided.verb === 'approve' ? 'approvals.approved' : 'approvals.rejected')}</p>
+          <p data-testid="decided">{t(decided.verb === 'approve' ? 'approvals.approved' : lifted ? 'approvals.lifted' : 'approvals.rejected')}</p>
           {decided.result ? <p data-testid="decided-result">{decided.result}</p> : null}
         </div>
         <div className="card pad">
           <FourEyes
             preparedBy={{ name: decided.preparer, when: formatWhen(decided.preparedAt) }}
-            second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
+            second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : lifted ? 'fe.liftedBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
           />
           <p style={{ marginTop: 16 }}>
             <button type="button" className="btn secondary" onClick={() => { setDecided(null); navigate('/approvals'); }}>
@@ -102,7 +115,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
   if (!selected) {
     return (
       <Panes area="approvals" list={list} side={<div />}>
-        {loading ? <Skeleton /> : <Empty title={t('approvals.emptyTitle')} text={t('approvals.emptyText')} />}
+        {loading ? <Skeleton /> : error ? null : <Empty title={t('approvals.emptyTitle')} text={t('approvals.emptyText')} />}
       </Panes>
     );
   }
@@ -116,7 +129,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       onDecided={(verb) => {
         const change = verb === 'approve' ? selected.killSwitch : undefined;
         const result = change ? t(change.killSwitch ? 'approvals.nowStopped' : 'approvals.nowRunning', { type: word('paymentType', change.paymentType) }) : undefined;
-        setDecided({ key: selected.key, verb, title: selected.title, result, preparer: personName(selected.preparedBy, selected.preparedByName, me, selected.preparerFallback), preparedAt: selected.preparedAt });
+        setDecided({ key: selected.key, kind: selected.kind, verb, title: selected.title, result, preparer: personName(selected.preparedBy, selected.preparedByName, me, selected.preparerFallback), preparedAt: selected.preparedAt });
       }}
     />
   );
@@ -128,6 +141,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
   const caps = useLimitCaps(item.kind === 'limit');
   const switches = useKillSwitches(item.kind === 'killSwitch');
   const repair = useRepairCase(item.kind === 'repair' ? item.id : undefined);
+  const blocks = usePaymentBlocks(item.kind === 'block');
   const control = useDecideControl();
   const repairAction = useRepairAction();
   const intent = useIntentKey();
@@ -222,12 +236,12 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
           }}
         >
           <div className="field">
-            <label htmlFor="reject-reason">{t('approvals.rejectReason')}</label>
+            <label htmlFor="reject-reason">{t(item.block ? 'approvals.liftReason' : 'approvals.rejectReason')}</label>
             <textarea id="reject-reason" className="input" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
-            <span className="hint">{t('approvals.rejectHint')}</span>
+            <span className="hint">{item.block ? liftHint(item.block, blocks.data?.data ?? [], new Date()) : t('approvals.rejectHint')}</span>
           </div>
           <button type="submit" className="btn reject block" disabled={pending || reason.trim().length === 0} data-testid="reject-send">
-            {t('action.sendBack')}
+            {t(item.block ? 'action.lift' : 'action.sendBack')}
           </button>
           <button type="button" className="btn ghost" onClick={() => setRejecting(false)}>
             {t('action.cancel')}

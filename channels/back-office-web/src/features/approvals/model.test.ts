@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { KillSwitchChange, PaymentBlock } from '../../api/queries';
-import { blockDiff, blockItem, stopsChanged, stopsInForce, stopsPayments } from './model';
+import { blockDiff, blockItem, liftHint, stopsChanged, stopsInForce, stopsPayments } from './model';
 import { word } from '../../labels';
 
 const block = (over: Partial<PaymentBlock>): PaymentBlock =>
@@ -32,6 +32,28 @@ describe('an operator block in the approvals', () => {
 
   it('tells the approver of a block what keeps running', () => {
     expect(stopsPayments(blockItem(block({ partyId: 'party_siti' })))).toBe(true);
+  });
+});
+
+describe('lifting a block', () => {
+  const now = new Date('2026-12-24T01:00:00Z');
+  const siti = block({ partyId: 'party_siti' });
+
+  it('says the customer can pay again when no other block is in force', () => {
+    const over = [
+      block({ blockId: 'blk_2', partyId: 'party_siti', status: 'LIFTED' }),
+      block({ blockId: 'blk_3', partyId: 'party_siti', expiresAt: '2026-12-24T00:30:00Z' }),
+      block({ blockId: 'blk_4', partyId: 'party_ravi', status: 'APPROVED' }),
+    ];
+    expect(liftHint(siti, [siti, ...over], now)).toBe('The customer can pay again at once.');
+    expect(liftHint(block({}), [block({})], now)).toBe('Customers can pay again at once.');
+  });
+
+  it.each([
+    ['the same customer', block({ blockId: 'blk_2', partyId: 'party_siti', status: 'APPROVED' })],
+    ['every customer', block({ blockId: 'blk_2', status: 'APPROVED' })],
+  ])('does not promise it while a block on %s stays in force', (_, other) => {
+    expect(liftHint(siti, [siti, other], now)).toBe('Another block still stops payments.');
   });
 });
 

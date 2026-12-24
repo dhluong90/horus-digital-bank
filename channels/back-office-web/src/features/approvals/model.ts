@@ -163,6 +163,16 @@ export function blockDiff(block: PaymentBlock): DiffRowData[] {
   ];
 }
 
+/** What lifting this block does. Another block on the same customer stays in force, so the screen must not promise that payments run again. */
+export function liftHint(block: PaymentBlock, blocks: readonly PaymentBlock[], now: Date): string {
+  const type = (b: PaymentBlock) => b.orderPaymentType ?? b.paymentType;
+  const meets = (a: string | undefined, b: string | undefined) => !a || !b || a === b;
+  const active = (b: PaymentBlock) => b.status === 'APPROVED' || (b.status === 'PENDING_APPROVAL' && new Date(b.expiresAt) > now);
+  const other = blocks.some((b) => b.blockId !== block.blockId && active(b) && meets(b.partyId, block.partyId) && meets(type(b), type(block)));
+  if (other) return t('approvals.liftHintOther');
+  return t(block.partyId ? 'approvals.liftHint' : 'approvals.liftHintAll');
+}
+
 /** Whether approving stops payments: a switch off or a block. The approver is then told what keeps running. */
 export function stopsPayments(item: ApprovalItem): boolean {
   return item.kind === 'block' || item.killSwitch?.killSwitch === true;
