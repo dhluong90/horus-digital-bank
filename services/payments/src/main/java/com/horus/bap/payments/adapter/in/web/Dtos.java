@@ -144,7 +144,7 @@ final class Dtos {
         }
     }
 
-    record TypeKillSwitchListDto(List<TypeKillSwitchDto> data) {
+    record TypeKillSwitchListDto(List<TypeKillSwitchDto> data, List<String> paymentTypes) {
     }
 
     record ControlsDto(String partyId, boolean killSwitch, String killSwitchReason, Instant killSwitchActivatedAt,

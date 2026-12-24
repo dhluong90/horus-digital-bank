@@ -13,8 +13,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
+import com.horus.bap.payments.application.port.in.ControlGate;
 import com.horus.bap.payments.application.port.out.KillSwitchStore;
+import com.horus.bap.payments.domain.model.TypeKillSwitch;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,6 +80,7 @@ class KillSwitchApiTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired ControlGate gate;
     @MockitoSpyBean KillSwitchStore killSwitches;
 
     @BeforeEach
@@ -197,7 +203,7 @@ class KillSwitchApiTest {
 
     @Test
     void whenTheSwitchCannotBeReadNoOrderIsMadeAndTheAnswerIsUnavailable() throws Exception {
-        doThrow(new IllegalStateException("db down")).when(killSwitches).findSwitch(anyString(), anyString());
+        doThrow(new IllegalStateException("db down")).when(killSwitches).listSwitches(anyString());
 
         createOrder("pmt_01JD00000000000000000000K1", "C-1001").andExpect(status().isServiceUnavailable())
             .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("PAYMENT_CONTROLS_UNAVAILABLE"));
@@ -274,5 +280,114 @@ class KillSwitchApiTest {
         assertThat(jdbc.sql("SELECT count(*) FROM pay_kill_switch_change").query(Integer.class).single()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT count(*) FROM pay_payment_block").query(Integer.class).single()).isZero();
         assertThat(jdbc.sql("SELECT count(*) FROM pay_kill_switch").query(Integer.class).single()).isZero();
+    }
+
+    /** The names each kind of payment is known by, the one its orders are sent under first (#650). */
+    static final Map<String, Set<String>> NAMES = Map.of(
+        "INTERNAL_TRANSFER", Set.of("INTERNAL_TRANSFER", "OWN_TRANSFER", "SG_INTERNAL_OWN"),
+        "SG_FAST_ACCOUNT", Set.of("SG_FAST_ACCOUNT", "SG_FAST"),
+        "SG_BILL", Set.of("SG_BILL", "BILL_PAYMENT"),
+        "SG_P2P", Set.of("SG_P2P"),
+        "SG_FAMILY_ALLOWANCE", Set.of("SG_FAMILY_ALLOWANCE"),
+        "SG_XB_PAYNOW", Set.of("SG_XB_PAYNOW"),
+        "SG_SWIFT_OUT", Set.of("SG_SWIFT_OUT"));
+
+    /** A switch as an earlier release stored it: under the name the operator picked. */
+    private void stored(String type, boolean off, String changeId, String at) {
+        killSwitches.upsertSwitch(new TypeKillSwitch("bank-a", type, off, "Hub outage", changeId, "op-maker", "op-checker", Instant.parse(at)));
+    }
+
+    private boolean stops(String orderType) {
+        return gate.refusal("bank-a", "C-1001", orderType).map(r -> r.code().equals("PAYMENT_TYPE_SUSPENDED")).orElse(false);
+    }
+
+    private ResultActions proposeType(String type, boolean off, String key) throws Exception {
+        return mvc.perform(post("/api/v1/kill-switch-changes").with(MAKER).header("Idempotency-Key", key)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"paymentType\":\"" + type + "\",\"killSwitch\":" + off + ",\"reason\":\"Hub outage\"}")).andExpect(openApi().isValid(SPEC));
+    }
+
+    private static String changeIdOf(ResultActions answer) throws Exception {
+        return com.jayway.jsonpath.JsonPath.read(answer.andReturn().getResponse().getContentAsString(), "$.changeId");
+    }
+
+    @Test
+    void aSwitchStoredUnderAnyNameStopsEveryOrderOfThatKindAndNoOther() {
+        NAMES.forEach((sentAs, names) -> names.forEach(name -> {
+            jdbc.sql("TRUNCATE pay_kill_switch").update();
+            stored(name, true, "ksc_old", "2026-12-01T00:00:00Z");
+            NAMES.forEach((other, otherNames) -> otherNames.forEach(order ->
+                assertThat(stops(order)).as("switch on %s, order of %s", name, order).isEqualTo(other.equals(sentAs))));
+        }));
+    }
+
+    @Test
+    void offWinsWhenTwoNamesAreStoredWhicheverIsNewer() throws Exception {
+        stored("SG_FAST", true, "ksc_off", "2026-12-01T00:00:00Z");
+        stored("SG_FAST_ACCOUNT", false, "ksc_on", "2026-12-02T00:00:00Z");
+        assertThat(stops("SG_FAST_ACCOUNT")).isTrue();
+
+        // The operator sees one row for the type, the one that stops it.
+        mvc.perform(get("/api/v1/kill-switches").with(MAKER)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+            .andExpect(jsonPath("$.data.length()").value(1))
+            .andExpect(jsonPath("$.data[0].paymentType").value("SG_FAST_ACCOUNT"))
+            .andExpect(jsonPath("$.data[0].killSwitch").value(true))
+            .andExpect(jsonPath("$.data[0].changeId").value("ksc_off"));
+    }
+
+    @Test
+    void switchingOnAgainClearsEveryNameSoNoHiddenSwitchStays() throws Exception {
+        stored("SG_FAST", true, "ksc_old", "2026-12-01T00:00:00Z");
+        stored("SG_FAST_ACCOUNT", true, "ksc_new", "2026-12-02T00:00:00Z");
+        stored("SG_P2P", true, "ksc_p2p", "2026-12-02T00:00:00Z");
+        killSwitches.upsertSwitch(new TypeKillSwitch("bank-b", "SG_FAST", true, "Hub outage", "ksc_b", "op-maker", "op-checker",
+            Instant.parse("2026-12-01T00:00:00Z")));
+
+        // The operator asks under the older name; the request carries the name the switch is kept under.
+        String id = changeIdOf(proposeType(" SG_FAST ", false, "k-on").andExpect(status().isCreated())
+            .andExpect(jsonPath("$.paymentType").value("SG_FAST_ACCOUNT")));
+        assertThat(stops("SG_FAST_ACCOUNT")).isTrue();
+        decide(id, "approve", CHECKER, "a-on").andExpect(status().isOk());
+
+        assertThat(stops("SG_FAST_ACCOUNT")).isFalse();
+        assertThat(jdbc.sql("SELECT payment_type || ':' || switch_off FROM pay_kill_switch WHERE tenant_id = 'bank-a' ORDER BY payment_type")
+            .query(String.class).list()).containsExactly("SG_FAST_ACCOUNT:false", "SG_P2P:true");
+        assertThat(jdbc.sql("SELECT switch_off FROM pay_kill_switch WHERE tenant_id = 'bank-b'").query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
+    void aRequestMadeBeforeTheFixUnderAnOlderNameStillAppliesToTheRightType() throws Exception {
+        String id = changeIdOf(proposeType("SG_FAST_ACCOUNT", true, "k-1").andExpect(status().isCreated()));
+        jdbc.sql("UPDATE pay_kill_switch_change SET payment_type = 'SG_FAST'").update();
+
+        mvc.perform(get("/api/v1/kill-switch-changes?status=PENDING_APPROVAL").with(CHECKER)).andExpect(status().isOk())
+            .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].paymentType").value("SG_FAST_ACCOUNT"));
+        decide(id, "approve", CHECKER, "a-1").andExpect(status().isOk()).andExpect(jsonPath("$.paymentType").value("SG_FAST_ACCOUNT"));
+        assertThat(stops("SG_FAST_ACCOUNT")).isTrue();
+    }
+
+    @Test
+    void aTypeNoOrderUsesIsRefusedAndNothingIsSaved() throws Exception {
+        proposeType("SG_INTERNAL_THIRD_PARTY", true, "k-1").andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.code").value("PAYMENT_TYPE_UNKNOWN"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_kill_switch_change").query(Integer.class).single()).isZero();
+
+        // One that was already waiting cannot be approved, only rejected; one already in force is not shown as stopping something.
+        String id = changeIdOf(proposeType("SG_P2P", true, "k-2").andExpect(status().isCreated()));
+        jdbc.sql("UPDATE pay_kill_switch_change SET payment_type = 'SG_INTERNAL_THIRD_PARTY'").update();
+        decide(id, "approve", CHECKER, "a-1").andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.code").value("PAYMENT_TYPE_UNKNOWN"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_kill_switch").query(Integer.class).single()).isZero();
+        decide(id, "reject", CHECKER, "r-1").andExpect(status().isOk());
+        stored("SG_INTERNAL_THIRD_PARTY", true, "ksc_old", "2026-12-01T00:00:00Z");
+        mvc.perform(get("/api/v1/kill-switches").with(MAKER)).andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void theServerNamesEachTypeASwitchCanBeSetOnOnce() throws Exception {
+        String body = mvc.perform(get("/api/v1/kill-switches").with(MAKER)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+            .andReturn().getResponse().getContentAsString();
+        List<String> offered = com.jayway.jsonpath.JsonPath.read(body, "$.paymentTypes");
+        assertThat(offered).doesNotHaveDuplicates().containsExactlyInAnyOrderElementsOf(NAMES.keySet());
     }
 }

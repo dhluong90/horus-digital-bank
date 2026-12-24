@@ -70,7 +70,7 @@ export function LimitsScreen() {
           </button>
         ))}
       </div>
-      {form === 'limit' ? <LimitForm knownTypes={[...new Set((caps.data?.data ?? []).map((c) => c.limitType))]} /> : <SwitchForm />}
+      {form === 'limit' ? <LimitForm knownTypes={[...new Set((caps.data?.data ?? []).map((c) => c.limitType))]} /> : <SwitchForm paymentTypes={switches.data?.paymentTypes ?? []} />}
     </>
   );
 
@@ -224,7 +224,12 @@ function LimitForm({ knownTypes }: { knownTypes: string[] }) {
   );
 }
 
-function SwitchForm() {
+/** The types a switch can be set on, as the payments API lists them, in the order of their wording. */
+export function switchTypeOptions(codes: readonly string[]): { code: string; label: string }[] {
+  return codes.map((code) => ({ code, label: word('paymentType', code) })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+function SwitchForm({ paymentTypes }: { paymentTypes: readonly string[] }) {
   const [type, setType] = useState('');
   const [stop, setStop] = useState(true);
   const [reason, setReason] = useState('');
@@ -242,9 +247,9 @@ function SwitchForm() {
         <label htmlFor="switch-type">{t('limits.colType')}</label>
         <select id="switch-type" className="select input" value={type} onChange={(e) => setType(e.target.value)}>
           <option value="">{t('limits.choose')}</option>
-          {appConfig().paymentTypes.map((x) => (
-            <option key={x} value={x}>
-              {word('paymentType', x)}
+          {switchTypeOptions(paymentTypes).map((x) => (
+            <option key={x.code} value={x.code}>
+              {x.label}
             </option>
           ))}
         </select>

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.30.0
+  version: 0.31.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -2749,7 +2749,9 @@ paths:
       summary: Propose switching a payment type off or on
       description: >-
         The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a different operator
-        approves it. Operator session only: a customer, exchanged or service token is refused with 403. Emits
+        approves it. A payment type known by more than one name has one switch, kept under the name its orders are sent under: the
+        answer names it, whichever name was asked for. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is
+        saved. Operator session only: a customer, exchanged or service token is refused with 403. Emits
         `payments.control.type-switch-proposed.v1` and writes an audit entry.
       security:
       - oidc:
@@ -2842,7 +2844,8 @@ paths:
       - kill-switch
       summary: Approve a proposed kill switch change
       description: >-
-        A second operator approves the change; it applies to the next new order. The proposer cannot approve their own change.
+        A second operator approves the change; it applies to the next new order of the payment type, under any of its names, and replaces
+        every switch stored for it. The proposer cannot approve their own change.
         Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
       security:
       - oidc:
@@ -2884,6 +2887,7 @@ paths:
       - KILL_SWITCH_CHANGE_STATE_CONFLICT
       - VERSION_CONFLICT
       - PRECONDITION_REQUIRED
+      - PAYMENT_TYPE_UNKNOWN
       - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -2951,7 +2955,9 @@ paths:
       tags:
       - kill-switch
       summary: List the kill switches in force
-      description: Lists the payment types that were ever switched and whether each is off now. Operator session only.
+      description: >-
+        Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now.
+        Off wins when an earlier release stored two names. `paymentTypes` lists the types a switch can be set on. Operator session only.
       security:
       - oidc:
         - payments:operator
@@ -8755,7 +8761,7 @@ components:
       properties:
         paymentType:
           type: string
-          description: A payment type code from the bank profile.
+          description: A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it.
         killSwitch:
           type: boolean
           description: true switches the type off for every customer; false switches it back on.
@@ -8848,6 +8854,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/KillSwitch'
+        paymentTypes:
+          type: array
+          description: The payment types a switch can be set on, each once, by code.
+          items:
+            type: string
+          example: [INTERNAL_TRANSFER, SG_BILL, SG_FAST_ACCOUNT, SG_P2P]
     BankLimitChangeList:
       type: object
       required:

@@ -61,7 +61,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Payment Order v2 (#274): the order store, the ACL clients, the hub event inbox and the hold releaser. */
 @Configuration
-@EnableConfigurationProperties(PaymentsV2Properties.class)
+@EnableConfigurationProperties({PaymentsV2Properties.class, KillSwitchProperties.class})
 class PaymentsV2Config {
 
     @Bean
@@ -223,8 +223,9 @@ class PaymentsV2Config {
 
     @Bean
     com.horus.bap.payments.application.port.in.PaymentTypesUseCase paymentTypesUseCase(OrderV2Policy policy,
-            com.horus.bap.payments.application.port.out.KillSwitchStore switches) {
-        return new com.horus.bap.payments.application.service.PaymentTypesService(policy, switches);
+            com.horus.bap.payments.application.port.out.KillSwitchStore switches,
+            com.horus.bap.payments.application.service.SwitchTypes types) {
+        return new com.horus.bap.payments.application.service.PaymentTypesService(policy, switches, types);
     }
 
     @Bean
@@ -252,6 +253,11 @@ class PaymentsV2Config {
     }
 
     @Bean
+    com.horus.bap.payments.application.service.SwitchTypes switchTypes(OrderV2Policy policy, KillSwitchProperties names) {
+        return new com.horus.bap.payments.application.service.SwitchTypes(policy.serviceLevels().keySet(), names.aliases(), names.notSent());
+    }
+
+    @Bean
     com.horus.bap.payments.application.port.out.KillSwitchStore killSwitchStore(org.springframework.jdbc.core.simple.JdbcClient jdbc) {
         return new com.horus.bap.payments.adapter.out.persistence.JdbcKillSwitchStore(jdbc);
     }
@@ -260,16 +266,17 @@ class PaymentsV2Config {
     com.horus.bap.payments.application.port.in.KillSwitchUseCase killSwitchUseCase(
             com.horus.bap.payments.application.port.out.KillSwitchStore store,
             com.horus.bap.payments.application.port.out.ControlStore audit, EventPublisher events, Clock clock,
-            OrderV2Policy policy) {
+            com.horus.bap.payments.application.service.SwitchTypes types) {
         return new com.horus.bap.payments.application.service.KillSwitchService(store, audit, events, clock,
-                com.horus.bap.commons.web.Ulid::next, type -> policy.serviceLevel(type).isPresent());
+                com.horus.bap.commons.web.Ulid::next, types);
     }
 
     @Bean
     com.horus.bap.payments.application.port.in.ControlGate controlGate(
             com.horus.bap.payments.application.port.out.ControlStore controls,
-            com.horus.bap.payments.application.port.out.KillSwitchStore switches, Clock clock) {
-        return new com.horus.bap.payments.application.service.ControlGateService(controls, switches, clock);
+            com.horus.bap.payments.application.port.out.KillSwitchStore switches,
+            com.horus.bap.payments.application.service.SwitchTypes types, Clock clock) {
+        return new com.horus.bap.payments.application.service.ControlGateService(controls, switches, types, clock);
     }
 
     @Bean

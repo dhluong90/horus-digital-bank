@@ -267,7 +267,7 @@ async function api(req, res, url) {
 
   // ---- M2 controls
   if (path === '/api/v1/bank-limit-caps' && method === 'GET') { if (!need(res, u, 'payments:read', 'payments:operator')) return; return json(res, 200, { data: S.caps }); }
-  if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.switches }); }
+  if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.switches, paymentTypes: ['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW'] }); }
   if (path === '/api/v1/payment-blocks' && method === 'GET') { if (!need(res, u, 'payments:read')) return; return json(res, 200, { data: S.blocks }); }
   for (const [base, list, idKey, scope] of [['bank-limit-changes', 'limitChanges', 'changeId', 'payments:operator'], ['kill-switch-changes', 'switchChanges', 'changeId', 'payments:operator']]) {
     if (path === `/api/v1/${base}` && method === 'GET') {

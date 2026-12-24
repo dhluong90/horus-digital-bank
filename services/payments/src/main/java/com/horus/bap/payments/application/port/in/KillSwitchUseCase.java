@@ -24,5 +24,9 @@ public interface KillSwitchUseCase {
 
     List<KillSwitchChange> list(String tenantId, KillSwitchChangeStatus status);
 
+    /** The state of each payment type that was ever switched, once, under the name its orders are sent under. */
     List<TypeKillSwitch> switches(String tenantId);
+
+    /** The payment types a switch can be set on, each once. */
+    List<String> switchableTypes();
 }

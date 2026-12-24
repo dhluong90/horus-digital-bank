@@ -54,7 +54,11 @@ A demo stack on an existing volume keeps its old rule sets, because they are see
 
 What a refused customer sees: the limit that refused, and the most they can send now across the payment type, the bank caps and their own limit (`limit.sendable` on `GET /v1/payments/{paymentId}`). A cap for one payment gives `PER_PAYMENT_LIMIT_EXCEEDED` and never speaks of today; a daily cap gives `LIMIT_EXCEEDED`. If the limits cannot be read, no figure is shown.
 
-How to switch off a payment type: `POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. Orders already sent are not touched.
+How to switch off a payment type: `POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. Orders already made are not touched, and that includes a payment the customer scheduled for a later day before the switch: it is still sent. A recurring payment makes a new order each time, so the switch stops it.
+
+In the back office, "Limits and switches", "Stop or resume" offers each type a customer can send once. "Pay Anyone to an account" stops payments to an account at another bank; PayNow has its own switch.
+
+Before #650 the form saved "Pay Anyone" as `SG_FAST` while the app sends `SG_FAST_ACCOUNT`, so the switch stopped nothing. After this update **a switch saved then starts to work at once**. Before you update, read `GET /api/v1/kill-switches`: resume each type you no longer want stopped. A type with two stored names shows once, and stopped wins. Resuming it removes both.
 
 ## Run it
 

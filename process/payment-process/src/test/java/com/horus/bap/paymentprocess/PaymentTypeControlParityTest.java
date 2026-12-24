@@ -27,7 +27,8 @@ import org.yaml.snakeyaml.Yaml;
  * every control rule set (eligibility, account validation, cooling-off, limits, step-up, screening, scam rules, notification,
  * duplicate check, payee confirmation) wherever {@code SG_P2P}, the reference proxy type, is named, and by the customer self-limit
  * list. A type of another kind must be one of the types known below, so a new kind has to be classified here on purpose.
- * The kill switch is keyed by the type text in its table (V27) and carries no list, so it needs no entry.
+ * The kill switch of a type is kept under the name its orders are sent under, so payments and the back office must know each type the
+ * process sends (#650).
  */
 @RuleSetTest("rules/pay-limits.yaml")
 class PaymentTypeControlParityTest {
@@ -306,5 +307,42 @@ class PaymentTypeControlParityTest {
         // Then payments.limit-types is that list: a bank limit can be set on each of them, and on nothing no payment counts under
         Map<String, Object> payments = (Map<String, Object>) yaml(ROOT.resolve("services/payments/src/main/resources/application.yml")).get("payments");
         assertThat((List<String>) payments.get("limit-types")).as("payments.limit-types").containsExactlyInAnyOrderElementsOf(counted);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> under(Map<String, Object> tree, String... path) {
+        Map<String, Object> node = tree;
+        for (String key : path) {
+            node = (Map<String, Object>) node.get(key);
+        }
+        return node;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void PAR_011_a_switch_can_be_set_on_each_type_the_process_sends_and_on_no_other() throws IOException {
+        // Given the types orders are sent under, and the types payments offers a switch for
+        Set<String> sent = under(yaml(Path.of("src/main/resources/application.yml")), "payment-process", "payment-types").keySet();
+        Map<String, Object> payments = yaml(ROOT.resolve("services/payments/src/main/resources/application.yml"));
+        Set<String> offered = new LinkedHashSet<>(under(payments, "payments", "v2", "payment-types").keySet());
+        Map<String, Object> killSwitch = under(payments, "payments", "kill-switch");
+        offered.removeAll(((Map<String, String>) killSwitch.get("aliases")).keySet());
+        offered.removeAll((List<String>) killSwitch.get("not-sent"));
+        // Then they are the same: a switch meets the orders it is for, and none is offered that stops nothing
+        assertThat(sent).isNotEmpty();
+        assertThat(offered).as("types a switch can be set on (payments.kill-switch)").containsExactlyInAnyOrderElementsOf(sent);
+    }
+
+    @Test
+    void PAR_012_the_back_office_names_each_type_a_switch_can_be_set_on_in_its_own_words() throws IOException {
+        // Given the wording table of the back office
+        String words = Files.readString(ROOT.resolve("channels/back-office-web/src/i18n/en.ts"));
+        Map<String, String> typeByWord = new LinkedHashMap<>();
+        for (String type : under(yaml(Path.of("src/main/resources/application.yml")), "payment-process", "payment-types").keySet()) {
+            Matcher m = Pattern.compile("'paymentType\\." + type + "': '([^']+)'").matcher(words);
+            // Then each type has a word, and no two types share one, so an operator cannot switch the wrong type
+            assertThat(m.find()).as("wording paymentType." + type + " in en.ts").isTrue();
+            assertThat(typeByWord.put(m.group(1), type)).as("types that read alike as " + m.group(1)).isNull();
+        }
     }
 }

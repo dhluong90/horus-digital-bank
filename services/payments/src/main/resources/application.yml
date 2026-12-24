@@ -113,6 +113,17 @@ payments:
     SG_BILL: BILL_PAYMENT
     SG_FAST_ACCOUNT: SG_FAST
     SG_INTERNAL_OWN: INTERNAL_TRANSFER
+  # One kill switch per kind of payment (#650). aliases: <other name of a payment type>: <the name its orders are sent under>. A switch is
+  # kept under the second name, and one stored under the first still stops those orders. These differ from limit-type-aliases on purpose:
+  # an own transfer has its own limit but is sent as INTERNAL_TRANSFER. A type with no other name needs no line.
+  # not-sent: types of the profile no order uses; a switch on one is refused. PaymentTypeControlParityTest holds both lists to the process.
+  kill-switch:
+    aliases:
+      SG_FAST: SG_FAST_ACCOUNT
+      BILL_PAYMENT: SG_BILL
+      OWN_TRANSFER: INTERNAL_TRANSFER
+      SG_INTERNAL_OWN: INTERNAL_TRANSFER
+    not-sent: [SG_INTERNAL_THIRD_PARTY]
   # Scheduled and recurring payments (#311, #312, D-111): the working-day calendar of the bank profile (sg-banking) and the two jobs.
   # A date on a weekend day or a holiday moves to the next working day; a recurring plan keeps its own date. Operations keep the holiday
   # list; these are the Singapore public holidays that the demo needs.

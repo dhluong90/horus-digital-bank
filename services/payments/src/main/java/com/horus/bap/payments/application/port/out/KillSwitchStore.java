@@ -3,6 +3,7 @@ package com.horus.bap.payments.application.port.out;
 import com.horus.bap.payments.domain.model.KillSwitchChange;
 import com.horus.bap.payments.domain.model.KillSwitchChangeStatus;
 import com.horus.bap.payments.domain.model.TypeKillSwitch;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -22,5 +23,6 @@ public interface KillSwitchStore {
 
     List<TypeKillSwitch> listSwitches(String tenantId);
 
-    Optional<TypeKillSwitch> findSwitch(String tenantId, String paymentType);
+    /** Removes the switches stored under these names. */
+    void deleteSwitches(String tenantId, Collection<String> paymentTypes);
 }

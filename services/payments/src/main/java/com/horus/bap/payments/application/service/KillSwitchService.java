@@ -15,7 +15,6 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -30,26 +29,23 @@ public class KillSwitchService implements KillSwitchUseCase {
     private final EventPublisher events;
     private final Clock clock;
     private final Supplier<String> ids;
-    private final Predicate<String> knownType;
+    private final SwitchTypes types;
 
     public KillSwitchService(KillSwitchStore store, ControlStore audit, EventPublisher events, Clock clock, Supplier<String> ids,
-                             Predicate<String> knownType) {
+                             SwitchTypes types) {
         this.store = store;
         this.audit = audit;
         this.events = events;
         this.clock = clock;
         this.ids = ids;
-        this.knownType = knownType;
+        this.types = types;
     }
 
     @Override
     public KillSwitchChange propose(Propose c) {
-        if (c.paymentType() == null || !knownType.test(c.paymentType().trim())) {
-            throw ProblemException.unprocessable("PAYMENT_TYPE_UNKNOWN", "Unknown payment type",
-                "Payment type " + c.paymentType() + " is not in the bank profile.");
-        }
+        requireSwitchable(c.paymentType());
         Instant now = clock.instant();
-        KillSwitchChange change = KillSwitchChange.propose(c.tenantId(), "ksc_" + ids.get(), c.paymentType(), c.switchOff(),
+        KillSwitchChange change = KillSwitchChange.propose(c.tenantId(), "ksc_" + ids.get(), types.canonical(c.paymentType()), c.switchOff(),
             c.reason(), c.actor(), now);
         store.insertChange(change);
         record(change, "TYPE_SWITCH_PROPOSED", c.actor(), change.reason(), now);
@@ -62,10 +58,13 @@ public class KillSwitchService implements KillSwitchUseCase {
     public KillSwitchChange approve(Approve c) {
         Instant now = clock.instant();
         KillSwitchChange change = lockPending(c.tenantId(), c.changeId(), c.expectedVersion());
+        requireSwitchable(change.paymentType());
         KillSwitchChange approved = decide(change, c.actor(), () -> change.approve(c.actor(), now));
         if (!store.updateChange(approved, change.version())) {
             throw new ControlVersionConflict("Kill switch change version changed concurrently");
         }
+        // One row stays, under the name orders are sent under, so no switch stored under another name is left behind.
+        store.deleteSwitches(approved.tenantId(), types.names(approved.paymentType()));
         store.upsertSwitch(new TypeKillSwitch(approved.tenantId(), approved.paymentType(), approved.switchOff(), approved.reason(),
             approved.changeId(), approved.proposedBy(), c.actor(), now));
         record(approved, "TYPE_SWITCH_APPROVED", c.actor(), approved.reason(), now);
@@ -93,21 +92,38 @@ public class KillSwitchService implements KillSwitchUseCase {
 
     @Override
     public KillSwitchChange get(String tenantId, String changeId) {
-        return store.findChange(tenantId, changeId).orElseThrow(() -> new KillSwitchChangeNotFound(changeId));
+        return store.findChange(tenantId, changeId).map(this::named).orElseThrow(() -> new KillSwitchChangeNotFound(changeId));
     }
 
     @Override
     public List<KillSwitchChange> list(String tenantId, KillSwitchChangeStatus status) {
-        return store.listChanges(tenantId, status);
+        return store.listChanges(tenantId, status).stream().map(this::named).toList();
     }
 
     @Override
     public List<TypeKillSwitch> switches(String tenantId) {
-        return store.listSwitches(tenantId);
+        return types.inForce(store.listSwitches(tenantId)).stream().filter(s -> types.canSwitch(s.paymentType())).toList();
+    }
+
+    @Override
+    public List<String> switchableTypes() {
+        return List.copyOf(types.offered());
+    }
+
+    private void requireSwitchable(String paymentType) {
+        if (!types.canSwitch(paymentType)) {
+            throw ProblemException.unprocessable("PAYMENT_TYPE_UNKNOWN", "Unknown payment type",
+                "No payment is sent as " + paymentType + ", so a switch on it would stop nothing.");
+        }
+    }
+
+    /** A change made before #650 may be stored under another name; everyone reads it under the name its switch is kept under. */
+    private KillSwitchChange named(KillSwitchChange change) {
+        return change.named(types.canonical(change.paymentType()));
     }
 
     private KillSwitchChange lockPending(String tenantId, String changeId, long expectedVersion) {
-        KillSwitchChange change = store.findChangeForUpdate(tenantId, changeId)
+        KillSwitchChange change = store.findChangeForUpdate(tenantId, changeId).map(this::named)
             .orElseThrow(() -> new KillSwitchChangeNotFound(changeId));
         if (change.version() != expectedVersion) {
             throw new ControlVersionConflict("Expected change version " + expectedVersion + " but found " + change.version());

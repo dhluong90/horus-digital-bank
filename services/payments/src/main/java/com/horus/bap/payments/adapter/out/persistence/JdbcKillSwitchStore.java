@@ -8,6 +8,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -89,9 +90,9 @@ public class JdbcKillSwitchStore implements KillSwitchStore {
     }
 
     @Override
-    public Optional<TypeKillSwitch> findSwitch(String tenantId, String paymentType) {
-        return jdbc.sql("SELECT * FROM pay_kill_switch WHERE tenant_id = ? AND payment_type = ?")
-            .params(tenantId, paymentType).query(JdbcKillSwitchStore::mapSwitch).optional();
+    public void deleteSwitches(String tenantId, Collection<String> paymentTypes) {
+        jdbc.sql("DELETE FROM pay_kill_switch WHERE tenant_id = ? AND payment_type = ANY (?)")
+            .params(tenantId, paymentTypes.toArray(String[]::new)).update();
     }
 
     private static KillSwitchChange mapChange(ResultSet rs, int row) throws SQLException {

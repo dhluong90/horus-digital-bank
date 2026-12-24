@@ -50,6 +50,12 @@ public record KillSwitchChange(
         return decide(KillSwitchChangeStatus.REJECTED, checker, why, now);
     }
 
+    /** The same change, read under another name of its payment type. */
+    public KillSwitchChange named(String type) {
+        return new KillSwitchChange(tenantId, changeId, type, switchOff, status, reason, proposedBy, proposedAt, decidedBy, decidedAt,
+            decisionReason, version);
+    }
+
     private KillSwitchChange decide(KillSwitchChangeStatus next, String checker, String why, Instant now) {
         if (!isPending()) {
             throw new IllegalStateException("Change " + changeId + " is " + status);

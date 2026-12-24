@@ -27,7 +27,7 @@ export interface AppConfig {
   timeZone: string;
   /** The bank's own currency, used for amount inputs. */
   currency: string;
-  /** Payment type codes of the bank profile, offered when a limit or switch is requested. */
+  /** Payment type codes of the bank profile, offered when a limit is requested. The types of a switch come from the payments API. */
   paymentTypes: readonly string[];
   /** Reasons offered when an evidence file is exported. */
   evidenceReasons: readonly string[];

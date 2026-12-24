@@ -139,7 +139,7 @@ test('M2: a checker approves a limit change and sees the cap before and after; t
 test('M2: a maker raises a kill switch request with thousand separators in the limit form', async ({ page }) => {
   await signInAs(page, 'aisha', '/limits');
   await page.getByTestId('form-switch').click();
-  await page.getByLabel('Payment type').selectOption('SG_FAST');
+  await page.getByLabel('Payment type').selectOption({ label: 'Pay Anyone to an account' });
   await page.locator('#switch-reason').fill('Hub maintenance window.');
   await page.getByTestId('send-switch').click();
   await expect(page.getByTestId('sent')).toBeVisible();
