@@ -61,7 +61,13 @@ answer_repeat "$id" "su-$run-d1"
 for _ in $(seq 1 30); do [[ "$(status "$id" | jq -r .status)" == PENDING_AUTH ]] && break; sleep 1; done
 challenge="$(api -H "Idempotency-Key: su-$run-c" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\"}}" \
   "$edge/v1/payments/step-ups" | jq -r .challengeId)"
-[[ "$challenge" == sup_* ]] || fail "no step-up challenge"
+if [[ "$challenge" != sup_* ]]; then
+  # A payment that never waits for confirmation was refused before: say why. The usual cause is an own limit left lowered by tools/demo-m2.sh
+  # (a raise waits 24 hours by design), which only `make demo-reset` clears.
+  now="$(status "$id")"; echo "payment $id ended: $(echo "$now" | jq -r '"\(.status) \(.reasonCode // "")"')" >&2
+  [[ "$(echo "$now" | jq -r '.reasonCode // empty')" == LIMIT_EXCEEDED ]] && echo "The payment was refused by a limit. If tools/demo-m2.sh ran on this stack, it left Satish's own SG_FAST limit at S\$30.00 (a raise waits 24 hours): run 'make demo-reset' and start this script again." >&2
+  fail "no step-up challenge"
+fi
 token="$(api -H "Idempotency-Key: su-$run-v" -d "{\"proof\":\"$code\"}" "$edge/v1/payments/step-ups/$challenge/verify" | jq -r .stepUpToken)"
 [[ "$token" == sut_* ]] || fail "step-up not verified"
 # The payment reaches PENDING_AUTH a moment after it starts; until then the answer is 409 PAYMENT_NOT_PENDING.
