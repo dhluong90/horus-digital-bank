@@ -2,7 +2,7 @@ import type { BankLimitChange, KillSwitchChange, PaymentBlock, RepairCase } from
 import type { Schemas } from '../../api/client';
 import { formatMoney } from '../../money';
 import { t } from '../../i18n';
-import { customerLabel, word } from '../../labels';
+import { customerLabel, limitTypeWord, word } from '../../labels';
 import { SCOPE } from '../../config';
 import { formatWhen } from '../../time';
 import type { DiffRowData } from '../../components/parts';
@@ -39,7 +39,7 @@ export function repairItem(c: RepairCase): ApprovalItem {
     preparedBy: c.preparedBy ?? '',
     preparedByName: c.preparedByName,
     preparedAt: c.preparedAt ?? c.openedAt,
-    preparerFallback: t('who.colleague'),
+    preparerFallback: t('who.maker'),
     decideScope: SCOPE.check,
     version: undefined,
     repair: c,
@@ -51,7 +51,7 @@ export function limitItem(c: BankLimitChange): ApprovalItem {
     key: `limit:${c.changeId}`,
     kind: 'limit',
     id: c.changeId,
-    title: t('approvals.limitTitle', { type: word('paymentType', c.limitType) }),
+    title: t('approvals.limitTitle', { type: limitTypeWord(c.limitType), channel: word('channel', c.channel) }),
     typeLabel: t('approvals.type.limit'),
     preparedBy: c.proposedBy,
     preparedByName: undefined,
@@ -105,12 +105,17 @@ export function sortOldestFirst(items: readonly ApprovalItem[]): ApprovalItem[] 
 const NONE = '—';
 
 /** The caps in force, as the API reports them, keyed by limit type and channel. */
+/** "Pay Anyone, Web": the payment type and the channel a cap is for, so two caps of one type never read alike. */
+export function appliesTo(cap: { limitType: string; channel: string }): string {
+  return t('limits.appliesTo', { type: limitTypeWord(cap.limitType), channel: word('channel', cap.channel) });
+}
+
 export function limitDiff(change: BankLimitChange, caps: readonly Schemas['BankLimitCap'][]): DiffRowData[] {
   const now = caps.find((c) => c.limitType === change.limitType && c.channel === change.channel);
   return [
     { label: t('diff.daily'), before: now ? formatMoney(now.dailyLimit) : t('diff.noCap'), after: formatMoney(change.dailyLimit) },
     { label: t('diff.perPayment'), before: now ? formatMoney(now.perPaymentLimit) : t('diff.noCap'), after: formatMoney(change.perPaymentLimit) },
-    { label: t('diff.appliesTo'), before: word('paymentType', change.limitType), after: word('paymentType', change.limitType) },
+    { label: t('diff.appliesTo'), before: appliesTo(change), after: appliesTo(change) },
     { label: t('diff.starts'), before: NONE, after: t('diff.atOnce') },
   ];
 }
