@@ -30,6 +30,31 @@ VALUES ('bank-a', 'pmt_01JD0000000000000000SEED02', 'SG_FAST_ACCOUNT', 'C-1001',
         now() - interval '30 hours', false)
 ON CONFLICT (tenant_id, payment_id) DO NOTHING;
 
+-- The daily limit of these orders (#636). The app shows the day's orders as used, and a payment may take what the limit counter leaves, so the
+-- seed reserves what its orders count: the amount a refusal offers is then the amount that goes through. Each order's own business date is
+-- used, and the counter grows only by reservations this run has added, so a second run, also on a later day, changes nothing.
+WITH reserved AS (
+    INSERT INTO pay_limit_reservation (tenant_id, reservation_id, reservation_key, payment_id, party_id, limit_type, business_date, amount_minor,
+                                       currency, limit_minor, status, expires_at, created_at, pinned_at)
+    SELECT tenant_id, replace(payment_id, 'pmt_', 'lim_'), 'pay:' || payment_id, payment_id, party_id, 'SG_FAST', business_date, amount_minor,
+           currency, 20000000, CASE status WHEN 'SETTLED' THEN 'CONSUMED' ELSE 'RESERVED' END, created_at + interval '1 day', created_at, submitted_at
+      FROM pay_order
+     WHERE tenant_id = 'bank-a' AND limit_reservation_id IS NULL AND status IN ('UNKNOWN', 'SENT', 'SETTLED')
+       AND payment_id IN ('pmt_01JD0000000000000000SEED01', 'pmt_01JD0000000000000000SEED02', 'pmt_01JD0000000000000000SEED03')
+    ON CONFLICT DO NOTHING
+    RETURNING tenant_id, reservation_id, payment_id, party_id, limit_type, business_date, amount_minor, currency
+), linked AS (
+    UPDATE pay_order o SET limit_reservation_id = r.reservation_id
+      FROM reserved r
+     WHERE o.tenant_id = r.tenant_id AND o.payment_id = r.payment_id
+)
+INSERT INTO pay_limit_counter (tenant_id, party_id, limit_type, business_date, currency, reserved_minor)
+SELECT tenant_id, party_id, limit_type, business_date, currency, sum(amount_minor)
+  FROM reserved
+ GROUP BY tenant_id, party_id, limit_type, business_date, currency
+ON CONFLICT (tenant_id, party_id, limit_type, business_date, currency)
+DO UPDATE SET reserved_minor = pay_limit_counter.reserved_minor + excluded.reserved_minor, updated_at = now();
+
 INSERT INTO pay_rule_decision (tenant_id, decision_id, payment_id, decision_key, stage, rule_set, rule_set_version, rule_id, outcome, summary,
                                published_at, decided_at)
 VALUES ('bank-a', 'rdc_01JD0000000000000000SEED01', 'pmt_01JD0000000000000000SEED01', 'screening-1', 'SCREENING', 'payment-screening', 7,

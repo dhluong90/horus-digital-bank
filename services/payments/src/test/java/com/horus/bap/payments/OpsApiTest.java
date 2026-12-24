@@ -107,7 +107,8 @@ class OpsApiTest {
         jdbc.sql("ALTER TABLE pay_ops_audit DISABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_recon_audit DISABLE TRIGGER ALL").update();
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_repair_case, pay_repair_hub_check, pay_repair_audit, "
-                + "pay_rule_decision, pay_ops_audit, pay_match_run, pay_match_item, pay_money_case, pay_recon_audit, pay_alert").update();
+                + "pay_rule_decision, pay_ops_audit, pay_match_run, pay_match_item, pay_money_case, pay_recon_audit, pay_alert, "
+                + "pay_limit_counter, pay_limit_reservation").update();
         jdbc.sql("ALTER TABLE pay_repair_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_ops_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_recon_audit ENABLE TRIGGER ALL").update();
@@ -582,10 +583,8 @@ class OpsApiTest {
 
     @Test
     void theDemoSeedHoldsAnUnknownOrderAndTheDemoPathSettlesItWithTwoPeople() throws Exception {
-        var populator = new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
-                new org.springframework.core.io.ClassPathResource("db/seed/R__demo_seed.sql"));
-        populator.execute(dataSource);
-        populator.execute(dataSource); // repeatable: a second run changes nothing
+        demoSeed();
+        demoSeed(); // repeatable: a second run changes nothing
         String seededOrder = "pmt_01JD0000000000000000SEED01";
         String seededCase = "rpr_01JD0000000000000000SEED01";
         mvc.perform(get("/api/v1/repair-cases/" + seededCase).with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
@@ -609,5 +608,59 @@ class OpsApiTest {
         mvc.perform(post(base + "approve").with(daniel()).header("Idempotency-Key", "d4").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.outcome").value("SETTLED"));
         assertThat(jdbc.sql("SELECT status FROM pay_order WHERE payment_id = ?").param(seededOrder).query(String.class).single()).isEqualTo("SETTLED");
+        // Settled money stays in the day's limit, and the reservation of the order is closed with it.
+        assertThat(fastCounter()).isEqualTo(37000);
+        assertThat(jdbc.sql("SELECT status FROM pay_limit_reservation WHERE payment_id = ?").param(seededOrder).query(String.class).single()).isEqualTo("CONSUMED");
+    }
+
+    // ---- the demo seed and the daily limit (#636) ---------------------------------------------------------------------
+
+    private void demoSeed() {
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new org.springframework.core.io.ClassPathResource("db/seed/R__demo_seed.sql")).execute(dataSource);
+    }
+
+    private static RequestPostProcessor reader() {
+        return jwt().jwt(j -> j.claim("tenant_id", TENANT)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+    }
+
+    private ResultActions reserveFast(String key, long amountMinor, long limitMinor) throws Exception {
+        return mvc.perform(post("/api/v1/limit-reservations").with(service()).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"partyId":"C-1001","limitType":"SG_FAST","amount":{"currency":"SGD","amountMinor":%d},
+                         "limit":{"currency":"SGD","amountMinor":%d},"reservationKey":"%s","ttlSeconds":600}""".formatted(amountMinor, limitMinor, key)));
+    }
+
+    private long fastCounter() {
+        return jdbc.sql("SELECT coalesce(sum(reserved_minor), 0) FROM pay_limit_counter WHERE tenant_id = 'bank-a' AND party_id = 'C-1001' "
+                + "AND limit_type = 'SG_FAST' AND business_date = (now() AT TIME ZONE 'Asia/Singapore')::date").query(Long.class).single();
+    }
+
+    /** What the customer reads as sent today comes from the orders, what a payment may take from the counter: the seed must keep them equal. */
+    @Test
+    void theDemoSeedReservesWhatItsOrdersShowAsUsedToday() throws Exception {
+        demoSeed();
+        demoSeed();
+        mvc.perform(get("/api/v2/payment-orders/pmt_01JD0000000000000000SEED02").with(reader())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.projectedDailyTotal.amountMinor").value(37000));
+        mvc.perform(get("/api/v1/limit-counters?partyId=C-1001&limitType=SG_FAST").with(reader())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(37000));
+        // Of a S$400.00 limit S$30.00 is left: one cent more is refused, exactly that goes through.
+        reserveFast("seed-over", 3001, 40000).andExpect(status().is4xxClientError());
+        reserveFast("seed-fits", 3000, 40000).andExpect(status().is2xxSuccessful());
+        assertThat(fastCounter()).isEqualTo(40000);
+        demoSeed(); // on a stack in use: the seed adds nothing to what the customer has paid since
+        assertThat(fastCounter()).isEqualTo(40000);
+    }
+
+    @Test
+    void aSeedRunOnALaterDayTakesNothingOfThatDaysLimit() {
+        demoSeed();
+        for (String table : List.of("pay_order", "pay_limit_reservation", "pay_limit_counter")) {
+            jdbc.sql("UPDATE " + table + " SET business_date = business_date - 5").update();
+        }
+        demoSeed();
+        assertThat(fastCounter()).isZero();
+        assertThat(jdbc.sql("SELECT sum(reserved_minor) FROM pay_limit_counter").query(Long.class).single()).isEqualTo(52000);
     }
 }
