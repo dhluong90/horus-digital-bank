@@ -154,6 +154,6 @@ test('one payment is counted as one payment', async ({ page }) => {
   await signInAs(page, 'aisha', '/search');
   await page.getByLabel('Reference').fill('pmt');
   await page.getByTestId('search-go').click();
-  await snap(page, 'search-one');
   await expect(page.getByText('1 payment found', { exact: true })).toBeVisible();
+  await snap(page, 'search-one');
 });
