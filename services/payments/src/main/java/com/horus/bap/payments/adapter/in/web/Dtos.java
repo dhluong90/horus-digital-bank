@@ -1,9 +1,11 @@
 package com.horus.bap.payments.adapter.in.web;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReleaseResult;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReservationView;
 import com.horus.bap.payments.application.port.in.OrderUseCase.Created;
+import com.horus.bap.payments.domain.model.AppliedLimits;
 import com.horus.bap.payments.domain.model.BankLimitCap;
 import com.horus.bap.payments.domain.model.KillSwitchChange;
 import com.horus.bap.payments.domain.model.TypeKillSwitch;
@@ -199,10 +201,21 @@ final class Dtos {
         }
     }
 
-    record LimitCounterDto(String partyId, String limitType, LocalDate businessDate, MoneyDto reservedTotal, Instant updatedAt) {
-        static LimitCounterDto of(LimitCounter c) {
-            return new LimitCounterDto(c.partyId(), c.limitType(), c.businessDate(), MoneyDto.of(c.reserved()), c.updatedAt());
+    record LimitCounterDto(String partyId, String limitType, LocalDate businessDate, MoneyDto reservedTotal, Instant updatedAt,
+                           AppliedLimitsDto limits) {
+        static LimitCounterDto of(LimitCounter c, AppliedLimits l) {
+            return new LimitCounterDto(c.partyId(), c.limitType(), c.businessDate(), MoneyDto.of(c.reserved()), c.updatedAt(),
+                new AppliedLimitsDto(orNull(l.bankDaily()), orNull(l.bankPerPayment()), orNull(l.customerDaily())));
         }
+
+        private static MoneyDto orNull(Money m) {
+            return m == null ? null : MoneyDto.of(m);
+        }
+    }
+
+    /** What applies on top of the rule set's limit; a field is left out when nothing is set. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record AppliedLimitsDto(MoneyDto bankDaily, MoneyDto bankPerPayment, MoneyDto customerDaily) {
     }
 
     /** Both modes of {@code createProxyLookup}: resolve mode has {@code method}, record mode does not. */
@@ -277,7 +290,7 @@ final class Dtos {
     }
 
     record MoneyFigureDto(String currency, long amountMinor) {
-        static MoneyFigureDto of(com.horus.bap.commons.money.Money m) {
+        static MoneyFigureDto of(Money m) {
             return m == null ? null : new MoneyFigureDto(m.currency().getCurrencyCode(), m.minorUnits());
         }
     }

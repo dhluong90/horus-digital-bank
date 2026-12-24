@@ -287,9 +287,9 @@ Steps:
 3. In a private window, as `op-checker`, open Approvals and the request. "What changes" reads "No bank cap" before, S$5,000.00 and S$200.00 after. "Approve".
 4. As `op-maker` open "Limits and switches". The cap is listed with channel "All channels".
 5. Wait 60 seconds. As `satish` in the customer app: Pay, "To an account number", "DBS Bank Ltd", `0123456789`, Continue, `Lim Mei Ling`, Continue. Type `250`, Review, "Send S$250.00".
-6. "Back to home". Do not use a "Send ... now" button on the refusal. Pay the same account S$15.00.
+6. "Back to home". Pay the same account S$15.00.
 
-Expected: step 3 shows "Approved. Two people agreed." Step 5 opens "Nothing was sent" and Everyday does not change. Step 6 ends "Sent". The figures on the refusal of step 5 are wrong today (#628), so do not read them aloud.
+Expected: step 3 shows "Approved. Two people agreed." Step 5 opens "Nothing was sent" and Everyday does not change. Step 6 ends "Sent". The refusal of step 5 reads "S$250 is above your limit for one payment. You can send up to S$200 in one payment." and offers "Send S$200 now".
 
 Keep the daily limit at `5000`. `demo-step-up.sh` already sent S$1,000.00 today, so a daily limit of S$200.00 would refuse the S$15.00 too.
 
@@ -343,7 +343,7 @@ Steps:
 1. Read section 2.
 2. As `op-maker` open "Limits and switches". Read the "Channel" column of "Bank limits in force".
 
-Expected: the script caps one payment at S$500.00 for all channels, S$200.00 for web and S$100.00 for mobile. The proposer cannot approve his own cap (`422 FOUR_EYES_REQUIRED`), and no new cap holds before approval. After approval S$250.00 on the web is `REJECTED LIMIT_EXCEEDED`. Step 2 shows three rows: All channels, Web, Mobile.
+Expected: the script caps one payment at S$500.00 for all channels, S$200.00 for web and S$100.00 for mobile. The proposer cannot approve his own cap (`422 FOUR_EYES_REQUIRED`), and no new cap holds before approval. After approval S$250.00 on the web is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED`. Step 2 shows three rows: All channels, Web, Mobile.
 
 ### AT-08 Own lower limit
 Capability: the customer lowers his own limit and is refused above it; a raise waits.

@@ -10,6 +10,8 @@ import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import com.horus.bap.paymentprocess.domain.model.LimitDecision;
+import com.horus.bap.paymentprocess.domain.model.LimitPosition;
+import com.horus.bap.paymentprocess.domain.model.LimitRefusal;
 import com.horus.bap.paymentprocess.domain.model.OverseasCreditor;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
@@ -266,9 +268,33 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
                 || !dailyLimit.currency().equals(projectedDailyTotal.currency())) {
             return null;
         }
+        return new LimitDecision.Detail(dailyLimit, withoutThisPayment(projectedDailyTotal, c), nextReset());
+    }
+
+    private static Money withoutThisPayment(Money projectedDailyTotal, PaymentCase c) {
         Money used = projectedDailyTotal.minus(c.amount());
-        Instant resetsAt = clock.instant().atZone(limitZone).toLocalDate().plusDays(1).atStartOfDay(limitZone).toInstant();
-        return new LimitDecision.Detail(dailyLimit, used.isNegative() ? Money.zero(used.currency().getCurrencyCode()) : used, resetsAt);
+        return used.isNegative() ? Money.zero(used.currency().getCurrencyCode()) : used;
+    }
+
+    private Instant nextReset() {
+        return clock.instant().atZone(limitZone).toLocalDate().plusDays(1).atStartOfDay(limitZone).toInstant();
+    }
+
+    @Override
+    public LimitRefusal recordLimitRefusal(String tenantId, String paymentId, String reasonCode, String reasonMessage, Money dailyLimit,
+                                           Money perPaymentLimit, Money projectedDailyTotal, LimitPosition position) {
+        PaymentCase current = cases.find(tenantId, paymentId).orElseThrow(() -> new CaseNotFound(paymentId));
+        Money ordersToday = projectedDailyTotal == null || !projectedDailyTotal.currency().equals(current.amount().currency()) ? null
+                : withoutThisPayment(projectedDailyTotal, current);
+        LimitRefusal refusal = LimitRefusal.of(reasonCode, reasonMessage, current.amount(),
+                new LimitRefusal.RuleLimits(dailyLimit, perPaymentLimit, ordersToday), position);
+        if (current.limitDecision() != null) {
+            LimitRefusal.Figures f = refusal.figures();
+            // Without figures the rule set's own limit must not stay behind: it is not the one that refused.
+            cases.update(current.withLimitDecision(current.limitDecision().withDetail(f == null ? null
+                    : new LimitDecision.Detail(f.daily(), f.used(), nextReset(), f.perPayment(), f.sendable(), f.ownLimit()))));
+        }
+        return refusal;
     }
 
     @Override

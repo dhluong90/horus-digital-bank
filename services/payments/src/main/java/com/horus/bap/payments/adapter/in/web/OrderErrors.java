@@ -19,6 +19,7 @@ import com.horus.bap.payments.application.service.ProxyLookupAlreadyConfirmed;
 import com.horus.bap.payments.application.service.ProxyLookupExpired;
 import com.horus.bap.payments.application.service.ProxyLookupNotFound;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -105,7 +106,10 @@ class OrderErrors {
 
     @ExceptionHandler(LimitExceeded.class)
     ResponseEntity<ProblemBody> limitExceeded(LimitExceeded e, HttpServletRequest r) {
-        return problems.problem(ProblemException.unprocessable("LIMIT_EXCEEDED", "Daily limit exceeded", e.getMessage()), r);
+        // The code stays LIMIT_EXCEEDED for every limit; the violation says which one refused (#628).
+        return problems.problem(new ProblemException(422, "LIMIT_EXCEEDED",
+                e.kind() == LimitExceeded.Kind.DAILY_LIMIT_EXCEEDED ? "Daily limit exceeded" : "Limit for one payment exceeded", e.getMessage(),
+                List.of(new ProblemBody.Violation("amount", e.kind().name(), e.getMessage()))), r);
     }
 
     @ExceptionHandler(LimitReservationNotFound.class)

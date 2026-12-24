@@ -145,7 +145,7 @@ public abstract class ContractBase {
         }
         // The limit stood at S$3,000 with S$1,200 used before the S$3,500 payment; the day resets at the next Singapore midnight.
         jdbc.sql("UPDATE prc_payment_case SET limit_rule_set = 'pay-limits', limit_rule_version = 1, limit_outcome = 'DECLINE', "
-                + "limit_rule_id = 'LIM-INT-DAILY', limit_daily_minor = 300000, limit_used_minor = 120000, "
+                + "limit_rule_id = 'LIM-INT-DAILY', limit_daily_minor = 300000, limit_used_minor = 120000, limit_sendable_minor = 180000, "
                 + "limit_resets_at = ? WHERE payment_id = 'pmt_01JD00000000000000000000C2'")
                 .param(java.sql.Timestamp.from(Instant.parse("2026-11-26T16:00:00Z"))).update();
     }

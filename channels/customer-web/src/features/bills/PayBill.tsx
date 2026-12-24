@@ -34,10 +34,11 @@ interface Props {
   onUpcoming: () => void;
   /** Where "Open Money Lock" goes from a refusal about locked money. */
   onOpenMoneyLock?: (() => void) | undefined;
+  onOpenLimits?: (() => void) | undefined;
 }
 
 /** Pay a biller, the bank's own card or loan included. The server decides every check; this flow gathers the answers. */
-export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock }: Props) {
+export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenLimits }: Props) {
   const billers = useBillers();
   const [step, setStep] = useState<Step>('list');
   const [biller, setBiller] = useState<Biller | null>(null);
@@ -236,6 +237,7 @@ export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock }: Props
           onChange={() => restart()}
           onExit={onExit}
           onOpenMoneyLock={onOpenMoneyLock}
+          onOpenLimits={onOpenLimits}
         />
       );
   }

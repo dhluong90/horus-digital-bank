@@ -2,7 +2,9 @@ package com.horus.bap.paymentprocess.application.port.out;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
+import com.horus.bap.paymentprocess.domain.model.LimitPosition;
 import java.time.Instant;
+import java.util.Optional;
 
 /**
  * Payment Order v2 in {@code payments} ({@code /api/v2/payment-orders}, ADR-0008) and its daily limit reservations. Every
@@ -120,6 +122,7 @@ public interface OrdersV2Gateway {
     record Reserved(String reservationId) implements Reservation {
     }
 
+    /** {@code reasonCode} is PER_PAYMENT_LIMIT_EXCEEDED when a cap for one payment refused, LIMIT_EXCEEDED when the day did. */
     record Exceeded(String reasonCode, String reasonMessage) implements Reservation {
     }
 
@@ -163,6 +166,13 @@ public interface OrdersV2Gateway {
 
     Reservation reserveLimit(String tenantId, String key, String partyId, String limitType, String paymentId, Money amount,
                              Money limit, String channel);
+
+    /**
+     * The day's reserved total and the limits that apply on this channel, read after a refusal.
+     *
+     * @return empty when payments cannot say; the refusal then carries no figure
+     */
+    Optional<LimitPosition> limitPosition(String tenantId, String partyId, String limitType, String currency, String channel);
 
     /** Releases the reservation of the payment, if any; releasing twice changes nothing. */
     void releaseLimit(String tenantId, String key, String reservationKey);

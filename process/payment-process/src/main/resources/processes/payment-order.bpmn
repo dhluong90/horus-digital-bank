@@ -621,19 +621,69 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
-    <bpmn:serviceTask id="reject-limit" name="Reject order (limit)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
+    <!-- Refused by a limit (#628): the rule set, the bank's caps and the customer's own limit all apply, so the limits in force are read and
+         the refusal names the one that binds. If they cannot be read the payment is refused all the same, without figures. -->
+    <bpmn:serviceTask id="read-limits-rule" name="Read the limits in force (rule set)" horus:mode="remote" horus:handler="payments.limitPosition" horus:resultVariable="limitPos">
+      <bpmn:extensionElements>
+        <horus:input name="customerId" value="${instance.customerId}"/>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="limitType" value="${instance.limit.limitType}"/>
+        <horus:input name="currency" value="${instance.currency}"/>
+        <horus:input name="limitChannel" value="${instance.limitChannel}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="record-refusal-rule" name="Name the limit that refused (rule set)" horus:handler="case.recordLimitRefusal" horus:resultVariable="limitRefusal">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="reasonCode" value="${instance.limit.reasonCode}"/>
         <horus:input name="reasonMessage" value="${instance.limit.reasonMessage}"/>
+        <horus:input name="dailyLimit" value="${instance.limit.dailyLimit}"/>
+        <horus:input name="perTxnLimit" value="${instance.limit.perTxnLimit}"/>
+        <horus:input name="projectedDailyTotal" value="${instance.order.projectedDailyTotal}"/>
+        <horus:input name="known" value="${instance.limitPos.known}"/>
+        <horus:input name="reserved" value="${instance.limitPos.reserved}"/>
+        <horus:input name="bankDaily" value="${instance.limitPos.bankDaily}"/>
+        <horus:input name="bankPerPayment" value="${instance.limitPos.bankPerPayment}"/>
+        <horus:input name="customerDaily" value="${instance.limitPos.customerDaily}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
-
-    <bpmn:serviceTask id="reject-reserve" name="Reject order (daily limit)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
+    <bpmn:serviceTask id="read-limits-reserve" name="Read the limits in force (reservation)" horus:mode="remote" horus:handler="payments.limitPosition" horus:resultVariable="limitPos">
+      <bpmn:extensionElements>
+        <horus:input name="customerId" value="${instance.customerId}"/>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="limitType" value="${instance.limit.limitType}"/>
+        <horus:input name="currency" value="${instance.currency}"/>
+        <horus:input name="limitChannel" value="${instance.limitChannel}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="record-refusal-reserve" name="Name the limit that refused (reservation)" horus:handler="case.recordLimitRefusal" horus:resultVariable="limitRefusal">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="reasonCode" value="${instance.limitRes.reasonCode}"/>
         <horus:input name="reasonMessage" value="${instance.limitRes.reasonMessage}"/>
+        <horus:input name="dailyLimit" value="${instance.limit.dailyLimit}"/>
+        <horus:input name="perTxnLimit" value="${instance.limit.perTxnLimit}"/>
+        <horus:input name="projectedDailyTotal" value="${instance.order.projectedDailyTotal}"/>
+        <horus:input name="known" value="${instance.limitPos.known}"/>
+        <horus:input name="reserved" value="${instance.limitPos.reserved}"/>
+        <horus:input name="bankDaily" value="${instance.limitPos.bankDaily}"/>
+        <horus:input name="bankPerPayment" value="${instance.limitPos.bankPerPayment}"/>
+        <horus:input name="customerDaily" value="${instance.limitPos.customerDaily}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="reject-limit" name="Reject order (limit)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reasonCode" value="${instance.limitRefusal.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.limitRefusal.reasonMessage}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="reject-reserve" name="Reject order (limit in payments)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reasonCode" value="${instance.limitRefusal.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.limitRefusal.reasonMessage}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
@@ -783,15 +833,19 @@
     <bpmn:sequenceFlow id="limit-allow" sourceRef="limit-gw" targetRef="reserve-limit">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limit.outcome == 'ALLOW'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="limit-declined" sourceRef="limit-gw" targetRef="reject-limit"/>
+    <bpmn:sequenceFlow id="limit-declined" sourceRef="limit-gw" targetRef="read-limits-rule"/>
+    <bpmn:sequenceFlow id="f-read-limits-rule" sourceRef="read-limits-rule" targetRef="record-refusal-rule"/>
+    <bpmn:sequenceFlow id="f-refusal-rule" sourceRef="record-refusal-rule" targetRef="reject-limit"/>
 
     <bpmn:sequenceFlow id="f-reserve-gw" sourceRef="reserve-limit" targetRef="reserve-gw"/>
     <bpmn:sequenceFlow id="reserve-ok" sourceRef="reserve-gw" targetRef="scam-facts">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limitRes.outcome == 'RESERVED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="reserve-refused" sourceRef="reserve-gw" targetRef="reject-reserve">
+    <bpmn:sequenceFlow id="reserve-refused" sourceRef="reserve-gw" targetRef="read-limits-reserve">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limitRes.outcome == 'EXCEEDED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f-read-limits-reserve" sourceRef="read-limits-reserve" targetRef="record-refusal-reserve"/>
+    <bpmn:sequenceFlow id="f-refusal-reserve" sourceRef="record-refusal-reserve" targetRef="reject-reserve"/>
     <bpmn:sequenceFlow id="reserve-default-repair" sourceRef="reserve-gw" targetRef="repair-stub"/>
 
     <bpmn:sequenceFlow id="f-scam-facts-signals" sourceRef="scam-facts" targetRef="check-scam-signals"/>

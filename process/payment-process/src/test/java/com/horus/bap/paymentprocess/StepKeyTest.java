@@ -78,6 +78,12 @@ class StepKeyTest {
             }
 
             @Override
+            public java.util.Optional<com.horus.bap.paymentprocess.domain.model.LimitPosition> limitPosition(String tenantId, String partyId,
+                    String limitType, String currency, String channel) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public void releaseLimit(String tenantId, String key, String paymentId) {
                 throw new UnsupportedOperationException();
             }

@@ -26,7 +26,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         com.horus.bap.paymentprocess.application.port.out.RuleDecisionSink {
 
     /** What the simulated hub does with a submitted order. */
-    enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
+    enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, REJECT_AM14, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
 
     /** A Payment Order v2 as the fake payments service keeps it. */
     static final class V2 {
@@ -75,6 +75,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         limitChannels.clear();
         limitTypes.clear();
         limitCaps.clear();
+        limitPositions.clear();
+        limitsUnknown = false;
+        reserveRefusal = null;
         hubSubmissions.clear();
         byKey.clear();
         orderAmount.clear();
@@ -419,6 +422,12 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
                 o.iso = "BE01";
                 o.reasonCode = "NAME_MISMATCH";
             }
+            case REJECT_AM14 -> {
+                // payment-hub-acl maps AM14 to LIMIT_EXCEEDED: the hub's own limit, which nothing here knows.
+                o.status = "FAILED";
+                o.iso = "AM14";
+                o.reasonCode = "LIMIT_EXCEEDED";
+            }
             case PENDING_THEN_ACCEPT -> {
                 o.status = "ROUTED";
                 o.hubPending = true;
@@ -468,11 +477,31 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         calls.add("reserveLimit");
         limitChannels.add(channel == null ? "" : channel);
         limitTypes.add(limitType);
+        if (reserveRefusal != null) {
+            return reserveRefusal;
+        }
         Money cap = limitCaps.get(limitType);
         if (cap != null && amount.minorUnits() > cap.minorUnits()) {
             return new Exceeded("LIMIT_EXCEEDED", "Over the limit for " + limitType);
         }
         return limitExceeded ? new Exceeded("LIMIT_EXCEEDED", "Daily limit reached") : new Reserved("lim_" + paymentId.substring(4));
+    }
+
+    /**
+     * What payments says about the limits behind a refusal (#628); without one, the cap of {@link #limitCaps} as the customer's own limit and
+     * nothing used. Not in {@code calls}, so the exact call lists stay as they are.
+     */
+    public final Map<String, com.horus.bap.paymentprocess.domain.model.LimitPosition> limitPositions = new java.util.concurrent.ConcurrentHashMap<>();
+    /** When set, the refusal every reservation gets. */
+    volatile Exceeded reserveRefusal;
+    /** When set, payments cannot say which limits apply. */
+    public volatile boolean limitsUnknown;
+
+    @Override
+    public Optional<com.horus.bap.paymentprocess.domain.model.LimitPosition> limitPosition(String tenantId, String partyId, String limitType,
+                                                                                         String currency, String channel) {
+        return limitsUnknown ? Optional.empty() : Optional.of(limitPositions.getOrDefault(limitType,
+                new com.horus.bap.paymentprocess.domain.model.LimitPosition(Money.zero(currency), null, null, limitCaps.get(limitType))));
     }
 
     @Override

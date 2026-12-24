@@ -157,13 +157,15 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record LimitDto(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt) {
+    record LimitDto(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt, MoneyDto perPayment, MoneyDto sendable,
+                    Boolean ownLimit) {
         PaymentStatus.LimitDetail toDomain() {
-            return new PaymentStatus.LimitDetail(money(daily), money(usedToday), money(remaining), resetsAt);
+            return new PaymentStatus.LimitDetail(money(daily), money(usedToday), money(remaining), resetsAt, money(perPayment), money(sendable),
+                    Boolean.TRUE.equals(ownLimit));
         }
 
         private static Money money(MoneyDto m) {
-            return Money.ofMinor(m.currency(), m.amountMinor());
+            return m == null ? null : Money.ofMinor(m.currency(), m.amountMinor());
         }
     }
 

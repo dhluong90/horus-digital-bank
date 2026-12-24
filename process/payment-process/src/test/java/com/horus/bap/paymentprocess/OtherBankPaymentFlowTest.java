@@ -342,6 +342,20 @@ class OtherBankPaymentFlowTest {
                 .containsOnlyOnce("submitToHub");
     }
 
+    /** #632: the hub's own limit refused, so the figures of the payment type, stored when the rules allowed it, do not explain it. */
+    @Test
+    void aRefusalByTheHubsOwnLimitGivesNoFigure() throws Exception {
+        downstream.hub = FakeDownstreams.Hub.REJECT_AM14;
+        String id = paymentId(start("k-dbs-am14", toDbs(21_000, "DBSSSGSG", "0123456789")));
+
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("LIMIT_EXCEEDED");
+        assertThat(done.at("/limitDecision/outcome").asString()).isEqualTo("ALLOW");
+        assertThat(done.has("limit")).isFalse();
+        assertThat(downstream.calls).containsSubsequence("reserveLimit", "submitToHub", "releaseLimit");
+    }
+
     @Test
     void aLostHubAnswerIsRecoveredByAStatusQueryNeverByASecondSubmission() throws Exception {
         downstream.hub = FakeDownstreams.Hub.LOST_STATUS;

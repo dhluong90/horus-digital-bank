@@ -300,7 +300,7 @@ expect "three caps in force after the second person approved" "$(jq -r '.data | 
 # S$100.00: S$250.00 is over the stricter WEB cap; S$150.00 is under it although it is over the MOBILE cap.
 resv() { docker exec "$(dc ps -q postgres)" psql -U postgres -d payments -tAc "select limit_type from payments.pay_limit_reservation where payment_id='$1'" 2>/dev/null; }
 id="$(pay_dbs "m2-$run-cap1" 25000)"; s="$(settled "$id" 40)"
-if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$250.00 to another bank on the web is refused by the WEB cap on SG_FAST" "$id"
+if [[ "$(brief "$s")" == "REJECTED PER_PAYMENT_LIMIT_EXCEEDED" ]]; then ok "S\$250.00 to another bank on the web is refused by the WEB cap on SG_FAST" "$id"
 else bad "S\$250.00 to another bank on the web is refused by the WEB cap on SG_FAST" "$id $(accepted "$s"); reserved under limit type $(resv "$id")"; fi
 id="$(pay_dbs "m2-$run-cap3" 15000)"; s="$(settled "$id" 40)"
 expect "S\$150.00 passes: the MOBILE S\$100.00 cap does not apply to the web" "$(accepted "$s")" ACCEPTED "$id $(jq -c '{status, hold: (.hold != null)}' <<<"$s")"

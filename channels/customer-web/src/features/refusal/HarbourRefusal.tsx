@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { fetchPayment } from '../../api/queries';
 import { HarbourScene } from '../../components/Harbour';
 import { Icon } from '../../components/Icon';
@@ -31,15 +32,27 @@ export interface RefusalProps {
   onExit: () => void;
   /** Opens Money Lock from the refusal about locked money. */
   onOpenMoneyLock?: (() => void) | undefined;
+  /** Opens Limits from a refusal by the customer's own limit. */
+  onOpenLimits?: (() => void) | undefined;
 }
 
 /** A payment the bank refused, the same screen on every payment route. Calm, specific, and always with a next step. */
 export function HarbourRefusal(props: RefusalProps) {
   const limit = props.rejection?.limit ?? null;
+  const sheet = useRef<HTMLDivElement>(null);
+  // The button that sent the payment is gone: a keyboard or screen reader user starts at the heading, not at the top of the page.
+  useEffect(() => {
+    const heading = sheet.current?.querySelector('h1');
+    heading?.setAttribute('tabindex', '-1');
+    heading?.focus({ preventScroll: true });
+  }, []);
   const plan = refusalFor(props.rejection?.code ?? null, props.route, {
     amountEditable: props.amountEditable ?? true,
     canOpenMoneyLock: !!props.onOpenMoneyLock,
-    noLimitLeft: limit !== null && limit.remaining.amountMinor <= 0,
+    noLimitLeft: limit !== null && canSend(limit) === null,
+    sendableKnown: !!limit?.sendable,
+    onePaymentZero: limit !== null && canSend(limit) === null && limit.remaining.amountMinor > 0,
+    canChangeLimit: !!limit?.ownLimit && !!props.onOpenLimits,
   });
   return (
     <div className="view result">
@@ -47,9 +60,13 @@ export function HarbourRefusal(props: RefusalProps) {
       <button type="button" className="back" onClick={props.onExit} aria-label={t('common.back')}>
         <Icon name="back" />
       </button>
-      <div className="lsheet">
+      <div className="lsheet" ref={sheet}>
         {plan.kind === 'dailyLimit' ? (
           <OverLimit plan={plan} {...props} />
+        ) : plan.kind === 'onePayment' ? (
+          <OverOnePayment plan={plan} {...props} />
+        ) : plan.kind === 'limitZero' ? (
+          <LimitZero plan={plan} {...props} />
         ) : plan.kind === 'locked' ? (
           <LockedRefusal message={t(bodyKey(plan))}>
             <Actions plan={plan} props={props} />
@@ -64,6 +81,12 @@ export function HarbourRefusal(props: RefusalProps) {
   );
 }
 
+/** What can still be sent now: the server's figure over every limit, or what is left of the day from an older server. */
+function canSend(limit: DailyLimit): Money | null {
+  const most = limit.sendable ?? limit.remaining;
+  return most.amountMinor > 0 ? most : null;
+}
+
 type Step = Exclude<RefusalAction, 'sendLeft'>;
 
 const LABEL: Record<Step, MessageKey> = {
@@ -73,6 +96,7 @@ const LABEL: Record<Step, MessageKey> = {
   scanAgain: 'reject.scanAgain',
   payAgain: 'reject.holdAgain',
   moneyLock: 'ml.refusal.open',
+  changeLimit: 'limit.change',
   home: 'reject.close',
   done: 'common.done',
 };
@@ -88,6 +112,8 @@ function handlerOf(action: Step, p: RefusalProps): () => void {
       return p.onAgain ?? p.onChange;
     case 'moneyLock':
       return p.onOpenMoneyLock ?? p.onExit;
+    case 'changeLimit':
+      return p.onOpenLimits ?? p.onExit;
     case 'home':
     case 'done':
       return p.onExit;
@@ -140,9 +166,12 @@ function bodyOf(plan: RefusalPlan, rejection: Rejection | null): string | null {
   }
 }
 
+const titleOf = (plan: RefusalPlan, amount: Money | null): string =>
+  plan.namesAmount && amount ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: formatMoneyShort(amount) }) : t(titleKey(plan));
+
 function Refused(props: RefusalProps & { plan: RefusalPlan }) {
   const { plan, rejection, amount, enteredName } = props;
-  const title = plan.namesAmount && amount ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: formatMoneyShort(amount) }) : t(titleKey(plan));
+  const title = titleOf(plan, amount);
   const body = bodyOf(plan, rejection);
   return (
     <>
@@ -182,11 +211,48 @@ function CoolingOff(props: RefusalProps & { plan: RefusalPlan }) {
   );
 }
 
+/** Over the limit for one payment. The day has nothing to do with it: no gauge and no midnight, only the most that can go. */
+function OverOnePayment(props: RefusalProps & { plan: RefusalPlan }) {
+  const { rejection, amount, plan } = props;
+  const most = rejection?.limit ? canSend(rejection.limit) : null;
+  return (
+    <>
+      <div role="alert">
+        <NothingSent />
+        <h1>{titleOf(plan, amount)}</h1>
+        {most ? (
+          <p>
+            {t('limit.one.before')}
+            <b>{formatMoneyShort(most)}</b>
+            {t('limit.one.after')}
+          </p>
+        ) : null}
+      </div>
+      <Actions plan={plan} props={props} remaining={most} />
+    </>
+  );
+}
+
+/** The limit for one payment is zero: no amount would go, so the asked amount is not what to talk about. */
+function LimitZero(props: RefusalProps & { plan: RefusalPlan }) {
+  const zero = props.rejection?.limit?.sendable;
+  return (
+    <>
+      <div role="alert">
+        <NothingSent />
+        <h1>{t('limit.zero.title')}</h1>
+        {zero ? <p>{t('limit.zero.body', { limit: formatMoneyShort(zero) })}</p> : null}
+      </div>
+      <Actions plan={props.plan} props={props} />
+    </>
+  );
+}
+
 function OverLimit(props: RefusalProps & { plan: RefusalPlan }) {
   const { rejection, amount, toName, plan } = props;
   const limit = rejection?.limit ?? null;
   const asked = amount ? formatMoneyShort(amount) : null;
-  const remaining = limit && limit.remaining.amountMinor > 0 ? limit.remaining : null;
+  const remaining = limit ? canSend(limit) : null;
   return (
     <>
       <div role="alert">

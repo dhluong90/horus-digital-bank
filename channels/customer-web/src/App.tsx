@@ -76,13 +76,13 @@ function Signed() {
   };
 
   if (overlay === 'transfer' && accounts.length >= 2) {
-    return <TransferFlow accounts={accounts} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} />;
+    return <TransferFlow accounts={accounts} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'account' && accounts.length >= 1) {
-    return <PayAccount accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} />;
+    return <PayAccount accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if ((overlay === 'paynow' || overlay === 'qr') && accounts.length >= 1) {
-    return <PayProxy mode={overlay === 'qr' ? 'qr' : 'proxy'} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} />;
+    return <PayProxy mode={overlay === 'qr' ? 'qr' : 'proxy'} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'moneylock' && accounts.length >= 1) {
     return <MoneyLock accounts={accounts} onExit={close} />;
@@ -91,7 +91,7 @@ function Signed() {
     return <ActivityHub root="alerts" accounts={accounts} onExit={close} />;
   }
   if (overlay === 'bills' && accounts.length >= 1) {
-    return <PayBill accounts={accounts} onExit={close} onUpcoming={() => setOverlay('upcoming')} onOpenMoneyLock={() => setOverlay('moneylock')} />;
+    return <PayBill accounts={accounts} onExit={close} onUpcoming={() => setOverlay('upcoming')} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'upcoming') {
     return <Upcoming accounts={accounts} onPay={() => setOverlay('bills')} onExit={close} />;

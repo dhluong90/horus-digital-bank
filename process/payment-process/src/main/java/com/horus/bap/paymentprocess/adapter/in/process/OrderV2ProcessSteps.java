@@ -248,6 +248,29 @@ public final class OrderV2ProcessSteps {
         });
     }
 
+    /** Reads the limits behind a refusal (#628). With {@code known} false the refusal goes on without figures. */
+    public static ServiceAdapter limitPosition(OrderV2Steps steps) {
+        return new Remote("payments.limitPosition", call -> {
+            Map<String, Object> in = call.inputs();
+            String limitType = text(in, "limitType") == null ? text(in, "paymentType") : text(in, "limitType");
+            return AdapterResult.completed(steps.limitPosition(tenantId(call), text(in, "customerId"), limitType, text(in, "currency"),
+                    text(in, "limitChannel")).map(p -> {
+                        Map<String, Object> out = new java.util.LinkedHashMap<>();
+                        out.put("known", true);
+                        out.put("reserved", variable(p.reserved()));
+                        out.put("bankDaily", variable(p.bankDaily()));
+                        out.put("bankPerPayment", variable(p.bankPerPayment()));
+                        out.put("customerDaily", variable(p.customerDaily()));
+                        return out;
+                    }).orElse(Map.of("known", false, "reserved", "", "bankDaily", "", "bankPerPayment", "", "customerDaily", "")));
+        });
+    }
+
+    /** An absent amount reaches the process as an empty string (the engine treats null as missing). */
+    private static Object variable(Money m) {
+        return m == null ? "" : io.github.dhluong90.bpm.expr.api.Money.ofMinor(m.currency().getCurrencyCode(), m.minorUnits());
+    }
+
     public static ServiceAdapter releaseLimit(OrderV2Steps steps) {
         return new Remote("payments.releaseLimit", call -> {
             String paymentId = text(call.inputs(), "paymentId");

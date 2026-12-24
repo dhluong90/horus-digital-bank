@@ -1,6 +1,7 @@
 package com.horus.bap.payments.application.port.in;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.domain.model.AppliedLimits;
 import com.horus.bap.payments.domain.model.LimitCounter;
 import com.horus.bap.payments.domain.model.LimitReservation;
 import java.time.Instant;
@@ -60,6 +61,9 @@ public interface LimitUseCase {
     ReleaseResult releaseByKey(ReleaseByKey command);
 
     ReservationView getReservation(String tenantId, String reservationId);
+
+    /** The bank caps and the customer's own limit that apply to a payment on this channel; every cap when the channel is null. */
+    AppliedLimits getAppliedLimits(String tenantId, String partyId, String limitType, String channel, String currency);
 
     LimitCounter getCounter(String tenantId, String partyId, String limitType, LocalDate businessDate, String currency);
 }
