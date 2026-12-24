@@ -29,6 +29,12 @@ public interface PaymentsGateway {
     /** Throws {@code ProblemException} 422 BILLER_REFERENCE_INVALID when the reference does not fit the biller. */
     void checkBillReference(String tenantId, String partyId, String billerCode, String reference);
 
+    /**
+     * The hub's reference of the customer's own settled payment, read from the payment order (#597). Empty when the order has none yet,
+     * is not the customer's, or payments cannot be asked: the reference is a detail of the read, never a reason to fail it.
+     */
+    Optional<String> hubReference(String tenantId, String partyId, String paymentId);
+
     /** Empty when payments answers 204: the processor returned nothing for this customer. */
     Optional<com.horus.bap.paymentsbff.domain.model.BillerFigures> readBillerFigures(String tenantId, String partyId, String billerCode, String reference);
 }

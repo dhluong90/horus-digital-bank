@@ -10,7 +10,22 @@ import java.time.Instant;
 public record PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
                             String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
                             Instant completedAt, String authKind, Instant opensAt, Hold hold, EarlierPayment duplicateOf,
-                            java.time.LocalDate scheduledFor, OverseasView overseas, String channelType) {
+                            java.time.LocalDate scheduledFor, OverseasView overseas, String channelType, String hubReference) {
+
+    /** A status with no hub reference: every status but a settled payment whose reference payments gave (#597). */
+    public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
+                         String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
+                         Instant completedAt, String authKind, Instant opensAt, Hold hold, EarlierPayment duplicateOf,
+                         java.time.LocalDate scheduledFor, OverseasView overseas, String channelType) {
+        this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
+                completedAt, authKind, opensAt, hold, duplicateOf, scheduledFor, overseas, channelType, null);
+    }
+
+    /** The same status with the hub's reference of the settled payment; unchanged when the reference is null. */
+    public PaymentStatus withHubReference(String ref) {
+        return ref == null ? this : new PaymentStatus(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode,
+                reasonMessage, limit, createdAt, completedAt, authKind, opensAt, hold, duplicateOf, scheduledFor, overseas, channelType, ref);
+    }
 
     /** A status with no configured channel type: every payment but one of a PayNow type the bank added by configuration (AT-22). */
     public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
@@ -72,7 +87,7 @@ public record PaymentStatus(String paymentId, State status, String type, String 
     /** The same status with the hold's contact set; unchanged when there is no hold. */
     public PaymentStatus withHoldContact(CallBackContact contact) {
         return hold == null ? this : new PaymentStatus(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode,
-                reasonMessage, limit, createdAt, completedAt, authKind, opensAt, hold.withContact(contact), duplicateOf, scheduledFor, overseas, channelType);
+                reasonMessage, limit, createdAt, completedAt, authKind, opensAt, hold.withContact(contact), duplicateOf, scheduledFor, overseas, channelType, hubReference);
     }
 
     /** A status with no cooling-off end (#302): every status but a payment refused with COOLING_OFF_ACTIVE. */
