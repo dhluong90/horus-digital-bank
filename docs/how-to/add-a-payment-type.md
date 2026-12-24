@@ -88,4 +88,5 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 ## Limits of this guide
 
 - A type is switched off with the operator kill switch of payments, not by deleting these lines while payments are in flight.
+- If the row's `limitType` is not the payment type itself, name the pair in `payments.limit-type-aliases`; otherwise a bank cap on the type has no effect. `PaymentTypeControlParityTest` fails until it is there.
 - The profile line `limits.daily` documents the figure; the row in `pay-limits.yaml` is what the process applies, so change both together.

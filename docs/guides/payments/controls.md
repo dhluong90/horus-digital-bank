@@ -21,7 +21,8 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Eve
 | Setting | Default | Effect |
 |---|---|---|
 | `PAYMENTS_CUSTOMER_LIMITS_ENABLED` | `false` | `features.customerLimits` of the profile. Off answers `404 FEATURE_NOT_ENABLED` |
-| `PAYMENTS_CUSTOMER_LIMITS_TYPES` | `SG_P2P,SG_FAST,BILL_PAYMENT` | Types a customer may set a limit for |
+| `PAYMENTS_CUSTOMER_LIMITS_TYPES` | `SG_P2P,SG_FAMILY_ALLOWANCE,SG_FAST,BILL_PAYMENT` | Types a customer may set a limit for |
+| `payments.limit-type-aliases` | `SG_BILL: BILL_PAYMENT` and two more | Two names of one limit. A bill is `SG_BILL` in an order and counts under `BILL_PAYMENT` |
 | `PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT` | `PT24H` | Wait between a confirmed raise and the day it counts |
 | `payments.step-up-rule.cooling-off-enabled` | `false` in code, on in every bank profile (D-140) | Needs the `device_id` claim on the token; with it on and no claim, the rule fails closed |
 | `payments.step-up-rule.cooling-off-hours` | `12` | Length of the cooling-off |
@@ -32,6 +33,13 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Eve
 | `STEP_UP_MAX_REFUSED` | `3` | Refused tokens before the order expires with `STEP_UP_ATTEMPTS_EXCEEDED` |
 
 How to change a bank cap: an operator proposes it with `POST /api/v1/bank-limit-changes`; a different operator approves with `:approve` (`Idempotency-Key` and `If-Match` required). The same person approving gets `422 FOUR_EYES_REQUIRED`. Nothing applies before approval.
+
+Upgrading a running bank to the release with #641 (bills under their own limit), in this order:
+
+1. Publish the new `pay-limits` and `pay-account-validation` rule sets (import, request publish, approve by a second person). A deployment does not replace a rule set that exists.
+2. Deploy `payments`. Migration `V52` moves what bills used today from own transfers to Bills. Caps and own limits stored as `SG_BILL` keep their figures and apply from then on.
+
+A bill then has the bank default of the bill rows (S$10,000 a day and a payment in the app) in place of the S$3,000 it shared with own transfers.
 
 What a refused customer sees: the limit that refused, and the most they can send now across the payment type, the bank caps and their own limit (`limit.sendable` on `GET /v1/payments/{paymentId}`). A cap for one payment gives `PER_PAYMENT_LIMIT_EXCEEDED` and never speaks of today; a daily cap gives `LIMIT_EXCEEDED`. If the limits cannot be read, no figure is shown.
 

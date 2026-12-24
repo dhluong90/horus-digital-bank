@@ -29,9 +29,11 @@ public class BankLimitService implements BankLimitUseCase {
     private final Supplier<String> ids;
 
     private final LimitChannels channels;
+    private final LimitTypes types;
 
     public BankLimitService(BankLimitStore store, ControlStore audit, EventPublisher events, Clock clock, Supplier<String> ids,
-                            LimitChannels channels) {
+                            LimitChannels channels, LimitTypes types) {
+        this.types = types;
         this.channels = channels;
         this.store = store;
         this.audit = audit;
@@ -43,7 +45,7 @@ public class BankLimitService implements BankLimitUseCase {
     @Override
     public BankLimitChange propose(Propose c) {
         Instant now = clock.instant();
-        BankLimitChange change = BankLimitChange.propose(c.tenantId(), "bcc_" + ids.get(), c.limitType(), channels.requireKnown(c.channel()),
+        BankLimitChange change = BankLimitChange.propose(c.tenantId(), "bcc_" + ids.get(), types.canonical(c.limitType()), channels.requireKnown(c.channel()),
             c.dailyLimit(), c.perPaymentLimit(), c.reason(), c.actor(), now);
         store.insertChange(change);
         record(change, "BANK_LIMIT_PROPOSED", c.actor(), change.reason(), now);
@@ -60,7 +62,10 @@ public class BankLimitService implements BankLimitUseCase {
         if (!store.updateChange(approved, change.version())) {
             throw new ControlVersionConflict("Bank limit change version changed concurrently");
         }
-        store.upsertCap(new BankLimitCap(approved.tenantId(), approved.limitType(), approved.channel(),
+        // One cap per limit type and channel: what an earlier release stored under another name of the type is replaced, not kept beside it.
+        String limitType = types.canonical(approved.limitType());
+        store.removeCaps(approved.tenantId(), types.names(limitType), approved.channel());
+        store.upsertCap(new BankLimitCap(approved.tenantId(), limitType, approved.channel(),
             approved.dailyLimit(), approved.perPaymentLimit(), approved.changeId(), c.actor(), now));
         record(approved, "BANK_LIMIT_APPROVED", c.actor(), approved.reason(), now);
         events.controlChanged("payments.control.limit-cap-approved.v1", c.tenantId(), approved.changeId(), c.correlationId(),

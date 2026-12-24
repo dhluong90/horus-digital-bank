@@ -140,8 +140,9 @@ rules:
       limitType: "'SG_FAST'"
       reasonCode: "'OK'"
       reasonMessage: "'Within retail FAST limit.'"
+  # #641: SG_BILL is the profile's name of a bill, BILL_PAYMENT the limit type it counts under (payments.limit-type-aliases).
   - id: LIM-BILL-PWA
-    when: { paymentType: "== 'BILL_PAYMENT'", channel: "== 'PWA'" }
+    when: { paymentType: "in ['BILL_PAYMENT', 'SG_BILL']", channel: "== 'PWA'" }
     then:
       outcome: "'ALLOW'"
       dailyLimit: "10000 SGD"
@@ -150,7 +151,7 @@ rules:
       reasonCode: "'OK'"
       reasonMessage: "'Within bill payment PWA limit.'"
   - id: LIM-BILL-API
-    when: { paymentType: "== 'BILL_PAYMENT'", channel: "== 'API'" }
+    when: { paymentType: "in ['BILL_PAYMENT', 'SG_BILL']", channel: "== 'API'" }
     then:
       outcome: "'ALLOW'"
       dailyLimit: "50000 SGD"
@@ -179,6 +180,17 @@ rules:
       limitType: "'SG_SWIFT_OUT'"
       reasonCode: "'OK'"
       reasonMessage: "'Within the overseas transfer limit.'"
+  # #641: a transfer to another customer counts by itself, so a bank cap on that type holds and does not touch own transfers. The figures
+  # are the ones LIM-DEFAULT gave it; the reservation refuses above them.
+  - id: LIM-INT-THIRD-PARTY
+    when: { paymentType: "== 'SG_INTERNAL_THIRD_PARTY'" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "3000 SGD"
+      perTxnLimit: "3000 SGD"
+      limitType: "'SG_INTERNAL_THIRD_PARTY'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within the daily limit.'"
   - id: LIM-INT-DAILY
     when: { projectedDailyTotal: "> 3000 SGD" }
     then:

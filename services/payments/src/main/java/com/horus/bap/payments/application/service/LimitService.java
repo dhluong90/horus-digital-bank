@@ -8,6 +8,7 @@ import com.horus.bap.payments.application.port.out.CustomerLimitStore;
 import com.horus.bap.payments.application.port.out.LimitStore;
 import com.horus.bap.payments.domain.model.AppliedLimits;
 import com.horus.bap.payments.domain.model.BankLimitCap;
+import com.horus.bap.payments.domain.model.CustomerLimit;
 import com.horus.bap.payments.domain.model.LimitCounter;
 import com.horus.bap.payments.domain.model.LimitReservation;
 import com.horus.bap.payments.domain.model.ReservationStatus;
@@ -36,9 +37,11 @@ public class LimitService implements LimitUseCase, OrderLimits {
     private final ZoneId businessZone;
     private final Supplier<String> ids;
     private final LimitChannels channels;
+    private final LimitTypes types;
 
     public LimitService(LimitStore store, BankLimitStore bankCaps, CustomerLimitStore customerLimits, EventPublisher events, Clock clock,
-                        ZoneId businessZone, Supplier<String> ids, LimitChannels channels) {
+                        ZoneId businessZone, Supplier<String> ids, LimitChannels channels, LimitTypes types) {
+        this.types = types;
         this.customerLimits = customerLimits;
         this.channels = channels;
         this.store = store;
@@ -52,6 +55,7 @@ public class LimitService implements LimitUseCase, OrderLimits {
     @Override
     public ReservationView reserve(Reserve c) {
         Instant now = clock.instant();
+        String limitType = types.canonical(c.limitType());
         String channel = c.channel() == null || c.channel().isBlank() ? null : channels.requireKnown(c.channel());
         LocalDate businessDate = c.businessDate() != null ? c.businessDate() : now.atZone(businessZone).toLocalDate();
         String currency = c.amount().currency().getCurrencyCode();
@@ -62,13 +66,13 @@ public class LimitService implements LimitUseCase, OrderLimits {
             throw new IllegalArgumentException("expiresAt must be in the future");
         }
 
-        store.ensureCounter(c.tenantId(), c.partyId(), c.limitType(), businessDate, currency, now);
-        LimitCounter counter = store.findCounterForUpdate(c.tenantId(), c.partyId(), c.limitType(), businessDate, currency)
+        store.ensureCounter(c.tenantId(), c.partyId(), limitType, businessDate, currency, now);
+        LimitCounter counter = store.findCounterForUpdate(c.tenantId(), c.partyId(), limitType, businessDate, currency)
             .orElseThrow(() -> new IllegalStateException("Limit counter missing after ensure"));
 
         counter = expireForCounter(counter, now, c.correlationId());
         // The bank's approved caps and the customer's own limit (#300) can only lower what the rule set allows; the next payment sees them.
-        AppliedLimits limits = appliedLimits(c.tenantId(), c.partyId(), c.limitType(), channel, currency);
+        AppliedLimits limits = appliedLimits(c.tenantId(), c.partyId(), limitType, channel, currency);
         Money dailyLimit = limits.daily(c.limit());
         Money left = counter.left(dailyLimit);
         Money perPayment = limits.bankPerPayment();
@@ -92,7 +96,7 @@ public class LimitService implements LimitUseCase, OrderLimits {
             c.reservationKey(),
             c.paymentId(),
             c.partyId(),
-            c.limitType(),
+            limitType,
             businessDate,
             c.amount(),
             c.limit(),
@@ -142,7 +146,8 @@ public class LimitService implements LimitUseCase, OrderLimits {
     }
 
     @Override
-    public LimitCounter getCounter(String tenantId, String partyId, String limitType, LocalDate businessDate, String currency) {
+    public LimitCounter getCounter(String tenantId, String partyId, String type, LocalDate businessDate, String currency) {
+        String limitType = types.canonical(type);
         Instant now = clock.instant();
         LocalDate day = businessDate != null ? businessDate : now.atZone(businessZone).toLocalDate();
         return store.findCounter(tenantId, partyId, limitType, day, currency)
@@ -154,17 +159,19 @@ public class LimitService implements LimitUseCase, OrderLimits {
         return appliedLimits(tenantId, partyId, limitType, channel == null || channel.isBlank() ? null : channels.requireKnown(channel), currency);
     }
 
-    /** Without a channel every cap of the type applies. A raise of the customer's limit still waiting does not count. */
+    /**
+     * Every name of the type counts and the strictest wins (#641). Without a channel every cap of the type applies. A raise of the
+     * customer's limit still waiting does not count.
+     */
     private AppliedLimits appliedLimits(String tenantId, String partyId, String limitType, String channel, String currency) {
-        List<BankLimitCap> caps = bankCaps.findApplicableCaps(tenantId, limitType, channel);
-        Money customerDaily = customerLimits.find(tenantId, partyId, limitType).map(l -> l.effective()).orElse(null);
+        List<BankLimitCap> caps = bankCaps.findApplicableCaps(tenantId, types.names(limitType), channel);
+        List<Money> own = types.names(limitType).stream().flatMap(n -> customerLimits.find(tenantId, partyId, n).stream())
+            .map(CustomerLimit::effective).toList();
         for (BankLimitCap cap : caps) {
             requireCurrency("the bank cap for " + limitType, cap.dailyLimit(), currency);
         }
-        if (customerDaily != null) {
-            requireCurrency("the customer limit for " + limitType, customerDaily, currency);
-        }
-        return AppliedLimits.of(caps, customerDaily);
+        own.forEach(limit -> requireCurrency("the customer limit for " + limitType, limit, currency));
+        return AppliedLimits.of(caps, own.stream().min(Money::compareTo).orElse(null));
     }
 
     private static void requireCurrency(String what, Money limit, String currency) {

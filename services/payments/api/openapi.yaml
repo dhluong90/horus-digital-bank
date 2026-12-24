@@ -8485,7 +8485,10 @@ components:
           type: string
           minLength: 1
           maxLength: 40
-          description: The payment type bucket the cap applies to, as named by the limit rule set (for example SG_P2P).
+          description: |
+            The payment type bucket the cap applies to, as named by the limit rule set (for example SG_P2P). Another name of the same
+            limit is accepted and answered under the limit's own name: SG_BILL is BILL_PAYMENT, SG_FAST_ACCOUNT is SG_FAST,
+            SG_INTERNAL_OWN is INTERNAL_TRANSFER.
         channel:
           type: string
           minLength: 1

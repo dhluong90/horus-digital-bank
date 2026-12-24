@@ -47,6 +47,7 @@ class PayLimitsRuleSetTest {
                 "LIM-BILL-API",
                 "LIM-XB-PAYNOW",
                 "LIM-SWIFT-OUT",
+                "LIM-INT-THIRD-PARTY",
                 "LIM-INT-DAILY",
                 "LIM-INT-ALLOW",
                 "LIM-DEFAULT");
@@ -146,22 +147,29 @@ class PayLimitsRuleSetTest {
         assertThat(r.output("limitType", String.class)).isEqualTo("SG_FAST");
     }
 
+    /** #641: the app and the profile send SG_BILL; older callers say BILL_PAYMENT. Both are bills and share one limit. */
+    private static final String[] BILL_NAMES = {"BILL_PAYMENT", "SG_BILL"};
+
     @Test
     void billPaymentPwaLimit(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("BILL_PAYMENT", "PWA", "RETAIL", 8_540));
-        assertThat(r.matchedRuleIds()).containsExactly("LIM-BILL-PWA");
-        assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 1_000_000));
-        assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 1_000_000));
-        assertThat(r.output("limitType", String.class)).isEqualTo("BILL_PAYMENT");
+        for (String type : BILL_NAMES) {
+            DecisionResult r = rules.evaluate(inputs(type, "PWA", "RETAIL", 8_540));
+            assertThat(r.matchedRuleIds()).containsExactly("LIM-BILL-PWA");
+            assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 1_000_000));
+            assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 1_000_000));
+            assertThat(r.output("limitType", String.class)).isEqualTo("BILL_PAYMENT");
+        }
     }
 
     @Test
     void billPaymentApiLimit(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("BILL_PAYMENT", "API", "RETAIL", 100_000));
-        assertThat(r.matchedRuleIds()).containsExactly("LIM-BILL-API");
-        assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 5_000_000));
-        assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 2_500_000));
-        assertThat(r.output("limitType", String.class)).isEqualTo("BILL_PAYMENT");
+        for (String type : BILL_NAMES) {
+            DecisionResult r = rules.evaluate(inputs(type, "API", "RETAIL", 100_000));
+            assertThat(r.matchedRuleIds()).containsExactly("LIM-BILL-API");
+            assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 5_000_000));
+            assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 2_500_000));
+            assertThat(r.output("limitType", String.class)).isEqualTo("BILL_PAYMENT");
+        }
     }
 
     @Test
@@ -172,6 +180,18 @@ class PayLimitsRuleSetTest {
         assertThat(slice0Decline.output("reasonCode", String.class)).isEqualTo("LIMIT_EXCEEDED");
         assertThat(slice0Decline.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 300_000));
         assertThat(slice0Decline.output("limitType", String.class)).isEqualTo("INTERNAL_TRANSFER");
+    }
+
+    /** #641: a cap set on transfers to another customer must not land on own transfers. Same figures as before, its own counter. */
+    @Test
+    void aTransferToAnotherCustomerHasItsOwnCounter(RuleSetUnderTest rules) {
+        for (long projected : new long[] {20_000, 350_000}) {
+            DecisionResult r = rules.evaluate(inputs("SG_INTERNAL_THIRD_PARTY", "PWA", "RETAIL", projected));
+            assertThat(r.matchedRuleIds()).containsExactly("LIM-INT-THIRD-PARTY");
+            assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 300_000));
+            assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 300_000));
+            assertThat(r.output("limitType", String.class)).isEqualTo("SG_INTERNAL_THIRD_PARTY");
+        }
     }
 
     @Test
