@@ -3,6 +3,7 @@ package com.horus.bap.paymentsbff.application.service;
 import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
 import com.horus.bap.paymentsbff.application.port.out.CustomerContacts;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Start;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Started;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
@@ -14,11 +15,13 @@ public class PaymentsService implements PaymentsUseCase {
     private final PaymentProcess process;
     private final StepUpRateLimiter stepUpLimit;
     private final CustomerContacts contacts;
+    private final PaymentsGateway payments;
 
-    public PaymentsService(PaymentProcess process, StepUpRateLimiter stepUpLimit, CustomerContacts contacts) {
+    public PaymentsService(PaymentProcess process, StepUpRateLimiter stepUpLimit, CustomerContacts contacts, PaymentsGateway payments) {
         this.process = process;
         this.stepUpLimit = stepUpLimit;
         this.contacts = contacts;
+        this.payments = payments;
     }
 
     @Override
@@ -31,8 +34,11 @@ public class PaymentsService implements PaymentsUseCase {
         Optional<PaymentStatus> found = process.find(tenantId, customerId, paymentId);
         // Who calls and on which number only matters while the payment is held (screen 25). The number is the customer's own, read for the
         // token's customer; if the customer service cannot answer, the hold still shows its time and the screen has no number line.
+        // A settled payment carries the hub's reference, the one the customer quotes to the bank (#597); payments holds it on the order.
         return found.map(s -> s.status() == PaymentStatus.State.PENDING && s.hold() != null
-                ? s.withHoldContact(contacts.find(tenantId, customerId).orElse(null)) : s);
+                ? s.withHoldContact(contacts.find(tenantId, customerId).orElse(null)) : s)
+                .map(s -> s.status() == PaymentStatus.State.COMPLETED && s.hubReference() == null
+                        ? s.withHubReference(payments.hubReference(tenantId, customerId, paymentId).orElse(null)) : s);
     }
 
     @Override
