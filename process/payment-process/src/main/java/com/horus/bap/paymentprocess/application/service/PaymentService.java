@@ -292,7 +292,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
             LimitRefusal.Figures f = refusal.figures();
             // Without figures the rule set's own limit must not stay behind: it is not the one that refused.
             cases.update(current.withLimitDecision(current.limitDecision().withDetail(f == null ? null
-                    : new LimitDecision.Detail(f.daily(), f.used(), nextReset(), f.perPayment(), f.sendable()))));
+                    : new LimitDecision.Detail(f.daily(), f.used(), nextReset(), f.perPayment(), f.sendable(), f.ownLimit()))));
         }
         return refusal;
     }

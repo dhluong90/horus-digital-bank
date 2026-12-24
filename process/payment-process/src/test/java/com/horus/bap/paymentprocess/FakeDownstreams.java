@@ -26,7 +26,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         com.horus.bap.paymentprocess.application.port.out.RuleDecisionSink {
 
     /** What the simulated hub does with a submitted order. */
-    enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
+    enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, REJECT_AM14, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
 
     /** A Payment Order v2 as the fake payments service keeps it. */
     static final class V2 {
@@ -421,6 +421,12 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
                 o.status = "FAILED";
                 o.iso = "BE01";
                 o.reasonCode = "NAME_MISMATCH";
+            }
+            case REJECT_AM14 -> {
+                // payment-hub-acl maps AM14 to LIMIT_EXCEEDED: the hub's own limit, which nothing here knows.
+                o.status = "FAILED";
+                o.iso = "AM14";
+                o.reasonCode = "LIMIT_EXCEEDED";
             }
             case PENDING_THEN_ACCEPT -> {
                 o.status = "ROUTED";

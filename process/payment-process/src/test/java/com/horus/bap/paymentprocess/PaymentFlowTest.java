@@ -220,6 +220,23 @@ class PaymentFlowTest {
         assertThat(done.at("/limit/usedToday/amountMinor").asLong()).isEqualTo(19_000);
         assertThat(done.at("/limit/remaining/amountMinor").asLong()).isEqualTo(1_000);
         assertThat(done.at("/limit/sendable/amountMinor").asLong()).isEqualTo(1_000);
+        assertThat(done.at("/limit").has("ownLimit")).isFalse();
+    }
+
+    /** #628: Satish set S$30 a day himself, under the bank's S$5,000; the refusal says it is his own, so the app can offer to change it. */
+    @Test
+    void theCustomersOwnLimitIsToldAsHisOwn() throws Exception {
+        downstream.limitCaps.put("INTERNAL_TRANSFER", sgd(3_000));
+
+        String id = json.readTree(start("k-own-limit", body(4_100, FakeDownstreams.SAVINGS)).getResponse().getContentAsString())
+                .get("paymentId").asString();
+        JsonNode done = awaitFinished(id);
+
+        assertThat(done.get("reasonCode").asString()).isEqualTo("LIMIT_EXCEEDED");
+        assertThat(done.at("/limit/daily/amountMinor").asLong()).isEqualTo(3_000);
+        assertThat(done.at("/limit/sendable/amountMinor").asLong()).isEqualTo(3_000);
+        assertThat(done.at("/limit/ownLimit").asBoolean()).isTrue();
+        mvc.perform(get("/process/v1/payments/" + id).with(satish())).andExpect(openApi().isValid(SPEC));
     }
 
     /** #628: the rule set declines S$3,500 at S$3,000 a day, but the bank's cap for one payment is S$200: that is what is told. */

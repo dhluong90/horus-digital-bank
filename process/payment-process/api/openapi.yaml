@@ -945,8 +945,12 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: >-
-            The most one payment of this type can be now, under every limit that applies; zero when nothing can be sent today. Absent on a
-            payment declined before this field existed.
+            The most one payment of this type can be now, under every limit that applies; zero when nothing can be sent today.
+        ownLimit:
+          type: boolean
+          description: >-
+            True when `daily` is the limit the customer set, lower than every limit of the bank, so the customer can change it. Absent
+            otherwise.
     PaymentCase:
       type: object
       required:

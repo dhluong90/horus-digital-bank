@@ -33,7 +33,7 @@ class LimitRefusalTest {
         LimitRefusal r = refuse("LIMIT_EXCEEDED", 30_000, null, new LimitPosition(sgd(138_500), sgd(150_000), null, null));
 
         assertThat(r.reasonCode()).isEqualTo("LIMIT_EXCEEDED");
-        assertThat(r.figures()).isEqualTo(new LimitRefusal.Figures(sgd(150_000), sgd(138_500), null, sgd(11_500)));
+        assertThat(r.figures()).isEqualTo(new LimitRefusal.Figures(sgd(150_000), sgd(138_500), null, sgd(11_500), false));
     }
 
     @Test
@@ -42,6 +42,16 @@ class LimitRefusalTest {
 
         assertThat(r.figures().daily()).isEqualTo(sgd(140_000));
         assertThat(r.figures().sendable()).isEqualTo(sgd(1_500));
+        assertThat(r.figures().ownLimit()).isTrue();
+    }
+
+    /** Raising the own limit would not help when a bank limit is as low, so it is not named as the customer's own. */
+    @Test
+    void anOwnLimitThatIsNotTheLowestIsNotNamedAsTheCustomersOwn() {
+        assertThat(refuse("LIMIT_EXCEEDED", 30_000, null, new LimitPosition(sgd(138_500), sgd(140_000), null, sgd(140_000))).figures().ownLimit())
+                .isFalse();
+        assertThat(refuse("LIMIT_EXCEEDED", 30_000, null, new LimitPosition(sgd(138_500), sgd(140_000), null, sgd(150_000))).figures().ownLimit())
+                .isFalse();
     }
 
     @Test

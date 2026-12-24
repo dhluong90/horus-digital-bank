@@ -184,18 +184,20 @@ final class Dtos {
 
     /**
      * The limits as the customer sees them; {@code resetsAt} is when the day's total starts again and {@code sendable} the most one payment
-     * can be now. A refusal by the limit for one payment has them only when {@code sendable} is known.
+     * can be now. Without {@code sendable} there are no figures at all: a case that began before it was recorded, or a refusal by the payment
+     * hub, only holds the limits of the payment type, and those are not what refused (#628, #632). {@code ownLimit} is there only when true.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record LimitDetailDto(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt, MoneyDto perPayment, MoneyDto sendable) {
+    record LimitDetailDto(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt, MoneyDto perPayment, MoneyDto sendable,
+                          Boolean ownLimit) {
         static LimitDetailDto of(PaymentCase c) {
             LimitDecision.Detail d = c.limitDecision() == null ? null : c.limitDecision().detail();
-            if (d == null || !(LimitRefusal.DAILY.equals(c.reasonCode())
-                    || LimitRefusal.PER_PAYMENT.equals(c.reasonCode()) && d.sendable() != null)) {
+            if (d == null || d.sendable() == null
+                    || !(LimitRefusal.DAILY.equals(c.reasonCode()) || LimitRefusal.PER_PAYMENT.equals(c.reasonCode()))) {
                 return null;
             }
             return new LimitDetailDto(MoneyDto.of(d.daily()), MoneyDto.of(d.usedToday()), MoneyDto.of(d.remaining()), d.resetsAt(),
-                    d.perPayment() == null ? null : MoneyDto.of(d.perPayment()), d.sendable() == null ? null : MoneyDto.of(d.sendable()));
+                    d.perPayment() == null ? null : MoneyDto.of(d.perPayment()), MoneyDto.of(d.sendable()), d.ownLimit() ? Boolean.TRUE : null);
         }
     }
 

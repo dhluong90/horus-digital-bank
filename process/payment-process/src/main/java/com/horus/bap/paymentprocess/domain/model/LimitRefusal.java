@@ -15,8 +15,11 @@ public record LimitRefusal(String reasonCode, String reasonMessage, Figures figu
     public static final String DAILY = "LIMIT_EXCEEDED";
     public static final String PER_PAYMENT = "PER_PAYMENT_LIMIT_EXCEEDED";
 
-    /** {@code perPayment} is null when no limit for one payment applies; {@code sendable} is the most one payment can be now. */
-    public record Figures(Money daily, Money used, Money perPayment, Money sendable) {
+    /**
+     * {@code perPayment} is null when no limit for one payment applies; {@code sendable} is the most one payment can be now;
+     * {@code ownLimit} is true when {@code daily} is the limit the customer set, lower than the bank's.
+     */
+    public record Figures(Money daily, Money used, Money perPayment, Money sendable, boolean ownLimit) {
     }
 
     /** What the rule set gave: its limits, and the day's orders without this payment. */
@@ -30,9 +33,11 @@ public record LimitRefusal(String reasonCode, String reasonMessage, Figures figu
                 || !sameCurrency(amount, rule, position)) {
             return asRefused;
         }
-        Money daily = lowest(rule.daily(), position.bankDaily(), position.customerDaily());
+        Money bankDaily = lowest(rule.daily(), position.bankDaily());
+        Money daily = lowest(bankDaily, position.customerDaily());
         Money used = position.reserved();
         if (rule.ordersToday() != null && rule.ordersToday().compareTo(used) > 0) {
+            // The day's orders may include some that have reserved nothing yet: the amount offered is then lower than possible, never higher.
             used = rule.ordersToday();
         }
         Money left = used.compareTo(daily) >= 0 ? Money.zero(amount.currency().getCurrencyCode()) : daily.minus(used);
@@ -49,7 +54,7 @@ public record LimitRefusal(String reasonCode, String reasonMessage, Figures figu
                 ? "This payment is over the " + display(perPayment) + " limit for a single payment of this type."
                 : "This payment is over your daily limit of " + display(daily) + " for this type of payment. You have " + display(left)
                         + " left today.";
-        return new LimitRefusal(code, message, new Figures(daily, used, perPayment, sendable));
+        return new LimitRefusal(code, message, new Figures(daily, used, perPayment, sendable, daily.compareTo(bankDaily) < 0));
     }
 
     private static boolean sameCurrency(Money amount, RuleLimits rule, LimitPosition p) {

@@ -62,7 +62,7 @@ public class JdbcCaseStore implements CaseStore {
         LimitDecision d = c.limitDecision();
         jdbc.sql("UPDATE prc_payment_case SET status = ?, reason_code = ?, reason_message = ?, limit_rule_set = ?, "
                         + "limit_rule_version = ?, limit_outcome = ?, limit_rule_id = ?, limit_daily_minor = ?, limit_used_minor = ?, limit_resets_at = ?, "
-                        + "limit_per_payment_minor = ?, limit_sendable_minor = ?, "
+                        + "limit_per_payment_minor = ?, limit_sendable_minor = ?, limit_own = ?, "
                         + "hold_id = ?, journal_id = ?, completed_at = ?, stage = ?, profile_version = ?, attempts = ?, "
                         + "reservations = ?, limit_result = ?, reserve_result = ?, screen_result = ?, opens_at = ? "
                         + "WHERE tenant_id = ? AND payment_id = ?")
@@ -73,6 +73,7 @@ public class JdbcCaseStore implements CaseStore {
                         d == null || d.detail() == null ? null : Timestamp.from(d.detail().resetsAt()),
                         d == null || d.detail() == null || d.detail().perPayment() == null ? null : d.detail().perPayment().minorUnits(),
                         d == null || d.detail() == null || d.detail().sendable() == null ? null : d.detail().sendable().minorUnits(),
+                        d == null || d.detail() == null ? null : d.detail().ownLimit(),
                         c.holdId(), c.journalId(), c.completedAt() == null ? null : Timestamp.from(c.completedAt()),
                         c.stage(), c.profileVersion(), writeJson(c.attempts()), writeJson(c.reservations()),
                         writeJson(c.limit()), writeJson(c.reserve()), writeJson(c.screen()),
@@ -169,7 +170,7 @@ public class JdbcCaseStore implements CaseStore {
         String currency = rs.getString("currency");
         return new LimitDecision.Detail(Money.ofMinor(currency, daily), Money.ofMinor(currency, rs.getLong("limit_used_minor")),
                 rs.getTimestamp("limit_resets_at").toInstant(), optional(rs, "limit_per_payment_minor", currency),
-                optional(rs, "limit_sendable_minor", currency));
+                optional(rs, "limit_sendable_minor", currency), rs.getBoolean("limit_own"));
     }
 
     private static Money optional(ResultSet rs, String column, String currency) throws SQLException {
