@@ -103,7 +103,7 @@ class PaymentsConfig {
 
     @Bean
     com.horus.bap.payments.application.service.LimitTypes limitTypes(PaymentsProperties props) {
-        return new com.horus.bap.payments.application.service.LimitTypes(props.limitTypeAliases());
+        return new com.horus.bap.payments.application.service.LimitTypes(java.util.Set.copyOf(props.limitTypes()), props.limitTypeAliases());
     }
 
     @Bean

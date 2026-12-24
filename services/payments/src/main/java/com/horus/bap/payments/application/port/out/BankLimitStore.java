@@ -21,8 +21,12 @@ public interface BankLimitStore {
 
     void upsertCap(BankLimitCap cap);
 
-    /** Removes the caps of these names of one limit type for exactly this channel, before the newly approved cap is stored. */
-    void removeCaps(String tenantId, Set<String> limitTypeNames, String channel);
+    /**
+     * Removes the caps of these names of one limit type for exactly this channel, before the newly approved cap is stored.
+     *
+     * @return the caps removed, so the approval can say what it replaced
+     */
+    List<BankLimitCap> removeCaps(String tenantId, Set<String> limitTypeNames, String channel);
 
     List<BankLimitCap> listCaps(String tenantId);
 

@@ -242,8 +242,8 @@ class PaymentTypeControlParityTest {
         }
         List<String> gaps = new ArrayList<>();
         for (String type : types) {
-            // When a payment of the type is limited on the channels the process sends
-            for (String channel : List.of("PWA", "API")) {
+            // When a payment of the type is limited, on every channel the rule set declares
+            for (String channel : List.of("PWA", "API", "BRANCH")) {
                 String counted = limitTypeOf(limits, type, channel);
                 // Then its counter is the one the limit is stored under
                 if (!counted.equals(aliases().getOrDefault(type, type))) {
@@ -292,5 +292,19 @@ class PaymentTypeControlParityTest {
         }
         assertThat(checked).as("rows compared; the test must not pass by finding nothing").isGreaterThanOrEqualTo(4);
         assertThat(gaps).as("rules that treat the two names of a bill differently").isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void PAR_010_the_payments_service_knows_every_limit_type_the_rules_count_under() throws IOException {
+        // Given the counters the limit rules name; UNSUPPORTED is only ever declined
+        Set<String> counted = new LinkedHashSet<>();
+        for (Map<String, Object> rule : rules(Path.of("src/main/resources/rules/pay-limits.yaml"))) {
+            counted.addAll(literals(((Map<String, Object>) rule.get("then")).get("limitType")));
+        }
+        counted.remove("UNSUPPORTED");
+        // Then payments.limit-types is that list: a bank limit can be set on each of them, and on nothing no payment counts under
+        Map<String, Object> payments = (Map<String, Object>) yaml(ROOT.resolve("services/payments/src/main/resources/application.yml")).get("payments");
+        assertThat((List<String>) payments.get("limit-types")).as("payments.limit-types").containsExactlyInAnyOrderElementsOf(counted);
     }
 }

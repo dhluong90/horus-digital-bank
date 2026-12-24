@@ -86,4 +86,44 @@ class BillLimitTypeMigrationTest {
             }
         }
     }
+
+    /** The other two names of a limit take the same way: a proposal or a limit left behind would hide the limit in force from the checker. */
+    @Test
+    void waitingProposalsAndLimitsOfEveryOtherNameTakeTheLimitsOwnName() throws SQLException {
+        try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:17-alpine")) {
+            db.start();
+            flyway(db, "51").migrate();
+            try (Connection c = DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword()); Statement st = c.createStatement()) {
+                st.execute("SET search_path TO payments");
+                for (String[] pair : new String[][] {{"SG_BILL", "BILL_PAYMENT"}, {"SG_FAST_ACCOUNT", "SG_FAST"}, {"SG_INTERNAL_OWN", "INTERNAL_TRANSFER"}}) {
+                    st.execute("""
+                            INSERT INTO pay_bank_limit_cap (tenant_id, limit_type, channel, currency, daily_minor, per_payment_minor, change_id,
+                                approved_by, approved_at) VALUES
+                              ('bank-a', '%1$s', 'ALL', 'SGD', 500000, 1000, 'a-%1$s', 'op-checker', now()),
+                              ('bank-a', '%1$s', 'WEB', 'SGD', 500000, 700, 'w-%1$s', 'op-checker', now()),
+                              ('bank-a', '%2$s', 'WEB', 'SGD', 500000, 900, 'x-%1$s', 'op-checker', now()),
+                              ('bank-b', '%2$s', 'ALL', 'SGD', 400000, 2000, 'b-%1$s', 'op-checker', now());
+                            INSERT INTO pay_customer_limit (tenant_id, party_id, limit_type, currency, daily_minor, updated_at)
+                            VALUES ('bank-a', 'C-2001', '%1$s', 'SGD', 1000, now());
+                            INSERT INTO pay_bank_limit_change (tenant_id, change_id, limit_type, channel, currency, daily_minor, per_payment_minor,
+                                status, reason, proposed_by, proposed_at, decided_by, decided_at, version) VALUES
+                              ('bank-a', 'p-%1$s', '%1$s', 'ALL', 'SGD', 500000, 500000, 'PENDING_APPROVAL', 'r', 'op-maker', now(), NULL, NULL, 1),
+                              ('bank-a', 'd-%1$s', '%1$s', 'ALL', 'SGD', 500000, 1000, 'APPROVED', 'r', 'op-maker', now(), 'op-checker', now(), 2)
+                            """.formatted(pair[0], pair[1]));
+                }
+
+                flyway(db, "52").migrate();
+
+                assertThat(rows(st, "SELECT limit_type || '/' || channel || ':' || per_payment_minor FROM pay_bank_limit_cap WHERE tenant_id = 'bank-a' ORDER BY 1"))
+                        .containsExactly("BILL_PAYMENT/ALL:1000", "BILL_PAYMENT/WEB:900", "INTERNAL_TRANSFER/ALL:1000", "INTERNAL_TRANSFER/WEB:900",
+                                "SG_BILL/WEB:700", "SG_FAST/ALL:1000", "SG_FAST/WEB:900", "SG_FAST_ACCOUNT/WEB:700", "SG_INTERNAL_OWN/WEB:700");
+                assertThat(rows(st, "SELECT limit_type FROM pay_customer_limit ORDER BY 1")).containsExactly("BILL_PAYMENT", "INTERNAL_TRANSFER", "SG_FAST");
+                assertThat(rows(st, "SELECT limit_type FROM pay_bank_limit_change WHERE status = 'PENDING_APPROVAL' ORDER BY 1"))
+                        .containsExactly("BILL_PAYMENT", "INTERNAL_TRANSFER", "SG_FAST");
+                // A decided change is history and keeps the name it was decided under
+                assertThat(rows(st, "SELECT limit_type FROM pay_bank_limit_change WHERE status = 'APPROVED' ORDER BY 1"))
+                        .containsExactly("SG_BILL", "SG_FAST_ACCOUNT", "SG_INTERNAL_OWN");
+            }
+        }
+    }
 }

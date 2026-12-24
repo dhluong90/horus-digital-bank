@@ -3189,7 +3189,9 @@ paths:
       tags:
       - limit-counters
       summary: Read reserved daily total for a party and limit type
-      description: Returns the current reserved daily total for a party, limitType, businessDate, and currency, and the limits that apply to it.
+      description: >-
+        Returns the current reserved daily total for a party, limitType, businessDate, and currency, and the limits that apply to it.
+        Another name of a limit is accepted and answered under the limit's own name (SG_BILL is BILL_PAYMENT).
       security:
       - oidc:
         - payments:read
@@ -6573,7 +6575,7 @@ components:
       name: limitType
       in: path
       required: true
-      description: The payment type, the `limitType` of the limit rule set, for example SG_P2P.
+      description: The payment type, the `limitType` of the limit rule set, for example SG_P2P. Another name of a limit is accepted (SG_BILL is BILL_PAYMENT); the answer and the step-up binding use the limit's own name.
       schema:
         type: string
         minLength: 1
@@ -8488,7 +8490,7 @@ components:
           description: |
             The payment type bucket the cap applies to, as named by the limit rule set (for example SG_P2P). Another name of the same
             limit is accepted and answered under the limit's own name: SG_BILL is BILL_PAYMENT, SG_FAST_ACCOUNT is SG_FAST,
-            SG_INTERNAL_OWN is INTERNAL_TRANSFER.
+            SG_INTERNAL_OWN is INTERNAL_TRANSFER. A name no payment counts under is refused with 422.
         channel:
           type: string
           minLength: 1
@@ -8901,6 +8903,10 @@ components:
           type: string
         limitType:
           type: string
+          description: |
+            The limit type the limit rule set returned. The answer names the limit the payment counts under, which can differ: another
+            name of a limit is answered under the limit's own name (SG_BILL is BILL_PAYMENT), also when only the order named by paymentId
+            has that type.
         channel:
           type: string
           description: Channel of the payment; lets a bank cap set for one channel apply. Omit when unknown.

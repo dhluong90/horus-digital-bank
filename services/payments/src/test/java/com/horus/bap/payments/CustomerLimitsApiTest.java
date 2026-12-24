@@ -341,4 +341,18 @@ class CustomerLimitsApiTest {
 
         list("bank-a", SATISH).andExpect(jsonPath("$.limits[?(@.limitType=='BILL_PAYMENT')].bankMaximum.amountMinor").value(300_000));
     }
+
+    /** Every name of the Bills limit sets the one Bills limit; a space around it changes nothing. */
+    @Test
+    void theOwnBillsLimitIsOneWhicheverNameSetsIt() throws Exception {
+        String[] names = {"BILL_PAYMENT", "SG_BILL", " SG_BILL", "BILL_PAYMENT "};
+        for (int i = 0; i < names.length; i++) {
+            mvc.perform(post("/api/v1/customer-limits/{type}:set", names[i]).with(bffFor("bank-a", SATISH)).header("Idempotency-Key", "k-" + i)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"limit\":{\"currency\":\"SGD\",\"amountMinor\":" + (5_000 - i * 1_000) + "}}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.limitType").value("BILL_PAYMENT"));
+        }
+        assertThat(jdbc.sql("SELECT limit_type || ':' || daily_minor FROM pay_customer_limit").query(String.class).list())
+                .containsExactly("BILL_PAYMENT:2000");
+    }
 }

@@ -55,7 +55,7 @@ public class LimitService implements LimitUseCase, OrderLimits {
     @Override
     public ReservationView reserve(Reserve c) {
         Instant now = clock.instant();
-        String limitType = types.canonical(c.limitType());
+        String limitType = countsUnder(c);
         String channel = c.channel() == null || c.channel().isBlank() ? null : channels.requireKnown(c.channel());
         LocalDate businessDate = c.businessDate() != null ? c.businessDate() : now.atZone(businessZone).toLocalDate();
         String currency = c.amount().currency().getCurrencyCode();
@@ -155,8 +155,22 @@ public class LimitService implements LimitUseCase, OrderLimits {
     }
 
     @Override
-    public AppliedLimits getAppliedLimits(String tenantId, String partyId, String limitType, String channel, String currency) {
-        return appliedLimits(tenantId, partyId, limitType, channel == null || channel.isBlank() ? null : channels.requireKnown(channel), currency);
+    public AppliedLimits getAppliedLimits(String tenantId, String partyId, String type, String channel, String currency) {
+        return appliedLimits(tenantId, partyId, types.canonical(type), channel == null || channel.isBlank() ? null : channels.requireKnown(channel), currency);
+    }
+
+    /**
+     * The limit a payment counts under: what the rule set says, unless the order's type is another name of one limit. Then it is that limit
+     * (#641): a rule set of an earlier release, still published after an update, must not lead bills past the Bills limit.
+     */
+    private String countsUnder(Reserve c) {
+        String ruled = types.canonical(c.limitType());
+        String own = c.paymentId() == null ? null : store.findPaymentType(c.tenantId(), c.paymentId()).flatMap(types::aliasOf).orElse(null);
+        if (own == null || own.equals(ruled)) {
+            return ruled;
+        }
+        LOG.warn("order {} counts under {}, not {} as its limit rule says; publish the pay-limits rule set of this release", c.paymentId(), own, ruled);
+        return own;
     }
 
     /**

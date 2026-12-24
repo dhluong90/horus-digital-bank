@@ -45,9 +45,15 @@ public record BankLimitChange(
     public static BankLimitChange propose(String tenantId, String changeId, String limitType, String channel,
                                           Money dailyLimit, Money perPaymentLimit, String reason, String maker, Instant now) {
         String ch = channel == null || channel.isBlank() ? BankLimitCap.ALL_CHANNELS : channel.trim().toUpperCase();
-        return new BankLimitChange(tenantId, changeId, limitType == null ? null : limitType.trim(), ch, dailyLimit,
+        return new BankLimitChange(tenantId, changeId, limitType, ch, dailyLimit,
             perPaymentLimit, BankLimitChangeStatus.PENDING_APPROVAL, reason == null ? null : reason.trim(), maker, now,
             null, null, null, 1L);
+    }
+
+    /** The same change under the limit's own name, for one stored under another name of the type. */
+    public BankLimitChange withLimitType(String type) {
+        return type.equals(limitType) ? this : new BankLimitChange(tenantId, changeId, type, channel, dailyLimit, perPaymentLimit, status, reason,
+            proposedBy, proposedAt, decidedBy, decidedAt, decisionReason, version);
     }
 
     public boolean isPending() {

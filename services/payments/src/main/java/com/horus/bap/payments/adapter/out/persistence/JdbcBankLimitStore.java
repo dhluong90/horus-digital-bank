@@ -97,10 +97,10 @@ public class JdbcBankLimitStore implements BankLimitStore {
     }
 
     @Override
-    public void removeCaps(String tenantId, Set<String> limitTypeNames, String channel) {
-        jdbc.sql("DELETE FROM pay_bank_limit_cap WHERE tenant_id = :tenant AND limit_type IN (:types) AND channel = :channel")
+    public List<BankLimitCap> removeCaps(String tenantId, Set<String> limitTypeNames, String channel) {
+        return jdbc.sql("DELETE FROM pay_bank_limit_cap WHERE tenant_id = :tenant AND limit_type IN (:types) AND channel = :channel RETURNING *")
             .param("tenant", tenantId).param("types", limitTypeNames).param("channel", channel)
-            .update();
+            .query(JdbcBankLimitStore::mapCap).list();
     }
 
     @Override

@@ -38,13 +38,13 @@ class PayLimitsRuleSetTest {
                 "LIM-P2P-UNKNOWN-SEGMENT",
                 "LIM-P2P-PRESTIGE-PWA",
                 "LIM-P2P-RETAIL-PWA",
-                "LIM-P2P-API",
+                "LIM-P2P-API", "LIM-P2P-OTHER-CHANNEL",
                 "LIM-FAMILY-ALLOWANCE",
                 "LIM-FAST-PRESTIGE",
                 "LIM-FAST-API",
                 "LIM-FAST-RETAIL",
                 "LIM-BILL-PWA",
-                "LIM-BILL-API",
+                "LIM-BILL-API", "LIM-BILL-OTHER-CHANNEL",
                 "LIM-XB-PAYNOW",
                 "LIM-SWIFT-OUT",
                 "LIM-INT-THIRD-PARTY",
@@ -206,7 +206,7 @@ class PayLimitsRuleSetTest {
 
     @Test
     void defaultRowCatchesADeclaredTypeAndChannelNoRowNames(RuleSetUnderTest rules) {
-        DecisionResult allow = rules.evaluate(inputs("BILL_PAYMENT", "BRANCH", "RETAIL", 20_000));
+        DecisionResult allow = rules.evaluate(inputs("SG_INTERNAL_OWN", "BRANCH", "RETAIL", 20_000));
         assertThat(allow.matchedRuleIds()).containsExactly("LIM-DEFAULT");
         assertThat(allow.output("outcome", String.class)).isEqualTo("ALLOW");
         assertThat(allow.output("reasonCode", String.class)).isEqualTo("OK");
@@ -331,5 +331,17 @@ class PayLimitsRuleSetTest {
         Map<String, Object> swift = inputs("SG_SWIFT_OUT", "PWA", "RETAIL", 30_000);
         swift.put("swiftOutDailyLimit", Money.ofMinor("SGD", 2_000_000));
         assertThat(rules.evaluate(swift).output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 2_000_000));
+    }
+
+    /** #641: at the branch a bill and a PayNow payment keep the default S$3,000 and count by themselves, not with own transfers. */
+    @Test
+    void aBillOrAPayNowPaymentAtTheBranchCountsUnderItsOwnLimit(RuleSetUnderTest rules) {
+        for (String[] c : new String[][] {{"SG_BILL", "BILL_PAYMENT"}, {"BILL_PAYMENT", "BILL_PAYMENT"}, {"SG_P2P", "SG_P2P"}}) {
+            DecisionResult r = rules.evaluate(inputs(c[0], "BRANCH", "RETAIL", 20_000));
+            assertThat(r.output("outcome", String.class)).as(c[0]).isEqualTo("ALLOW");
+            assertThat(r.output("limitType", String.class)).as(c[0]).isEqualTo(c[1]);
+            assertThat(r.output("dailyLimit", Money.class)).as(c[0]).isEqualTo(Money.ofMinor("SGD", 300_000));
+            assertThat(r.output("perTxnLimit", Money.class)).as(c[0]).isEqualTo(Money.ofMinor("SGD", 300_000));
+        }
     }
 }

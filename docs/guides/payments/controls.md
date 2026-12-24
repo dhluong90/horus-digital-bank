@@ -22,7 +22,8 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Eve
 |---|---|---|
 | `PAYMENTS_CUSTOMER_LIMITS_ENABLED` | `false` | `features.customerLimits` of the profile. Off answers `404 FEATURE_NOT_ENABLED` |
 | `PAYMENTS_CUSTOMER_LIMITS_TYPES` | `SG_P2P,SG_FAMILY_ALLOWANCE,SG_FAST,BILL_PAYMENT` | Types a customer may set a limit for |
-| `payments.limit-type-aliases` | `SG_BILL: BILL_PAYMENT` and two more | Two names of one limit. A bill is `SG_BILL` in an order and counts under `BILL_PAYMENT` |
+| `payments.limit-type-aliases` | `SG_BILL: BILL_PAYMENT` and two more | Other names of a limit. A bill is `SG_BILL` in an order and counts under `BILL_PAYMENT` |
+| `payments.limit-types` | the nine limit types of `pay-limits` | A bank cap on any other name is refused with `422` |
 | `PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT` | `PT24H` | Wait between a confirmed raise and the day it counts |
 | `payments.step-up-rule.cooling-off-enabled` | `false` in code, on in every bank profile (D-140) | Needs the `device_id` claim on the token; with it on and no claim, the rule fails closed |
 | `payments.step-up-rule.cooling-off-hours` | `12` | Length of the cooling-off |
@@ -36,10 +37,20 @@ How to change a bank cap: an operator proposes it with `POST /api/v1/bank-limit-
 
 Upgrading a running bank to the release with #641 (bills under their own limit), in this order:
 
-1. Publish the new `pay-limits` and `pay-account-validation` rule sets (import, request publish, approve by a second person). A deployment does not replace a rule set that exists.
-2. Deploy `payments`. Migration `V52` moves what bills used today from own transfers to Bills. Caps and own limits stored as `SG_BILL` keep their figures and apply from then on.
+1. Stop every older `payments` instance, then start the new release. Migration `V52` moves what bills used today from own transfers to Bills. Caps and own limits stored under another name (`SG_BILL`, `SG_FAST_ACCOUNT`, `SG_INTERNAL_OWN`) keep their figures and apply from then on.
+2. When no older instance is left, publish the new `pay-limits` and `pay-account-validation` rule sets (import, request publish, approve by a second person). A deployment does not replace a rule set that exists.
 
-A bill then has the bank default of the bill rows (S$10,000 a day and a payment in the app) in place of the S$3,000 it shared with own transfers.
+Never publish the rules first. An older release under the new rules finds no cap stored as `SG_BILL` and starts a second daily count at S$10,000: more leaves in a day than before the update.
+
+What holds in between:
+
+- **Between step 1 and step 2** a bill counts under Bills by the type of its order, so its caps, the customer's own limit and the usage of the day hold, and nothing used in between is lost. Its daily limit is still S$3,000, now for bills alone: own transfers have their own S$3,000 from step 1. The amount a refused customer is told they can still send is read from own transfers until step 2. The log warns with `publish the pay-limits rule set of this release` for each such bill.
+- **An older instance still running after `V52`** counts bills under own transfers and applies no cap to them, as before the update. That usage is not moved later, so up to S$3,000 more could go to bills that day. If you cannot stop all older instances first, switch `SG_BILL` off with the kill switch before step 1 and on again after it, away from the time scheduled payments run.
+- **Transfers to another customer** (`SG_INTERNAL_THIRD_PARTY`) count with own transfers until step 2 and alone, from zero, after it. On that day up to S$3,000 more can be sent, and from then on the two types no longer share one S$3,000.
+
+After step 2 a bill has the bank default of the bill rows (S$10,000 a day and a payment in the app) in place of the S$3,000 it shared with own transfers. Decide that figure before you publish (#647).
+
+A demo stack on an existing volume keeps its old rule sets, because they are seeded once. It behaves as between the two steps until you run `make demo-reset`, which drops all demo data, or publish the rule sets.
 
 What a refused customer sees: the limit that refused, and the most they can send now across the payment type, the bank caps and their own limit (`limit.sendable` on `GET /v1/payments/{paymentId}`). A cap for one payment gives `PER_PAYMENT_LIMIT_EXCEEDED` and never speaks of today; a daily cap gives `LIMIT_EXCEEDED`. If the limits cannot be read, no figure is shown.
 

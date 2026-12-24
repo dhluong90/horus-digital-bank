@@ -102,6 +102,16 @@ rules:
       limitType: "'SG_P2P'"
       reasonCode: "'OK'"
       reasonMessage: "'Within PayNow API limit.'"
+  # #641: any other channel (BRANCH) keeps the figures of LIM-DEFAULT and counts by itself, so a limit on the type holds there too.
+  - id: LIM-P2P-OTHER-CHANNEL
+    when: { paymentType: "== 'SG_P2P'" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "3000 SGD"
+      perTxnLimit: "3000 SGD"
+      limitType: "'SG_P2P'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within the daily limit.'"
   # #340: a PayNow type added by configuration only. A family allowance is a monthly sum to one person, so the day total is small and
   # the figure is the bank's own (a demo value here); the profile line paymentTypes.SG_FAMILY_ALLOWANCE.limits.daily names the same figure.
   - id: LIM-FAMILY-ALLOWANCE
@@ -159,6 +169,15 @@ rules:
       limitType: "'BILL_PAYMENT'"
       reasonCode: "'OK'"
       reasonMessage: "'Within bill payment API limit.'"
+  - id: LIM-BILL-OTHER-CHANNEL
+    when: { paymentType: "in ['BILL_PAYMENT', 'SG_BILL']" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "3000 SGD"
+      perTxnLimit: "3000 SGD"
+      limitType: "'BILL_PAYMENT'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within the daily limit.'"
   # M6 overseas. The corridor cap per payment is payments' own check on the quote (payments.overseas); these are the daily totals of the
   # customer. They are inputs, set from the bank's or the tenant's configuration (payment-process.limits.overseas); the seeded defaults are
   # SGD 1,000.00 for the PayNow link (the simulator's total) and SGD 50,000.00 for SWIFT, demo values until the bank sets its own.
