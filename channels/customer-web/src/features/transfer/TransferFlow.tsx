@@ -308,11 +308,15 @@ function SendingStep(props: { paymentId: string; from: Account; to: Account; amo
   }, []);
 
   useEffect(() => {
+    const left = new AbortController();
     if (state === 'REJECTED') {
-      void rejectionOf(paymentId, status).then((r) => dispatch({ type: 'rejected', ...r }));
+      void rejectionOf(paymentId, status, left.signal).then((r) => {
+        if (!left.signal.aborted) dispatch({ type: 'rejected', ...r });
+      });
     } else if (state === 'COMPLETED') {
       void refresh().then(() => setFresh(true));
     }
+    return () => left.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
