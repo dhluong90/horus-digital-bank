@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 // MVP acceptance run (#344): the customer screens of AT-01 to AT-06, AT-09 (run R1), AT-12 (run R2) and AT-17/18/26 (run R4)
 // against the real stack: E2E_BASE_URL=http://localhost:8080 RUN=R1 npx playwright test e2e/customer.spec.ts
 // Money cases also read balance and entries from the simulated core (core-acl on 8091), on both sides of a payment inside the bank.
-// Also: AT-11 paused (R2b), AT-15 (R4-giro), AT-07 seen by the customer (R2c). Every screen is written at 1440x900 and 1440x1200 into SHOTS_DIR.
+// Also: AT-11 paused (R2b), AT-15 (R4-giro), AT-07 seen by the customer (R2c), and the extra checks on their own stack (RUN=X). Every screen is written at 1440x900 and 1440x1200 into SHOTS_DIR.
 const out = resolve(process.env['SHOTS_DIR'] ?? '../../docs/acceptance/mvp-screens');
 const code = '246810';
 const run = process.env['RUN'] ?? 'R1';
@@ -93,6 +93,30 @@ const receipt = async (page: Page) => {
   await expect(page.getByText('Arrived', { exact: true })).toHaveCount(0);
 };
 const rowsOf = async (page: Page) => (await page.locator('dl .kv, dl > div').allInnerTexts()).map((x) => x.replace(/\n+/g, ' = '));
+/** The hub's reference on the receipt: the row shows by itself, and it is the reference the core booked. */
+async function bankReference(page: Page, booked: string) {
+  const t0 = Date.now();
+  const row = page.locator('.kv').filter({ hasText: 'Bank reference' });
+  await expect(row).toBeVisible({ timeout: 10_000 });
+  console.log(`bank reference on screen ${Date.now() - t0} ms after the receipt was checked: ${await row.locator('dd').innerText()}`);
+  await expect(row.locator('dd')).toHaveText(booked);
+}
+const sgd = (minor: number) => 'S$' + (minor / 100).toLocaleString('en-SG', { minimumFractionDigits: 2 });
+/** Leave the receipt by its own button. Home must show the core's balance by itself: no reload, no second visit. */
+async function doneShowsFreshBalance(page: Page, name: string, account: string) {
+  const core = await book(page, account);
+  let loads = 0;
+  const onLoad = () => { loads += 1; };
+  page.on('domcontentloaded', onLoad);
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main' }).waitFor();
+  const first = (await page.locator('main, #root').first().innerText()).replace(/\n+/g, ' ');
+  const t0 = Date.now();
+  await expect(page.getByText(sgd(core.available)).first()).toBeVisible({ timeout: 10_000 });
+  console.log(`FRESH ${name}: core ${core.available}, on Home at first paint: ${first.includes(sgd(core.available))}, seen after ${Date.now() - t0} ms, page loads ${loads}`);
+  page.off('domcontentloaded', onLoad);
+  expect(loads).toBe(0);
+}
 async function second(browser: Browser) { const ctx = await browser.newContext({ baseURL: process.env['E2E_BASE_URL'] ?? 'http://localhost:8080', viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }); return ctx.newPage(); }
 
 test.describe('R1 customer app', () => {
@@ -121,7 +145,7 @@ test.describe('R1 customer app', () => {
     const d = moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -10_000);
     const c = moved('Satish Savings', s0, await book(page, ACC.satishSavings), 10_000);
     twoLegs(d, c, 10_000);
-    await page.getByRole('button', { name: 'Done' }).click();
+    await doneShowsFreshBalance(page, 'AT-01 own transfer', ACC.satishEveryday);
     await expect(page.getByText('S$4,900.00').first()).toBeVisible();
     await expect(page.getByText('S$10,100.00').first()).toBeVisible();
     await snap(page, 'at01-4-home-after');
@@ -148,35 +172,14 @@ test.describe('R1 customer app', () => {
     console.log('AT-02 rows: ' + (await rowsOf(page)).join(' | '));
     const d = moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -12_000);
     expect(d.map((x) => x.direction)).toEqual(['DEBIT']);
-    const row = page.locator('.kv').filter({ hasText: 'Bank reference' });
-    await expect(row).toBeVisible();
-    await expect(row.locator('dd')).toHaveText(d[0]!.reference);
-  });
-
-  // Layout only. The app's one read of the payment is held back 400 ms so that the reference is there to draw (AT-02 proves the plain path).
-  test('AT-02 layout of the Bank reference row at 390px', async ({ page }) => {
-    await page.route(/\/v1\/payments\/pmt_/, async (route) => { await new Promise((ok) => setTimeout(ok, 400)); await route.continue(); });
-    await signIn(page);
-    await pay(page);
-    await page.getByRole('button', { name: /To an account number/ }).click();
-    await page.getByRole('button', { name: /Choose a bank/ }).click();
-    await page.getByRole('button', { name: 'DBS Bank Ltd' }).click();
-    await page.getByLabel('Account number').fill('0123456789');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByLabel('Name on the account').fill('Lim Mei Ling');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await type(page, '2');
-    await page.getByRole('button', { name: 'Review' }).click();
-    await page.getByRole('button', { name: 'Send S$2.00' }).click();
-    await askedForCode(page);
-    await receipt(page);
-    const row = page.locator('.kv').filter({ hasText: 'Bank reference' });
-    await expect(row.locator('dd')).toHaveText(/^HUB-\d{8}-\d+$/);
-    await snap(page, 'at02-3-bank-reference-read-delayed');
+    await bankReference(page, d[0]!.reference);
+    await snap(page, 'at02-3-bank-reference');
+    console.log('AT-02 rows with the reference: ' + (await rowsOf(page)).join(' | '));
     // Phone width: the row must sit inside its line, with nothing cut or scrolled sideways.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(400);
-    await page.screenshot({ path: resolve(out, '390x844-at02-3-bank-reference-read-delayed.png') });
+    await page.screenshot({ path: resolve(out, '390x844-at02-3-bank-reference.png') });
+    const row = page.locator('.kv').filter({ hasText: 'Bank reference' });
     const box = await row.evaluate((el) => {
       const r = el.querySelector('dd')!; const k = el.querySelector('dt')!; const b = r.getBoundingClientRect(); const kb = k.getBoundingClientRect();
       const range = document.createRange(); range.selectNodeContents(r);
@@ -187,6 +190,8 @@ test.describe('R1 customer app', () => {
     expect(box.right).toBeLessThanOrEqual(390);
     expect(box.clipped).toBe(false);
     expect(box.overlap).toBe(false);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await doneShowsFreshBalance(page, 'AT-02 account', ACC.satishEveryday);
   });
 
   test('AT-03 PayNow name check and unknown mobile', async ({ page }) => {
@@ -206,8 +211,10 @@ test.describe('R1 customer app', () => {
     await receipt(page);
     await snap(page, 'at03-2-sent');
     console.log('AT-03 rows: ' + (await rowsOf(page)).join(' | '));
-    moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -2_500);
-    await home(page);
+    const d = moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -2_500);
+    await bankReference(page, d[0]!.reference);
+    await snap(page, 'at03-2-sent');
+    await doneShowsFreshBalance(page, 'AT-03 PayNow', ACC.satishEveryday);
     await pay(page);
     await page.getByRole('button', { name: /^PayNow/ }).click();
     await page.getByRole('textbox').first().fill('80000000');
@@ -234,7 +241,10 @@ test.describe('R1 customer app', () => {
     await expect(page.getByRole('button', { name: /as a payee/ })).toHaveCount(0);
     await snap(page, 'at04-2-sent');
     console.log('AT-04 rows: ' + (await rowsOf(page)).join(' | '));
-    moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -1_250);
+    const d = moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -1_250);
+    await bankReference(page, d[0]!.reference);
+    await snap(page, 'at04-2-sent');
+    await doneShowsFreshBalance(page, 'AT-04 QR', ACC.satishEveryday);
   });
 
   test('AT-05 new payee asks step-up once', async ({ page }) => {
@@ -279,6 +289,7 @@ test.describe('R1 customer app', () => {
     await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
     await snap(page, 'at05-3-second-sent');
     moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -6_100);
+    await doneShowsFreshBalance(page, 'AT-05 saved payee', ACC.satishEveryday).catch((e) => { console.log('AT-05 after Done: ' + String(e).split('\n')[0]); throw e; });
   });
 
   test('AT-06 PayNow registration', async ({ page, browser }) => {
@@ -315,6 +326,7 @@ test.describe('R1 customer app', () => {
     const debit = moved('Rohan Everyday', r0, await book(r, ACC.rohanEveryday), -500);
     const credit = moved('Satish Everyday', s0, await book(r, ACC.satishEveryday), 500);
     twoLegs(debit, credit, 500);
+    await doneShowsFreshBalance(r, 'AT-06 rohan paid', ACC.rohanEveryday);
     await home(page);
     const now = (s0.balance + 500) / 100;
     await expect(page.getByText('S$' + now.toLocaleString('en-SG', { minimumFractionDigits: 2 })).first()).toBeVisible();
@@ -364,6 +376,7 @@ test.describe('R1 customer app', () => {
     await snap(page, 'at09-2-sent');
     console.log('AT-09 rows: ' + (await rowsOf(page)).join(' | '));
     moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -300_000);
+    await doneShowsFreshBalance(page, 'AT-09 approved', ACC.satishEveryday);
   });
 });
 
@@ -455,26 +468,280 @@ test.describe('R4 direct debit', () => {
   });
 });
 
-// With a bank cap of S$200.00 a day on Pay Anyone approved by hand (RUN=R2b of the back-office spec) and more than that already sent today.
+const toLimMeiLing = async (page: Page, digits: string, shown: string) => {
+  await pay(page);
+  await page.getByRole('button', { name: /To an account number/ }).click();
+  await page.getByRole('button', { name: /Choose a bank/ }).click();
+  await page.getByRole('button', { name: 'DBS Bank Ltd' }).click();
+  await page.getByLabel('Account number').fill('0123456789');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByLabel('Name on the account').fill('Lim Mei Ling');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await type(page, digits);
+  await page.getByRole('button', { name: 'Review' }).click();
+  await page.getByRole('button', { name: `Send ${shown}` }).click();
+};
+const reads = async (page: Page) => (await page.locator('main, #root').first().innerText()).replace(/\n+/g, ' | ');
+/** The refusal, and what the live update and the payment read said, so a missing figure (#635) can be told from a wrong one. */
+async function refused(page: Page, tag: string) {
+  await expect(page.getByText('Nothing was sent', { exact: true })).toBeVisible({ timeout: 25_000 });
+  await page.waitForTimeout(500);
+  console.log(`${tag} customer reads: ${await reads(page)}`);
+}
+async function refusalShots(page: Page, name: string) {
+  await snap(page, name);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: resolve(out, `390x844-${name}.png`) });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+const logPaymentReads = (page: Page) => page.on('response', async (r) => {
+  const p = new URL(r.url()).pathname;
+  if (/\/v1\/payments\/pmt_[A-Z0-9]+$/.test(p)) { const b = await r.json().catch(() => null); if (b?.status === 'REJECTED') console.log(`READ ${p} ${r.status()} ${JSON.stringify({ reasonCode: b.reasonCode, reasonMessage: b.reasonMessage, limit: b.limit ?? null })}`); }
+  else if (r.status() >= 400) console.log(`HTTP ${r.status()} ${r.request().method()} ${p} ${(await r.text().catch(() => '')).slice(0, 300)}`);
+});
+
+// Why the first try of AT-15 was refused before: the same steps with no wait after the scene script. It records every answer of the
+// edge and the words on the screen, then waits the seconds the edge names and approves again. It proves a cause, it is not a pass of AT-15.
+test.describe('R4 direct debit with no wait', () => {
+  test.skip(run !== 'R4-giro-nowait');
+  test('AT-15 cause of the refused first try', async ({ page }) => {
+    let posts = 0;
+    let wait = 0;
+    await page.addInitScript(() => localStorage.setItem('horus.feature.giro', 'on'));
+    page.on('response', async (r) => {
+      const u = new URL(r.url());
+      if (!u.pathname.startsWith('/v1/') && !u.pathname.startsWith('/bff')) return;
+      if (r.request().method() !== 'GET') posts += 1;
+      if (r.request().method() !== 'GET' || !r.ok()) console.log(`AT-15 cause: ${new Date().toISOString().slice(11, 23)} ${r.request().method()} ${u.pathname} ${r.status()} retry-after ${r.headers()['retry-after'] ?? '-'} ${r.ok() ? '' : (await r.text().catch(() => '')).slice(0, 300)}`);
+      if (r.status() === 429) wait = Math.max(wait, Number(r.headers()['retry-after'] ?? 60));
+    });
+    await signIn(page);
+    await pay(page);
+    await page.getByRole('button', { name: /Direct debits/ }).click();
+    await page.getByRole('button', { name: /Asks to collect/ }).first().click();
+    await expect(page.getByText('Most each time').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await page.waitForTimeout(3000);
+    const alt = page.getByRole('button', { name: 'Use a code instead' });
+    if (await alt.isVisible().catch(() => false)) await alt.click();
+    const field = page.getByLabel('Code');
+    if (await field.isVisible().catch(() => false)) { await field.fill(code); await page.getByRole('button', { name: 'Confirm', exact: true }).click(); await page.waitForTimeout(4000); }
+    console.log(`AT-15 cause: ${posts} commands from the app; the customer reads: ${(await page.locator('body').innerText()).replace(/\n+/g, ' | ').slice(0, 900)}`);
+    await snap(page, 'at15-4-no-wait');
+    console.log(`AT-15 cause: refused by the edge limit: ${wait > 0}`);
+  });
+});
+
+// With the cap of SCRIPT.md in force: Pay Anyone, S$5,000.00 a day, S$200.00 for one payment, approved by hand (RUN=R2b of the back-office spec, CAP_DAILY=5000).
 test.describe('R2c payment over a bank cap', () => {
   test.skip(run !== 'R2c');
-  test('AT-07 the customer is refused above the cap', async ({ page }) => {
+  test('AT-07 the customer is refused above the cap, then pays below it', async ({ page }) => {
+    logPaymentReads(page);
     await signIn(page);
     const e0 = await book(page, ACC.satishEveryday);
-    await pay(page);
-    await page.getByRole('button', { name: /To an account number/ }).click();
-    await page.getByRole('button', { name: /Choose a bank/ }).click();
-    await page.getByRole('button', { name: 'DBS Bank Ltd' }).click();
-    await page.getByLabel('Account number').fill('0123456789');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByLabel('Name on the account').fill('Lim Mei Ling');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await type(page, '210');
-    await page.getByRole('button', { name: 'Review' }).click();
-    await page.getByRole('button', { name: 'Send S$210.00' }).click();
-    await expect(page.getByText('Nothing was sent', { exact: true })).toBeVisible({ timeout: 25_000 });
-    console.log('AT-07 customer reads: ' + (await page.locator('main, #root').first().innerText()).replace(/\n+/g, ' | '));
-    await snap(page, 'at07-8-customer-refused');
+    await toLimMeiLing(page, '250', 'S$250.00');
+    await refused(page, 'AT-07');
+    await refusalShots(page, 'at07-8-customer-refused');
     moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
+    await expect(page.getByRole('heading', { name: 'S$250 is above your limit for one payment' })).toBeVisible();
+    await expect(page.getByText('You can send up to S$200 in one payment.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send S$200 now' })).toBeVisible();
+    await expect(page.getByText(/today|midnight/i)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Back to home' }).click();
+    await toLimMeiLing(page, '15', 'S$15.00');
+    await askedForCode(page);
+    await receipt(page);
+    const d = moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -1_500);
+    await bankReference(page, d[0]!.reference);
+    await snap(page, 'at07-9-fifteen-sent');
+    await doneShowsFreshBalance(page, 'AT-07 under the cap', ACC.satishEveryday);
+  });
+});
+
+// Extra checks on a stack of their own (nothing else has run on it): bills in the app with both sides of the books, and two refusals.
+const BILLERS = [
+  { biller: /HORUS Card|Card/, ref: '5555555555554444', collection: '100-900001-0', digits: '11', shown: 'S$11.00', minor: 1_100, tag: 'own-card' },
+  { biller: /HORUS Loan|Loan/, ref: process.env['LOAN_REF'] ?? 'LN00123456', collection: '100-900002-8', digits: '12', shown: 'S$12.00', minor: 1_200, tag: 'own-loan' },
+  { biller: /SP Services/, ref: '1234567890', collection: process.env['SP_ACCOUNT'] ?? 'acc_01JD000000000000000000SP01', digits: '13', shown: 'S$13.00', minor: 1_300, tag: 'sp-services' },
+] as const;
+test.describe('X bills', () => {
+  test.skip(run !== 'X-bills');
+  for (const b of BILLERS) {
+    test(`AT-13 ${b.tag} in the app`, async ({ page }) => {
+      logPaymentReads(page);
+      await signIn(page);
+      const [e0, c0] = [await book(page, ACC.satishEveryday), await book(page, b.collection)];
+      await pay(page);
+      await page.getByRole('button', { name: /Pay a bill/ }).click();
+      await page.getByRole('button', { name: b.biller }).first().click();
+      await page.getByRole('textbox').first().fill(b.ref);
+      await page.getByRole('button', { name: 'Continue' }).click();
+      const other = page.getByRole('button', { name: /Another amount/ }).or(page.getByRole('radio', { name: /Another amount/ }));
+      const review = page.getByRole('button', { name: 'Review' });
+      await other.or(review).first().waitFor({ timeout: 15_000 });
+      if (await other.isVisible().catch(() => false)) {
+        console.log(`AT-13 ${b.tag} how much: ${await reads(page)}`);
+        await other.click();
+        const go = page.getByRole('button', { name: 'Continue' });
+        if (await go.isVisible().catch(() => false)) await go.click();
+      }
+      await type(page, b.digits);
+      await review.click();
+      await snap(page, `at13-${b.tag}-1-review`);
+      await page.getByRole('button', { name: `Pay ${b.shown}` }).click();
+      const sheet = page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ });
+      const done = page.getByRole('button', { name: 'Done', exact: true });
+      await sheet.or(done).first().waitFor({ timeout: 30_000 });
+      if (await sheet.isVisible()) { console.log(`AT-13 ${b.tag}: step-up asked`); await stepUp(page); }
+      await expect(done).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText('Paid', { exact: true })).toBeVisible();
+      const d = moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -b.minor);
+      const c = moved(`collection ${b.tag}`, c0, await book(page, b.collection), b.minor);
+      twoLegs(d, c, b.minor);
+      await page.waitForTimeout(4000);
+      await snap(page, `at13-${b.tag}-2-paid`);
+      console.log(`AT-13 ${b.tag} receipt: ${await reads(page)}`);
+      await doneShowsFreshBalance(page, `AT-13 ${b.tag}`, ACC.satishEveryday);
+    });
+  }
+});
+
+/** A S$20.00 bill to SP Services with a Bills limit of S$10.00 in force: nothing may be sent. */
+async function billOfTwentyRefused(page: Page, shot: string) {
+  const e0 = await book(page, ACC.satishEveryday);
+  await pay(page);
+  await page.getByRole('button', { name: /Pay a bill/ }).click();
+  await page.getByRole('button', { name: /SP Services/ }).first().click();
+  await page.getByRole('textbox').first().fill('1234567890');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'Review' }).waitFor({ timeout: 15_000 });
+  await type(page, '20');
+  await page.getByRole('button', { name: 'Review' }).click();
+  await page.getByRole('button', { name: 'Pay S$20.00' }).click();
+  const sheet = page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ });
+  const no = page.getByText('Nothing was sent', { exact: true });
+  const done = page.getByRole('button', { name: 'Done', exact: true });
+  await sheet.or(no).or(done).first().waitFor({ timeout: 30_000 });
+  if (await sheet.isVisible()) { console.log('BILL LIMIT step-up asked'); await stepUp(page); }
+  await no.or(done).first().waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(3000);
+  console.log(`BILL LIMIT S$10.00 (${shot}), bill of S$20.00, customer reads: ${await reads(page)}`);
+  await snap(page, shot);
+  moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
+  await expect(no).toBeVisible();
+}
+test.describe('X bank cap on bills', () => {
+  test.skip(run !== 'X-billcap');
+  test('a bill above the bank cap on Bill payment', async ({ page }) => {
+    logPaymentReads(page);
+    await signIn(page);
+    await billOfTwentyRefused(page, 'bank-bill-cap-2-result');
+  });
+});
+
+test.describe('X refusals', () => {
+  test.skip(run !== 'X-refusals');
+  // PayNow has its own daily limit in the shipped rules (S$10,000.00 for this customer). It is used up with real payments, no setting is changed.
+  test('a refusal by the daily limit of one type of payment', async ({ page }) => {
+    logPaymentReads(page);
+    await signIn(page);
+    await pay(page);
+    await page.getByRole('button', { name: /Between my accounts/ }).click();
+    await page.getByRole('button', { name: 'Swap' }).click();
+    console.log('own transfer screen: ' + (await reads(page)));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await type(page, '8000');
+    await page.getByRole('button', { name: 'Review' }).click();
+    console.log('own transfer review: ' + (await reads(page)));
+    await page.getByRole('button', { name: 'Move S$8,000.00' }).click();
+    await expect(page.getByRole('button', { name: 'Done', exact: true }).or(page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ })).first()).toBeVisible({ timeout: 30_000 });
+    if (!(await page.getByRole('button', { name: 'Done', exact: true }).isVisible())) await stepUp(page);
+    await expect(page.getByText('Moved', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await doneShowsFreshBalance(page, 'own transfer from Savings', ACC.satishEveryday);
+    const paynow = async (digits: string, shown: string) => {
+      await pay(page);
+      await page.getByRole('button', { name: /^PayNow/ }).click();
+      await page.getByRole('textbox').first().fill('91112222');
+      await page.getByRole('button', { name: 'Check the name' }).click();
+      await page.getByRole('button', { name: 'Continue' }).click({ timeout: 15_000 });
+      await type(page, digits);
+      await page.getByRole('button', { name: 'Review' }).click();
+      await page.getByRole('button', { name: `Send ${shown}` }).click();
+    };
+    for (const [digits, shown] of [['4500', 'S$4,500.00'], ['4400', 'S$4,400.00']] as const) {
+      await paynow(digits, shown);
+      await askedForCode(page);
+      await receipt(page);
+      await doneShowsFreshBalance(page, `PayNow ${shown}`, ACC.satishEveryday);
+      await page.waitForTimeout(62_000);
+    }
+    const e0 = await book(page, ACC.satishEveryday);
+    await paynow('1300', 'S$1,300.00');
+    const sheet = page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ });
+    await sheet.or(page.getByText('Nothing was sent', { exact: true })).first().waitFor({ timeout: 30_000 });
+    if (await sheet.isVisible()) { console.log('step-up asked before the refusal'); await stepUp(page); }
+    await refused(page, 'TYPE-DAILY');
+    await refusalShots(page, 'refusal-type-daily');
+    moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
+  });
+
+  // The customer lowers his own Bills limit on the Limits screen: a bill above it must be refused, as a transfer above the transfer limit is.
+  test('a bill above the own Bills limit set on the Limits screen', async ({ page }) => {
+    logPaymentReads(page);
+    await signIn(page);
+    await page.getByRole('button', { name: 'Profile', exact: true }).click();
+    await page.getByRole('button', { name: /^Limits/ }).click();
+    await page.getByRole('button', { name: /^Bills/ }).click();
+    await type(page, '10');
+    await page.getByRole('button', { name: 'Save limit' }).click();
+    await expect(page.getByText('Your new limit is set')).toBeVisible({ timeout: 15_000 });
+    await snap(page, 'own-bill-limit-1-set');
+    await home(page);
+    await billOfTwentyRefused(page, 'own-bill-limit-2-result');
+  });
+
+  // What the Limits screen says was used, next to what the customer really sent today on this stack.
+  test('the Limits screen after payments', async ({ page }) => {
+    page.on('response', async (r) => { if (new URL(r.url()).pathname.endsWith('/limits') && r.ok()) console.log('LIMITS API ' + (await r.text()).slice(0, 1500)); });
+    await signIn(page);
+    await page.getByRole('button', { name: 'Profile', exact: true }).click();
+    await page.getByRole('button', { name: /^Limits/ }).click();
+    await expect(page.getByRole('heading', { name: 'Daily limits' })).toBeVisible();
+    await page.waitForTimeout(3000);
+    console.log('LIMITS SCREEN ' + (await reads(page)));
+    await snap(page, 'limits-after-payments');
+  });
+
+  test('a refusal by the customer’s own daily limit, used up', async ({ page }) => {
+    logPaymentReads(page);
+    await signIn(page);
+    await page.getByRole('button', { name: 'Profile', exact: true }).click();
+    await page.getByRole('button', { name: /^Limits/ }).click();
+    await expect(page.getByRole('heading', { name: 'Daily limits' })).toBeVisible();
+    await page.waitForTimeout(1500);
+    console.log('limits before: ' + (await reads(page)));
+    await page.getByRole('button', { name: /Bank transfer/ }).click();
+    await type(page, '30');
+    await page.getByRole('button', { name: 'Save limit' }).click();
+    await expect(page.getByText('Your new limit is set')).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'See my limits' }).click();
+    console.log('limits after: ' + (await reads(page)));
+    await home(page);
+    await toLimMeiLing(page, '30', 'S$30.00');
+    await askedForCode(page);
+    await receipt(page);
+    await doneShowsFreshBalance(page, 'S$30.00 within the own limit', ACC.satishEveryday);
+    const e0 = await book(page, ACC.satishEveryday);
+    await toLimMeiLing(page, '10', 'S$10.00');
+    await refused(page, 'OWN-LIMIT');
+    await refusalShots(page, 'refusal-own-limit-used-up');
+    moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
+    const change = page.getByRole('button', { name: 'Change my limit' });
+    console.log('"Change my limit" offered: ' + (await change.isVisible()));
+    await expect(page.getByText('You have used all of today’s limit.')).toBeVisible();
+    await change.click();
+    await expect(page.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible();
   });
 });

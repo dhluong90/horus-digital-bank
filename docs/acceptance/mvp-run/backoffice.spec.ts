@@ -76,7 +76,7 @@ test.describe('R1', () => {
     await snap(maker, 'at19-4-reason-list');
     await reason.selectOption({ label: 'Released by operations' });
     await expect(send).toBeEnabled();
-    await maker.getByLabel('Note for the checker').fill('Hub has no record of it. Release the reservation.');
+    await maker.getByLabel('Note for the checker').fill('Hub has no record of it.');
     await snap(maker, 'at19-5-maker-prepared');
     await send.click();
     await expect(maker.getByTestId('case-waiting')).toBeVisible({ timeout: 15_000 });
@@ -151,10 +151,10 @@ test.describe('R2b', () => {
     console.log('AT-07 before: ' + before.map((x) => x.replace(/\s+/g, ' ')).join(' | '));
     console.log('AT-07 types: ' + (await maker.locator('#limit-type option').allInnerTexts()).join(' | '));
     console.log('AT-07 form labels: ' + (await maker.locator('form label').allInnerTexts()).join(' | '));
-    await maker.locator('#limit-type').selectOption('SG_FAST');
-    await maker.locator('#limit-daily').fill(process.env['CAP_DAILY'] ?? '200');
-    await maker.locator('#limit-per').fill('200');
-    await maker.locator('#limit-reason').fill('Acceptance run: lower the cap by hand.');
+    await maker.locator('#limit-type').selectOption(process.env['CAP_TYPE'] ?? 'SG_FAST');
+    await maker.locator('#limit-daily').fill(process.env['CAP_DAILY'] ?? '5000');
+    await maker.locator('#limit-per').fill(process.env['CAP_PER'] ?? '200');
+    await maker.locator('#limit-reason').fill('Demo: lower the cap');
     await snap(maker, 'at07-3-propose-cap');
     await maker.getByTestId('send-limit').click();
     await expect(maker.getByTestId('sent')).toBeVisible({ timeout: 15_000 });
