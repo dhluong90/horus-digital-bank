@@ -365,16 +365,15 @@ class CoreAclTest {
 
     /**
      * #622: a biller settled at this bank is paid book to book, so the core must hold the account the biller names. Without it the
-     * hub refuses the bill with AC01, because the debit would have no credit. SP Services is a biller of payments (V9__billers.sql).
+     * hub refuses the bill with AC01, because the debit would have no credit. BillerApiTest in payments checks the bank's own billers.
      */
     @Test
     void everyBillerSettledAtThisBankNamesACollectionAccountTheCoreHolds() throws Exception {
         String billers = mvc.perform(get("/core/v1/billers").with(payments(tenant))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        java.util.List<String> accounts = new java.util.ArrayList<>(
-                com.jayway.jsonpath.JsonPath.<java.util.List<String>>read(billers, "$.data[?(@.settlementBankCode == 'HORUSSGSG')].settlementAccountId"));
+        java.util.List<String> accounts = com.jayway.jsonpath.JsonPath.read(billers,
+                "$.data[?(@.settlementBankCode == 'HORUSSGSG')].settlementAccountId");
         org.assertj.core.api.Assertions.assertThat(accounts).containsExactly("100-900001-0", "100-900002-8");
-        accounts.add("acc_01JD000000000000000000SP01");
 
         for (String account : accounts) {
             view(account).andExpect(jsonPath("$.currency").value("SGD")).andExpect(jsonPath("$.status").value("ACTIVE"))
