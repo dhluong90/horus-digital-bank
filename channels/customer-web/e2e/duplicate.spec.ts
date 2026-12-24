@@ -66,8 +66,9 @@ test("Don't send it again ends the payment with Done only", async ({ page }) => 
   await payRepeat(page);
   await page.getByRole('button', { name: "Don't send it again" }).click();
   await expect(page.getByRole('heading', { name: 'You chose not to send it again' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Nothing left your account.')).toBeVisible();
-  await expect(page.getByRole('button')).toHaveCount(1);
+  // The refusal frame: nothing was sent, the bank's sentence, and Done as the only next step.
+  await expect(page.getByText('Nothing was sent', { exact: true })).toBeVisible();
+  await expect(page.locator('.result .opts').getByRole('button')).toHaveText(['Done']);
   await snap(page, '22-p-dup-declined');
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();

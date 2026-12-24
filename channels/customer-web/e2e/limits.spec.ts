@@ -128,9 +128,9 @@ test('a large payment is signed: the sheet shows the amount and payee and never 
   await page.getByRole('button', { name: 'Send S$3,000.00' }).click();
   await expect(page.getByRole('heading', { name: 'Approve this payment' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Your approval covers these details.')).toBeVisible();
-  const card = page.locator('.signcard');
-  await expect(card.locator('.kv').filter({ hasText: 'Amount' })).toContainText('S$3,000.00');
-  await expect(card.locator('.kv').filter({ hasText: 'To' })).toContainText('Lim Mei Ling');
+  const card = page.locator('.stepsheet .jrows');
+  await expect(card.locator('.jrow').filter({ hasText: 'Amount' })).toContainText('S$3,000.00');
+  await expect(card.locator('.jrow').filter({ hasText: 'To' })).toContainText('Lim Mei Ling');
   await expect(page.getByRole('button', { name: 'Approve with Face ID' }).or(page.getByLabel('Code'))).toBeVisible();
   await expect(page.locator('main, body')).not.toContainText(/scam|fraud|risk|suspicious/i);
   await snap(page, '17-p-sign');
@@ -153,9 +153,10 @@ test('while a new device cools off, the refusal says nothing was sent and when p
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Send S$50.00' }).click();
   await expect(page.getByRole('heading', { name: 'We could not send this yet' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(/^Nothing was sent\. Payments open again on \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m\.$/)).toBeVisible();
+  await expect(page.getByText('Nothing was sent', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Payments open again on \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m\.$/)).toBeVisible();
   // Done only: no smaller amount, no reason, no limit.
-  await expect(page.getByRole('button')).toHaveCount(1);
+  await expect(page.locator('.opts').getByRole('button')).toHaveText(['Done']);
   await snap(page, '12b-pay-err-newdevice');
   await page.getByRole('button', { name: 'Done' }).click();
 });
