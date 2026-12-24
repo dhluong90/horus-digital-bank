@@ -102,6 +102,20 @@ class LiveUpdatesBffApiTest {
         return out.toString();
     }
 
+    /** A refusal the customer may read keeps its own code and words, on the stream and on the payment read. */
+    @Test
+    void aPaymentTypeTheBankStoppedKeepsItsOwnWords() throws Exception {
+        String words = "This payment type is not available right now. Nothing was sent. Try another way to pay.";
+        MockHttpServletResponse stream = openStream();
+        listener.onEvent(v2("rejected", "pmt_S", "SG_FAST_ACCOUNT", "REJECTED", "PAYMENT_TYPE_SUSPENDED"));
+        assertThat(frames(stream)).contains("\"reasonCode\":\"PAYMENT_TYPE_SUSPENDED\"", words);
+
+        when(process.find("bank-a", "C-1001", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFS")).thenReturn(Optional.of(new PaymentStatus("pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFS",
+                State.REJECTED, "SG_FAST_ACCOUNT", "100-200001-1", null, Money.ofMinor("SGD", 12050), null, "PAYMENT_TYPE_SUSPENDED", null, null, null, null)));
+        assertThat(mvc.perform(get("/v1/payments/pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFS").with(StepUpBffApiTest.satish())).andReturn().getResponse().getContentAsString())
+                .contains("\"reasonCode\":\"PAYMENT_TYPE_SUSPENDED\"", words);
+    }
+
     @Test
     void aPaymentInProgressSendsNothingUntilItNeedsTheCustomerOrEnds() throws Exception {
         MockHttpServletResponse stream = openStream();
