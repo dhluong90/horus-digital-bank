@@ -362,4 +362,46 @@ class CoreAclTest {
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         book("999-999999-9", booking("HUB-Z", "CREDIT", 100, null)).andExpect(status().isNotFound());
     }
+
+    /**
+     * #622: a biller settled at this bank is paid book to book, so the core must hold the account the biller names. Without it the
+     * hub refuses the bill with AC01, because the debit would have no credit. SP Services is a biller of payments (V9__billers.sql).
+     */
+    @Test
+    void everyBillerSettledAtThisBankNamesACollectionAccountTheCoreHolds() throws Exception {
+        String billers = mvc.perform(get("/core/v1/billers").with(payments(tenant))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        java.util.List<String> accounts = new java.util.ArrayList<>(
+                com.jayway.jsonpath.JsonPath.<java.util.List<String>>read(billers, "$.data[?(@.settlementBankCode == 'HORUSSGSG')].settlementAccountId"));
+        org.assertj.core.api.Assertions.assertThat(accounts).containsExactly("100-900001-0", "100-900002-8");
+        accounts.add("acc_01JD000000000000000000SP01");
+
+        for (String account : accounts) {
+            view(account).andExpect(jsonPath("$.currency").value("SGD")).andExpect(jsonPath("$.status").value("ACTIVE"))
+                    .andExpect(jsonPath("$.balanceMinor").value(0));
+        }
+    }
+
+    /** #622: Satish repays SGD 25.00 on his own card. His debit lands on the card collection account; a return takes it back. */
+    @Test
+    void aCardRepaymentMovesTheMoneyToTheCardCollectionAccountAndAReturnMovesItBack() throws Exception {
+        String collection = "100-900001-0";
+        book(SATISH, booking("HUB-20261224-000622", "DEBIT", 2500, null)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.balanceMinor").value(497500));
+        book(collection, booking("HUB-20261224-000622", "CREDIT", 2500, null)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.balanceMinor").value(2500));
+        book(collection, booking("HUB-20261224-000622", "CREDIT", 2500, null)).andExpect(jsonPath("$.replayed").value(true))
+                .andExpect(jsonPath("$.balanceMinor").value(2500));
+
+        book(collection, booking("RTN-HUB-20261224-000622", "DEBIT", 2500, null)).andExpect(jsonPath("$.balanceMinor").value(0));
+        book(SATISH, booking("RTN-HUB-20261224-000622", "CREDIT", 2500, null)).andExpect(jsonPath("$.balanceMinor").value(500000));
+    }
+
+    /** #622: a collection account is the bank's own: no customer owns it, and it has no holder name to confirm a payee against. */
+    @Test
+    void aCollectionAccountBelongsToTheBankAndHasNoHolderName() throws Exception {
+        mvc.perform(get("/core/v1/accounts/100-900001-0").with(payments(tenant))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.customerId").value("BANK-GL"))
+                .andExpect(jsonPath("$.holderName").doesNotExist());
+    }
 }

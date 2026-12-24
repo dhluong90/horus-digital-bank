@@ -162,6 +162,7 @@ A payment the process scores for a call-back is held at `POST /api/v1/callback-h
 - `GET /api/v1/billers` lists the bank's registered billers and the processor's, read from core-acl (`CORE_ACL_URL`). A processor outage shows the bank's own list only.
 - `POST /api/v1/billers/{code}:check-reference` checks format and, where the biller says so (`referenceCheck: LUHN`), the check digit. One refusal for both.
 - `POST /api/v1/billers/{code}:read-figures` returns what the processor returned for the caller's own reference; `204` for anyone else's or when it has nothing. Reads per customer are limited.
+- A biller settled at this bank (`ONUS`) must name an account the core holds, or the hub refuses the bill with `CREDITOR_ACCOUNT_INVALID`. The credit lands on that collection account (#622).
 - An order with a `BILLER` creditor (kinds: D-087) stores the settlement destination from the directory at creation; the request never names it, and the response hides it and masks the reference. The reference is kept sealed while the order is in flight, with a masked form and a keyed blind index; the sealed copy is deleted when the order ends. The hub gets `REF <reference>` for a utility, and only the masked reference for the bank's own card or loan.
 
 | Setting | Default | Meaning |
