@@ -96,6 +96,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         limitCaps.clear();
         limitPositions.clear();
         pinned.clear();
+        alerts.clear();
         limitsUnknown = false;
         reserveRefusal = null;
         hubSubmissions.clear();
@@ -173,6 +174,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
             return (SentAlert) byKey.get(key);
         }
         calls.add("sendAlert");
+        alerts.add(command);
         SentAlert alert = new SentAlert("alt_" + command.reference(), "SENT");
         byKey.put(key, alert);
         return alert;
@@ -673,6 +675,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
      * nothing used. Not in {@code calls}, so the exact call lists stay as they are.
      */
     public final Map<String, com.horus.bap.paymentprocess.domain.model.LimitPosition> limitPositions = new java.util.concurrent.ConcurrentHashMap<>();
+    /** What the customer was told, each message once. */
+    public final java.util.List<AlertCommand> alerts = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** Per payment, the reservation its order keeps while it waits (#716). */
     public final Map<String, String> pinned = new java.util.concurrent.ConcurrentHashMap<>();
     /** When set, the refusal every reservation gets. */

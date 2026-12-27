@@ -226,6 +226,36 @@ class OrderV2LimitTest {
     }
 
     @Test
+    void aPaymentThatWaitsForItsCustomerStaysInTheCounterPastTheTtlUntilItEnds() throws Exception {
+        // Given P1 waiting for Tan Wei Ming to confirm it, with its reservation on the order (#716, D-155)
+        String reservationId = reserve(P1, SGD_250, SGD_600).reservation().reservationId();
+        mvc.perform(post("/api/v2/payment-orders").with(service("bank-a")).header("Idempotency-Key", "c1")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"paymentId":"%s","paymentType":"OWN_TRANSFER","partyId":"C-1001",
+                                 "debtorAccount":{"accountId":"100-200001-1","name":"Tan Wei Ming"},
+                                 "amount":{"currency":"SGD","amountMinor":25000},
+                                 "creditor":{"kind":"ACCOUNT","accountNumber":"0123456789"},
+                                 "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"}""".formatted(P1, E2E)))
+                .andExpect(status().isCreated());
+        call(":validate", "v1", "{}").andExpect(status().isOk());
+        call(":request-authorisation", "r1", "{\"limitReservationId\":\"" + reservationId + "\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+
+        // When almost two hours have passed, then the SGD 250.00 still counts: 250 + 400 > 600 is refused
+        CLOCK.set(T0.plus(Duration.ofMinutes(119)));
+        assertThatThrownBy(() -> reserve("pmt_01JD00000000000000000000L4", Money.ofMinor("SGD", 40_000), SGD_600))
+                .isInstanceOf(LimitExceeded.class);
+        assertThat(reservationStatus(reservationId)).isEqualTo("RESERVED");
+        assertThat(events("payments.limit.expired.v1")).isZero();
+
+        // And the end of the order gives it back once
+        call(":expire", "e1", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("EXPIRED"));
+        assertThat(reservationStatus(reservationId)).isEqualTo("RELEASED");
+        assertThat(counter()).isZero();
+        assertThat(events("payments.limit.released.v1")).isEqualTo(1);
+    }
+
+    @Test
     void failedPaymentReleasesTheReservationOnceAndTheProcessReleaseIsANoop() throws Exception {
         // Given P1 refused by the hub
         String reservationId = authorised();

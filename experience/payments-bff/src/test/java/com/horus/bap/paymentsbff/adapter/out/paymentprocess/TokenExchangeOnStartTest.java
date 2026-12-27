@@ -76,13 +76,16 @@ class TokenExchangeOnStartTest {
         ex.close();
     }
 
+    /** What payment-process answers to every call. */
+    private String answer = "{\"paymentId\":\"pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA\",\"status\":\"PENDING\"}";
+
     private RestPaymentProcess adapter(String tokenUri) throws IOException {
         process = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         process.createContext("/", ex -> {
             processBodies.add(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             processCalls.add(ex.getRequestMethod() + " " + ex.getRequestURI() + " auth=" + ex.getRequestHeaders().getFirst("Authorization")
                     + " customer=" + ex.getRequestHeaders().getFirst("X-Customer-Id") + " tenant=" + ex.getRequestHeaders().getFirst("X-Tenant-Id"));
-            reply(ex, 202, "{\"paymentId\":\"pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA\",\"status\":\"PENDING\"}");
+            reply(ex, 202, answer);
         });
         process.start();
         var json = JsonMapper.builder().build();
@@ -204,6 +207,26 @@ class TokenExchangeOnStartTest {
         assertThat(processBodies.getFirst()).isEqualTo("{\"confirmed\":false}");
         assertThat(exchangeForms.getFirst()).contains("audience=payment-process", "scope=svc%3Apayment.duplicate-answer+tenant")
                 .doesNotContain("svc%3Apayment.start");
+    }
+
+    @Test
+    void aPaymentToConfirmKeepsItsAccountsPayeeAndTimeAndARowWithoutATimeIsLeftOut() throws IOException {
+        answer = """
+                {"data":[],"toConfirm":[{"paymentId":"pmt_1","paymentType":"SG_P2P","instructedAmount":{"currency":"SGD","amountMinor":25000},
+                "debtorAccountId":"100-200001-1","payeeNameMasked":"T** M** L***","payeeId":"pay_1","createdAt":"2026-12-28T02:10:00Z",
+                "confirmBy":"2026-12-28T04:10:00Z","state":"WAITING","later":"ignored"},
+                {"paymentId":"pmt_2","paymentType":"SG_P2P","instructedAmount":{"currency":"SGD","amountMinor":100},"state":"WAITING"}]}""";
+        var found = adapter(keycloakAnswering(200, "{\"access_token\":\"exchanged-60s\",\"expires_in\":60}")).listHeld("bank-a", "C-1001");
+
+        assertThat(found.held()).isEmpty();
+        assertThat(found.toConfirm()).singleElement().satisfies(p -> {
+            assertThat(p.paymentId()).isEqualTo("pmt_1");
+            assertThat(p.fromAccountId()).isEqualTo("100-200001-1");
+            assertThat(p.payeeId()).isEqualTo("pay_1");
+            assertThat(p.payeeNameMasked()).isEqualTo("T** M** L***");
+            assertThat(p.confirmBy()).isEqualTo(java.time.Instant.parse("2026-12-28T04:10:00Z"));
+            assertThat(p.state()).isEqualTo("WAITING");
+        });
     }
 
     @Test

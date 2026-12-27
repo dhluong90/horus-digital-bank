@@ -393,7 +393,7 @@ class StepUpWaitFlowTest {
         String id = startPayment("k-1000-deadline", 100_000);
 
         JsonNode done = awaitFinished(id);
-        assertThat(done.get("reasonCode").asString()).isEqualTo("STEP_UP_EXPIRED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("FX_QUOTE_EXPIRED"); // the order's own end is the end of its rate
         assertThat(Duration.between(downstream.requestedAt, downstream.expiredAt)).isLessThan(Duration.ofSeconds(8));
     }
 

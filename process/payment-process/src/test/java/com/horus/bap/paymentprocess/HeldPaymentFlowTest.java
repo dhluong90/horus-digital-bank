@@ -467,14 +467,135 @@ class HeldPaymentFlowTest {
         assertThat(downstream.signedWith).containsExactly("sut_valid_faceid");
     }
 
-    @Test
-    void aReleasedPaymentNobodyConfirmsEndsWithTheNormalTimeout() throws Exception {
-        String id = held("k-not-confirmed", toMeiLing(100_000));
+    // ---- the wait for the customer after the release (#716, D-155) ----------------------------------------------------
+
+    private static final String WAITS = "Your payment is waiting. Open the app to confirm it's you.";
+    private static final String NOT_SENT = "The time to confirm has passed. Nothing was sent.";
+
+    /** A payment of S$1,000.00 the bank let go on, waiting for Satish, who closed the app. */
+    private String waiting(String key) throws Exception {
+        String id = held(key, toMeiLing(100_000));
         letGo(id);
         awaitAsked(id);
-        TIME.ahead = Duration.ofMinutes(6);
+        awaitArmed(id, "step-tick");
+        return id;
+    }
+
+    private JsonNode toConfirm(RequestPostProcessor who) throws Exception {
+        return json.readTree(mvc.perform(get("/process/v1/payments/held").with(who)).andExpect(openApi().isValid(SPEC)).andReturn()
+                .getResponse().getContentAsString()).get("toConfirm");
+    }
+
+    private int token(String id, String key, RequestPostProcessor who) throws Exception {
+        return mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(who).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_faceid\"}")).andReturn().getResponse().getStatus();
+    }
+
+    private java.util.List<String> told() {
+        return downstream.alerts.stream().map(a -> a.message()).filter(m -> WAITS.equals(m) || NOT_SENT.equals(m)).toList();
+    }
+
+    @Test
+    void aReleasedPaymentIsListedAndCanBeConfirmedUntilTwoHoursLater() throws Exception {
+        String id = waiting("k-listed");
+        JsonNode row = toConfirm(satish()).get(0);
+        assertThat(row.get("paymentId").asString()).isEqualTo(id);
+        assertThat(row.get("state").asString()).isEqualTo("WAITING");
+        assertThat(row.get("debtorAccountId").asString()).isEqualTo(FakeDownstreams.EVERYDAY);
+        assertThat(row.toString()).doesNotContainIgnoringCase("release").doesNotContainIgnoringCase("review");
+        assertThat(downstream.pinned).containsKey(id);
+
+        TIME.ahead = Duration.ofMinutes(118);
+        confirm(id);
+        assertSentOnce(id);
+        assertThat(toConfirm(satish())).isEmpty();
+        assertThat(told()).containsExactly(WAITS);
+    }
+
+    @Test
+    void aReleasedPaymentNobodyConfirmsEndsAfterTwoHoursAndStaysListedForADay() throws Exception {
+        String id = waiting("k-not-confirmed");
+        TIME.ahead = Duration.ofHours(2).plusSeconds(1);
+        assertThat(token(id, "t-too-late", satish())).as("too late, even before the process looks").isEqualTo(409);
         assertRefused(id, "STEP_UP_EXPIRED");
         assertThat(downstream.statusOf(id, "none")).isEqualTo("EXPIRED");
+        assertThat(downstream.calls).containsOnlyOnce("releaseLimit").doesNotContain("sign");
+        assertThat(toConfirm(satish()).get(0).get("state").asString()).isEqualTo("NOT_CONFIRMED");
+        assertThat(told()).containsExactly(WAITS, NOT_SENT);
+        assertThat(downstream.alerts).as("no second message about the same end").hasSize(2);
+
+        TIME.ahead = Duration.ofHours(27);
+        assertThat(toConfirm(satish())).isEmpty();
+    }
+
+    @Test
+    void confirmingTwiceAtOnceSendsOnce() throws Exception {
+        String id = waiting("k-twice");
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var start = new java.util.concurrent.CyclicBarrier(2);
+            var answers = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for (String key : new String[] {"t-phone", "t-laptop"}) {
+                answers.add(pool.submit(() -> {
+                    start.await();
+                    return token(id, key, satish());
+                }));
+            }
+            for (var a : answers) {
+                assertThat(a.get(20, java.util.concurrent.TimeUnit.SECONDS)).isIn(202, 409);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertSentOnce(id);
+        assertThat(downstream.signedWith).hasSize(1);
+    }
+
+    @Test
+    void anotherCustomerNeitherSeesNorConfirmsThePayment() throws Exception {
+        String id = waiting("k-other");
+        RequestPostProcessor rohan = ExchangedTokens.jwt("bank-a", "C-1002").authorities(new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
+                new SimpleGrantedAuthority("SCOPE_svc:payment.step-up"), new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
+        assertThat(toConfirm(rohan)).isEmpty();
+        assertThat(token(id, "t-rohan", rohan)).isEqualTo(404);
+        assertThat(downstream.signedWith).isEmpty();
+        confirm(id);
+        assertSentOnce(id);
+    }
+
+    @Test
+    void aBlockPlacedWhileThePaymentWaitsStopsItAfterTheConfirmation() throws Exception {
+        String id = waiting("k-block");
+        downstream.partyStop = "PAYMENT_BLOCKED";
+        confirm(id);
+        assertRefused(id, "PAYMENT_BLOCKED");
+        assertThat(downstream.calls).containsSubsequence("sign", "releaseLimit", "rejectOrder").doesNotContain("authorise");
+    }
+
+    @Test
+    void aSwitchedOffTypeAndALoweredLimitStopTheWaitingPaymentToo() throws Exception {
+        String switched = waiting("k-switch");
+        downstream.suspendedTypes.add("SG_FAST_ACCOUNT");
+        confirm(switched);
+        assertRefused(switched, "PAYMENT_TYPE_SUSPENDED");
+        downstream.suspendedTypes.clear();
+
+        String lowered = waiting("k-lowered");
+        downstream.limitPositions.put("SG_FAST", new com.horus.bap.paymentprocess.domain.model.LimitPosition(
+                com.horus.bap.commons.money.Money.ofMinor("SGD", 100_000), null, null, com.horus.bap.commons.money.Money.ofMinor("SGD", 50_000)));
+        confirm(lowered);
+        assertRefused(lowered, "LIMIT_EXCEEDED");
+        assertThat(downstream.calls).contains("releaseLimit");
+    }
+
+    @Test
+    void aRateThatEndsDuringTheWaitEndsThePaymentWithTheTextOfTheRate() throws Exception {
+        downstream.validUntilIn = Duration.ofMinutes(10);
+        String id = waiting("k-rate-ends");
+        TIME.ahead = Duration.ofMinutes(10);
+        assertRefused(id, "FX_QUOTE_EXPIRED");
+        assertThat(downstream.calls).contains("releaseLimit").doesNotContain("sign");
+        assertThat(told()).containsExactly(WAITS, NOT_SENT);
     }
 
     @Test

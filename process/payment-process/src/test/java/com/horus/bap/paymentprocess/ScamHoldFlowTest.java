@@ -260,6 +260,31 @@ class ScamHoldFlowTest {
         assertThat(downstream.calls).contains("authorise", "submitToHub");
     }
 
+    /** #716, D-155: after the call the customer has two hours, not five minutes, and is told once that a payment waits. */
+    @Test
+    void aPaymentLetGoOnAfterTheCallWaitsTwoHoursForItsCustomer() throws Exception {
+        fraud.risk = new FraudGateway.Risk(95, true, List.of("MULE_LISTED"));
+        String id = start("k-after-call", 100_000);
+        awaitHeld(id);
+        assertThat(downstream.alerts).isEmpty();
+        Instant released = Instant.now();
+        holds.decide(id, "RELEASED");
+        long until = System.currentTimeMillis() + 20_000;
+        while (!"PENDING_AUTH".equals(downstream.statusOf(id, "none")) && System.currentTimeMillis() < until) {
+            Thread.sleep(50);
+        }
+
+        JsonNode row = json.readTree(mvc.perform(get("/process/v1/payments/held").with(meiLing())).andExpect(openApi().isValid(SPEC))
+                .andReturn().getResponse().getContentAsString()).at("/toConfirm/0");
+        assertThat(row.get("paymentId").asString()).isEqualTo(id);
+        assertThat(row.get("payeeId").asString()).isEqualTo(PAYEE);
+        assertThat(Instant.parse(row.get("confirmBy").asString())).isBetween(released.plusSeconds(7_190), Instant.now().plusSeconds(7_201));
+        assertThat(row.toString().toLowerCase()).doesNotContain("hold", "call", "score", "scam", "fraud", "release");
+        assertThat(downstream.alerts).singleElement().satisfies(a -> assertThat(a.message())
+                .isEqualTo("Your payment is waiting. Open the app to confirm it's you."));
+        assertThat(downstream.pinned).containsKey(id);
+    }
+
     @Test
     void SCAM_304_anOperatorCancelRejectsThePaymentWithNeutralWording() throws Exception {
         fraud.risk = new FraudGateway.Risk(95, true, List.of("MULE_LISTED"));
