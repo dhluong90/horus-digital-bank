@@ -81,12 +81,12 @@ public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inact
         return nameCheckTypes.contains(paymentType);
     }
 
-    /** True when the type lists this kind of PayNow payee; a type with no list takes none (#695). */
     /** The PayNow kinds the type lists, sorted; empty for a type with no list. */
     public java.util.List<String> proxyMethodsOf(String paymentType) {
         return proxyMethods.getOrDefault(paymentType, Set.of()).stream().sorted().toList();
     }
 
+    /** True when the type lists this kind of PayNow payee; a type with no list takes none (#695). */
     public boolean takesProxyMethod(String paymentType, String method) {
         Set<String> kinds = proxyMethods.get(paymentType);
         return kinds != null && kinds.contains(method);
