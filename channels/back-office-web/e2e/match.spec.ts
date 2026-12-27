@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { reset, signInAs } from './support';
+import { MOCK, reset, signInAs } from './support';
+import { shoot } from './shots';
 
 test.beforeEach(reset);
 
@@ -36,4 +37,17 @@ test('a viewer reads the match and has no way to open a case', async ({ page }) 
   await page.getByTestId('match-row').first().click();
   await expect(page.getByTestId('open-in-repair')).toHaveCount(0);
   await expect(page.getByText('Nothing changes by itself. A person decides.')).toBeVisible();
+});
+
+test('match: a day the daily match did not run is shown on the page, and nothing shows when every day ran', async ({ page }) => {
+  await signInAs(page, 'aisha', '/match');
+  await expect(page.getByTestId('run-row').first()).toBeVisible();
+  await expect(page.getByTestId('missed-day')).toHaveCount(0);
+  await shoot(page, 'match-all-days-ran');
+
+  await fetch(`${MOCK}/__missed-day?date=2026-12-27`);
+  await page.reload();
+  await expect(page.getByTestId('missed-day')).toHaveText(/The match for Sun 27 Dec did not run/);
+  await expect(page.getByTestId('missed-day')).toContainText('Match the day by hand.');
+  await shoot(page, 'match-day-did-not-run');
 });

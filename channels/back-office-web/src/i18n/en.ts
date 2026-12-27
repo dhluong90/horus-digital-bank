@@ -589,7 +589,7 @@ export const en = {
   'match.sub': 'One run each business day.',
   'match.runDay': 'Match a day',
   'match.missed': 'The match for {day} did not run',
-  'match.missedText': 'The hub\'s report was not ready. Match the day by hand when it is.',
+  'match.missedText': 'Match the day by hand.',
   'match.run': 'Match',
   'match.allMatch': 'All match',
   'match.toCheck': '{n} to check',

@@ -1526,6 +1526,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/proxy-lookups/{lookupId}/payee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the payee of a proxy lookup as the customer gave it (service use)
+         * @description Returns the PayNow kind (`scheme`, `MOBILE`, `NRIC` or `UEN`) and the value of the lookup in full, so the bank's fraud assessment can score the payee as it is. The customer is only ever shown the masked value; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The value is personal data and is never logged. 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the value), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId` and `status` let the caller check that the lookup is its order's own and confirmed before it uses the value.
+         */
+        get: operations["getProxyLookupPayee"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/proxy-lookups/{lookupId}:confirm": {
         parameters: {
             query?: never;
@@ -7889,6 +7909,52 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    getProxyLookupPayee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Proxy lookup id, pxl_-prefixed ULID. */
+                lookupId: components["parameters"]["LookupId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payee of the lookup. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`; the body is personal data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        lookupId: string;
+                        tenantId: string;
+                        partyId: string | null;
+                        /** @enum {string} */
+                        status: "PENDING" | "CONFIRMED" | "EXPIRED";
+                        /**
+                         * @description The kind of proxy, as the fraud adapter names a payee scheme.
+                         * @example MOBILE
+                         */
+                        scheme: string;
+                        /** @description The proxy as the customer gave it. */
+                        value: string;
+                        bankCode?: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     confirmProxyLookup: {
         parameters: {
             query?: never;
@@ -9803,6 +9869,41 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    runMatch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunMatch"];
+            };
+        };
+        responses: {
+            /** @description The run. */
+            201: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchRun"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     listMissedMatchDays: {
         parameters: {
             query?: never;
@@ -9839,41 +9940,6 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
-            503: components["responses"]["Problem503"];
-        };
-    };
-    runMatch: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-                /** @description Set by the edge, passed unchanged (AP-15). */
-                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RunMatch"];
-            };
-        };
-        responses: {
-            /** @description The run. */
-            201: {
-                headers: {
-                    "Idempotency-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MatchRun"];
-                };
-            };
-            400: components["responses"]["Problem400"];
-            401: components["responses"]["Problem401"];
-            403: components["responses"]["Problem403"];
-            422: components["responses"]["Problem422"];
             503: components["responses"]["Problem503"];
         };
     };

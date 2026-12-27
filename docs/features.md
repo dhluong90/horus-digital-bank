@@ -69,7 +69,7 @@ The MVP demo steps are D1 to D5 in the roadmap; every feature below is checked b
 | DBK-F-024 | Back Office: See Payment Types and Rules in Force | Operations sees each payment type and the rules in force. |
 | DBK-F-040 | Ops: Release Expired Holds | Funds are never stuck on hold with no end date. |
 | DBK-F-041 | Ops: Work the Repair Queue with Four Eyes | Payments that need a human land in one queue, and no one can fix their own item. |
-| DBK-F-042 | Ops: Check the Ledger Against Core and FAST | Operations sees every morning whether the sub-ledger agrees with the core and the rail. |
+| DBK-F-042 | Ops: Match Payments With the Hub Every Morning | Operations sees each morning whether our orders agree with the hub's report for the day before. |
 
 ### Prove: evidence for banks and auditors
 
@@ -214,7 +214,7 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-039 | A FAST payment with a fee posts balanced journals through the clearing payable, fee income and tax payable; a hold covers amount plus fee and carries an expiry (G15, G19). |
 | DBK-F-040 | A hold past its expiry is released by a sweep and the customer's available balance returns; an operator can release one by four-eyes action (D-060; defect D1). |
 | DBK-F-041 | An unknown outcome and a core sync failure appear in the queue with history; the maker picks retry, release, force-complete or return; a different checker approves from a diff; self-approval is refused (D-060; G23, G24). |
-| DBK-F-042 | A daily run matches sub-ledger to mock core and to the FAST cycle report; a seeded difference is listed as a break with hold and suspense ageing (D-060; G25). |
+| DBK-F-042 | A daily run at a time the bank sets matches our orders with the hub's report for the day before and, if the report is late, tries again for two hours; a day that did not run is shown to operations; a difference becomes work only when a maker takes it (#734). |
 | DBK-F-043 | One payment query returns device, authentication result, the confirmed text and amount, rule versions and every operator action; records cannot be changed (G26). |
 | DBK-F-044 | The `payment-order` definition calls eligibility, validation, controls, limits, risk, authenticate, reserve, route, execute, post and repair as call activities; swapping a bank's core adapter or rule set changes no process code (D-068; [ADR-0007](adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md)). |
 | DBK-F-045 | Sending the same amount to the same payee within the duplicate window triggers a warning and proceeds only after explicit customer confirmation (`G06`, `D-070`). |

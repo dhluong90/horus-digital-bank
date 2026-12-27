@@ -218,6 +218,19 @@ class DailyMatchServiceTest {
         verify(match, never()).run(eq(BANK), eq(LocalDate.of(2026, 12, 25)), any());
     }
 
+    /** A demo or acceptance stack that runs past 06:00: the timer touches only the day before, never today, which the demo script matches itself. */
+    @Test
+    void theTimerNeverMatchesTodayOrADayInTheFuture() {
+        service().tick();
+        for (Instant t = sg("2026-12-28T05:00:00"); !t.isAfter(sg("2026-12-28T23:59:00")); t = t.plus(Duration.ofMinutes(30))) {
+            clock.now = t;
+            service().tick();
+        }
+        verify(match, never()).run(anyString(), eq(LocalDate.of(2026, 12, 28)), any());
+        verify(match, never()).run(anyString(), eq(LocalDate.of(2026, 12, 29)), any());
+        verify(match, times(1)).run(anyString(), eq(DEC27), any());
+    }
+
     @Test
     void aFirstStartAfterTheSetTimeDoesNotMatchOldDays() {
         clock.now = sg("2026-12-28T10:00:00");
