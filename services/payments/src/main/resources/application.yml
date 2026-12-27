@@ -33,6 +33,8 @@ spring:
     schemas: payments
     default-schema: payments
     create-schemas: true
+    postgresql:
+      transactional-lock: false # V59 builds an index CONCURRENTLY, which would wait for ever for a lock held in a transaction
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     listener:

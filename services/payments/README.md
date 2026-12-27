@@ -79,6 +79,11 @@ Balances for the customer app (`POST /api/v1/accounts/balances:query`, D-098, #4
 
 The service is called with the service-client token of `payment-process` (scopes `svc:payments.read` and `svc:payments.write`, audience `payments`, client `payment-process-svc`; env `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS`). See `api/openapi.yaml`. Storing an already resolved proxy lookup (record mode of `POST /api/v1/proxy-lookups`) also needs `svc:payments.proxy-record`, which no client holds by default; grant it only to a tool that seeds lookups, never to a channel-facing client. Contract scopes map to Spring authorities by prefix: `payments:read` is `SCOPE_svc:payments.read`, `payments:write` is `SCOPE_svc:payments.write` and `payments:proxy-record` is `SCOPE_svc:payments.proxy-record`. The record-mode scope is also listed on the operation as `x-horus-required-scopes-record-mode`, because the `security` block can only show the scope every call needs.
 
+**Index on limit reservations (V59, #716).** At its first start this release builds `pay_limit_reservation_count_idx` with `CREATE INDEX CONCURRENTLY`. Payments go on meanwhile, but the replica that builds it starts only when the index is ready, so allow for that in the startup probe. Another replica that starts at the same time waits for about 50 seconds, then stops and has to be started again.
+
+- `spring.flyway.postgresql.transactional-lock` is `false` for this. Flyway then holds its lock on the session, so it must reach PostgreSQL directly or through a pool in session mode. Any other tool that runs these migrations needs the same setting, or the build never ends.
+- If the build was cut off, delete the row with `version = '59'` and `success = false` from `flyway_schema_history` and start again. The migration removes the unfinished index itself.
+
 ## Money Lock (#306, D-102)
 
 `/api/v1/money-locks` (contract 0.7.0), called by the channel BFF for the customer in `X-Customer-Id`. All writes take an `Idempotency-Key`; a replay answers the first result.
