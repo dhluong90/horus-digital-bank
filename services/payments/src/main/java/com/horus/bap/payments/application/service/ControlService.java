@@ -147,6 +147,9 @@ public class ControlService implements ControlUseCase {
 
     /** One limit for both ways to give the end time, by the database clock. */
     private Instant endOf(CreateBlock c, Instant now) {
+        if (c.expiresAt() != null && c.lapseAfterSeconds() != null) {
+            throw ProblemException.validation("expiresAt", "give either expiresAt or lapseAfterSeconds, not both");
+        }
         Instant latest = now.plus(blockLapse);
         if (c.expiresAt() != null) {
             if (!c.expiresAt().isAfter(now) || c.expiresAt().isAfter(latest)) {

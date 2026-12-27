@@ -78,7 +78,7 @@ An operator block (`POST /api/v1/payment-blocks`) does the same for one customer
 
 **Before you update to the release with #666.**
 
-1. **Two requests that worked before are now refused with `422 VALIDATION_FAILED`.** `POST /api/v1/payment-blocks` without a customer number, and a block for longer than the bank's limit (24 hours, or up to 72 as you set it). Use the switch to stop everyone. Change your own operator tool before you update.
+1. **Three requests that worked before are now refused with `422 VALIDATION_FAILED`.** `POST /api/v1/payment-blocks` without a customer number, a block for longer than the bank's limit (24 hours, or up to 72 as you set it), and a block with both `expiresAt` and `lapseAfterSeconds`. Use the switch to stop everyone. Change your own operator tool before you update.
 2. **Blocks you have keep their end time.** You can read, approve and lift them as before, also one without a customer.
 3. **Give every checker the claim `linked_customer_id`** (`NONE` for a person who is no customer). Without it, approving and lifting answer `403 FOUR_EYES_IDENTITY_UNKNOWN`.
 4. **Finish the rollout before you rely on the new rules.** Until the last old replica is gone, it still applies the old ones, and a repeated request that reaches the other version can answer `422`.

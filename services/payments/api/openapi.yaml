@@ -8503,7 +8503,7 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: The end time, instead of `lapseAfterSeconds`. Later than now and within the same limit as `lapseAfterSeconds`; else `422 VALIDATION_FAILED`.
+          description: The end time, instead of `lapseAfterSeconds`. Later than now and within the same limit as `lapseAfterSeconds`; else `422 VALIDATION_FAILED`, as for a request with both.
     BlockCustomer:
       type: object
       description: The customer with this number, for an operator to check before asking for a block.

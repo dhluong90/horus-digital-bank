@@ -365,7 +365,9 @@ class BlockCustomerApiTest {
         long limit = java.time.Duration.ofHours(24).toSeconds();
         List<String> refused = List.of("\"lapseAfterSeconds\":0", "\"lapseAfterSeconds\":-1", "\"lapseAfterSeconds\":" + (limit + 1),
             "\"expiresAt\":\"" + now.minusSeconds(1) + "\"", "\"expiresAt\":\"" + now.plusSeconds(limit + 600) + "\"",
-            "\"expiresAt\":\"2099-01-01T00:00:00Z\"");
+            "\"expiresAt\":\"2099-01-01T00:00:00Z\"",
+            // Both at once, each fine alone.
+            "\"expiresAt\":\"" + now.plusSeconds(600) + "\",\"lapseAfterSeconds\":600");
         int n = 0;
         for (String end : refused) {
             // A value outside the contract's own bounds is sent on purpose, so the contract check of the request is left out.

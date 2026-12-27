@@ -271,6 +271,17 @@ class ControlServiceTest {
         }
     }
 
+    /** Two end times are two different wishes: refused, not one of them quietly dropped. */
+    @Test
+    void aBlockWithBothWaysToGiveTheEndTimeIsRefused() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-29T01:00:00Z"));
+        ControlService service = new ControlService(new InMemoryControlStore(clock), new RecordingEvents(), clock, () -> "1",
+            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()), LAPSE);
+        assertThatThrownBy(() -> service.createBlock(new CreateBlock("bank-a", "C-1001", null, "Lost phone", clock.instant().plusSeconds(600),
+            "op-maker", "c-1", null, null, 600L))).isInstanceOfSatisfying(ProblemException.class,
+                e -> assertThat(e.code()).isEqualTo("VALIDATION_FAILED"));
+    }
+
     private static CreateBlock asks(Long lapseAfterSeconds) {
         return new CreateBlock("bank-a", "C-1001", null, "Lost phone", null, "op-maker", "c-1", null, null, lapseAfterSeconds);
     }
