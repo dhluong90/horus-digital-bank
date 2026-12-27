@@ -3,9 +3,11 @@
 // server-sent events on /v1/payments/stream and the polling resource. Seed data: Satish, SGD 5,000 and SGD 10,000.
 // Daily limit SGD 3,000 across the day; a LIMIT_EXCEEDED rejection carries the `limit` object (payments-bff contract).
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createM4 } from './mock-m4.mjs';
 import { createM6, XB_PROXIES } from './mock-m6.mjs';
+import { shippedMethods } from './shipped-methods.mjs';
 
 const PORT = Number(process.env.MOCK_PORT ?? 8099);
 const DAILY_LIMIT = 300000;
@@ -21,15 +23,10 @@ const ulid = () => randomBytes(13).toString('hex').toUpperCase().slice(0, 26);
 let accounts;
 // Pay anyone (#297): FAST banks as seeded in payments V8, payees, step-up. Step-up proof accepted: STEP_UP_CODE.
 const STEP_UP_CODE = '246810';
+// The ways to pay come from the shipped payments-bff configuration (#680), so this list cannot offer more than the bank does.
+const METHODS = shippedMethods(readFileSync(new URL('../../../experience/payments-bff/src/main/resources/application.yml', import.meta.url), 'utf8'))
+  .map((type) => ({ type, available: true }));
 // HORUSSGSG regex follows services/payments migration V12 (accepts the core format NNN-NNNNNN-N).
-const METHODS = [
-  { type: 'OWN_TRANSFER', available: true },
-  { type: 'SG_FAST_ACCOUNT', available: true },
-  { type: 'PAYNOW_PROXY', available: true },
-  { type: 'SGQR', available: true },
-  { type: 'SG_XB_PAYNOW', available: true },
-  { type: 'SG_SWIFT_OUT', available: true },
-];
 const BANKS = [
   { bankCode: 'DBSSSGSG', bankName: 'DBS Bank Ltd', bic: 'DBSSSGSG', accountFormatRegex: '^[0-9][0-9-]{7,14}[0-9]$', minLength: 9, maxLength: 16, active: true },
   { bankCode: 'OCBCSGSG', bankName: 'OCBC Bank', bic: 'OCBCSGSG', accountFormatRegex: '^[0-9]{10,12}$', minLength: 10, maxLength: 12, active: true },
