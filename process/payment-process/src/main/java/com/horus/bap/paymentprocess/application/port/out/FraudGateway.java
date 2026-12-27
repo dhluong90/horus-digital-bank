@@ -13,6 +13,15 @@ public interface FraudGateway {
     Risk assess(String tenantId, String idempotencyKey, String partyId, String accountId, String bankCode, Money amount);
 
     /**
+     * Scores a payee that is no account of a bank: a PayNow proxy as given ({@code scheme} MOBILE, NRIC or UEN, the value as the customer
+     * knows it) or a biller ({@code BILLER}, the biller code). The value of a proxy is personal data: it goes only to the adapter.
+     */
+    default Risk assessPayee(String tenantId, String idempotencyKey, String partyId, String scheme, String value, String bankCode,
+                             Money amount) {
+        throw new UnsupportedOperationException("this fraud gateway does not assess a payee of this kind");
+    }
+
+    /**
      * Scores an overseas beneficiary (M6, #334): the payee is identified by the name the customer typed, in the beneficiary's country
      * ({@code countryCode}), at the bank named by {@code bankCode} when it is a BIC or clearing code. There is no account of this bank to look up.
      */

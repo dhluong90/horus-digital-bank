@@ -31,6 +31,22 @@ public interface PaymentsGateway {
                   String settlementBankCode, String referenceRegex, String status) {
     }
 
+    /**
+     * The PayNow proxy of a lookup as the customer gave it, for the fraud assessment only, read from {@code payments} by the service
+     * token. Empty when the lookup is unknown. Personal data: never logged, kept in no process variable, sent to the fraud adapter only.
+     */
+    default Optional<ProxyPayee> proxyPayee(String tenantId, String lookupId) {
+        return Optional.empty();
+    }
+
+    /** What payments says about the payee of a lookup: whose it is, its state, and the proxy kind ({@code scheme}) and value. */
+    record ProxyPayee(String lookupId, String tenantId, String partyId, String status, String scheme, String value, String bankCode) {
+        @Override
+        public String toString() {
+            return "ProxyPayee[lookupId=" + lookupId + ", scheme=" + scheme + "]";
+        }
+    }
+
     ProxyConfirmResult confirmProxyLookup(String tenantId, String key, String lookupId, String paymentId);
 
     Optional<FastParticipant> fastParticipant(String tenantId, String bankCode);

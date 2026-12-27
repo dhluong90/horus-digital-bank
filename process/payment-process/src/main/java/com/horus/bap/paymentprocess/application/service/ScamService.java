@@ -9,8 +9,13 @@ import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.DeviceGateway;
 import com.horus.bap.paymentprocess.application.port.out.DeviceGateway.DeviceFacts;
 import com.horus.bap.paymentprocess.application.port.out.FraudGateway;
+import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyPayee;
 import com.horus.bap.paymentprocess.application.port.out.FraudGateway.Risk;
 import com.horus.bap.paymentprocess.domain.model.CallBackSchedule;
+import com.horus.bap.paymentprocess.domain.model.CreditorKind;
+import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import java.time.Clock;
 import java.time.Duration;
@@ -34,17 +39,19 @@ public class ScamService implements ScamSteps {
     private final CallBackHolds holdView;
     private final CaseStore cases;
     private final PaymentTypeCatalog types;
+    private final PaymentsGateway payments;
     private final Clock clock;
     private final Settings settings;
 
     public ScamService(DeviceGateway devices, FraudGateway fraud, CallBackHoldGateway holds, CallBackHolds holdView, CaseStore cases,
-                       PaymentTypeCatalog types, Clock clock, Settings settings) {
+                       PaymentTypeCatalog types, PaymentsGateway payments, Clock clock, Settings settings) {
         this.devices = devices;
         this.fraud = fraud;
         this.holds = holds;
         this.holdView = holdView;
         this.cases = cases;
         this.types = types;
+        this.payments = payments;
         this.clock = clock;
         this.settings = settings;
     }
@@ -68,11 +75,44 @@ public class ScamService implements ScamSteps {
         int velocity = cases.countSince(tenantId, customerId, now.minus(Duration.ofHours(settings.velocityWindowHours())),
                 types.ownAccountTypes(), paymentId);
         // A fraud adapter that is down throws here: the step fails, is retried and the payment never goes on without a score.
+        String key = paymentId + ":scam:assess:1";
         Risk risk = creditorCountry == null || creditorCountry.isBlank()
-                ? fraud.assess(tenantId, paymentId + ":scam:assess:1", customerId, creditorAccountId, bankCode, amount)
-                : fraud.assessOverseas(tenantId, paymentId + ":scam:assess:1", customerId, creditorName, bankCode, creditorCountry, amount);
+                ? assessPayee(tenantId, paymentId, key, customerId, paymentType, creditorAccountId, bankCode, amount)
+                : fraud.assessOverseas(tenantId, key, customerId, creditorName, bankCode, creditorCountry, amount);
         return new Facts(true, false, newPayee, ageHours, velocity, risk.score(), risk.muleListed(), settings.warnScore(),
                 settings.holdScore(), risk.signals(), now);
+    }
+
+    /**
+     * Sends the payee as the kind it is (#717): a PayNow proxy or a scanned QR as its proxy (MOBILE, NRIC or UEN, read from payments by the
+     * lookup the case holds), a biller as its code, every other payment as an account of a bank. The case, not the process variables, says
+     * which: a case started on an older version of the process reads the same. A payee that cannot be read fails the step like an adapter
+     * that is down. The proxy value reaches the fraud adapter and nothing else: no fact, variable or message holds it.
+     */
+    private Risk assessPayee(String tenantId, String paymentId, String key, String customerId, String paymentType,
+                             String creditorAccountId, String bankCode, Money amount) {
+        CreditorKind kind = types.find(paymentType).map(PaymentTypeCatalog.Settings::creditor).orElse(null);
+        if (kind == CreditorKind.PROXY) {
+            String lookupId = cases.find(tenantId, paymentId).map(PaymentCase::proxyLookupId).orElse(null);
+            ProxyPayee p = lookupId == null || lookupId.isBlank() ? null : payments.proxyPayee(tenantId, lookupId.trim()).orElse(null);
+            if (p == null || !tenantId.equals(p.tenantId()) || !customerId.equals(p.partyId()) || !"CONFIRMED".equals(p.status())
+                    || p.scheme() == null || p.scheme().isBlank() || p.value() == null || p.value().isBlank()) {
+                throw new DownstreamUnavailableException("the PayNow payee of the payment cannot be read for the fraud assessment", null);
+            }
+            return fraud.assessPayee(tenantId, key, customerId, p.scheme(), p.value(), blankToNull(p.bankCode()), amount);
+        }
+        if (kind == CreditorKind.BILLER) {
+            String code = cases.find(tenantId, paymentId).map(PaymentCase::billerCode).orElse(null);
+            if (code == null || code.isBlank()) {
+                throw new DownstreamUnavailableException("the biller of the payment cannot be read for the fraud assessment", null);
+            }
+            return fraud.assessPayee(tenantId, key, customerId, "BILLER", code.trim(), null, amount);
+        }
+        return fraud.assess(tenantId, key, customerId, creditorAccountId, bankCode, amount);
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s;
     }
 
     private long deviceAgeHours(String tenantId, String customerId, String deviceId, Instant now) {

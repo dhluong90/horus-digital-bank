@@ -230,6 +230,34 @@ class ProxyLookupController {
         }
     }
 
+    /**
+     * The payee of a lookup as the customer gave it, for the bank's fraud assessment (payment-process, #717): the proxy kind
+     * (MOBILE, NRIC or UEN) and its value in full. Service scope only, never cached, every read audited like the registered name, found or
+     * not; the value is personal data and is not logged.
+     */
+    @GetMapping("/{lookupId}/payee")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.write')")
+    ResponseEntity<PayeeDto> payee(@PathVariable String lookupId) {
+        Caller caller = Caller.current();
+        ProxyLookup l;
+        try {
+            l = lookups.get(caller.tenantId(), lookupId);
+        } catch (ProxyLookupNotFound e) {
+            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant());
+            throw e;
+        }
+        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(new PayeeDto(l.lookupId(), l.tenantId(), l.partyId(), l.status().name(), l.proxyType(), l.proxyValue(), l.bankCode()));
+    }
+
+    record PayeeDto(String lookupId, String tenantId, String partyId, String status, String scheme, String value, String bankCode) {
+        @Override
+        public String toString() {
+            return "PayeeDto[lookupId=" + lookupId + "]";
+        }
+    }
+
     @PostMapping("/{lookupId}:confirm")
     @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')")
     ResponseEntity<ProxyLookupDto> confirm(

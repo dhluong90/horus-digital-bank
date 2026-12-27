@@ -198,6 +198,27 @@ class ProxyPaymentApiTest {
                 .andExpect(jsonPath("$.expiresAt").exists());
     }
 
+    /** #717: payment-process reads the proxy kind and value in full for the fraud assessment; a customer token and another tenant cannot. */
+    @Test
+    void theServiceReadsThePayeeOfALookupInFullAndNoCustomerCan() throws Exception {
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG",
+                Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming"));
+        String id = lookupId(resolve("py1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/payee").with(service())).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.scheme").value("MOBILE")).andExpect(jsonPath("$.value").value(MOBILE))
+                .andExpect(jsonPath("$.partyId").value("C-1001")).andExpect(jsonPath("$.tenantId").value("bank-a"));
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/payee")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/payee")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-b")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"))))
+                .andExpect(status().isNotFound());
+        // The read is on the audit trail without the value.
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit WHERE lookup_id = :l").param("l", id).query(Long.class).single())
+                .isGreaterThanOrEqualTo(1L);
+    }
+
     /** #548: every read of the registered name is audited with the caller, tenant, lookup and time, and never the name; an unknown lookup too. */
     @Test
     void everyRegisteredNameReadIsAuditedWithoutTheName() throws Exception {

@@ -4,7 +4,7 @@
 #   2. QR:    Satish checks a scanned SGQR, pays the amount the QR fixes, and the status read shows type SGQR;
 #             a different amount ends REJECTED with QR_AMOUNT_MISMATCH. The built-in QR is Kopi Corner Pte Ltd (UEN 201912345K, seeded
 #             in the hub simulator), S$12.50 fixed, no reference. Set DEMO_QR_PAYLOAD and DEMO_QR_AMOUNT_MINOR to use another.
-# Needs `make demo` running (edge 8080, Keycloak 8180), curl and jq. A payment that needs step-up is signed as in tools/demo-step-up.sh.
+# Needs `make demo` running (edge 8080, Keycloak 8180), curl and jq. A payment that waits for the code (scam scoring on, as in the bank profile) is signed with the demo code, as in tools/demo-step-up.sh.
 set -euo pipefail
 edge="${EDGE_URL:-http://localhost:8080}"
 jar="$(mktemp)"; trap 'rm -f "$jar"' EXIT
@@ -16,9 +16,19 @@ curl -sS -c "$jar" -o /dev/null -H 'Content-Type: application/json' \
 from="$(api "$edge/v1/accounts" | jq -r '.data[] | select(.name=="Everyday") | .accountId')"
 [[ -n "$from" ]] || fail "Satish's Everyday account not found"
 run="$(date +%s)"
-await() { # paymentId seconds -> final status
+code="${IAM_STEP_UP_SIMULATED_CODE:-246810}"
+sign() { # paymentId: signs with Face ID (the demo verifier takes the demo code)
+  local c tok
+  c="$(api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$1\"}}" "$edge/v1/payments/step-ups" | jq -r .challengeId)"
+  tok="$(api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"proof\":\"$code\"}" "$edge/v1/payments/step-ups/$c/verify" | jq -r .stepUpToken)"
+  api -o /dev/null -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/$1/step-up"
+}
+await() { # paymentId seconds -> final status; with the bank profile's scam scoring on, the app asks for the code first: sign once
+  local signed=0 st
   for _ in $(seq 1 "$2"); do
-    s="$(api "$edge/v1/payments/$1")"; [[ "$(echo "$s" | jq -r .status)" != PENDING ]] && { echo "$s"; return; }; sleep 1
+    s="$(api "$edge/v1/payments/$1")"; st="$(echo "$s" | jq -r .status)"
+    if [[ "$st" == PENDING_AUTH && $signed == 0 ]]; then sign "$1"; signed=1; sleep 1; continue; fi
+    [[ "$st" != PENDING && "$st" != PENDING_AUTH ]] && { echo "$s"; return; }; sleep 1
   done
   fail "payment $1 still pending after $2 s"
 }
