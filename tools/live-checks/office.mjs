@@ -43,15 +43,14 @@ const balance = () => customer.evaluate(async () => (await (await fetch('/v1/acc
 const digits = async (n) => { for (const d of n) await customer.getByRole('button', { name: d, exact: true }).click(); };
 async function shot(page, name) { if (quiet) return; await snap(page, `office-${name}`); if (page !== customer) await page.setViewportSize({ width: 1440, height: 900 }); }
 
-async function moveOwn(amount) {
-  await customer.goto('http://localhost:8080/');
-  await customer.getByRole('button', { name: 'Pay', exact: true }).click();
-  await customer.locator('button.prow').filter({ hasText: 'Between my accounts' }).click();
-  await customer.getByRole('button', { name: 'Continue' }).click();
-  await digits(amount);
-  await customer.getByRole('button', { name: 'Review' }).click();
-  await customer.getByRole('button', { name: `Move S$${amount}.00` }).click();
-}
+const GENERAL = 'The payment could not be completed. No money moved. Please contact us if you need help.';
+/** Everyday's balance and available balance, and what each daily limit counts as used. */
+const figures = () => customer.evaluate(async () => {
+  const get = async (x) => { const r = await fetch(x); if (!r.ok) throw new Error(`${x} ${r.status}`); return r.json(); };
+  const a = (await get('/v1/accounts')).data.find((x) => x.name === 'Everyday'), l = (await get('/v1/payments/limits')).limits;
+  if (!l?.length) throw new Error('no limit was read');
+  return { balance: a.balance.amountMinor, available: a.availableBalance.amountMinor, used: Object.fromEntries(l.map((x) => [x.limitType, x.used.amountMinor])) };
+});
 
 async function block() {
   const maker = await person('aisha'), checker = await person('daniel'), viewer = await person('mei');
@@ -115,15 +114,25 @@ async function block() {
     const now = await checker.call('GET', path());
     want('the block is', now.json.status, now.json.status === 'APPROVED');
   });
-  let before = 0;
-  await step('5 a payment of the blocked customer is refused, no money moves', async () => {
+  let before;
+  await step('5 a payment of the blocked customer is refused with the general text, and no figure moves', async () => {
     await signIn(customer);
-    before = await balance();
-    await moveOwn('15');
-    await expect(customer.getByRole('heading', { name: 'This payment is paused' })).toBeVisible({ timeout: 30000 });
-    await expect(customer.getByText('Nothing was sent', { exact: true })).toBeVisible();
+    before = await figures();
+    log('before', JSON.stringify(before));
+    await fillPayment('0123456789', 'Lim Mei Ling', '15');
+    // Refused, sent or asked for the code: whatever comes first is what the customer got.
+    const refused = customer.getByText('Nothing was sent', { exact: true });
+    await refused.or(doneButton).or(customer.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ })).first().waitFor({ timeout: 60000 });
+    await customer.waitForTimeout(5000);
+    const after = await figures();
+    log('after ', JSON.stringify(after));
+    log('the customer reads:', JSON.stringify(await customer.locator('body').innerText()));
     await shot(customer, '07-customer-refused');
-    want('Everyday in cents', `${before} -> ${await balance()}`, (await balance()) === before);
+    await expect(refused).toBeVisible();
+    await expect(customer.getByRole('heading', { name: 'We could not move it' })).toBeVisible();
+    await expect(customer.getByText(GENERAL, { exact: true })).toBeVisible();
+    await expect(customer.getByText(/paused|blocked/i)).toHaveCount(0);
+    want('balance, available balance and every daily limit as before', JSON.stringify(after) === JSON.stringify(before), JSON.stringify(after) === JSON.stringify(before));
   });
   await step('6 the maker who asked cannot lift the approved block', async () => {
     const p = maker.page;
@@ -149,12 +158,18 @@ async function block() {
     const now = await checker.call('GET', path());
     want('the block is', now.json.status, now.json.status === 'LIFTED');
   });
-  await step('8 the same payment goes out after the lift', async () => {
-    await moveOwn('15');
-    await expect(customer.getByRole('button', { name: 'Done', exact: true })).toBeVisible({ timeout: 30000 });
+  await step('8 the same payment goes out after the lift, once', async () => {
+    await customer.waitForTimeout(75000); // the edge allows 10 commands a minute
+    await fillPayment('0123456789', 'Lim Mei Ling', '15');
+    log('the app asked for the code:', await confirm(doneButton));
+    await expect(doneButton).toBeVisible({ timeout: 60000 });
+    await expect(customer.getByText('Sent', { exact: true })).toBeVisible();
     await shot(customer, '11-customer-paid');
-    await expect.poll(balance, { timeout: 30000 }).toBe(before - 1500);
-    log('Everyday in cents:', before, '->', await balance());
+    await customer.waitForTimeout(5000);
+    const after = await figures();
+    log('after ', JSON.stringify(after));
+    const once = after.balance === before.balance - 1500 && after.available === before.available - 1500 && after.used.SG_FAST === before.used.SG_FAST + 1500;
+    want('balance, available balance and the counter for bank transfers moved once by S$15.00', once, once);
   });
 }
 
@@ -170,10 +185,8 @@ async function confirm(next) {
   await customer.getByRole('button', { name: 'Confirm', exact: true }).click();
   return true;
 }
-/** Sends an amount to an account at another bank and returns the payment's id. */
-async function sendTo(account, name, amount) {
-  const created = customer.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/payments' && r.ok(), { timeout: 90000 });
-  created.catch(() => {});
+/** Fills in a payment to an account at another bank and sends it. */
+async function fillPayment(account, name, amount) {
   await customer.goto('http://localhost:8080/');
   await customer.getByRole('button', { name: 'Pay', exact: true }).click();
   await customer.locator('button.prow').filter({ hasText: 'To an account number' }).click();
@@ -186,6 +199,12 @@ async function sendTo(account, name, amount) {
   await digits(amount);
   await customer.getByRole('button', { name: 'Review' }).click();
   await customer.getByRole('button', { name: `Send S$${amount}.00` }).click();
+}
+/** Sends an amount to an account at another bank and returns the payment's id. */
+async function sendTo(account, name, amount) {
+  const created = customer.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/payments' && r.ok(), { timeout: 90000 });
+  created.catch(() => {});
+  await fillPayment(account, name, amount);
   return (await (await created).json()).paymentId;
 }
 const activity = () => customer.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Activity' }).click();
@@ -255,30 +274,38 @@ async function moneyBack() {
 /** The customer service is stopped by run.sh before this part. */
 async function noName() {
   const maker = await person('aisha'), checker = await person('daniel'), p = maker.page, q = checker.page;
-  const row = (x) => x.getByTestId('block-row').filter({ hasText: 'C-1001' }).first();
+  const row = (x) => x.getByTestId('block-row').filter({ hasText: 'Demo: block without a name' });
+  let id = '';
+  p.on('response', async (r) => { if (r.request().method() === 'POST' && /payment-blocks/.test(r.url()) && r.status() === 201) id = (await r.json().catch(() => ({}))).blockId ?? ''; });
   await step('1 the search says that the name could not be checked', async () => {
     await maker.menu('Payment blocks');
-    await p.getByLabel('Customer number').fill('C-1001');
+    await p.getByLabel('Customer number').fill('C-1002');
     await p.getByTestId('find').click();
     await expect(p.getByTestId('lookup-down')).toContainText('We could not check the name.', { timeout: 30000 });
+    await expect(p.getByTestId('lookup-down')).toContainText('You can still block. Check the number twice.');
+    await expect(p.getByTestId('found')).toHaveCount(0);
     await p.getByLabel('Reason', { exact: true }).fill('Demo: block without a name');
     await shot(p, '31-name-not-checked');
   });
   await step('2 the block still starts', async () => {
     await p.getByTestId('block-now').click();
     await expect(p.getByTestId('started')).toContainText('is blocked', { timeout: 30000 });
-    await expect(row(p)).toContainText('Not yet approved');
+    await expect(row(p)).toHaveCount(1);
+    for (const words of ['1002', 'Name not checked', 'Not yet approved']) await expect(row(p)).toContainText(words);
+    log('the pane reads:', await p.getByTestId('started').innerText());
     log('the list reads:', (await row(p).innerText()).replace(/\s+/g, ' '));
     await shot(p, '32-block-started');
+    await expect.poll(() => id).not.toBe('');
+    const now = await maker.call('GET', `/api/v1/payment-blocks/${id}`);
+    want('the block', `${now.status} ${now.json.status}`, now.status === 200 && now.json.status === 'PENDING_APPROVAL');
   });
   await step('3 the checker sees it in the list', async () => {
     await checker.menu('Payment blocks');
-    await expect(row(q)).toBeVisible({ timeout: 20000 });
+    await expect(row(q)).toContainText('Name not checked', { timeout: 20000 });
     await shot(q, '33-checker-list');
   });
 }
 
-const GENERAL = 'The payment could not be completed. No money moved. Please contact us if you need help.';
 async function held() {
   const [account, name] = (process.env.HELD_FOR_CHECK ?? '').split('|');
   if (!account || !name) throw new Error('the payee setting is missing');
@@ -424,7 +451,7 @@ try {
   // What the pages say is kept, except for a payment on hold.
   if (!quiet) for (const [i, p] of pages.entries()) {
     log(`page ${i}:`, new URL(p.url()).pathname, JSON.stringify((await p.locator('body').innerText().catch(() => '')).slice(0, 500)));
-    await p.screenshot({ path: `${process.env.SHOTS_DIR ?? 'shots'}/office-fail-${i}.png` }).catch(() => {});
+    await p.screenshot({ path: `${process.env.SHOTS_DIR ?? 'shots'}/office-${part}-fail-${i}.png` }).catch(() => {});
   }
 }
 await browser.close(); process.exit(code);

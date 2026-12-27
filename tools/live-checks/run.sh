@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Live browser checks against a running stack.  run.sh overseas | reopen | office | held | rows
+# Live browser checks against a running stack.  run.sh overseas | reopen | blocks | money-back | held | rows
 # Output goes to a file first and is shown only when guard.sh finds nothing that must stay out of a public log.
 # Exit 4 of a script means the sign-in did not answer: that script is repeated once. Exit 1 is a failed check.
 set -uo pipefail
@@ -32,12 +32,12 @@ case "${1:-}" in
     sleep 75   # the edge allows 10 commands a minute per customer
     part overseas; (( rc == 0 )) || bad=1 ;;
   reopen) part reopen; (( rc == 0 )) || bad=1 ;;
-  office)
-    part office block; (( rc == 0 )) || bad=1; sleep 65
-    part office money-back; (( rc == 0 )) || bad=1
+  blocks)
+    part office block; (( rc == 0 )) || bad=1
     docker compose -f ../../deploy/compose.yml stop customer >/dev/null 2>&1
     echo "customer service: $(docker compose -f ../../deploy/compose.yml ps -a customer --format '{{.State}}')"
     part office no-name; (( rc == 0 )) || bad=1 ;;
+  money-back) part office money-back; (( rc == 0 )) || bad=1 ;;
   held) part office held; (( rc == 0 )) || bad=1 ;;
   rows)
     part office rows; (( rc == 0 )) || bad=1; sleep 65
