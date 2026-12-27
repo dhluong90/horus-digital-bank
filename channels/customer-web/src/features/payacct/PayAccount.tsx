@@ -517,6 +517,8 @@ export function Sending(props: {
   paymentId: string;
   amount: { currency: string; amountMinor: number };
   name: string;
+  /** The payee is a biller of the bank's list, so its name is never masked. */
+  biller?: boolean | undefined;
   /** What the result lists under the amount: where it went and where it came from. */
   rows: Rows;
   savePayee?: SavePayee | undefined;
@@ -568,7 +570,7 @@ export function Sending(props: {
 
   // The repeat warning: the payment stays PENDING until the customer answers once.
   const earlier = state === 'PENDING' && !dupAnswered ? duplicateOf(status) : null;
-  if (earlier) return <DuplicateWarning paymentId={paymentId} earlier={earlier} amount={amount} name={name} onAnswered={() => setDupAnswered(true)} />;
+  if (earlier) return <DuplicateWarning paymentId={paymentId} earlier={earlier} amount={amount} name={name} biller={props.biller} onAnswered={() => setDupAnswered(true)} />;
 
   if (state === 'COMPLETED') {
     return (

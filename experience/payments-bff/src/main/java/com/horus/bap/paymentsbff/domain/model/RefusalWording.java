@@ -35,7 +35,7 @@ public final class RefusalWording {
             Map.entry("DIGITAL_PAYMENTS_FROZEN", "Payments are switched off on this account. Nothing was sent. Contact us to switch them on."),
             Map.entry("DUPLICATE_DECLINED", "You chose not to send it again. Nothing was sent and no money moved."),
             Map.entry("DUPLICATE_NOT_CONFIRMED", "We did not hear from you, so the payment was not sent. No money moved. Start it again if you still want it."),
-            Map.entry("STEP_UP_EXPIRED", "The confirmation timed out. No money moved. Start the payment again."),
+            Map.entry("STEP_UP_EXPIRED", "The time to confirm has passed. No money moved. Start the payment again."),
             Map.entry("STEP_UP_ATTEMPTS_EXCEEDED", "Too many wrong confirmations. No money moved. Start the payment again."),
             Map.entry("CREDITOR_ACCOUNT_CLOSED", "The payment could not reach that account. No money moved. Check the details with the person you are paying."),
             Map.entry("CREDITOR_ACCOUNT_INVALID", "The receiving account details are not valid. No money moved. Check the account number and try again."),

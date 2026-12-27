@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { pauseAfter } from './api/askAgain';
-import { nextSession, SESSION_CLOSED, SESSION_EXPIRED, sessionEvents } from './api/client';
+import { useQueryClient, type Query, type QueryClient } from '@tanstack/react-query';
+import { isPassing, pauseAfter } from './api/askAgain';
+import { ApiError, nextSession, setReadHome, SESSION_CLOSED, SESSION_EXPIRED, sessionEvents } from './api/client';
 import { createQueryClient } from './api/queryClient';
 import { closePaymentStream } from './api/paymentStream';
-import { closeSession } from './api/queries';
+import { closeSession, keys } from './api/queries';
 import { SESSION_MINUTES } from './config';
 
 /** One signed-in customer, or a first look at whether there is one. */
@@ -58,6 +58,8 @@ const wanted = (): Why | null => {
 /** The bank has answered with something of the customer, so the session was open. */
 const hasData = (s: Session): boolean => s.client.getQueryCache().getAll().some((q) => q.state.data !== undefined);
 
+const wasRefused = (q: Query): boolean => q.state.status === 'error' && q.state.error instanceof ApiError && q.state.error.problem.status === 401;
+
 export interface SessionState {
   session: Session | null;
   /** Everything is off the screen, but the bank has not ended the session yet. `failed`: it was asked, and could not. */
@@ -102,18 +104,20 @@ export function useSession(): SessionState {
     startedAt.current = stored(STARTED);
     replace(open(base, (lastId.current += 1)));
   }, [base, replace]);
+  /** Returns whether it left: the other tabs are told only then, as they drop everything too. */
   const leave = useCallback(
-    (why: Why) => {
+    (why: Why): boolean => {
       // This tab slept and did not hear that somebody logged in since: the cookie is of that session, which must not be ended for this one.
       if (why === 'time' && !wanted() && stored(STARTED) !== startedAt.current) {
         start();
-        return;
+        return false;
       }
       store(LEAVING, why);
       setExpired(false);
       setFailed(false);
       setLeaving(why);
       replace(null);
+      return true;
     },
     [replace, start],
   );
@@ -126,14 +130,12 @@ export function useSession(): SessionState {
     };
     const end = () => {
       if (!current.current) return;
-      if (hasData(current.current)) {
+      if (hasData(current.current) || stored(STARTED) !== null) {
         // One service refused the call. Another may still know the session, and a reload would open the account: have it closed first.
-        leave('time');
-        tabs.current?.postMessage('ended' satisfies Message);
+        if (leave('time')) tabs.current?.postMessage('ended' satisfies Message);
         return;
       }
-      // A first visit's 401 is not an expiry: there is nothing to close.
-      store(STARTED, null);
+      // Nothing was read and nobody logged in on this device: a first visit, with nothing to close.
       setExpired(false);
       replace(null);
     };
@@ -167,6 +169,30 @@ export function useSession(): SessionState {
     };
   }, [leave, replace, start]);
 
+  // Home answers for the session (`unauthorized` in client.ts). `useHome` has to stay mounted as long as the session does.
+  useEffect(() => {
+    if (!session) return;
+    const { client } = session;
+    setReadHome(async () => {
+      const home = client.getQueryState<unknown, ApiError>(keys.home);
+      if (!home) return false;
+      // It has just failed: it is read again after its own pause.
+      const { status, fetchStatus, error, errorUpdatedAt, dataUpdateCount } = home;
+      if (status === 'error' && fetchStatus === 'idle' && isPassing(error) && Date.now() - errorUpdatedAt < pauseAfter(1, error instanceof ApiError ? error.problem.retryAfterSeconds : 0)) return false;
+      await client.refetchQueries({ queryKey: keys.home, exact: true }, { cancelRefetch: false });
+      return (client.getQueryState(keys.home)?.dataUpdateCount ?? 0) > dataUpdateCount;
+    });
+    // What stayed refused because Home could not tell is read again once it can.
+    const stop = client.getQueryCache().subscribe((e) => {
+      if (e.type !== 'updated' || e.action.type !== 'success' || e.query.queryKey[0] !== keys.home[0]) return;
+      queueMicrotask(() => void client.invalidateQueries({ predicate: wasRefused }));
+    });
+    return () => {
+      setReadHome(() => Promise.resolve(false));
+      stop();
+    };
+  }, [session]);
+
   // Nothing on the screen outlives the session, also when no call is made or none can be answered.
   useEffect(() => {
     if (!session) return;
@@ -186,8 +212,7 @@ export function useSession(): SessionState {
         timer = setTimeout(check, 60_000);
         return;
       }
-      leave('time');
-      tabs.current?.postMessage('ended' satisfies Message);
+      if (leave('time')) tabs.current?.postMessage('ended' satisfies Message);
     };
     check();
     document.addEventListener('visibilitychange', check);

@@ -74,23 +74,24 @@ public class JdbcOrderV2Store implements OrderV2Store {
     }
 
     @Override
-    public Map<String, String> payeeNames(String tenantId, List<String> paymentIds) {
-        Map<String, String> names = new LinkedHashMap<>();
+    public Map<String, PayeeName> payeeNames(String tenantId, List<String> paymentIds) {
+        Map<String, PayeeName> names = new LinkedHashMap<>();
         if (paymentIds.isEmpty()) {
             return names;
         }
+        // The name of a BILLER creditor is copied from the biller list when the order is made, never from the request, so only that copy counts.
         jdbc.sql("""
-                SELECT o.payment_id,
-                       coalesce(nullif(btrim(o.creditor_display_name), ''), nullif(btrim(l.payee_name_masked), ''),
-                                nullif(btrim(o.creditor->>'name'), ''), nullif(btrim(o.creditor->'beneficiary'->>'name'), ''),
-                                nullif(btrim(l.qr_merchant_name), '')) AS payee_name
+                SELECT o.payment_id, o.creditor->>'kind' = 'BILLER' AS biller, nullif(btrim(l.qr_merchant_name), '') AS qr_merchant,
+                       CASE WHEN o.creditor->>'kind' = 'BILLER' THEN nullif(btrim(o.creditor->>'name'), '')
+                            ELSE coalesce(nullif(btrim(o.creditor_display_name), ''), nullif(btrim(l.payee_name_masked), ''),
+                                          nullif(btrim(o.creditor->>'name'), ''), nullif(btrim(o.creditor->'beneficiary'->>'name'), '')) END AS payee_name
                   FROM pay_order o
                   LEFT JOIN pay_proxy_lookup l ON l.tenant_id = o.tenant_id AND l.lookup_id = o.creditor->>'proxyLookupId'
                  WHERE o.tenant_id = :tenant AND o.payment_id IN (:ids)""").param("tenant", tenantId).param("ids", paymentIds)
                 .query(rs -> {
-                    String name = rs.getString("payee_name");
-                    if (name != null) {
-                        names.put(rs.getString("payment_id"), name);
+                    PayeeName p = new PayeeName(rs.getString("payee_name"), rs.getBoolean("biller"), rs.getString("qr_merchant"));
+                    if (p.name() != null || p.qrMerchant() != null) {
+                        names.put(rs.getString("payment_id"), p);
                     }
                 });
         return names;
