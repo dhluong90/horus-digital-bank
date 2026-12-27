@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useQueryClient, type Query, type QueryClient } from '@tanstack/react-query';
-import { pauseAfter } from './api/askAgain';
-import { ApiError, nextSession, SESSION_CLOSED, SESSION_EXPIRED, sessionEvents } from './api/client';
+import { isPassing, pauseAfter } from './api/askAgain';
+import { ApiError, nextSession, setReadHome, SESSION_CLOSED, SESSION_EXPIRED, sessionEvents } from './api/client';
 import { createQueryClient } from './api/queryClient';
 import { closePaymentStream } from './api/paymentStream';
 import { closeSession, keys } from './api/queries';
@@ -58,8 +58,6 @@ const wanted = (): Why | null => {
 /** The bank has answered with something of the customer, so the session was open. */
 const hasData = (s: Session): boolean => s.client.getQueryCache().getAll().some((q) => q.state.data !== undefined);
 
-/** Only Home renews a token that ran out. Until it has answered, another service may refuse a session that is alive. */
-const homeAnswered = (s: Session): boolean => s.client.getQueryData(keys.home) !== undefined;
 const wasRefused = (q: Query): boolean => q.state.status === 'error' && q.state.error instanceof ApiError && q.state.error.problem.status === 401;
 
 export interface SessionState {
@@ -130,9 +128,8 @@ export function useSession(): SessionState {
       leave('asked');
       tabs.current?.postMessage('ended' satisfies Message);
     };
-    const end = (e: Event) => {
+    const end = () => {
       if (!current.current) return;
-      if ((e as CustomEvent<string>).detail !== '/v1/home' && !homeAnswered(current.current)) return;
       if (hasData(current.current) || stored(STARTED) !== null) {
         // One service refused the call. Another may still know the session, and a reload would open the account: have it closed first.
         if (leave('time')) tabs.current?.postMessage('ended' satisfies Message);
@@ -172,20 +169,28 @@ export function useSession(): SessionState {
     };
   }, [leave, replace, start]);
 
-  // What was refused before Home had answered is read again after it: the token is new then. If it is refused again, the session ends.
+  // Home answers for the session (`unauthorized` in client.ts). `useHome` has to stay mounted as long as the session does.
   useEffect(() => {
     if (!session) return;
     const { client } = session;
-    let planned = false;
-    return client.getQueryCache().subscribe((e) => {
-      if (planned || e.type !== 'updated' || (e.action.type !== 'success' && e.action.type !== 'error')) return;
-      if (!homeAnswered(session) || !client.getQueryCache().getAll().some(wasRefused)) return;
-      planned = true;
-      queueMicrotask(() => {
-        planned = false;
-        void client.invalidateQueries({ predicate: wasRefused });
-      });
+    setReadHome(async () => {
+      const home = client.getQueryState<unknown, ApiError>(keys.home);
+      if (!home) return false;
+      // It has just failed: it is read again after its own pause.
+      const { status, fetchStatus, error, errorUpdatedAt, dataUpdateCount } = home;
+      if (status === 'error' && fetchStatus === 'idle' && isPassing(error) && Date.now() - errorUpdatedAt < pauseAfter(1, error instanceof ApiError ? error.problem.retryAfterSeconds : 0)) return false;
+      await client.refetchQueries({ queryKey: keys.home, exact: true }, { cancelRefetch: false });
+      return (client.getQueryState(keys.home)?.dataUpdateCount ?? 0) > dataUpdateCount;
     });
+    // What stayed refused because Home could not tell is read again once it can.
+    const stop = client.getQueryCache().subscribe((e) => {
+      if (e.type !== 'updated' || e.action.type !== 'success' || e.query.queryKey[0] !== keys.home[0]) return;
+      queueMicrotask(() => void client.invalidateQueries({ predicate: wasRefused }));
+    });
+    return () => {
+      setReadHome(() => Promise.resolve(false));
+      stop();
+    };
   }, [session]);
 
   // Nothing on the screen outlives the session, also when no call is made or none can be answered.
