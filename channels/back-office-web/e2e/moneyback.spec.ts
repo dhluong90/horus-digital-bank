@@ -30,6 +30,27 @@ test('a checker reads a request for money back and approves it', async ({ page }
   expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
 });
 
+test('two requests are told apart in the list, with and without a payee name', async ({ page }) => {
+  // The second request comes without a name, as the API sends it for a payment that keeps none.
+  await page.route('**/payment-recalls/queue*', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: { recallId: string; creditorNameMasked?: string }[] };
+    for (const r of body.data) if (r.recallId === 'rcl_2') delete r.creditorNameMasked;
+    await route.fulfill({ response, json: body });
+  });
+  await signInAs(page, 'daniel', '/approvals');
+  const rows = page.getByTestId('approval-row').filter({ hasText: 'Money back' });
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: 'S$48.00 back from Ben L***' })).toHaveCount(1);
+  await rows.filter({ hasText: 'S$1,250.00 back, no payee name' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('S$1,250.00 back, no payee name');
+  await expect(page.getByTestId('recall-asks')).toContainText('S$1,250.00, no payee name on record');
+  await expect(page.getByText("We ask the payee's bank to return the money.")).toBeVisible();
+  await expect(page.getByText(/\btheir\b(?! bank| words)/)).toHaveCount(0);
+  await page.getByTestId('approve').click();
+  await expect(page.getByTestId('decided')).toHaveText("Approved. We asked the payee's bank.");
+});
+
 test('turning a request down needs a reason and shows what the customer reads', async ({ page }) => {
   await signInAs(page, 'daniel', '/approvals/recall/rcl_1');
   await page.getByTestId('reject').click();
