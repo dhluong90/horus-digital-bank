@@ -223,7 +223,17 @@ async function moneyBack() {
     const now = JSON.stringify(await money());
     want(`${what}, moved by ${delta}`, now, now === right);
   };
-  const status = async (amount) => customer.evaluate(async (id) => (await (await fetch(`/v1/payments/${id}`)).json()).status, ids[amount]);
+  // The status of a payment ends at COMPLETED ("money moved") or REJECTED, PaymentState of the customer interface. The receipt carries the
+  // state of the order, which becomes RETURNED (OrderStateV2 of payments), and the request with its own state.
+  const states = async (amount, expected) => {
+    const now = await customer.evaluate(async (id) => {
+      const get = async (x) => { const r = await fetch(x); if (!r.ok) throw new Error(`${x.replace(id, '{id}')} ${r.status}`); return r.json(); };
+      const receipt = await get(`/v1/payments/${id}/receipt`);
+      return `payment ${(await get(`/v1/payments/${id}`)).status}, order ${receipt.payment?.status}, request ${receipt.recall?.status}`;
+    }, ids[amount]);
+    log(`S$${amount}.00 expected: ${expected}`);
+    want(`S$${amount}.00 by the interface`, now, now === expected);
+  };
   const debit = (amount) => customer.getByRole('button', { name: new RegExp(`[-\u2212\u2013]\\s*S\\$${amount}\\.00`) }).first();
   await signIn(customer, 'rohan', 'Rohan-demo-1');
   const start = await money();
@@ -274,7 +284,7 @@ async function moneyBack() {
     out = -1400;
     await customer.waitForTimeout(20000);
     await movedBy('Everyday 20 seconds later', start, out);
-    want('the first payment is', await status('13'), (await status('13')) === 'RETURNED');
+    await states('13', 'payment COMPLETED, order RETURNED, request ACCEPTED');
   });
   await step('4 the checker turns the other down, and nothing moves', async () => {
     await checker.menu('Approvals');
@@ -292,8 +302,7 @@ async function moneyBack() {
     await shot(p, '26-turned-down');
     await customer.waitForTimeout(20000);
     await movedBy('Everyday 20 seconds after the refusal', start, out);
-    const now = await status('14');
-    want('the second payment is', now, now === 'SETTLED' || now === 'COMPLETED');
+    await states('14', 'payment COMPLETED, order SETTLED, request REJECTED');
   });
   await step('5 the viewer has no request to decide', async () => {
     await viewer.page.goto('/approvals'); await viewer.page.waitForTimeout(2500);
