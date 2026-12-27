@@ -27,7 +27,7 @@ export function SignInScreen({ message }: { message?: string | undefined }) {
           {message ? (
             <div className="note stop" role="alert" data-testid="signin-message">
               <Icon name="info" size="sm" />
-              <span>{message === 'expired' ? t('signin.expired') : message === 'ended' ? t('signin.ended') : message}</span>
+              <span>{message === 'expired' ? t('signin.expired') : message === 'expiredPending' ? t('signin.expiredPending') : message === 'ended' ? t('signin.ended') : message}</span>
             </div>
           ) : null}
           <button type="button" className="btn primary block" onClick={signIn} data-testid="signin">

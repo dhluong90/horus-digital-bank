@@ -29,7 +29,7 @@ async function twoTabs(context: BrowserContext): Promise<Page> {
   const other = await context.newPage();
   await other.goto('/blocks');
   await other.getByTestId('signin').click();
-  // Keycloak knows the person already: no chooser comes.
+  await other.locator('a[data-user="aisha"]').click();
   await expect(other.getByTestId('who-name')).toBeVisible();
   return other;
 }
@@ -73,7 +73,7 @@ test('a 401 ends the session at once: sign-in page, no data, no more calls, no s
   await expect(page.getByTestId('block-row')).toHaveCount(3);
   await page.route('**/api/v1/**', (r) => r.fulfill({ status: 401, contentType: 'application/problem+json', body: '{"status":401}' }));
   await page.getByRole('link', { name: 'Approvals' }).click();
-  await expect(page.getByTestId('signin-message')).toHaveText('Your session ended. Sign in again.');
+  await expect(page.getByTestId('signin-message')).toHaveText('Your session ended. What you had not sent is lost. Sign in again.');
   await noOperatorData(page);
   await page.unroute('**/api/v1/**');
   const calls = watch(page);
@@ -90,7 +90,7 @@ test('the token end time ends the session on screen without a call', async ({ pa
   await expect(page.getByTestId('block-row')).toHaveCount(3);
   calls.length = 0;
   await page.clock.fastForward('01:01:00');
-  await expect(page.getByTestId('signin-message')).toHaveText('Your session ended. Sign in again.');
+  await expect(page.getByTestId('signin-message')).toHaveText('Your session ended. What you had not sent is lost. Sign in again.');
   await noOperatorData(page);
   expect(calls).toEqual([]);
 });
@@ -120,6 +120,97 @@ test('the same person signing in again in a new tab leaves the open tab alone', 
   await twoTabs(context);
   await page.waitForTimeout(500);
   await expect(page.getByTestId('who-name')).toHaveText('Aisha Tan');
+});
+
+test('after a failed sign-out, the Sign in button leads to the password page, never back to the former operator', async ({ page }) => {
+  await signInAs(page, 'daniel', '/blocks');
+  await page.route('**/protocol/openid-connect/logout*', (r) => r.abort());
+  await page.getByRole('button', { name: 'Sign out' }).click().catch(() => undefined);
+  await page.waitForTimeout(500);
+  // Keycloak was not reached: its session for the checker is still open. The next person opens the back office.
+  await page.unroute('**/protocol/openid-connect/logout*');
+  await page.goto('/');
+  await page.getByTestId('signin').click();
+  await expect(page.locator('a[data-user]').first()).toBeVisible();
+  await expect(page.getByTestId('who-name')).toHaveCount(0);
+});
+
+test('after a 401, the Sign in button leads to the password page, never back to the former operator', async ({ page }) => {
+  await signInAs(page, 'aisha', '/blocks');
+  await page.route('**/api/v1/**', (r) => r.fulfill({ status: 401, contentType: 'application/problem+json', body: '{"status":401}' }));
+  await page.getByRole('link', { name: 'Approvals' }).click();
+  await expect(page.getByTestId('signin-message')).toBeVisible();
+  await page.unroute('**/api/v1/**');
+  await page.getByTestId('signin').click();
+  await expect(page.locator('a[data-user]').first()).toBeVisible();
+  await expect(page.getByTestId('who-name')).toHaveCount(0);
+});
+
+test('a plain reload of a running session signs the same person in again without a password', async ({ page }) => {
+  await signInAs(page, 'aisha', '/blocks');
+  await page.reload();
+  await expect(page.getByTestId('who-name')).toHaveText('Aisha Tan');
+});
+
+test('Keycloak refusing a quiet sign-in ends on the sign-in page with a message, after one try', async ({ page }) => {
+  await signInAs(page, 'aisha', '/blocks');
+  let tries = 0;
+  await page.route('**/protocol/openid-connect/auth*', (r) => {
+    tries += 1;
+    const u = new URL(r.request().url());
+    return r.fulfill({ status: 302, headers: { Location: `${u.searchParams.get('redirect_uri')}?error=temporarily_unavailable&state=${u.searchParams.get('state')}` } });
+  });
+  await page.reload();
+  await expect(page.getByTestId('signin-message')).toContainText('Sign-in was refused (temporarily_unavailable).');
+  await page.waitForTimeout(1000);
+  expect(tries).toBe(1);
+  await signedOutScreen(page);
+});
+
+test('a computer whose clock is hours ahead still signs in and keeps its session', async ({ page }) => {
+  await page.clock.setFixedTime(Date.now() + 2 * 3_600_000);
+  await signInAs(page, 'aisha', '/blocks');
+  await page.waitForTimeout(1000);
+  await expect(page.getByTestId('who-name')).toHaveText('Aisha Tan');
+  await expect(page.getByTestId('signin-message')).toHaveCount(0);
+});
+
+test('text typed and not sent is asked about before the page is closed', async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on('dialog', (d) => {
+    dialogs.push(d.type());
+    void d.dismiss();
+  });
+  await signInAs(page, 'aisha', '/blocks');
+  await page.getByLabel('Customer number').click();
+  await page.keyboard.type('C-2093');
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(() => dialogs).toEqual(['beforeunload']);
+});
+
+test('an empty form is not asked about', async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on('dialog', (d) => {
+    dialogs.push(d.type());
+    void d.dismiss();
+  });
+  await signInAs(page, 'aisha', '/blocks');
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(() => page.isClosed()).toBe(true);
+  expect(dialogs).toEqual([]);
+});
+
+test('signing out with text typed does not ask, and nothing of it stays on the page', async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on('dialog', (d) => {
+    dialogs.push(d.type());
+    void d.dismiss();
+  });
+  await signInAs(page, 'aisha', '/blocks');
+  await page.getByLabel('Customer number').click();
+  await page.keyboard.type('C-2093');
+  await signOut(page);
+  expect(dialogs).toEqual([]);
 });
 
 test.afterAll(async () => {

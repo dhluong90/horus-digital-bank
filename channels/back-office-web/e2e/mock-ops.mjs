@@ -462,7 +462,8 @@ createServer(async (req, res) => {
       };
       const pick = url.searchParams.get('user');
       if (pick && USERS[pick]) return go(pick);
-      if (cookie && USERS[cookie]) return go(cookie);
+      // `prompt=login` always asks again, whoever Keycloak still knows.
+      if (cookie && USERS[cookie] && url.searchParams.get('prompt') !== 'login') return go(cookie);
       res.writeHead(200, { 'Content-Type': 'text/html' });
       const links = Object.entries(USERS).map(([k, u]) => `<li><a data-user="${k}" href="?${new URLSearchParams({ ...Object.fromEntries(url.searchParams), user: k })}">${u.name}</a> <small>${u.blurb}</small></li>`).join('');
       return res.end(`<!doctype html><title>Keycloak</title><h1>Sign in to horus-bank</h1><ul>${links}</ul>`);

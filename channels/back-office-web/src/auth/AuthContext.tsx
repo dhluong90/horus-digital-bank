@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { loadConfig, type AppConfig } from '../config';
 import { configureApi, dropApi, sessionEvents, SESSION_EXPIRED } from '../api/client';
 import { finishSignIn, forgetSignIn, RETURNING_KEY, signOutUrl, startSignIn } from './oidc';
-import { sessionFromToken, type Session } from './token';
+import { lifeFromToken, sessionFromToken, type Session } from './token';
 
 type AuthState =
   | { status: 'loading' }
@@ -46,6 +46,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [state, setState] = useState<AuthState>({ status: 'loading' });
+  /** When the token ends, on the tab's own clock (`performance.now`): a computer set wrong does not end or lengthen a session. */
+  const [endsAt, setEndsAt] = useState(0);
   const token = useRef<string | null>(null);
   const idToken = useRef<string | undefined>(undefined);
   const subject = useRef<string | null>(null);
@@ -63,11 +65,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** The page is changed before this returns, so nothing of the former operator is in it when the browser keeps the page. */
   const end = useCallback(
     (message?: string) => {
+      // A request on its way may or may not have arrived: say so.
+      if (message === 'expired' && queryClient.isMutating() > 0) message = 'expiredPending';
       forgetData();
       forgetSignIn();
-      flushSync(() => setState({ status: 'signedOut', ...(message ? { message } : {}) }));
+      flushSync(() => {
+        setEndsAt(0);
+        setState({ status: 'signedOut', ...(message ? { message } : {}) });
+      });
     },
-    [forgetData],
+    [forgetData, queryClient],
   );
 
   useEffect(() => {
@@ -83,16 +90,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           history.replaceState(null, '', done.returnTo);
           sessionStorage.setItem(RETURNING_KEY, '1');
           const session = sessionFromToken(done.accessToken, cfg);
-          token.current = session.accessToken;
+          token.current = done.accessToken;
           idToken.current = done.idToken;
           subject.current = session.subject;
           configureApi(cfg.apiBase, () => token.current ?? '');
           channel.current?.postMessage({ type: 'in', subject: session.subject } satisfies Told);
+          setEndsAt(performance.now() + (done.expiresIn ?? lifeFromToken(done.accessToken)) * 1000);
           if (live) setState({ status: 'signedIn', session });
           return;
         }
         if (sessionStorage.getItem(RETURNING_KEY)) {
-          await startSignIn(cfg);
+          // One quiet try: a refusal comes back without a code and must not start another round.
+          sessionStorage.removeItem(RETURNING_KEY);
+          await startSignIn(cfg, true);
           return;
         }
         setState({ status: 'signedOut' });
@@ -120,13 +130,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // The token's own end time ends the session on screen, without waiting for a call to be refused. A hidden tab runs
   // timers late, so the time is checked again when the tab shows or gets focus.
-  const expiresAt = state.status === 'signedIn' ? state.session.expiresAt : 0;
   useEffect(() => {
-    if (!expiresAt) return;
+    if (!endsAt) return;
     const check = () => {
-      if (Date.now() >= expiresAt) end('expired');
+      if (performance.now() >= endsAt) end('expired');
     };
-    const timer = window.setTimeout(check, Math.max(0, expiresAt - Date.now()));
+    const timer = window.setTimeout(check, Math.max(0, endsAt - performance.now()));
     const onVisible = () => document.visibilityState === 'visible' && check();
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', check);
@@ -135,7 +144,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', check);
     };
-  }, [expiresAt, end]);
+  }, [endsAt, end]);
+
+  // Text typed and not sent is lost when the page goes: ask first. Sign-out and the session's own end clear the page before they leave.
+  useEffect(() => {
+    if (state.status !== 'signedIn') return;
+    const ask = (e: BeforeUnloadEvent) => {
+      const typed = Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input:not([type]), input[type="text"], input[type="number"]')).some(
+        (el) => !el.hasAttribute('data-no-unsent') && el.value.trim() !== '',
+      );
+      if (!typed) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [state.status]);
 
   // Another tab signed out, or someone else signed in: this tab no longer belongs to the person it shows.
   useEffect(() => {
