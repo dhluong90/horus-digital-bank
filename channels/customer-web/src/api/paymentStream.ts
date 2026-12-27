@@ -78,6 +78,7 @@ function open(): void {
     clearTimeout(steady);
     clearTimeout(reopening);
     reopening = setTimeout(() => {
+      reopening = undefined;
       if (followers.size > 0 && !source) open();
     }, Math.min(REOPEN_MS * 2 ** failed++, REOPEN_MAX_MS));
     for (const f of [...followers]) f.onError?.();
@@ -89,7 +90,7 @@ export function followPayments(f: Follower): () => void {
   clearTimeout(closing);
   followers.add(f);
   // While it is down it opens after its pause, whoever listens.
-  if (!source && !down) open();
+  if (!source && reopening === undefined) open();
   if (down) f.onError?.();
   return () => {
     if (!followers.delete(f)) return;
@@ -102,6 +103,7 @@ export function followPayments(f: Follower): () => void {
 export function closePaymentStream(): void {
   clearTimeout(closing);
   clearTimeout(reopening);
+  reopening = undefined;
   clearTimeout(steady);
   clearTimeout(catching);
   catching = undefined;

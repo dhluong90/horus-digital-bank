@@ -56,3 +56,13 @@ it('a listener that stops twice does not close the stream of the next one (#716)
   vi.advanceTimersByTime(10_000);
   expect(last()?.closed).toBe(false);
 });
+
+it('opens for a page that starts to listen after the pause ended with nobody there (#721)', () => {
+  const stop = followPayments({ onFrame: () => undefined });
+  last()?.fail();
+  vi.advanceTimersByTime(2000);
+  stop();
+  vi.advanceTimersByTime(2000);
+  followPayments({ onFrame: () => undefined });
+  expect(FakeEventSource.instances).toHaveLength(2);
+});
