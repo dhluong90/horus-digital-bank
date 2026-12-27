@@ -23,7 +23,10 @@ Sections: 1 how to read it, 2 capability map, 3 who owns what, 4 the capability 
 | Built | Every listed journey is merged and demoable end to end | `[B]` |
 | Partial | At least one journey is built, or backend parts (API, rule set, subprocess) are merged but no journey is usable end to end | `[P]` |
 | Planned | Committed in the MVP or Slice 6 ([features](../features.md), D-057 to D-075) and not merged | `[M]` |
-| Not started | Nothing built and nothing committed | no tag |
+| Not started | Nothing built and nothing committed, or moved to after the MVP | no tag |
+| The bank's | The bank's hub or core does it, not this product; counted as not started in section 7 | "the bank's", no tag |
+
+Scope corrected on 28 Dec 2026: features that left the MVP or belong to the bank no longer carry a tag.
 
 What is on `main` today, in one line: the POC (sign-in, balances, own-account transfer with push status, daily limit by rule, cockpit instance view, sub-ledger post and core sync) is built; the MVP backend has merged parts (limit counters, kill switch and operator blocks, proxy lookup, billers, FAST participants, screening port, holds with expiry, posting schemes, eligibility, validation, reservation, on-us rail, posting and notify subprocesses, stage toggles); the FAST rail adapter, the back-office BFF and the PWA screens for PayNow, bills, activity and payees are not built yet.
 
@@ -196,7 +199,7 @@ Moving money out of and into the customer's accounts. This is where HORUS is str
 | 06.11 | Payment proxy management | Register the customer's own PayNow proxies to receive money | Register my mobile or NRIC for PayNow; Change the account linked to my proxy; Deregister a proxy; Set the name payers see | Customer | Party Reference Data Directory | Rail, HORUS | Not started (the MVP seeds proxy registrations) |
 | 06.12 | Electronic cheque management | Kept from the reference; Singapore is phasing out cheques (see DB-Q-06) | Stop a cheque; Check a cheque's status | Customer | Cheque Processing | Core | Not started |
 | 06.13 | Payment control management | Bank caps and the customer's own lower limits per payment type | Set my transfer limit [M]; Set my PayNow limit [M]; Set my bill payment limit [M]; Set my overseas transfer limit; Set my transaction-signing threshold; Bank sets limits per type by maker-checker [P] | Customer, Back office | Payment Order, Customer Profile | HORUS | Partial: `pay-limits` (#107), atomic counter (#106), payment controls API (#103); F-018, F-015, F-032 planned |
-| 06.14 | Receive money | Apply incoming credits at once and return what cannot be applied (new) | Receive a PayNow or FAST credit [M]; Return an unapplied credit [M]; Receive a GIRO credit such as salary; Receive an overseas remittance | Customer, Ops | Payment Execution, Position Keeping | HORUS, Core | Planned: F-034 (#176 to #182) |
+| 06.14 | Receive money | Alert the customer to incoming money; the bank's hub and core credit it and return what fits no account (new, D-076) | Receive a PayNow or FAST credit [M]; Return an unapplied credit (the bank's, D-076); Receive a GIRO credit such as salary; Receive an overseas remittance | Customer, Ops | Payment Execution, Position Keeping | HORUS, Core | Planned: F-034, alert only (#321) |
 | 06.15 | Payment tracking | Show the customer where a payment is, including when the bank does not know yet (new) | See a payment's status pushed to me [B]; See "we are checking" when the outcome is unknown [M]; Get told a failed payment was reversed [M]; See a returned payment [M] | Customer | Payment Order | HORUS | Partial: F-004 built; F-030, F-012, F-048 planned |
 
 ### 07 Card Management
@@ -270,10 +273,10 @@ Renamed from Card Dispute Management and widened: in Singapore the scam and unau
 
 | Id | Sub-capability | What it does | Journeys | Actor | BIAN | Record | MVP |
 |---|---|---|---|---|---|---|---|
-| 12.1 | Scam and fraud reporting | 24x7 reporting of scams and unauthorised transactions (renamed from Fraudulent Transaction Reporting) | Report a scam or unauthorised payment in the app [M]; Freeze my digital payments while reporting [M] | Customer | Fraud Resolution [VERIFY BIAN], Customer Case Management | HORUS | Planned: F-049 (#208) |
+| 12.1 | Scam and fraud reporting | 24x7 reporting of scams and unauthorised transactions (renamed from Fraudulent Transaction Reporting) | Report a scam or unauthorised payment in the app; Freeze my digital payments while reporting | Customer | Fraud Resolution [VERIFY BIAN], Customer Case Management | HORUS | Not started: F-049 is after the MVP (#208) |
 | 12.2 | Card transaction dispute management | Dispute a card transaction and run the chargeback | Dispute a card transaction; Receive a provisional credit; Staff file a chargeback with the scheme | Customer, Back office | Card Case | Card processor, HORUS | Not started |
 | 12.3 | Payment dispute and recovery | Mistaken and disputed account-to-account payments (new) | Report a payment sent to the wrong person; Ops recalls an outgoing payment [M]; Receive returned funds [M] | Customer, Ops | Payment Order, Customer Case Management | HORUS | Planned: F-052, F-048 |
-| 12.4 | Dispute status management | Track a case against its deadline | Track my case and its deadline [M]; Ops work the scam and dispute queue [M]; Receive the outcome letter | Customer, Ops | Customer Case Management | HORUS | Planned: F-049 (#209) |
+| 12.4 | Dispute status management | Track a case against its deadline | Track my case and its deadline; Ops work the scam and dispute queue; Receive the outcome letter | Customer, Ops | Customer Case Management | HORUS | Not started: F-049 is after the MVP (#209) |
 | 12.5 | Shared responsibility assessment | Decide who bears a phishing loss under the Shared Responsibility Framework (new) | Assess which duties were met for a scam case; Pay out when the bank's duty was breached; Pass the claim to the telco | Back office | Fraud Resolution [VERIFY BIAN] | HORUS | Not started |
 
 ### 13 Fraud and Financial Crime Controls
@@ -285,7 +288,7 @@ New capability. The reference landscape has no home for the controls that sit in
 | 13.1 | Customer self-protection | Tools the customer uses to stop money leaving | Freeze all digital payments with the kill switch [P]; Pause my payments [P]; Lock funds with Money Lock [M]; Unlock Money Lock with verification [M] | Customer | Customer Profile, Position Keeping | HORUS, Core | Partial: kill switch API (#103); F-035, F-018, F-050 planned |
 | 13.2 | Anti-scam transaction controls | Checks inside the payment that stop scams | Cooling-off after a new device [P]; Confirm the payee name before paying [P]; Warn on a duplicate payment [M]; Hold a suspicious payment for call-back [M]; Score drain, burst and mule payees [P] | Customer, Back office | Fraud Detection [VERIFY BIAN] | HORUS, Partner | Partial: `pay-cooling-off`, `pay-scam-signals` (#104), payee confirmation (#125); F-036, F-028, F-045, F-046 planned |
 | 13.3 | Sanctions screening | Screen payees and payments before they leave | Screen a payment before it reaches the rail [P]; Compliance clears a possible hit [M]; Freeze funds on a true hit [P] | Back office | Regulatory Compliance | Partner, HORUS | Partial: screening port, adapter, rule set (#109, #110, #112), freeze hold (#111); F-038 planned |
-| 13.4 | AML monitoring and reporting | Feed the bank's transaction monitoring and support reports | Publish every payment state to the bank's monitoring system [M]; Supply evidence for a suspicious transaction report | Back office | Regulatory Compliance, Regulatory Reporting | Bank AML system, HORUS | Planned: F-047 (#207) |
+| 13.4 | AML monitoring and reporting | Feed the bank's transaction monitoring and support reports | Publish every payment state to the bank's monitoring system; Supply evidence for a suspicious transaction report | Back office | Regulatory Compliance, Regulatory Reporting | Bank AML system, HORUS | Not started: F-047 is after the MVP (#207) |
 | 13.5 | Operator payment blocks | Staff stop a customer's payments at once, approved afterwards | Block a customer's payments urgently [P]; Second person approves the block [P]; Lift a block [P]; Review a lapsed block | Back office | Fraud Resolution [VERIFY BIAN] | HORUS | Partial: blocks API with approve and lift (#103); F-019 planned |
 | 13.6 | Session and device risk | Signals from the browser and session feed step-up and scam checks (new) | Detect a remote-access or emulator session; Raise risk on an unusual sign-in location | Back office | Fraud Detection [VERIFY BIAN] | Partner, HORUS | Not started |
 
@@ -297,9 +300,9 @@ New capability for the operations floor. Without it a bank's operations and audi
 |---|---|---|---|---|---|---|---|
 | 14.1 | Payment repair and exceptions | Payments that need a person land in one four-eyes queue | Resolve an unknown outcome [M]; Retry, release, force-complete or return from the repair queue [M]; Release an expired hold [P]; Release a hold by four-eyes action [P] | Ops | Payment Execution, Customer Case Management | HORUS | Partial: hold expiry sweep (#84), reviewed release (#111); F-041, F-040 planned |
 | 14.2 | Returns and recalls | Scheme returns and recalls after a payment completed | Apply an inbound FAST return [M]; Request a recall of an outgoing payment [M]; Settle a recall answer [M] | Ops | Payment Execution | HORUS, Rail | Planned: F-048, F-052 (#212 to #215) |
-| 14.3 | Reconciliation | Three zero-tolerance matches each day | Match the sub-ledger to the core [M]; Match executions to the FAST cycle report [M]; Match settlement to the camt.053 statement [M]; Work a reconciliation break | Ops | Account Reconciliation [VERIFY BIAN] | HORUS | Planned: F-042, F-053 (#186, #187, #216) |
-| 14.4 | Sub-ledger posting and core sync | Balanced postings per payment and sync to the core | Post a payment and sync it to the core [B]; Post fees and GST to the right accounts [M]; Keep paying through core close-of-business with stand-in [M]; Reject payments during close-of-business by policy [P] | Ops | Position Keeping, Financial Accounting | HORUS, Core | Partial: F-007 built; posting schemes (#88), close-of-business policy (#85); F-039, F-051, F-031 planned |
-| 14.5 | Suspense and GL control | Age suspense, adjust by maker-checker, write off | Park a post-accept core refusal in suspense [M]; Age suspense and escalate; Post a manual adjustment by maker-checker; Write off an aged item | Ops, Back office | Financial Accounting | HORUS, Core | Planned: suspense path (#161, #162) |
+| 14.3 | Reconciliation | Zero-tolerance matches each day | Match the sub-ledger to the core [M]; Match executions to the FAST cycle report [M]; Match settlement to the camt.053 statement (the bank's, D-076); Work a reconciliation break | Ops | Account Reconciliation [VERIFY BIAN] | HORUS | Planned: F-042 (#186, #187) |
+| 14.4 | Sub-ledger posting and core sync | Balanced postings per payment and sync to the core | Post a payment and sync it to the core [B]; Post fees and GST to the right accounts [M]; Keep paying through core close-of-business with stand-in (the bank's, D-081); Reject payments during close-of-business by policy (replaced by D-081) | Ops | Position Keeping, Financial Accounting | HORUS, Core | Partial: F-007 built; posting schemes (#88), close-of-business policy (#85); F-039 planned |
+| 14.5 | Suspense and GL control | Age suspense, adjust by maker-checker, write off | Park a post-accept core refusal in suspense (the bank's, D-076); Age suspense and escalate; Post a manual adjustment by maker-checker; Write off an aged item | Ops, Back office | Financial Accounting | HORUS, Core | The bank's (D-076) |
 | 14.6 | Business calendar and cut-offs | Business date, Singapore holidays and rail cut-offs | Load the business date and holiday calendar; Apply a rail cut-off; Produce end-of-day control totals | Ops | Position Keeping [VERIFY BIAN] | Core, HORUS | Partial: close-of-business policy (#85); cut-off rule set planned (#143) |
 | 14.7 | Payment trace and audit evidence | Explain any payment to an auditor | Watch a payment instance in the cockpit [B]; Trace a payment with rule versions across layers [M]; Produce the audit evidence of a payment [M] | Ops, Back office | Customer Event History, Regulatory Compliance | HORUS | Partial: F-006 built; F-021, F-043 planned (#171, #172) |
 
@@ -389,20 +392,20 @@ Counts are taken from the tables in section 4. Journeys tagged `[B]` are built, 
 | 03 Customer Information Management | 5 | 0 | 0 | 0 | 5 | 16 | 0 | 0 | 0 | 16 |
 | 04 Account Management | 6 | 0 | 3 | 1 | 2 | 23 | 1 | 3 | 1 | 18 |
 | 05 Deposit Management | 4 | 0 | 0 | 0 | 4 | 14 | 0 | 0 | 0 | 14 |
-| 06 Payment Management | 15 | 0 | 7 | 3 | 5 | 60 | 2 | 8 | 16 | 34 |
+| 06 Payment Management | 15 | 0 | 7 | 3 | 5 | 60 | 2 | 8 | 15 | 35 |
 | 07 Card Management | 8 | 0 | 0 | 0 | 8 | 28 | 0 | 0 | 0 | 28 |
 | 08 Personal Financial Management | 5 | 0 | 0 | 0 | 5 | 11 | 0 | 0 | 0 | 11 |
 | 09 Loyalty and Rewards Management | 6 | 0 | 0 | 0 | 6 | 12 | 0 | 0 | 0 | 12 |
 | 10 Wealth Management | 7 | 0 | 0 | 0 | 7 | 18 | 0 | 0 | 0 | 18 |
 | 11 Customer Communication Management | 4 | 0 | 2 | 0 | 2 | 12 | 0 | 2 | 2 | 8 |
-| 12 Dispute and Scam Case Management | 5 | 0 | 0 | 3 | 2 | 14 | 0 | 0 | 6 | 8 |
-| 13 Fraud and Financial Crime Controls | 6 | 0 | 4 | 1 | 1 | 20 | 0 | 10 | 6 | 4 |
-| 14 Payment and Ledger Operations | 7 | 0 | 4 | 3 | 0 | 25 | 2 | 3 | 13 | 7 |
+| 12 Dispute and Scam Case Management | 5 | 0 | 0 | 1 | 4 | 14 | 0 | 0 | 2 | 12 |
+| 13 Fraud and Financial Crime Controls | 6 | 0 | 4 | 0 | 2 | 20 | 0 | 10 | 5 | 5 |
+| 14 Payment and Ledger Operations | 7 | 0 | 4 | 2 | 1 | 25 | 2 | 2 | 10 | 11 |
 | 15 Customer Servicing | 5 | 0 | 0 | 0 | 5 | 13 | 0 | 0 | 0 | 13 |
 | 16 Lending Management | 3 | 0 | 0 | 0 | 3 | 7 | 0 | 0 | 0 | 7 |
-| **Total** | **99** | **0** | **24** | **12** | **63** | **316** | **8** | **28** | **47** | **233** |
+| **Total** | **99** | **0** | **24** | **8** | **67** | **316** | **8** | **27** | **38** | **243** |
 
-**Headline.** 16 capabilities, 99 sub-capabilities, 316 journeys. No sub-capability is fully built; 24 are partial, 12 planned, 63 not started. Of the journeys, 8 are built, 28 partly built, 47 planned in the MVP and 233 not started. HORUS covers the payment core of a Singapore digital bank and almost nothing around it. Every built journey sits in identity, account information, payments and operations; the MVP plan deepens payments, anti-scam controls and operations. Onboarding, customer information, deposits, cards, PFM, rewards, wealth, servicing and lending have no committed work.
+**Headline.** 16 capabilities, 99 sub-capabilities, 316 journeys. No sub-capability is fully built; 24 are partial, 8 planned, 67 not started. Of the journeys, 8 are built, 27 partly built, 38 planned in the MVP and 243 not started. HORUS covers the payment core of a Singapore digital bank and almost nothing around it. Every built journey sits in identity, account information, payments and operations; the MVP plan deepens payments, anti-scam controls and operations. Onboarding, customer information, deposits, cards, PFM, rewards, wealth, servicing and lending have no committed work.
 
 ## 8. Changes from the reference landscape
 

@@ -362,7 +362,7 @@ Answered by Mai as product owner for use cases, on #307 and Tiến's M2 assumpti
 | Item | State |
 |---|---|
 | Pricing and licensing | Deferred until the product is largely complete (D-013). The repository is proprietary, all rights reserved |
-| Anything after the MVP, including the model bank | Deferred (D-013); Singapore production features in D-070 to D-074 are part of Slice 6 |
+| Anything after the MVP, including the model bank | Deferred (D-013); Singapore production features in D-070 to D-074 are part of Slice 6, except F-047, F-049 and F-054, which moved to after the MVP on 23 Dec 2026 (#207, #208, #209, #217), and F-051 and F-053, which belong to the bank (D-081, D-076) |
 | Production-proof criteria | Post-MVP planning (D-041) |
 | Real core and partner bank | No date (D-009, D-013) |
 | HORUS Payment Hub accelerator | Built only when a bank without a hub needs it (D-076) |
