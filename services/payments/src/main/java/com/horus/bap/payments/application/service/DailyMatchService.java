@@ -43,6 +43,10 @@ public class DailyMatchService {
     }
 
     /** One look at the clock: makes the due days known, then matches the ones this copy can take. Returns the runs it stored or confirmed. */
+    private static final int MAX_RUNS_LOOKED_AT = 50;
+    /** The most days the timer looks back; the setting for catching up is at most this (see {@code MatchScheduleProperties}). */
+    private static final int LOOK_BACK_DAYS = 7;
+
     public int tick() {
         if (!props.enabled()) {
             return 0;
@@ -62,14 +66,22 @@ public class DailyMatchService {
         Instant now = clock.instant();
         Instant firstSeen = store.firstSeen(tenant, now);
         LocalDate today = now.atZone(zone).toLocalDate();
-        for (int k = 1; k <= props.catchUpDays(); k++) {
+        for (int k = 1; k <= LOOK_BACK_DAYS; k++) {
             LocalDate day = today.minusDays(k);
             Instant dueAt = day.plusDays(1).atTime(props.time()).atZone(zone).toInstant();
             if (dueAt.isAfter(now) || dueAt.isBefore(firstSeen)) {
                 continue;
             }
-            if (store.ensure(tenant, day, dueAt, now) && !match.runs(tenant, day, null, 1).data().isEmpty()) {
-                store.markDone(tenant, day, match.runs(tenant, day, null, 1).data().get(0).runId(), now); // an operator matched it already
+            if (store.ensure(tenant, day, dueAt, now)) {
+                // An operator matched it already, against a closed report; a run made while the day was open is not the day's result.
+                var closed = match.runs(tenant, day, null, MAX_RUNS_LOOKED_AT).data().stream().filter(r -> !"OPEN".equals(r.dayStatus())).findFirst();
+                if (closed.isPresent()) {
+                    store.markDone(tenant, day, closed.get().runId(), now);
+                } else if (k > props.catchUpDays()) {
+                    // Too old to catch up: not matched, but not forgotten either; the page lists it as a day that did not run.
+                    store.giveUp(tenant, day, "older than the catch-up limit", now);
+                    LOG.warn("the match of {} for tenant {} did not run: older than the catch-up limit", day, tenant);
+                }
             }
         }
         int done = 0;
@@ -97,13 +109,16 @@ public class DailyMatchService {
         } catch (ProblemException e) {
             return fail(tenant, due, e.code(), "CAPABILITY_NOT_SUPPORTED".equals(e.code()));
         } catch (RuntimeException e) {
-            return fail(tenant, due, "the hub did not answer", false);
+            LOG.error("daily match of {} for tenant {} failed unexpectedly", due.businessDate(), tenant, e);
+            return fail(tenant, due, "an unexpected error; see the service log", false);
         }
     }
 
     private boolean fail(String tenant, MatchScheduleStore.Due due, String reason, boolean final_) {
         Instant now = clock.instant();
-        if (final_ || !now.isBefore(due.dueAt().plus(props.giveUpAfter()))) {
+        // The time to try counts from the later of the due time and the first try, so services that come back late still get their tries.
+        Instant from = due.firstAttemptAt().isAfter(due.dueAt()) ? due.firstAttemptAt() : due.dueAt();
+        if (final_ || !now.isBefore(from.plus(props.giveUpAfter()))) {
             store.giveUp(tenant, due.businessDate(), reason, now);
             LOG.warn("the match of {} for tenant {} did not run: {}", due.businessDate(), tenant, reason);
         } else {

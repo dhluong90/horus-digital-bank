@@ -56,6 +56,7 @@ class DailyMatchServiceTest {
             int attempts;
             Instant next;
             Instant lease;
+            Instant first;
             String reason;
             String runId;
         }
@@ -93,7 +94,8 @@ class DailyMatchServiceTest {
                     && (e.getValue().lease == null || !e.getValue().lease.isAfter(now))).sorted(Map.Entry.comparingByKey()).findFirst().map(e -> {
                 e.getValue().lease = now.plus(lease);
                 e.getValue().attempts++;
-                return new Due(t, e.getKey(), e.getValue().dueAt, e.getValue().attempts);
+                e.getValue().first = e.getValue().first == null ? now : e.getValue().first;
+                return new Due(t, e.getKey(), e.getValue().dueAt, e.getValue().attempts, e.getValue().first);
             });
         }
 
@@ -334,6 +336,50 @@ class DailyMatchServiceTest {
         service().tick();
         verify(match, never()).run(anyString(), any(), any());
         assertThat(store.rows.get(DEC27).state).isEqualTo("DONE");
+    }
+
+    /** A run made while the day was still open (an operator at 17:00 on the day, or the demo seed) is not the day's match: the timer still matches it. */
+    @Test
+    void aRunMadeWhileTheDayWasOpenDoesNotEndTheDay() {
+        service().tick();
+        MatchRun open = mock(MatchRun.class);
+        when(open.runId()).thenReturn("mrn_open");
+        when(open.dayStatus()).thenReturn("OPEN");
+        when(match.runs(eq(BANK), eq(DEC27), any(), anyInt())).thenReturn(new Paged<>(List.of(open), null));
+        clock.now = sg("2026-12-28T06:00:00");
+        service().tick();
+        verify(match, times(1)).run(eq(BANK), eq(DEC27), any());
+        assertThat(store.rows.get(DEC27).state).isEqualTo("DONE");
+    }
+
+    /** Services back at 09:00 with the hub adapter not ready: the two hours of tries count from the first try, not from 06:00. */
+    @Test
+    void aCatchUpAfterDowntimeGetsItsFullTimeToTry() {
+        service().tick();
+        when(match.run(anyString(), any(LocalDate.class), any(OpsActor.class))).thenThrow(new IllegalStateException("hub adapter not ready"));
+        clock.now = sg("2026-12-28T09:00:00");
+        service().tick();
+        assertThat(store.rows.get(DEC27).state).isEqualTo("PENDING");
+        clock.now = sg("2026-12-28T10:30:00");
+        service().tick();
+        assertThat(store.rows.get(DEC27).state).isEqualTo("PENDING");
+        clock.now = sg("2026-12-28T11:01:00");
+        service().tick();
+        assertThat(store.rows.get(DEC27).state).isEqualTo("GAVE_UP");
+        assertThat(store.rows.get(DEC27).reason).contains("unexpected");
+    }
+
+    /** After five days down the two oldest days are not matched but are listed as days that did not run. */
+    @Test
+    void daysOlderThanTheCatchUpLimitAreListedAsNotRun() {
+        clock.now = sg("2026-12-20T20:00:00");
+        service().tick(); // the timer first sees the bank
+        clock.now = sg("2026-12-26T07:00:00");
+        service().tick();
+        assertThat(store.rows.get(LocalDate.of(2026, 12, 20)).state).isEqualTo("GAVE_UP");
+        assertThat(store.rows.get(LocalDate.of(2026, 12, 20)).reason).contains("catch-up");
+        assertThat(store.rows.get(LocalDate.of(2026, 12, 25)).state).isEqualTo("DONE");
+        verify(match, never()).run(eq(BANK), eq(LocalDate.of(2026, 12, 20)), any());
     }
 
     /** 06:00 is the bank's time: 22:00 UTC on 27 Dec in Singapore is 06:00 on 28 Dec, and 21:59 UTC is not. */

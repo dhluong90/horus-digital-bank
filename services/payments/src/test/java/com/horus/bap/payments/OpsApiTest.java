@@ -94,6 +94,9 @@ class OpsApiTest {
     @Autowired JdbcClient jdbc;
     @Autowired javax.sql.DataSource dataSource;
     @Autowired com.horus.bap.payments.application.port.out.MatchScheduleStore schedule;
+    @Autowired com.horus.bap.payments.application.port.out.MatchScheduleStore.Tenants tenants;
+    @Autowired com.horus.bap.payments.application.port.in.MatchUseCase matchUseCase;
+    @Autowired com.horus.bap.payments.config.MatchScheduleProperties scheduleProps;
     @MockitoBean PaymentHub hub;
     @MockitoBean HubOrderReports reports;
     @MockitoBean CoreHolds holds;
@@ -498,11 +501,125 @@ class OpsApiTest {
                 .andExpect(jsonPath("$.data[0].reason").value("HUB_REPORT_INCOMPLETE"));
 
         // An operator matches that day by hand: the notice goes.
-        when(reports.read(eq(TENANT), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
-                .thenReturn(report(Instant.parse("2026-12-28T00:00:00Z")));
+        hubSays(TENANT, "CLOSED_PROVISIONAL"); // only a run of a closed day clears the notice
         mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "m-dm")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2026-12-27\"}")).andExpect(status().isCreated());
         mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    // ---- the daily match on PostgreSQL: open and closed reports (#734) --------------------------------------------
+
+    static final LocalDate DEC27 = LocalDate.of(2026, 12, 27);
+    private static final ZoneId SG = ZoneId.of("Asia/Singapore");
+
+    /** A clock the test moves, set in Singapore local time. */
+    private static final class Moving extends java.time.Clock {
+        Instant now;
+
+        void at(String sg) {
+            now = java.time.LocalDateTime.parse(sg).atZone(SG).toInstant();
+        }
+
+        @Override public ZoneId getZone() { return ZoneId.of("UTC"); }
+        @Override public java.time.Clock withZone(ZoneId zone) { return this; }
+        @Override public Instant instant() { return now; }
+    }
+
+    private com.horus.bap.payments.application.service.DailyMatchService timer(Moving clock) {
+        return new com.horus.bap.payments.application.service.DailyMatchService(schedule, tenants, matchUseCase, scheduleProps, clock, SG);
+    }
+
+    /** The hub's report of 27 Dec in the given state; the last change of the orders stays the same when the day closes. */
+    private void hubSays(String bank, String dayStatus) throws Exception {
+        HubReport r = report(Instant.parse("2026-12-27T09:00:00Z"));
+        when(reports.read(eq(bank), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(new HubReport(DEC27, r.snapshotId(), dayStatus, r.cutOffAt(), r.lastChangeAt(), r.generatedAt(), r.orderCount(),
+                        r.totals(), r.lines(), r.oursOnly(), r.oursOnlyCount()));
+    }
+
+    private int runsOf(String bank, String status) {
+        return jdbc.sql("SELECT count(*) FROM pay_match_run WHERE tenant_id = ? AND business_date = ? AND day_status = ?")
+                .param(bank).param(DEC27).param(status).query(Integer.class).single();
+    }
+
+    private String stateOf(String bank) {
+        return jdbc.sql("SELECT state FROM pay_match_schedule WHERE tenant_id = ? AND business_date = ?").param(bank).param(DEC27)
+                .query(String.class).single();
+    }
+
+    /** An operator matches 27 Dec on 27 Dec while the hub still reports the day open: the 06:00 timer matches the closed day all the same. */
+    @Test
+    void aMatchByHandWhileTheDayWasOpenIsNotTheDaysMatchAndTheClosedReportIsAnotherRun() throws Exception {
+        unknownOrder();
+        Moving clock = new Moving();
+        clock.at("2026-12-27T20:00:00");
+        timer(clock).tick(); // the timer first sees the bank
+        hubSays(TENANT, "OPEN");
+        mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "m-early")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2026-12-27\"}")).andExpect(status().isCreated());
+        assertThat(runsOf(TENANT, "OPEN")).isEqualTo(1);
+
+        // At 06:00 the hub still has the day open: the same report, no new run, and the day is not done.
+        clock.at("2026-12-28T06:00:00");
+        timer(clock).tick();
+        assertThat(stateOf(TENANT)).isEqualTo("PENDING");
+        assertThat(runsOf(TENANT, "OPEN")).isEqualTo(1);
+
+        // The hub closes the day. No order changed, so the last change is the same; the closed report is a run of its own.
+        hubSays(TENANT, "CLOSED_PROVISIONAL");
+        clock.at("2026-12-28T06:15:00");
+        timer(clock).tick();
+        assertThat(stateOf(TENANT)).isEqualTo("DONE");
+        assertThat(runsOf(TENANT, "CLOSED_PROVISIONAL")).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT started_by FROM pay_match_run WHERE day_status = 'CLOSED_PROVISIONAL'").query(String.class).single())
+                .isEqualTo("system:daily-match");
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    /** The demo seed stores a run of an open day. A stack past 06:00 must still match the closed day and never give up on that run. */
+    @Test
+    void aReportThatStaysOpenIsListedAsDidNotRunAlthoughARunIsStored() throws Exception {
+        unknownOrder();
+        Moving clock = new Moving();
+        clock.at("2026-12-27T20:00:00");
+        timer(clock).tick();
+        hubSays(TENANT, "OPEN");
+        for (String at : new String[] {"06:00", "06:15", "06:30", "06:45", "07:00", "07:15", "07:30", "07:45", "08:01"}) {
+            clock.at("2026-12-28T" + at + ":00");
+            timer(clock).tick();
+        }
+        assertThat(stateOf(TENANT)).isEqualTo("GAVE_UP");
+        assertThat(runsOf(TENANT, "OPEN")).as("the same open report is stored once").isEqualTo(1);
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].businessDate").value("2026-12-27"));
+
+        // Later the hub closes the day and an operator matches it: the notice goes.
+        hubSays(TENANT, "CLOSED_PROVISIONAL");
+        mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "m-late")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2026-12-27\"}")).andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    /** Two banks side by side: one bank's open day does not hold up or hide the other's, and each bank lists only its own missed days. */
+    @Test
+    void twoBanksAreMatchedSideBySideAndTheBankListIsFoundFromTheIndex() throws Exception {
+        unknownOrder();
+        jdbc.sql("INSERT INTO pay_order SELECT (jsonb_populate_record(NULL::pay_order, to_jsonb(o) || '{\"tenant_id\":\"bank-b\"}'::jsonb)).* "
+                + "FROM pay_order o WHERE o.tenant_id = 'bank-a'").update();
+        assertThat(tenants.tenants()).containsExactly("bank-a", "bank-b");
+        Moving clock = new Moving();
+        clock.at("2026-12-27T20:00:00");
+        timer(clock).tick();
+        hubSays("bank-a", "CLOSED_PROVISIONAL");
+        hubSays("bank-b", "OPEN");
+        for (String at : new String[] {"06:00", "06:15", "06:30", "06:45", "07:00", "07:15", "07:30", "07:45", "08:01"}) {
+            clock.at("2026-12-28T" + at + ":00");
+            timer(clock).tick();
+        }
+        assertThat(stateOf("bank-a")).isEqualTo("DONE");
+        assertThat(stateOf("bank-b")).isEqualTo("GAVE_UP");
+        assertThat(schedule.missed("bank-a", 10)).isEmpty();
+        assertThat(schedule.missed("bank-b", 10)).hasSize(1);
     }
 
     @Test

@@ -9,8 +9,8 @@ import java.util.Optional;
 /** The days the daily match owns (#734). Shared by every copy of the service, so a day is claimed by one copy at a time. */
 public interface MatchScheduleStore {
 
-    /** A day that is due: the tenant, the day to match, when it was due and how many tries it has had. */
-    record Due(String tenantId, LocalDate businessDate, Instant dueAt, int attempts) {
+    /** A day that is due: the tenant, the day to match, when it was due, how many tries it has had and when the first try was made. */
+    record Due(String tenantId, LocalDate businessDate, Instant dueAt, int attempts, Instant firstAttemptAt) {
     }
 
     /** A day that was given up: it did not run. */

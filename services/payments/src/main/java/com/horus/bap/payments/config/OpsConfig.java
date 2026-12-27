@@ -133,13 +133,14 @@ class OpsConfig {
     }
 
     @org.springframework.context.annotation.Configuration
-    @org.springframework.scheduling.annotation.EnableScheduling
     static class DailyMatchJobs {
         @Bean
         @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(prefix = "payments.ops.match-schedule", name = "enabled",
                 havingValue = "true", matchIfMissing = true)
-        com.horus.bap.payments.adapter.in.scheduler.DailyMatchJob dailyMatchJob(com.horus.bap.payments.application.service.DailyMatchService daily) {
-            return new com.horus.bap.payments.adapter.in.scheduler.DailyMatchJob(daily);
+        com.horus.bap.payments.adapter.in.scheduler.DailyMatchJob dailyMatchJob(com.horus.bap.payments.application.service.DailyMatchService daily,
+                com.horus.bap.payments.config.MatchScheduleProperties props,
+                @org.springframework.beans.factory.annotation.Value("${payments.ops.match-schedule.initial-delay:PT30S}") java.time.Duration initialDelay) {
+            return new com.horus.bap.payments.adapter.in.scheduler.DailyMatchJob(daily, initialDelay, props.tick());
         }
     }
 

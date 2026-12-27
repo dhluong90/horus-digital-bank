@@ -16,7 +16,7 @@ import org.springframework.validation.annotation.Validated;
  * @param time         the time of day, in the bank's time zone ({@code payments.business-zone}), at which the day before is matched
  * @param catchUpDays  how many days back the timer looks for a day without a run after downtime (never before the timer first started)
  * @param retryEvery   the wait before the next try when the hub's report is missing or not complete
- * @param giveUpAfter  after this long past the set time the day shows as "did not run" for operations
+ * @param giveUpAfter  after this long past the set time, or past the first try when that was later (services back late), the day shows as "did not run" for operations
  * @param lease        how long a copy of the service owns a day it is matching, before another copy may take it over
  * @param tick         how often the timer looks for a day that is due
  */

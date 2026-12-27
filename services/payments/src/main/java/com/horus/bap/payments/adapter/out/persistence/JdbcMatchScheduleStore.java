@@ -49,14 +49,14 @@ public class JdbcMatchScheduleStore implements MatchScheduleStore {
     @Override
     public Optional<Due> claim(String tenantId, Instant now, Duration lease) {
         return jdbc.sql("""
-                UPDATE pay_match_schedule s SET lease_until = :until, attempts = s.attempts + 1, updated_at = :n
+                UPDATE pay_match_schedule s SET lease_until = :until, attempts = s.attempts + 1, first_attempt_at = coalesce(s.first_attempt_at, :n), updated_at = :n
                 WHERE (s.tenant_id, s.business_date) = (
                     SELECT tenant_id, business_date FROM pay_match_schedule
                     WHERE tenant_id = :t AND state = 'PENDING' AND next_attempt_at <= :n AND (lease_until IS NULL OR lease_until <= :n)
                     ORDER BY business_date LIMIT 1 FOR UPDATE SKIP LOCKED)
-                RETURNING s.tenant_id, s.business_date, s.due_at, s.attempts""")
+                RETURNING s.tenant_id, s.business_date, s.due_at, s.attempts, s.first_attempt_at""")
                 .param("until", ts(now.plus(lease))).param("n", ts(now)).param("t", tenantId)
-                .query((rs, i) -> new Due(rs.getString(1), rs.getObject(2, LocalDate.class), rs.getTimestamp(3).toInstant(), rs.getInt(4)))
+                .query((rs, i) -> new Due(rs.getString(1), rs.getObject(2, LocalDate.class), rs.getTimestamp(3).toInstant(), rs.getInt(4), rs.getTimestamp(5).toInstant()))
                 .optional();
     }
 
@@ -86,7 +86,7 @@ public class JdbcMatchScheduleStore implements MatchScheduleStore {
         return jdbc.sql("""
                 SELECT s.tenant_id, s.business_date, s.due_at, s.attempts, s.last_reason, s.updated_at FROM pay_match_schedule s
                 WHERE s.tenant_id = :t AND s.state = 'GAVE_UP'
-                  AND NOT EXISTS (SELECT 1 FROM pay_match_run r WHERE r.tenant_id = s.tenant_id AND r.business_date = s.business_date)
+                  AND NOT EXISTS (SELECT 1 FROM pay_match_run r WHERE r.tenant_id = s.tenant_id AND r.business_date = s.business_date AND r.day_status <> 'OPEN')
                 ORDER BY s.business_date DESC LIMIT :l""")
                 .param("t", tenantId).param("l", limit)
                 .query((rs, i) -> new Missed(rs.getString(1), rs.getObject(2, LocalDate.class), rs.getTimestamp(3).toInstant(), rs.getInt(4),
