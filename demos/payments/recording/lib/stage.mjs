@@ -22,8 +22,8 @@ export const readMs = (text) => 900 + text.split(/\s+/).length * 285;
 /** Where the pointer goes on an element. On a wide one it stays right of the middle, so it does not cover the label. @param {{ width: number, height: number }} b */
 const aim = (b) => (b.width > 2 * b.height ? { x: Math.min(b.width * 0.8, 320), y: b.height * 0.6 } : { x: b.width / 2, y: b.height / 2 });
 
-/** Words of the two apps for something that went wrong. A refusal by a rule has other words. */
-const TROUBLE = /we could not|went wrong|did not go through|cannot reach the bank|not available right now|no internet connection|too many tries|did not answer|cannot be shown/i;
+/** Words of the two apps for something that went wrong. A refusal by a rule has other words, and so has a hub that did not answer. */
+const TROUBLE = /we could not|went wrong|did not go through|cannot reach the bank|not available right now|no internet connection|too many tries/i;
 
 class Camera {
   /** @type {Page | null} */ page = null;
