@@ -67,7 +67,7 @@ The MVP demo steps are D1 to D5 in the roadmap; every MVP feature below is check
 | DBK-F-032 | Payments: Set Limits per Payment Type | Each payment type has its own bank cap and the customer can only go lower. |
 | DBK-F-033 | Payments: Count the Daily Total Without Gaps | Two payments sent at the same moment cannot both slip under the daily limit. |
 | DBK-F-012 | Payments: Reverse a Failed Payment Automatically | A failed payment returns the money and tells the customer, with no manual work. |
-| DBK-F-039 | Ledger: Post Fees, Payables and Settlement | Every payment posts the way a bank's finance team expects, with fee and tax in the right accounts. |
+| DBK-F-039 | Ledger: Post Fees, Payables and Settlement | The bank's hub and core post payments, fees and tax (D-076, D-080). What stays here is an optional hold in the bank's core for payments that wait, off by default (D-080). |
 
 ### Operate: the ops floor
 
@@ -99,9 +99,9 @@ The MVP demo steps are D1 to D5 in the roadmap; every MVP feature below is check
 | DBK-F-045 | Protect: Warn on Duplicate Payments | A repeat payment to the same payee and amount within a configured window warns Satish and asks for explicit confirmation (G06, D-070). |
 | DBK-F-046 | Protect: Score Scam Velocity and Mule Payees | Rapid drain, transfer bursts, and mule-list payees trigger `pay-scam-signals` and `FraudPort` for hold-for-callback or block (G12, D-070). |
 | DBK-F-047 | Platform: Publish AML Monitoring Event Feed | After the MVP (#207). Planned: every final and hold state change publishes an event for the bank's MAS Notice 626 monitoring system (G14, D-070). |
-| DBK-F-048 | Payments: Handle Inbound FAST Returns | An inbound `pacs.004` return moves a completed order to `RETURNED`, posts through return clearing, and notifies the customer (G22, D-070). |
+| DBK-F-048 | Payments: Handle Inbound FAST Returns | The bank's hub handles the return. We apply its event, set the order to `RETURNED` and tell the customer (G22, D-070 as amended by D-076). |
 | DBK-F-049 | Protect: Report a Scam or Dispute 24x7 | After the MVP (#208, #209). Planned: Satish reports a scam or dispute in the app at any hour, can trigger the kill switch, and opens a tracked 21-business-day case (G28, D-070). |
-| DBK-F-050 | Protect: Lock Funds with Money Lock | Satish locks a balance tranche so it stays excluded from digital `availableBalance`; unlocking requires four-eyes verification (G09b, D-071). |
+| DBK-F-050 | Protect: Lock Funds with Money Lock | Satish locks a balance tranche so it stays excluded from digital `availableBalance`; unlocking needs his step-up and then a wait set in the bank profile, 48 hours by default (G09b, D-102, D-103). |
 | DBK-F-051 | Trust: Pay 24x7 Through Core Stand-In | Not in this product (D-081). Stand-in belongs to the bank's hub or core (G16b). |
 | DBK-F-052 | Ops: Initiate Outbound Payment Recall | Operations requests a `camt.056` recall under four eyes and handles `camt.029` / `pacs.004` settlement outcomes (G18b, D-071). |
 | DBK-F-053 | Ops: Reconcile Settlement Statement (`camt.053`) | Not in this product (D-076). The bank's hub and core reconcile settlement (G25b). |
@@ -116,7 +116,7 @@ The MVP demo steps are D1 to D5 in the roadmap; every MVP feature below is check
 
 **The bank's, not in this product:** stand-in while the core is closed (`F-051`, D-081), the settlement statement match (`F-053`, D-076), and crediting or returning incoming money (D-063 as amended by D-076).
 
-**Out later:** a machine-learning fraud provider, MEPS+ and GIRO, full dispute arbitration beyond reporting and recall, real FAST and PayNow certification, a real core and partner bank, and everything after the Singapore production baseline (D-013).
+**Out later:** a machine-learning fraud provider, GIRO payments other than direct debit set-up and cancellation (D-095), full dispute arbitration beyond reporting and recall, real FAST and PayNow certification, a real core and partner bank, and everything after the Singapore production baseline (D-013).
 
 ## 4. Dependencies
 
@@ -135,7 +135,7 @@ flowchart LR
   F30 --> F12["F-012 Reversal"]:::host
   F30 --> F41["F-041 Repair queue"]:::client
   F23["F-023 Fault injection"]:::obs --> F30
-  F39["F-039 Posting scheme and holds"]:::host --> F40["F-040 Release expired holds"]:::client
+  F39["F-039 Optional hold; postings are the bank's"]:::host --> F40["F-040 Release expired holds"]:::client
   F16["F-016 Back office sign-in"]:::client --> F41
   F16 --> F14["F-014 Add biller"]:::client
   F16 --> F15["F-015 Change limit"]:::client
@@ -223,7 +223,7 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-036 | After a new passkey is registered, a new payee or a payment above the cap is rejected `COOLING_OFF` for 12 hours (the period is configurable); small payments to known payees still work (D-059, G08). |
 | DBK-F-037 | Adding a payee, raising a limit or enrolling a device sends an alert to the old and new contact with a 'not you' action that triggers the kill switch (D-059, G10). |
 | DBK-F-038 | A stub provider returns clear, possible hit and true hit: possible hit waits in review and is cleared by a checker; true hit freezes the funds; a provider outage fails closed (G13). |
-| DBK-F-039 | A FAST payment with a fee posts balanced journals through the clearing payable, fee income and tax payable; a hold covers amount plus fee and carries an expiry (G15, G19). |
+| DBK-F-039 | No postings: they are the bank's (D-076, D-080; G19). Where a bank turns on the optional hold, `payments` keeps its reference and expiry, and the core holds the money (D-080, G15). |
 | DBK-F-040 | A hold past its expiry is released by a sweep and the customer's available balance returns; an operator can release one by four-eyes action (D-060; defect D1). |
 | DBK-F-041 | An unknown outcome and a core sync failure appear in the queue with history; the maker picks retry, release, force-complete or return; a different checker approves from a diff; self-approval is refused (D-060; G23, G24). |
 | DBK-F-042 | A daily run matches sub-ledger to mock core and to the FAST cycle report; a seeded difference is listed as a break with hold and suspense ageing (D-060; G25). |
@@ -232,9 +232,9 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-045 | Sending the same amount to the same payee within the duplicate window triggers a warning and proceeds only after explicit customer confirmation (`G06`, `D-070`). |
 | DBK-F-046 | Rapid account drain (over 80 percent of available balance), burst velocity, or a `FraudPort` mule match triggers `HOLD_FOR_CALLBACK` four-eyes review or `SCAM_SIGNAL_BLOCKED` (`G12`, `D-070`). |
 | DBK-F-047 | After the MVP. Every terminal and hold state change emits a schema-governed `payments.aml-monitoring.v1` event containing originator, beneficiary, UETR and rule versions (`G14`, `D-070`). |
-| DBK-F-048 | An inbound `pacs.004` return transitions a `COMPLETED` order to `RETURNED`, posts `L-2930` to `L-2020`, and notifies the customer (`G22`, `D-070`). |
+| DBK-F-048 | When the hub reports a return, the settled order becomes `RETURNED` once and the customer gets an alert (`G22`, `D-070` as amended by `D-076`). |
 | DBK-F-049 | After the MVP. Satish files a 24x7 scam or dispute report, optionally freezes digital payments immediately, and tracks the 21-business-day SLA case in back office (`G28`, `D-070`). |
-| DBK-F-050 | Locking `200000` via Money Lock reduces digital `availableBalance` from `500000` to `300000` and blocks a `350000` transfer while ledger balance stays `500000`; unlock requires four-eyes verification (`G09b`, `D-071`). |
+| DBK-F-050 | Locking `200000` via Money Lock reduces digital `availableBalance` from `500000` to `300000` and blocks a `350000` transfer while ledger balance stays `500000`; unlock needs the customer's step-up and then the profile wait, 48 hours by default (`G09b`, `D-102`, `D-103`). |
 | DBK-F-051 | None: not in this product (D-081). |
 | DBK-F-052 | Operations initiates a `camt.056` recall under four eyes on a completed order and settles `camt.029` / `pacs.004` outcomes cleanly (`G18b`, `D-071`). |
 | DBK-F-053 | None: not in this product (D-076). |
