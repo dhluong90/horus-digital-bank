@@ -645,7 +645,7 @@ export interface paths {
         };
         /**
          * List the customer's payments held for a call-back
-         * @description The customer's own payments that the bank holds for a call-back (#304, D-105), newest first, for the Home banner (screen 26) and the Activity row (screen 27). The customer and tenant come from the token only. The call to payment-process uses a token exchanged for the customer's (ADR-0011); if the exchange fails nothing is listed and the answer is `503 SERVICE_UNAVAILABLE`. An empty `data` means no banner. Each item has fixed words: `title` for the banner and `notice` for the row, where the app puts the date and time of `hold.holdExpiresAt` (in the bank's time zone) in place of `{holdExpiresAt}`. Nothing says why a payment is held: no score, signal or reason, and none is to be shown.
+         * @description The customer's own payments that the bank holds for a call-back (#304, D-105), newest first, for the Home banner (screen 26) and the Activity row (screen 27). The customer and tenant come from the token only. The call to payment-process uses a token exchanged for the customer's (ADR-0011); if the exchange fails nothing is listed and the answer is `503 SERVICE_UNAVAILABLE`. An empty `data` means no banner. Each item has fixed words: `title` for the banner and `notice` for the row, where the app puts the date and time of `hold.holdExpiresAt` (in the bank's time zone) in place of `{holdExpiresAt}`. Nothing says why a payment is held: no score, signal or reason, and none is to be shown. `toConfirm` lists every payment that waits for the customer to confirm it, whatever came before (#716, D-155); it is confirmed like any other payment, with `POST /v1/payments/{paymentId}/step-up`.
          */
         get: operations["listHeldPayments"];
         put?: never;
@@ -1312,6 +1312,33 @@ export interface components {
         };
         HeldPaymentList: {
             data: components["schemas"]["HeldPayment"][];
+            /** @description Every payment of the customer that waits for them to confirm it, the one that ends first at the top, then the ones that were not confirmed in time, newest first (#716, D-155). At most 20 of each. A missing list means the same as an empty one. */
+            toConfirm?: components["schemas"]["PaymentToConfirm"][];
+        };
+        /** @description One of the customer's payments that waits for them to confirm it, or that was not confirmed in time (#716, D-155). Nothing says what came before. */
+        PaymentToConfirm: {
+            paymentId: string;
+            /** @description The payment type, as on the payment read. A new value may appear; clients must tolerate unknown values (D-107). */
+            type: string;
+            /** @description Present only for a payment of a PayNow type the bank added by configuration: the channel type that `GET /v1/payments/methods` lists for it. Absent for every other payment. */
+            channelType?: string;
+            /** @description The receiving account when it is at this bank. */
+            toAccountId?: string;
+            /** @description The payee's name, masked. Absent when the payment has none, such as one between the customer's own accounts. */
+            payeeNameMasked?: string;
+            amount: components["schemas"]["Money"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description The time by which the customer must confirm, or, for `NOT_CONFIRMED`, the time that passed.
+             */
+            confirmBy: string;
+            /**
+             * @description `WAITING`: the customer can still confirm it. `NOT_CONFIRMED`: it was not confirmed in time and nothing was sent; it stays in the list for a time the bank sets. A new value may appear; a client leaves out an item whose value it does not know.
+             * @example WAITING
+             */
+            state: string;
         };
         /** @description One of the customer's payments held for a call-back (#304, D-105). The payee is not named here; open the payment to see it. */
         HeldPayment: {

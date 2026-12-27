@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.14.0
+  version: 0.15.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -141,7 +141,8 @@ paths:
       description: >-
         The customer's own payments that are PENDING and held for the bank to call (#304, D-105), newest first, at most 20. For the Home
         banner and the Activity row. The customer and tenant come from the token, so another customer's payment is never listed. Each item
-        carries the two server times and nothing about why: no score, signal or reason.
+        carries the two server times and nothing about why: no score, signal or reason. `toConfirm` lists every payment of the customer at
+        the confirmation step, whatever came before (#716, D-155).
       security:
       - oidc:
         - payments:read
@@ -552,6 +553,56 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/HeldPayment'
+        toConfirm:
+          type: array
+          description: >-
+            Every payment of the customer that waits for them to confirm it, the one that ends first at the top, then the ones that were not
+            confirmed in time, newest first (#716, D-155). At most 20 of each. A missing list means the same as an empty one.
+          items:
+            $ref: '#/components/schemas/PaymentToConfirm'
+    PaymentToConfirm:
+      type: object
+      description: >-
+        One of the customer's payments that waits for them to confirm it, or that was not confirmed in time (#716, D-155). Nothing says what
+        came before.
+      required:
+      - paymentId
+      - paymentType
+      - instructedAmount
+      - createdAt
+      - confirmBy
+      - state
+      properties:
+        paymentId:
+          type: string
+        paymentType:
+          type: string
+        scannedQr:
+          type: boolean
+          description: True when the payment came from a scanned QR.
+        instructedAmount:
+          $ref: '#/components/schemas/Money'
+        creditorAccountId:
+          type: string
+          description: The receiving account when it is at this bank.
+        creditorAccount:
+          $ref: '#/components/schemas/CreditorAccountView'
+        payeeNameMasked:
+          type: string
+          description: The payee's name, masked. Absent when the payment has none.
+        createdAt:
+          type: string
+          format: date-time
+        confirmBy:
+          type: string
+          format: date-time
+          description: The time by which the customer must confirm, or, for `NOT_CONFIRMED`, the time that passed.
+        state:
+          type: string
+          description: >-
+            `WAITING`: the customer can still confirm it. `NOT_CONFIRMED`: it was not confirmed in time and nothing was sent; it stays in the
+            list for a time the bank sets. A new value may appear; a client leaves out an item whose value it does not know.
+          example: WAITING
     HeldPayment:
       type: object
       description: One of the customer's payments held for a call-back (#304, D-105).
