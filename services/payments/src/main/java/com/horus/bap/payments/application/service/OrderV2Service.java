@@ -186,6 +186,16 @@ public class OrderV2Service implements OrderV2UseCase {
         this.repairHooks = hooks;
     }
 
+    private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> holdHooks = () -> null;
+    private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.HeldPaymentTimes> holdTimes = () -> null;
+
+    /** Wires the hold for a check (#674): it learns when a hold begins and ends, and says when it ends. Looked up at use, as above. */
+    public void useHoldHooks(java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> hooks,
+                             java.util.function.Supplier<com.horus.bap.payments.application.port.in.HeldPaymentTimes> times) {
+        this.holdHooks = hooks;
+        this.holdTimes = times;
+    }
+
     private volatile OverseasOrders overseas;
 
     /** Wires the overseas creditor of M6 (#333 to #335): the corridor profile and the firm quote. Not set where no overseas type exists. */
@@ -615,6 +625,16 @@ public class OrderV2Service implements OrderV2UseCase {
         };
         if (t.step() == Step.CLEAR_REVIEW && order.status() != OrderStateV2.PENDING_REVIEW) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
+        }
+        if (t.onlyIfHeld() && order.status() != OrderStateV2.PENDING_REVIEW) {
+            throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
+        }
+        if (t.onlyIfHeld()) {
+            var times = holdTimes.get();
+            // Without the hold times nothing can say the hold has ended, so the step is refused rather than taken early.
+            if (times == null || !times.ended(tenantId, paymentId, order.updatedAt())) {
+                throw conflict("The hold of order " + paymentId + " has not ended.");
+            }
         }
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not INITIATED.");
@@ -1208,6 +1228,12 @@ public class OrderV2Service implements OrderV2UseCase {
                 hooks.orderUnknown(c.order().tenantId(), c.order().paymentId(), c.order().reasonCode(), correlationId);
             } else if (hooks != null && c.previous() == OrderStateV2.UNKNOWN) {
                 hooks.orderLeftUnknown(c.order().tenantId(), c.order().paymentId(), correlationId);
+            }
+            var held = holdHooks.get();
+            if (held != null && c.order().status() == OrderStateV2.PENDING_REVIEW) {
+                held.orderHeld(c.order().tenantId(), c.order().paymentId(), correlationId);
+            } else if (held != null && c.previous() == OrderStateV2.PENDING_REVIEW) {
+                held.orderLeftHold(c.order().tenantId(), c.order().paymentId(), correlationId);
             }
         }
         return c.order();
