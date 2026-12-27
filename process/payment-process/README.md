@@ -166,6 +166,16 @@ The daily limit (S$3,000.00 for an internal transfer) lives in `src/main/resourc
 
 `requestedExecutionDate` (and `schedule.recurrence`) on `POST /process/v1/payments` hold the payment for a later day. Payments keeps the order `SCHEDULED`; the case waits for `payments.order.activated.v2` or `payments.order.cancelled.v2`. On the day the process reads the order again and joins the standard flow at eligibility, so limits, screening and the other checks run again with that day's rules; a payment the bank would refuse today is refused, with the usual reason. A cancel ends the case `REJECTED` with `SCHEDULE_CANCELLED`. Each later payment of a repeat is its own case, started when payments publishes `payments.standing-instruction.occurrence-due.v1` (marker table `prc_occurrence_start`, so a second delivery starts nothing). A payee behind a PayNow proxy is not repeated. A bill plan's reference is read from payments on the day and never travels in the event. A plan stopped between the announcement and the start is reported to payments (`:miss`, reason `PLAN_STOPPED`) so the customer is told; the last occurrence of a plan that just turned COMPLETED is still paid.
 
+Nobody is signed in when a later payment starts (#732). For the one call that starts the process, the service acts for the tenant and the customer of the stored case with the role `ROLE_PAYMENT_PLAN_START` (`processes:start` only). The date comes from the plan (`lastDue` of payments), and the case and its process are stored in one transaction, so a start that fails leaves nothing behind.
+
+| A later payment that does not start | What happens |
+|---|---|
+| Payments, the engine or the database is away | The sweep tries again. The gauge `payment.plan_occurrences.unstarted{tenant}` counts it; alert when it stays above zero for ten minutes. |
+| The bank refuses it for good (`ACCOUNT_NOT_OWNED`, `PAYMENT_TYPE_INACTIVE` and so on), the plan was stopped, or the payee cannot repeat | Reported once to payments (`:miss` with the code) and not tried again. |
+| It is past the catch-up window of payments, or the next payment of the plan is already due | The same, with `START_PAST_CATCH_UP` or `NEXT_OCCURRENCE_DUE`. It is never paid late. |
+
+A reported payment writes an audit row on the plan and `payments.standing-instruction.occurrence-missed.v1`, and counts in `payment.plan_occurrences.missed{reason}`; alert on any increase. Install `payments` 0.40.0 before this version: an older one does not name the date, and later payments then wait and are tried again.
+
 ## Sample
 
 `$TOKEN` is a token exchanged for the customer's (see `tools/demo-m0.sh`, function `exchanged`): audience `payment-process`, scope `svc:payment.start`, valid 60 seconds, usable once.

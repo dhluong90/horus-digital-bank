@@ -37,7 +37,7 @@ stateDiagram-v2
 
 ## Run it
 
-`tools/demo-m3.sh` runs 31 checks in eleven groups: two bills, a wrong reference, a Saturday date, a refusal on the day, a cancel, a repeating plan, the lists, and the direct-debit steps.
+`tools/demo-m3.sh` runs 37 checks in eleven groups: two bills, a wrong reference, a Saturday date, a refusal on the day, a cancel, a repeating plan whose second payment is sent on its day by itself, the lists, and the direct-debit steps.
 
 Output of the last lines on a clean stack, 31 of 31 checks:
 

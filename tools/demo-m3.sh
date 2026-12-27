@@ -9,6 +9,7 @@
 #   5  on its day every check runs again: a payment is refused because the cap was lowered in between (#311)
 #   6  the customer cancels a scheduled payment                                   (#311)
 #   7  a repeating plan makes a standing instruction and a first order; skip, lower the amount, stop (#312)
+#      and the second payment of a daily plan is sent on its day by itself, once, with nobody signed in       (#732)
 #   8  the lists: billers, pay methods, scheduled payments, standing instructions
 #   9  an eDDA request arrives from a biller and the customer approves it with step-up    (#313)
 #  10  the customer cancels the eDDA and the next debit is refused                       (#314)
@@ -19,6 +20,9 @@
 #
 # Timing. The payments service runs on the system clock, not on the hub's simulator clock, so "the day arrives" is shown by moving the
 # order's execution date to yesterday in the payments database (demo only); the activation job (every 30 seconds) then runs the order.
+# For the later payment of a plan nothing in the database is changed: the payments service alone is started in a time zone where it is still
+# yesterday, the plan is made there, and the service is started again in the bank's zone. The zone is worked out from the hour, so this also
+# runs between midnight and 03:00 Singapore time.
 # The cap is lowered and raised again by two operators (maker-checker), so the stack is left as it was found.
 #
 # Expected today: this script encodes the behaviour the issues ask for. It fails on a stack built from a main that still has the service
@@ -132,6 +136,41 @@ api -H "Idempotency-Key: m3-$run-r3" -d "{\"amount\":$(money $((amt - 100)))}" "
 expect "a lower amount is taken without step-up" "$http $(jq -r '.amount.amountMinor // 0' <<<"$body")" "200 $((amt - 100))"
 api -H "Idempotency-Key: m3-$run-r4" -d '{}' "$edge/v1/payments/standing-instructions/${iid:-x}:stop" >/dev/null
 expect "stop ends the plan" "$http $(jq -r '.status // empty' <<<"$body")" "200 STOPPED"
+
+# ---- a later payment really goes out (#732)
+compose_up() { docker compose -f "$demo_root/deploy/compose.yml" -f "$demo_root/deploy/compose.operator-port.yml" "$@"; }
+weekday_name() { case $(( ($(dow "$1") + $2 - 1) % 7 )) in 0) echo MONDAY;; 1) echo TUESDAY;; 2) echo WEDNESDAY;; 3) echo THURSDAY;; 4) echo FRIDAY;; 5) echo SATURDAY;; 6) echo SUNDAY;; esac; }
+payments_in_zone() { # zone: only the payments service starts again; the two days off are moved away from the two days used here
+  printf 'services:\n  payments:\n    environment:\n      PAYMENTS_BUSINESS_ZONE: "%s"\n      PAYMENTS_SCHEDULING_WEEKEND: "%s"\n      PAYMENTS_SCHEDULING_HOLIDAYS: "2020-01-01"\n' \
+    "$1" "$(weekday_name "$day2" 2),$(weekday_name "$day2" 3)" >"$work/zone.yml"
+  compose_up -f "$work/zone.yml" up -d --no-deps --no-build --wait --wait-timeout 180 payments >"$work/zone.log" 2>&1 || { cat "$work/zone.log"; return 1; }
+}
+payments_as_found() { compose_up up -d --no-deps --no-build --wait --wait-timeout 180 payments; }
+day2="$(sgd_date 0)"
+day1="$(TZ=Asia/Singapore date -v-1d +%F 2>/dev/null || TZ=Asia/Singapore date -d '-1 day' +%F)"
+back=$(( 10#$(TZ=Asia/Singapore date +%H) + 4 )); (( back > 18 )) && back=18   # hours behind UTC that make it yesterday, whatever the hour
+demo_cleanup_hooks="payments_as_found"
+payments_in_zone "$(printf -- '-%02d:00' "$back")"
+expect "payments is started where it is still $day1" "$?" 0 "zone -$back:00"
+amt2=$((3700 + c1))
+idd="$(pay_dbs "m3-$run-r5" "$amt2" ",\"requestedExecutionDate\":\"$day1\",\"recurrence\":{\"frequency\":\"DAILY\",\"interval\":1,\"count\":2}")"
+s="$(finish "${idd:-x}")"
+expect "the first payment of a daily plan is sent" "$(brief "$s")" COMPLETED "${idd:-none}"
+api "$edge/v1/payments/standing-instructions" >/dev/null
+plan2="$(jq -r --argjson a "$amt2" '[.data[]? | select(.amount.amountMinor == $a)][0].instructionId // empty' <<<"$body")"
+# One dollar less, so the repeat warning (same payee and amount inside ten minutes) has nothing to say about a plan that runs a day in a minute.
+api -H "Idempotency-Key: m3-$run-r6" -d "{\"amount\":$(money $((amt2 - 100)))}" "$edge/v1/payments/standing-instructions/${plan2:-x}:change-amount" >/dev/null
+expect "the second payment is for $day2 and waits" "$http $(jq -r '"\(.nextOccurrence) \(.nextRun)"' <<<"$body")" "200 2 $day2" "${plan2:-none}"
+# The two days stay working days until the payment is sent, so this also runs on a weekend or a holiday.
+payments_in_zone "Asia/Singapore"; expect "payments is started again in the bank's zone" "$?" 0 "its day is $day2"
+order2() { [[ "$plan2" =~ ^sti_[0-9A-Z]+$ ]] && pgq "select payment_id from payments.pay_standing_instruction_order where instruction_id = '$plan2' and occurrence = 2"; }
+second=""
+for _ in $(seq 1 60); do second="$(order2)"; [[ "$second" == pmt_* ]] && break; second=""; sleep 3; done
+s="$(waitfor "${second:-x}" 60 '.status == "COMPLETED" or .status == "REJECTED"')"
+expect "the second payment of the plan was sent by itself, for the plan's new amount" "$(brief "$s") $(jq -r '.amount.amountMinor // 0' <<<"$s")" "COMPLETED $((amt2 - 100))" "${second:-none}"
+api "$edge/v1/payments/standing-instructions" >/dev/null
+expect "the plan is complete and made two payments, no more" "$(jq -r --arg i "${plan2:-x}" '[.data[]? | select(.instructionId == $i)][0].status // "none"' <<<"$body") $(pgq "select count(*) from payments.pay_standing_instruction_order where instruction_id = '${plan2:-x}'")" "COMPLETED 2" "${plan2:-none}"
+payments_as_found >/dev/null 2>&1; demo_cleanup_hooks=""
 
 step "8. The lists"
 api "$edge/v1/payments/billers" >/dev/null
