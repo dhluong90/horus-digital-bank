@@ -183,6 +183,21 @@ payment-process:
     token-prefix: ${STEP_UP_TOKEN_PREFIX:sut_}
     # How long prc_step_up_requirement rows are kept; every insert deletes older rows.
     requirement-retention: ${STEP_UP_REQUIREMENT_RETENTION:P90D}
+    # A payment the bank let go on waits longer, because the customer may have closed the app (#716, D-155): PT5M to PT24H, checked at start.
+    # Per bank: payment-process.step-up.after-release.tenants.<tenantId>. No wait outlives the accepted rate of the payment.
+    after-release:
+      timeout: ${STEP_UP_AFTER_RELEASE_TIMEOUT:PT2H}
+    # How long a payment that was not confirmed in time stays in the customer's list (PT5M to P7D).
+    not-confirmed-listed-for: ${STEP_UP_NOT_CONFIRMED_LISTED_FOR:PT24H}
+    # Time kept between the last possible confirmation and the end of the rate, so the payment can still be sent (at most PT1M).
+    send-margin: ${STEP_UP_SEND_MARGIN:PT5S}
+    # The two messages: that a payment waits, and that nothing was sent. Never an amount, a payee, a reason or a link. channel: PUSH, EMAIL, SMS
+    # or PUSH_AND_EMAIL. The words are set per bank with payment-process.step-up.messages.<waiting|not-confirmed>.text.
+    messages:
+      waiting:
+        channel: ${STEP_UP_WAITING_CHANNEL:PUSH}
+      not-confirmed:
+        channel: ${STEP_UP_NOT_CONFIRMED_CHANNEL:PUSH}
   duplicate:
     # Repeat-payment warning (#303, DBK-F-045; rule set pay-duplicate-check). Mirrors the bank profile: enabled is features.duplicateCheck, answer-timeout is duplicateCheck.answerSeconds; the look-back window (duplicateCheck.windowMinutes) is held by payments, which does the lookup. A payment that repeats an earlier one of the same customer, from the same
     # account, to the same payee, for the same amount and type inside the window waits for the customer's second confirmation; with no answer in
