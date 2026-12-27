@@ -66,20 +66,36 @@ test('Send it again asks once more, then the payment goes on', async ({ page }) 
   await expect(page.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 15_000 });
 });
 
-test('a repeated bill names the biller in full in both rows and in the question', async ({ page }) => {
+async function repeatBill(page: Page, biller: RegExp) {
   await signIn(page);
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await page.getByRole('button', { name: /^Pay a bill/ }).click();
-  await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
+  await page.getByRole('button', { name: biller }).click();
   await page.getByLabel('Account number').fill('4444444444');
   await page.getByRole('button', { name: 'Continue' }).click();
   for (const d of '85') await page.getByRole('button', { name: d, exact: true }).click();
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Pay S$85.00' }).click();
   await expect(page.getByRole('heading', { name: 'This looks like a payment you just made' })).toBeVisible({ timeout: 15_000 });
+}
+
+test('a repeated bill names the biller in full in both rows and in the question', async ({ page }) => {
+  await repeatBill(page, /Sunrise Utilities/);
   await expect(page.locator('.dupcard .t')).toHaveText(['Sunrise Utilities', 'Sunrise Utilities']);
   await page.getByRole('button', { name: 'Send it again', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('This will be a second payment to Sunrise Utilities.');
+});
+
+test('a long biller name wraps in both rows of the warning and is never cut', async ({ page }) => {
+  await repeatBill(page, /Northshore/);
+  const names = page.locator('.dupcard .t');
+  await expect(names).toHaveText(['Northshore Water, Gas and Electricity Services', 'Northshore Water, Gas and Electricity Services']);
+  for (const name of await names.all()) {
+    const box = await name.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, lines: Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)) }));
+    expect(box.cut).toBe(false);
+    expect(box.lines).toBeGreaterThan(1);
+  }
+  await snap(page, '20-p-dup-long-name');
 });
 
 test("Don't send it again ends the payment with Done only", async ({ page }) => {

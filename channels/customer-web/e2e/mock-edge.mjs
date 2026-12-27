@@ -81,6 +81,7 @@ const BILLERS = [
   { billerCode: 'SUNRISE', billerName: 'Sunrise Utilities', kind: 'UTILITY', referenceRegex: '^[0-9]{10}$' },
   { billerCode: 'ISLAND', billerName: 'Island Telco', kind: 'UTILITY', referenceRegex: '^[A-Z]{2}[0-9]{8}$' },
   { billerCode: 'BAYFRONT', billerName: 'Bayfront Town Council', kind: 'UTILITY', referenceRegex: '^[0-9]{10}$' },
+  { billerCode: 'NORTHSHORE', billerName: 'Northshore Water, Gas and Electricity Services', kind: 'UTILITY', referenceRegex: '^[0-9]{10}$' },
 ];
 let instructions = [];
 let mandates = [];
