@@ -125,7 +125,7 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
 
     /**
      * The customer is asked to confirm. The order keeps its limit reservation from here on (#716), so that every end of the order gives it
-     * back; null when the caller names none, as before contract 0.38.0.
+     * back; null when the caller names none, as before contract 0.39.0.
      */
     public Change awaitingCustomer(String reservationId, Instant now) {
         Builder b = to(OrderStateV2.PENDING_AUTH, now);

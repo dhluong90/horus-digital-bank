@@ -83,7 +83,7 @@ Proxy and QR lookups, and own-bank name checks, are capped per party and now per
 | Closes with | Not closed. Reduced by screening and the scam controls. |
 | Decision | Luong to accept in writing before the M6 demo (An's review of #338). |
 
-## R-05: Registered payee name stored in plaintext (#548, V50)
+## R-05: Keeping time and encryption of the registered payee name (#548, #718, V50)
 
 | | |
 |---|---|
@@ -93,7 +93,7 @@ Proxy and QR lookups, and own-bank name checks, are capped per party and now per
 | Control in place | The name never leaves payments except on `GET /api/v1/proxy-lookups/{lookupId}/registered-name`, which needs a service scope (`svc:payments.read` or `svc:payments.write`), takes the tenant from the token and answers 404 for another tenant's lookup. The response is `Cache-Control: no-store`. Every read is audited in the append-only table `pay_registered_name_read_audit` (tenant, lookup id, calling service, found or not, time; never the name), including a probe for an unknown lookup. The record types that carry the name (`ProxyLookup`, `ProxyFound`, `Resolution`, `RegisteredNameDto`, the hub reply `ProxyReply`, the ACL `ProxyLookupDto`, the screening gateway records) override `toString()` so the name is not printed. The customer responses carry the masked name only, and tests assert it. |
 | Retention rule (decided) | The name is kept while a payment can still need it: until the order that uses the lookup is final, plus 24 hours; for a lookup no order uses, until its end plus 24 hours. It is never erased while an order is open. Then the column is set to null; the masked name and the other lookup fields stay. A lookup with a null name fails closed in screening (`NAME_UNAVAILABLE`) and cannot be renewed, so a purged lookup sends no payment. |
 | Encryption plan (decided) | Encrypt the column with AES-256-GCM, the way the bill reference is protected (`AesGcmBillReferenceProtector`): key from the environment or the key service, never from config files, key id stored with the value so the key can rotate, tenant id and lookup id as associated data. The name is never an index or a search key. Backups and exports are treated as personal data. |
-| Residual risk | Until the retention sweep and the column encryption are built, the name sits in plaintext for the lifetime of the row. It is bounded by the database access controls and the encrypted-at-rest volume of the platform. |
+| Residual risk | Open until #718 is done. Until then use demo data only; access is limited by the database access controls and the encrypted-at-rest volume of the platform. |
 | Closes with | To be in place before real customer data (#718): a scheduled job that sets `payee_name_registered` to null per the rule above (tested with a fixed clock), and a forward-only migration or write path that stores the name encrypted. |
 | Decision | Proposed. The retention rule and the encryption plan are the engineering recommendation; Luong to accept before 1.x. |
 
