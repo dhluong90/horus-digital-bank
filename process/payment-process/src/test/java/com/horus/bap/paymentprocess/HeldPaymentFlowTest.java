@@ -570,10 +570,21 @@ class HeldPaymentFlowTest {
     /** A later payment of a repeating one is not asked again, but the last check still runs before it goes. */
     @Test
     void aLaterRepeatingPaymentLetGoIsCheckedAgainAndSentWithoutAsking() throws Exception {
-        String id = payments.start(new PaymentUseCase.StartPayment("bank-a", "C-1001", "SG_FAST_ACCOUNT", FakeDownstreams.EVERYDAY, null,
-                com.horus.bap.paymentprocess.domain.model.ExternalCreditor.of("0123456789", "DBSSSGSG", "Lim Mei Ling"),
-                com.horus.bap.commons.money.Money.ofMinor("SGD", 10_000), null, null, null, null, null, null, null, null, null,
-                new com.horus.bap.paymentprocess.domain.model.ScheduleSpec(null, null, null, null, null, null, "sti_1", 2))).paymentId();
+        // This test is about the last check, so it starts the payment under a signed-in caller that may start one.
+        var token = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("t").header("alg", "none").claim("tenant_id", "bank-a")
+                .claim("sub", "test").build();
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(token,
+                        java.util.List.of(new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"))));
+        String id;
+        try {
+            id = payments.start(new PaymentUseCase.StartPayment("bank-a", "C-1001", "SG_FAST_ACCOUNT", FakeDownstreams.EVERYDAY, null,
+                    com.horus.bap.paymentprocess.domain.model.ExternalCreditor.of("0123456789", "DBSSSGSG", "Lim Mei Ling"),
+                    com.horus.bap.commons.money.Money.ofMinor("SGD", 10_000), null, null, null, null, null, null, null, null, null,
+                    new com.horus.bap.paymentprocess.domain.model.ScheduleSpec(null, null, null, null, null, null, "sti_1", 2))).paymentId();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
         await("order held").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50))
                 .until(() -> "PENDING_REVIEW".equals(downstream.statusOf(id, "none")));
         awaitArmed(id, "review-tick");
