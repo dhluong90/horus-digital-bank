@@ -51,7 +51,17 @@ After the limit is reserved, `payment-order` asks the `pay-step-up` rule set whe
 1. `payments` moves the order to `PENDING_AUTH` (`requestPaymentOrderAuthorisationV2`) and the process waits for the message `payment.step-up.token`, correlated on the payment id, or for the window to pass.
 2. The app's approval reaches `POST /process/v1/payments/{paymentId}/step-up` (through payments-bff). The call checks that the order is in `PENDING_AUTH` and that the value looks like a token, then delivers it: `202`, `409 PAYMENT_NOT_PENDING`, `422 STEP_UP_INVALID` (not a token), `503 STEP_UP_UNAVAILABLE`. It never reads the token's content.
 3. The process passes the token to payments `:sign`. **The process never calls iam consume**: payments spends the token with the binding of the stored order. A token iam refuses (`422 STEP_UP_INVALID`) leaves the order in `PENDING_AUTH` and the wait goes on until the window ends; `503 STEP_UP_UNAVAILABLE` is retried by the engine with the same key.
-4. When the window passes, the order is expired (`:expire`), the limit reservation is released and the customer is told it was rejected with `STEP_UP_EXPIRED`.
+4. When the window passes, the order is expired (`:expire`), the limit reservation is released and the customer gets one message that nothing was sent. The case reads `REJECTED` with `STEP_UP_EXPIRED`, or with `FX_QUOTE_EXPIRED` when the rate ended the wait.
+
+**How long the customer has (#716, D-155).** Five minutes (`STEP_UP_TIMEOUT`), or two hours for a payment the bank let go on (`STEP_UP_AFTER_RELEASE_TIMEOUT`); that customer also gets one message that a payment waits.
+
+- The time starts when the customer is asked, right after the release, and is kept in `prc_step_up_requirement.confirm_by`. Asking again never moves it, and a token that comes later is refused with `409 PAYMENT_NOT_PENDING`.
+- The wait always ends `STEP_UP_SEND_MARGIN` before the accepted rate does. If the rate already ended, the customer is not asked and the payment ends unsent.
+- Before asking and again before sending, the process reads the bank's stops, the rate and the bank's and the customer's limits. A stop gives the limit back and rejects the order. A change to the `pay-limits` rule set during the wait is not read again.
+- `payments` keeps the limit reservation on the order while it waits, however long that is, and gives it back at every end.
+- `GET /process/v1/payments/held` lists every payment that waits, in `toConfirm`, and one not confirmed in time for `STEP_UP_NOT_CONFIRMED_LISTED_FOR` more.
+- A message that cannot be sent is logged and never stops the payment.
+
 
 Deadline: the wait ends at `min(order validUntil, waitingSince + window)`; `validUntil` is read from the order when payments states one (D-083). Payments does not state one before the order is submitted today (tracked in a follow-up issue), so the configured window is the cap and the only limit until it does.
 
@@ -153,6 +163,10 @@ when it is above zero. List them with `SELECT * FROM prc_rule_decision_outbox WH
 | `START_TOKEN_ALLOWED_AZP`, `START_TOKEN_MAX_LIFETIME`, `START_TOKEN_RETENTION_SKEW` | `payments-bff-svc`, PT120S, PT120S (retention skew, at least 120 s) | `POST /process/v1/payments` takes only a token the payments BFF exchanged for the customer's (ADR-0011): customer and tenant from its claims, a single-use `jti`, lifetime (`exp - iat`) at most the ceiling. `X-Customer-Id` and `X-Tenant-Id` are not read and a disagreeing value is refused. Refusals are audited in `prc_start_token_refusal` |
 | `STEP_UP_MAX_REFUSED` | 3 | refused tokens one order accepts before it expires |
 | `STEP_UP_TIMEOUT`, `STEP_UP_TOKEN_PREFIX` | PT5M, `sut_` | how long the customer has to confirm with step-up before the order expires (at most PT30M; checked on the engine's 5 s beat, so rounded up to the next beat; per bank `payment-process.step-up.tenants.<tenantId>`), and the prefix of an iam step-up token |
+| `STEP_UP_AFTER_RELEASE_TIMEOUT` | PT2H | how long the customer has when the bank let the payment go on, PT5M to PT24H, checked at start (`releasedPayment.confirmMinutes` of the bank profile; per bank `payment-process.step-up.after-release.tenants.<tenantId>`) |
+| `STEP_UP_NOT_CONFIRMED_LISTED_FOR` | PT24H | how long a payment not confirmed in time stays in the customer's list, PT5M to P7D (`releasedPayment.notConfirmedListedHours`) |
+| `STEP_UP_SEND_MARGIN` | PT5S | time kept to send the payment before its rate ends, at most PT1M |
+| `STEP_UP_WAITING_CHANNEL`, `STEP_UP_NOT_CONFIRMED_CHANNEL` | PUSH | how the two messages are sent: PUSH, EMAIL, SMS or PUSH_AND_EMAIL |
 | `OVERSEAS_LIMIT_CURRENCY`, `OVERSEAS_LIMIT_PAYNOW_DAILY_MINOR`, `OVERSEAS_LIMIT_SWIFT_DAILY_MINOR` | `SGD`, 100000, 5000000 | the customer's daily totals for `SG_XB_PAYNOW` (S$1,000.00) and `SG_SWIFT_OUT` (S$50,000.00), minor units; demo values until the bank sets its own. They bind to `payment-process.limits.overseas.{currency,paynow-cross-border-daily-minor,swift-out-daily-minor}`, each `@Min(1)`, currency three capitals. A tenant overrides any of them under `payment-process.limits.overseas.tenants.<tenantId>.{currency,paynow-cross-border-daily-minor,swift-out-daily-minor}`; a figure the tenant leaves out keeps the bank's default. **Currency rule:** one currency applies to both totals of a tenant, and the totals are never converted. A tenant that sets only `currency` keeps the default minor amounts in the new currency (SGD 1,000.00 becomes USD 1,000.00), so set the amounts together with the currency. A payment in another currency than the total's is refused by the limit check, not converted. |
 | `LIMIT_ZONE` | `Asia/Singapore` | time zone in which a day ends; a declined payment reports the next midnight there as `limit.resetsAt` |
 | `SPRING_PROFILES_ACTIVE` | none | `dev` activates the cockpit operator, the development tenant `bank-a` and the seeding of `pay-limits` through maker-checker |

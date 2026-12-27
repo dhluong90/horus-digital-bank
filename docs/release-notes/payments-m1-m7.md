@@ -63,6 +63,9 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - With no decision, the payment ends as refused after `heldPayment.expiryHours` of the bank profile, 24 hours by default.
   - Payments started before the update do not get this. If one is held, it can only be refused, never let go.
 - **Payments held for a check** (#676). Update `payments` before `payment-process`; otherwise a retried hold can answer `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`. Finish the rollout on every replica before you rely on the decision by two people: older replicas still use the earlier rule. [Details](../../services/payments/README.md).
+- **A released payment waits for its customer** (#716, D-155). The app lists it, and the customer has two hours to confirm it instead of five minutes (`releasedPayment.confirmMinutes` of the bank profile). Update `payments` before `payment-process`. [Details](../../process/payment-process/README.md).
+  - The wait never outlives the accepted rate of an overseas payment; such a payment ends unsent and is started again.
+  - Payments already waiting at the update keep the earlier time.
 
 ## Known limits
 

@@ -67,7 +67,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY`, `_APPLY_INTERVAL`, `_APPLY_BATCH` | PT30S, PT1M, 50 | when the apply job first runs, how often, and how many raises one run applies |
 | `PAYMENTS_LIMITS_EXPIRY_SWEEP_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the sweep that gives the daily limit back for reservations past their expiry that never reached the hub (pinned, in-flight ones are never touched) |
 
-A v2 order's daily limit reservation is pinned when the order is handed to the hub, so the 30-minute reservation TTL
+A v2 order's daily limit reservation is pinned when the order starts to wait for its customer (`limitReservationId` on `:request-authorisation`, #716) or, without that, when the order is handed to the hub, so the 30-minute reservation TTL
 never gives back the amount of a payment in flight. It becomes `CONSUMED` when the order settles (and stays consumed on a
 return) and is released when the order fails, is rejected or expires, in the same transaction as the order's state change.
 

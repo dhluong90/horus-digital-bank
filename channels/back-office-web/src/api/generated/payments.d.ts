@@ -412,7 +412,7 @@ export interface paths {
         put?: never;
         /**
          * Ask the customer to sign with step-up
-         * @description VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
+         * @description VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`. Added by #716 (D-155): with `limitReservationId` the order keeps the reservation, which then lasts as long as the wait; every end of the order gives it back. A reservation that already ended answers `409 PAYMENT_STATE_CONFLICT` and nothing changes.
          */
         post: operations["requestPaymentOrderAuthorisationV2"];
         delete?: never;
@@ -4646,6 +4646,11 @@ export interface components {
              * @description When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the order is PENDING_REVIEW, and only for a caller with `svc:payments.read`; no other caller gets it. After it, a step with `onlyIfHeld` may end the hold, and `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`.
              */
             holdEndsAt?: string;
+            /**
+             * Format: date-time
+             * @description When the rate of an overseas order ends (#716). Only on the order read, only for an order with a rate, and only for a caller with `svc:payments.read`.
+             */
+            validUntil?: string;
         };
         PaymentOrderPageV2: {
             data: components["schemas"]["PaymentOrderV2"][];
@@ -4931,6 +4936,10 @@ export interface components {
              * @description When the customer verified the step-up.
              */
             signedAt?: string;
+        };
+        RequestAuthorisationV2: {
+            /** @description The limit counter reservation made for this order; it is kept until the order ends (#716). */
+            limitReservationId?: string;
         };
         AuthoriseOrderV2: {
             /** @description The limit counter reservation made for this order. */
@@ -5795,7 +5804,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RequestAuthorisationV2"];
+            };
+        };
         responses: {
             200: components["responses"]["OrderV2"];
             401: components["responses"]["Problem401"];
