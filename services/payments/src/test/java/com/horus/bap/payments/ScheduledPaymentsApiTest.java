@@ -111,6 +111,7 @@ class ScheduledPaymentsApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired OrderV2UseCase orders;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired StandingInstructionUseCase instructions;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
@@ -356,6 +357,121 @@ class ScheduledPaymentsApiTest {
                          "uetr":"%s","endToEndId":"E2EOTHER","requestedExecutionDate":"2027-02-01",
                          "schedule":{"standingInstructionId":"%s","occurrence":3}}""".formatted(other, UUID.randomUUID(), sti)))
                 .andExpect(status().isNotFound());
+    }
+
+    private String plan(String firstDate, String recurrence) throws Exception {
+        return com.jayway.jsonpath.JsonPath.read(create(pmt(), "SG_INTERNAL_OWN", firstDate, "{\"recurrence\":" + recurrence + "}")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.schedule.standingInstructionId");
+    }
+
+    private static String monthly(int count) {
+        return "{\"frequency\":\"MONTHLY\",\"interval\":1,\"count\":" + count + ",\"businessDayRule\":\"FOLLOWING\"}";
+    }
+
+    private static String payment(String sti, int number) {
+        return "{\"standingInstructionId\":\"" + sti + "\",\"occurrence\":" + number + "}";
+    }
+
+    private ResultActions read(String sti, int number) throws Exception {
+        return mvc.perform(get("/api/v1/standing-instructions/" + sti).param("partyId", "C-1001").param("occurrence", "" + number).with(service()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+    }
+
+    private boolean holdsReference(String sti) {
+        return jdbc.sql("SELECT jsonb_exists(creditor, 'billReferenceEnc') FROM pay_standing_instruction WHERE instruction_id = ?").param(sti)
+                .query(Boolean.class).single();
+    }
+
+    /** #740: the start of payment 2 failed, and the customer skips payment 3 before it is tried again; with three payments, 3 is the last. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {3, 5})
+    void anAnnouncedPaymentIsStillMadeAfterTheCustomerSkippedTheNextOne(int count) throws Exception {
+        String sti = plan("2026-12-30", monthly(count));
+        jdbc.sql("UPDATE pay_standing_instruction SET creditor = creditor || '{\"billReferenceEnc\":\"sealed\"}' WHERE instruction_id = ?")
+                .param(sti).update();
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        send("/api/v1/standing-instructions/" + sti + ":skip", "skip-3", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+
+        assertThat(holdsReference(sti)).as("payment 2 still needs what a bill plan keeps sealed").isTrue();
+        read(sti, 2).andExpect(jsonPath("$.lastDue.occurrence").value(2)).andExpect(jsonPath("$.lastDue.executionDate").value("2027-02-01"))
+                .andExpect(jsonPath("$.lastDue.payable").value(true));
+        read(sti, 3).andExpect(jsonPath("$.lastDue").doesNotExist());
+        create(pmt(), "SG_INTERNAL_OWN", "2027-03-01", payment(sti, 3)).andExpect(status().isUnprocessableEntity());
+        create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", payment(sti, 2)).andExpect(status().isCreated());
+        assertThat(holdsReference(sti)).isEqualTo(count > 3);
+    }
+
+    /** A daily plan from Friday 18 December: the payments of Saturday, Sunday and Monday all run on Monday the 21st, each of them once. */
+    @Test
+    void theThreePaymentsOfADailyPlanThatFallOnOneMondayAreEachMadeOnce() throws Exception {
+        String sti = plan("2026-12-18", "{\"frequency\":\"DAILY\",\"interval\":1,\"count\":10,\"businessDayRule\":\"FOLLOWING\"}");
+        NOW.set(day("2026-12-21"));
+        for (int run = 0; run < 4; run++) {
+            instructions.announceDue(10);
+        }
+        assertThat(events("payments.standing-instruction.occurrence-due.v1")).isEqualTo(3);
+        try (var copies = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            for (int n = 2; n <= 4; n++) {
+                String schedule = payment(sti, n);
+                read(sti, n).andExpect(jsonPath("$.lastDue.executionDate").value("2026-12-21")).andExpect(jsonPath("$.lastDue.payable").value(true));
+                java.util.concurrent.Callable<Integer> one = () -> create(pmt(), "SG_INTERNAL_OWN", "2026-12-21", schedule).andReturn()
+                        .getResponse().getStatus();
+                var both = copies.invokeAll(java.util.List.of(one, one));
+                assertThat(java.util.List.of(both.get(0).get(), both.get(1).get())).containsExactlyInAnyOrder(201, 409);
+            }
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(4L);
+    }
+
+    @Test
+    void aPaymentReportedAsMissedOrPastTheCatchUpDaysIsNotMadeAndTheCustomerIsToldOnce() throws Exception {
+        String sti = plan("2026-12-30", monthly(5));
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        NOW.set(day("2027-02-05"));
+        create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", payment(sti, 2)).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("OCCURRENCE_MISMATCH"));
+        NOW.set(day("2027-02-02"));
+        String miss = "/api/v1/standing-instructions/" + sti + "/occurrences/2:miss";
+        send(miss, "r1", "{\"partyId\":\"C-1001\",\"reason\":\"ACCOUNT_NOT_OWNED\"}").andExpect(status().isOk());
+        send(miss, "r2", "{\"partyId\":\"C-1001\",\"reason\":\"START_PAST_CATCH_UP\"}").andExpect(status().isOk());
+        assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isEqualTo(1);
+        read(sti, 2).andExpect(jsonPath("$.lastDue.payable").value(false));
+        create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", payment(sti, 2)).andExpect(status().isUnprocessableEntity());
+    }
+
+    /** The customer's change is made but not yet committed when the order for the second payment arrives: the order waits, then sees it. */
+    private void theOrderSees(java.util.function.Consumer<String> change, String code) throws Exception {
+        String sti = plan("2026-12-30", monthly(3));
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        String second = pmt();
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var answer = tx.execute(s -> {
+                change.accept(sti);
+                var waiting = pool.submit(() -> create(second, "SG_INTERNAL_OWN", "2027-02-01", payment(sti, 2)).andReturn().getResponse());
+                org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20)).until(() -> waiting.isDone()
+                        || jdbc.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Integer.class).single() > 0);
+                assertThat(waiting.isDone()).as("the order was answered before the change was committed").isFalse();
+                return waiting;
+            }).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(answer.getStatus()).isEqualTo(422);
+            assertThat(answer.getContentAsString()).contains(code);
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order WHERE payment_id = ?").param(second).query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_standing_instruction_order WHERE occurrence = 2").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void aPlanStoppedWhileItsNextPaymentIsMadeMakesNoPayment() throws Exception {
+        theOrderSees(sti -> instructions.stop("bank-a", sti, "C-1001", "c-stop"), "STANDING_INSTRUCTION_STOPPED");
+    }
+
+    @Test
+    void anAmountLoweredWhileThePaymentIsMadeIsNotPaidWithTheOldAmount() throws Exception {
+        theOrderSees(sti -> instructions.changeAmount("bank-a", sti, "C-1001", com.horus.bap.commons.money.Money.ofMinor("SGD", 40_000), null,
+                "k-lower", "c-lower"), "OCCURRENCE_MISMATCH");
     }
 
     @Test

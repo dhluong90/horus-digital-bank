@@ -43,7 +43,7 @@ class SchedulingConfig {
     Scheduling scheduling(PaymentsV2Properties v2, SchedulingProperties p, BusinessCalendar calendar, StandingInstructionStore store) {
         Map<String, String> modes = v2.paymentTypes().entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().schedule()));
-        return new Scheduling(modes, calendar, p.maxDaysAhead(), store, () -> Ulid.prefixed("sti"));
+        return new Scheduling(modes, calendar, p.maxDaysAhead(), p.catchUpDays(), store, () -> Ulid.prefixed("sti"));
     }
 
     @Bean

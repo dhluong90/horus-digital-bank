@@ -66,6 +66,12 @@ public interface StandingInstructionStore {
     /** Deletes the sealed bill reference of the plan. Returns whether one was there. */
     boolean purgeReference(String tenantId, String instructionId);
 
+    /** The same for a plan that is COMPLETED, but only once every announced payment has its order or was reported as missed. */
+    boolean purgeReferenceWhenDone(String tenantId, String instructionId);
+
+    /** Whether payment {@code occurrence} was reported as one that will not be made, for whatever reason. */
+    boolean reportedMissed(String tenantId, String instructionId, int occurrence);
+
     /** Deletes the sealed bill reference of every plan that is not ACTIVE and last changed before {@code cutoff}; the retention rule. */
     int purgeReferencesBefore(Instant cutoff);
 }

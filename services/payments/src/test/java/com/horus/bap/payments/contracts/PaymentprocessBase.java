@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.out.StandingInstructionStore;
+import com.horus.bap.payments.application.service.Scheduling;
 import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
 import com.horus.bap.payments.domain.model.v2.Recurrence;
 import com.horus.bap.payments.domain.model.v2.StandingInstruction;
@@ -15,6 +16,11 @@ import java.time.LocalDate;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -24,7 +30,18 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
  * Base of the payment-process contracts. The calls carry the token payment-process-svc holds: the narrow trace-write scope plus
  * svc:on-behalf, as in OpsApiTest (#332).
  */
+@Import(PaymentprocessBase.TheContractDateStaysPayable.class)
 public abstract class PaymentprocessBase extends ContractBase {
+
+    /** The contract names the fixed day 1 July 2026; the catch-up days must not run out on it. */
+    @TestConfiguration
+    static class TheContractDateStaysPayable {
+        @Bean
+        @Primary
+        Scheduling wideScheduling(@Qualifier("scheduling") Scheduling s) {
+            return new Scheduling(s.modes(), s.calendar(), s.maxDaysAhead(), 36_500, s.instructions(), s.instructionIds());
+        }
+    }
 
     static final String PLAN = "sti_01JD0000000000000000000CP1";
     private static final String FIRST = "pmt_01JD0000000000000000000CP1";

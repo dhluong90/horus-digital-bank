@@ -69,13 +69,12 @@ public class StandingInstructionService implements StandingInstructionUseCase {
 
     @Override
     public Optional<LastDue> lastDue(StandingInstruction plan) {
-        int n = plan.nextOccurrence() - 1;
-        if (n < 2 || !store.occurrenceAnnounced(plan.tenantId(), plan.instructionId(), n)) {
-            return Optional.empty();
-        }
-        LocalDate day = calendar.roll(plan.recurrence().dateOf(plan.firstDate(), n), plan.recurrence().rule());
-        LocalDate oldest = clock.instant().atZone(businessZone).toLocalDate().minusDays(catchUpDays);
-        return Optional.of(new LastDue(n, day, !day.isBefore(oldest)));
+        return due(plan, plan.nextOccurrence() - 1);
+    }
+
+    @Override
+    public Optional<LastDue> due(StandingInstruction plan, int occurrence) {
+        return new AnnouncedPayments(store, calendar, catchUpDays).find(plan, occurrence, clock.instant().atZone(businessZone).toLocalDate());
     }
 
     @Override
@@ -96,9 +95,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             store.update(next, "SKIPPED", "customer:" + partyId, "occurrence " + skipped, now);
             events.standingInstructionChanged("payments.standing-instruction.skipped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(next, Map.of("skippedOccurrence", skipped, "customerAlert", MANDATORY_ALERT)));
-            if (!next.active()) {
-                store.purgeReference(tenantId, instructionId); // nothing is left to pay: the sealed reference goes with the plan
-            }
+            store.purgeReferenceWhenDone(tenantId, instructionId); // nothing is left to pay: the sealed reference goes with the plan
             return next;
         });
     }
@@ -258,9 +255,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
         events.standingInstructionChanged(MISSED, s.tenantId(), s.instructionId(), null,
                 StandingInstructionEvents.data(next, Map.of("occurrence", occurrence, "executionDate", executionDate, "reason", reason,
                         "customerAlert", MANDATORY_ALERT)));
-        if (!next.active()) {
-            store.purgeReference(s.tenantId(), s.instructionId());
-        }
+        store.purgeReferenceWhenDone(s.tenantId(), s.instructionId());
         return next;
     }
 
@@ -272,8 +267,8 @@ public class StandingInstructionService implements StandingInstructionUseCase {
         return tx.inTransaction(() -> {
             StandingInstruction s = locked(tenantId, instructionId, partyId);
             String detail = "occurrence " + occurrence + ": " + reason;
-            if (store.audited(tenantId, instructionId, "OCCURRENCE_MISSED_REPORTED", detail)) {
-                return s; // the same report again changes nothing
+            if (store.reportedMissed(tenantId, instructionId, occurrence)) {
+                return s; // the customer is told once, also when a later report gives another reason
             }
             if (!store.occurrenceAnnounced(tenantId, instructionId, occurrence)) {
                 throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "That occurrence was not due.");
@@ -285,6 +280,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             store.audit(tenantId, instructionId, "OCCURRENCE_MISSED_REPORTED", "system:payment-process", detail, now);
             events.standingInstructionChanged(MISSED, tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(s, Map.of("occurrence", occurrence, "reason", reason, "customerAlert", MANDATORY_ALERT)));
+            store.purgeReferenceWhenDone(tenantId, instructionId);
             return s;
         });
     }

@@ -25,6 +25,9 @@ public interface StandingInstructionUseCase {
     /** Empty while only the first payment has come, and after the customer skipped the next one. */
     Optional<LastDue> lastDue(StandingInstruction plan);
 
+    /** The same for one payment by its number; empty when it was not announced. */
+    Optional<LastDue> due(StandingInstruction plan, int occurrence);
+
     List<StandingInstruction> list(String tenantId, String partyId, int limit);
 
     /** The next occurrence will not be paid; the plan carries on with the one after. 409 when the plan is not ACTIVE. */

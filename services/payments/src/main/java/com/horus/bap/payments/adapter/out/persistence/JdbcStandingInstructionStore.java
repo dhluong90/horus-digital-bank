@@ -154,6 +154,27 @@ public class JdbcStandingInstructionStore implements StandingInstructionStore {
     }
 
     @Override
+    public boolean purgeReferenceWhenDone(String tenantId, String instructionId) {
+        return jdbc.sql("UPDATE pay_standing_instruction p SET creditor = creditor - 'billReferenceEnc' WHERE tenant_id = ? "
+                        + "AND instruction_id = ? AND status = 'COMPLETED' AND jsonb_exists(creditor, 'billReferenceEnc') AND NOT EXISTS ("
+                        + "SELECT 1 FROM pay_standing_instruction_audit due WHERE due.tenant_id = p.tenant_id "
+                        + "AND due.instruction_id = p.instruction_id AND due.action = 'OCCURRENCE_DUE' "
+                        + "AND NOT EXISTS (SELECT 1 FROM pay_standing_instruction_order o WHERE o.tenant_id = p.tenant_id "
+                        + "AND o.instruction_id = p.instruction_id AND 'occurrence ' || o.occurrence = due.detail) "
+                        + "AND NOT EXISTS (SELECT 1 FROM pay_standing_instruction_audit m WHERE m.tenant_id = p.tenant_id "
+                        + "AND m.instruction_id = p.instruction_id AND m.action = 'OCCURRENCE_MISSED_REPORTED' "
+                        + "AND starts_with(m.detail, due.detail || ': ')))")
+                .params(tenantId, instructionId).update() == 1;
+    }
+
+    @Override
+    public boolean reportedMissed(String tenantId, String instructionId, int occurrence) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM pay_standing_instruction_audit WHERE tenant_id = ? AND instruction_id = ? "
+                        + "AND action = 'OCCURRENCE_MISSED_REPORTED' AND starts_with(detail, ?))")
+                .params(tenantId, instructionId, "occurrence " + occurrence + ": ").query(Boolean.class).single();
+    }
+
+    @Override
     public int purgeReferencesBefore(Instant cutoff) {
         return jdbc.sql("UPDATE pay_standing_instruction SET creditor = creditor - 'billReferenceEnc' WHERE status <> 'ACTIVE' "
                         + "AND updated_at < ? AND jsonb_exists(creditor, 'billReferenceEnc')")

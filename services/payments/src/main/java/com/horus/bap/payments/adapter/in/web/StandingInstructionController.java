@@ -69,7 +69,7 @@ class StandingInstructionController {
         }
     }
 
-    /** The payment announced last (#732); only on the read of one plan. */
+    /** The payment announced last, or the one asked for by number (#732); only on the read of one plan. */
     record LastDueDto(int occurrence, LocalDate executionDate, boolean payable, boolean approvalMissing) {
     }
 
@@ -122,10 +122,14 @@ class StandingInstructionController {
 
     @GetMapping("/{instructionId}")
     @PreAuthorize(READ)
-    StandingInstructionDto get(@PathVariable String instructionId, @RequestParam String partyId) {
+    StandingInstructionDto get(@PathVariable String instructionId, @RequestParam String partyId,
+                               @RequestParam(required = false) Integer occurrence) {
         CustomerAccess.requireOwnParty(partyId);
+        if (occurrence != null && occurrence < 2) {
+            throw ProblemException.validation("occurrence", "must be 2 or more");
+        }
         StandingInstruction plan = instructions.get(Caller.current().tenantId(), id(instructionId), partyId);
-        return named(plan, instructions.lastDue(plan)
+        return named(plan, (occurrence == null ? instructions.lastDue(plan) : instructions.due(plan, occurrence))
                 .map(d -> new LastDueDto(d.occurrence(), d.executionDate(), d.payable(), orders.approvalMissing(plan))).orElse(null));
     }
 

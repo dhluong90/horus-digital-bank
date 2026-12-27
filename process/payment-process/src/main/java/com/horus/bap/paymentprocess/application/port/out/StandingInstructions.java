@@ -9,8 +9,8 @@ import java.util.Optional;
 public interface StandingInstructions {
 
     /**
-     * The payment of the plan that payments announced last, with the plan's own date for it. An order for a later payment must name that
-     * date, and payments takes one for this occurrence only. {@code payable} is false once it is past the catch-up window of payments.
+     * The payment of the plan that was asked for, with the plan's own date for it. An order for a later payment must name that date.
+     * {@code payable} is false once it is past the catch-up window of payments or was reported as missed.
      */
     record LastDue(int occurrence, LocalDate executionDate, boolean payable, Boolean approvalMissing) {
         public LastDue(int occurrence, LocalDate executionDate, boolean payable) {
@@ -41,7 +41,8 @@ public interface StandingInstructions {
         }
     }
 
-    Optional<Instruction> find(String tenantId, String instructionId, String partyId);
+    /** The plan, with {@code lastDue} for payment {@code occurrence} of it; that is absent when payments never announced this payment. */
+    Optional<Instruction> find(String tenantId, String instructionId, String partyId, int occurrence);
 
     /** The bill reference in clear for one occurrence of a bill plan; empty once the plan stopped or when it has none. Never logged. */
     Optional<String> billReference(String tenantId, String instructionId, String partyId);

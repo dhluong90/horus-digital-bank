@@ -87,3 +87,10 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - A bank's own fraud adapter must accept the payee schemes `MOBILE`, `NRIC`, `UEN`, `BILLER` and `OVERSEAS` before the update, and must not keep a refused request under its idempotency key. The fraud adapter contract is 0.2.0 and the payments contract 0.38.0, both additive.
 - A payment to a PayNow proxy is scored only from a confirmed name check of the same customer; a lookup that is unknown, not confirmed or of another customer keeps the step failing.
 - Migration V57 adds the column `kind` to the read audit (`REGISTERED_NAME` for older rows, `PAYEE` for a read of the proxy).
+
+## Upgrade note: later payments of a repeating plan (#732, #740)
+
+- Later payments of repeating plans did not start before this version. Now they do. Install `payments` 0.42.0 first, then `payment-process`, then `payments-bff`.
+- **The first sweep, about a minute after `payment-process` starts, takes up the starts that failed before.** It pays the ones due in the last 3 days (`PAYMENTS_SCHEDULING_CATCH_UP_DAYS`) and tells the customer about each older one, one message for each payment.
+- Look at the list before you install, in the database of `payment-process`: `SELECT tenant_id, party_id, instruction_id, occurrence, claimed_at FROM prc_occurrence_start WHERE payment_id IS NULL AND party_id IS NOT NULL ORDER BY claimed_at;` Warn your service desk if it is long.
+- A payment made for a later date asks for the customer's code at once, not on its day. Payments that already wait keep the old way.

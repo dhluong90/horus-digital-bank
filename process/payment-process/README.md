@@ -168,16 +168,18 @@ The daily limit (S$3,000.00 for an internal transfer) lives in `src/main/resourc
 
 The step-up and new-device rules run once, when the payment is made (D-122, #740). A payment for a later date that the new-device rule refuses ends `REJECTED` at once with `COOLING_OFF_ACTIVE`; on the day the device is not asked for again. `pay-approve-ahead-v1` asks for the code at once, and an answer that does not come inside the step-up window ends the case `REJECTED` with `STEP_UP_EXPIRED`. The approval stays on the order in payments. On the day `pay-step-up` asks nothing more (row `SU-DECIDED-WHEN-MADE`); limits, screening, scam checks and holds still run. If the day comes before the customer could be asked, the payment is asked for on the day, like one made now. `scheduledFor` shows once nothing is left to confirm.
 
-Nobody is signed in when a later payment starts (#732). For the one call that starts the process, the service acts for the tenant and the customer of the stored case with the role `ROLE_PAYMENT_PLAN_START` (`processes:start` only). The date comes from the plan (`lastDue` of payments), and the case and its process are stored in one transaction, so a start that fails leaves nothing behind.
+Nobody is signed in when a later payment starts (#732). For the one call that starts the process, the service acts for the tenant and the customer of the stored case with the role `ROLE_PAYMENT_PLAN_START` (`processes:start` only). The date comes from the plan (`lastDue` of payments, asked for by the number of the payment), and the case and its process are stored in one transaction, so a start that fails leaves nothing behind.
 
 | A later payment that does not start | What happens |
 |---|---|
-| Payments, the engine or the database is away | The sweep tries again. The gauge `payment.plan_occurrences.unstarted{tenant}` counts it; alert when it stays above zero for ten minutes. |
+| Payments, the engine or the database is away | The sweep tries again. The gauge `payment.plan_occurrences.unstarted{tenant}` counts it; every copy of the service reports the same count, so alert on the maximum, not the sum, when it stays above zero for ten minutes. |
 | The bank refuses it for good (`ACCOUNT_NOT_OWNED`, `PAYMENT_TYPE_INACTIVE` and so on), the plan was stopped, or the payee cannot repeat | Reported once to payments (`:miss` with the code) and not tried again. |
 | The customer never confirmed the plan and a confirmation was needed | The same, with `APPROVAL_MISSING`. |
-| It is past the catch-up window of payments, or the next payment of the plan is already due | The same, with `START_PAST_CATCH_UP` or `NEXT_OCCURRENCE_DUE`. It is never paid late. |
+| It is past the catch-up days of payments | The same, with `START_PAST_CATCH_UP`. |
 
-A reported payment writes an audit row on the plan and `payments.standing-instruction.occurrence-missed.v1`, and counts in `payment.plan_occurrences.missed{reason}`; alert on any increase. Install `payments` 0.42.0 before this version: an older one does not name the date, so later payments wait and are tried again, and it cannot ask for the code before the day.
+Every payment that was announced can still be made inside the catch-up days, also when the customer skipped the next one since, or when a weekend put several payments of a daily plan on one Monday. Each is made once.
+
+A reported payment writes an audit row on the plan and `payments.standing-instruction.occurrence-missed.v1`, and counts in `payment.plan_occurrences.missed{reason}`; alert on any increase. Install `payments` 0.42.0 before this version: an older one does not name the date of every payment, so later payments wait and are tried again, and it cannot ask for the code before the day.
 
 ## Sample
 

@@ -95,13 +95,13 @@ class RepeatingPaymentFlowTest {
         final List<String> missed = new java.util.concurrent.CopyOnWriteArrayList<>();
 
         @Override
-        public Optional<Instruction> find(String tenantId, String instructionId, String partyId) {
+        public Optional<Instruction> find(String tenantId, String instructionId, String partyId, int occurrence) {
             if (!"bank-a".equals(tenantId) || !PLAN.equals(instructionId) || !"C-1001".equals(partyId)) {
                 return Optional.empty();
             }
             return Optional.of(new Instruction(PLAN, "C-1001", "SG_FAST_ACCOUNT", "ACTIVE", debtor, Money.ofMinor("SGD", 50_000),
                     Map.of("kind", "ACCOUNT", "accountNumber", "0123456789", "bankCode", "DBSSSGSG", "name", "Tan Mei Ling"), "Rent",
-                    new LastDue(announced, DUE, true)));
+                    occurrence > announced ? null : new LastDue(occurrence, DUE, true)));
         }
 
         @Override
@@ -195,6 +195,56 @@ class RepeatingPaymentFlowTest {
     void theSecondPaymentIsSentWhenTheEventSaysItsDayCame() {
         assertThat(starter.handleMessage(due(2))).isEqualTo(OccurrenceStarter.Result.STARTED);
         isPaidOnce(2);
+        // The engine's own record says who started it: the service, not the customer.
+        assertThat(jdbc.sql("SELECT h.actor_id FROM pre_history h JOIN pre_instance i ON i.tenant_id = h.tenant_id AND i.id = h.instance_id"
+                        + " WHERE h.tenant_id = 'bank-a' AND i.business_key = ? AND h.event_type = 'INSTANCE_STARTED'"
+                        + " AND i.parent_instance_id IS NULL").param(paymentOf(2)).query(String.class).list())
+                .containsExactly("payment-process-plan-start");
+    }
+
+    /**
+     * A daily plan: Saturday's, Sunday's and Monday's payments were all announced on Monday while this service was away for a few minutes.
+     * Two copies of it come back at the same time. Each payment is sent, and sent once.
+     */
+    @Test
+    void threePaymentsOfOneMondayAreEachSentOnceByTwoCopiesAfterAStop() throws Exception {
+        for (int n = 11; n <= 13; n++) {
+            diedAfterClaiming(n);
+        }
+        CountDownLatch go = new CountDownLatch(1);
+        try (var copies = Executors.newFixedThreadPool(2)) {
+            var running = new ArrayList<java.util.concurrent.Future<Integer>>();
+            for (int copy = 0; copy < 2; copy++) {
+                running.add(copies.submit(() -> {
+                    go.await();
+                    return starter.recover(10);
+                }));
+            }
+            go.countDown();
+            for (var f : running) {
+                f.get();
+            }
+        }
+        for (int n = 11; n <= 13; n++) {
+            String id = paymentOf(n);
+            assertThat(id).as("payment of occurrence %s", n).startsWith("pmt_");
+            processes.awaitEnded(id);
+            assertThat(cases.find("bank-a", id).orElseThrow().status().name()).isEqualTo("COMPLETED");
+        }
+        assertThat(downstream.calls.stream().filter("submitToHub"::equals)).hasSize(3);
+        assertThat(plans.missed).isEmpty();
+    }
+
+    /** The start of payment 14 failed, and before it was tried again the customer skipped 15, so the plan already stands at 16. */
+    @Test
+    void aStartThatFailedIsStillMadeAfterTheCustomerSkippedTheNextPayment() {
+        doThrow(new IllegalStateException("the engine is down")).doCallRealMethod().when(launcher).start(any(), any());
+        assertThatThrownBy(() -> starter.handleMessage(due(14))).isInstanceOf(IllegalStateException.class);
+        plans.announced = 16;
+        jdbc.sql("UPDATE prc_occurrence_start SET claimed_at = now() - interval '10 minutes'").update();
+        assertThat(starter.recover(10)).isEqualTo(1);
+        isPaidOnce(14);
+        assertThat(plans.missed).isEmpty();
     }
 
     @Test

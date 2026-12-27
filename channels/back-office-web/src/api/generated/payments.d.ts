@@ -4513,7 +4513,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description The payment of the plan that was announced last, the only later one an order may still be made for. Only on the read of one instruction; absent while only the first payment has come, and after the customer skipped the next one. */
+        /** @description The payment of the plan that was announced last, or the one named by `occurrence`. Only on the read of one instruction; absent when that payment was not announced: while only the first one has come, or when the customer skipped it. An order can be made for every announced payment that is `payable`, once each. */
         LastDueOccurrence: {
             /** Format: int32 */
             occurrence: number;
@@ -4522,7 +4522,7 @@ export interface components {
              * @description The plan's own date for it, after the calendar moved it. The order of this payment must name it as `requestedExecutionDate`.
              */
             executionDate: string;
-            /** @description False once the date is further back than the catch-up window. The payment is then reported as missed and not made. */
+            /** @description False once the date is further back than the catch-up window, or the payment was reported as missed. No order can be made for it then. */
             payable: boolean;
             /** @description True when this payment needs an approval the customer never gave for the plan (D-122). No order can be made for it, `422 APPROVAL_MISSING`. */
             approvalMissing?: boolean;
@@ -6058,6 +6058,8 @@ export interface operations {
         parameters: {
             query: {
                 partyId: string;
+                /** @description The number of an announced payment. `lastDue` then describes this payment instead of the one announced last. */
+                occurrence?: number;
             };
             header?: {
                 /** @description Set by the edge, passed unchanged (AP-15). */

@@ -5,6 +5,7 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.ControlGate;
 import com.horus.bap.payments.application.port.in.OrderReturnHooks;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.in.StandingInstructionUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.BillReferenceProtector;
 import com.horus.bap.payments.application.port.out.BillerDirectory;
@@ -281,12 +282,12 @@ public class OrderV2Service implements OrderV2UseCase {
         };
         Instant now = clock.instant();
         LocalDate today = now.atZone(businessZone).toLocalDate();
-        StandingInstruction existing = occurrenceOf(c);
-        LocalDate runOn = existing != null ? occurrenceDate(c, existing) : executionDate(c, today);
-        if (existing != null) {
-            requireSamePlan(existing, c, creditor);
+        StandingInstruction seen = occurrenceOf(c, false);
+        LocalDate runOn = seen != null ? occurrenceDate(c, seen, today) : executionDate(c, today);
+        if (seen != null) {
+            requireSamePlan(seen, c, creditor);
         }
-        PlanApproval approval = existing == null ? PlanApproval.NOT_NEEDED : approvalOf(existing); // may ask customer: before the transaction
+        PlanApproval approval = seen == null ? PlanApproval.NOT_NEEDED : approvalOf(seen); // may ask customer: before the transaction
         if (approval.missing()) {
             throw ProblemException.unprocessable("APPROVAL_MISSING", "Approval missing",
                     "The customer never confirmed this repeating payment, so nothing was made.");
@@ -297,6 +298,14 @@ public class OrderV2Service implements OrderV2UseCase {
         PaymentOrderV2 order = approval.ref() == null ? made : made.approvedWith(approval.ref(), approval.method(), approval.at());
         // The order, its link to the plan, the plan itself and the event commit together: a refused occurrence leaves nothing behind.
         Schedule link = tx.inTransaction(() -> {
+            // The plan is locked before anything else is written, as stop, skip, the amount change and the report of a missed payment do,
+            // so none of them waits for the other in turn. What was read without the lock is checked again: a stop, a new amount or a
+            // report just before is seen here.
+            StandingInstruction existing = occurrenceOf(c, true);
+            if (existing != null) {
+                occurrenceDate(c, existing, today);
+                requireSamePlan(existing, c, creditor);
+            }
             store.insert(order, c.debtorName());
             if ("OVERSEAS".equals(kind.toString())) {
                 overseas().bind(order, now); // the quote is taken in the transaction that stores the order, once
@@ -308,10 +317,7 @@ public class OrderV2Service implements OrderV2UseCase {
                     throw ProblemException.conflict("OCCURRENCE_ALREADY_PAID", "This occurrence already has a payment.");
                 }
                 linked = new Schedule(null, existing.instructionId(), occurrence);
-                if (existing.status() == StandingInstruction.Status.COMPLETED && occurrence == existing.nextOccurrence() - 1) {
-                    // the last occurrence has its payment: the plan has no further use for the sealed bill reference
-                    scheduling.instructions().purgeReference(c.tenantId(), existing.instructionId());
-                }
+                scheduling.instructions().purgeReferenceWhenDone(c.tenantId(), existing.instructionId());
             } else if (c.schedule() != null && c.schedule().recurrence() != null) {
                 linked = startInstruction(c, order, now);
             }
@@ -382,15 +388,12 @@ public class OrderV2Service implements OrderV2UseCase {
 
     /**
      * An occurrence is announced for one day; the order must be for that day, so a caller cannot move it. The day is the plan's own
-     * date for that occurrence after the calendar, never the request's word. Occurrence numbers other than the one announced and not
-     * yet paid are refused, so a skipped or missed number can never be linked.
+     * date for that occurrence after the calendar, never the request's word. An occurrence that was not announced (a skipped one among
+     * them), was reported as missed or is past the catch-up days is refused.
      */
-    private LocalDate occurrenceDate(Create c, StandingInstruction plan) {
-        int n = c.schedule().occurrence();
-        if (n != plan.nextOccurrence() - 1 || !scheduling.instructions().occurrenceAnnounced(c.tenantId(), plan.instructionId(), n)) {
-            throw occurrenceMismatch();
-        }
-        LocalDate expected = scheduling.calendar().roll(plan.recurrence().dateOf(plan.firstDate(), n), plan.recurrence().rule());
+    private LocalDate occurrenceDate(Create c, StandingInstruction plan, LocalDate today) {
+        LocalDate expected = scheduling.announced().find(plan, c.schedule().occurrence(), today)
+                .filter(StandingInstructionUseCase.LastDue::payable).orElseThrow(OrderV2Service::occurrenceMismatch).executionDate();
         if (!expected.equals(c.requestedExecutionDate())) {
             throw occurrenceMismatch();
         }
@@ -463,8 +466,8 @@ public class OrderV2Service implements OrderV2UseCase {
                 "This payment type cannot be scheduled this way.");
     }
 
-    /** The plan an occurrence order belongs to, checked for the order's own customer; null when the order names no plan. */
-    private StandingInstruction occurrenceOf(Create c) {
+    /** The plan an occurrence order belongs to, checked for the order's own customer; null when it names none. {@code lock} needs a transaction. */
+    private StandingInstruction occurrenceOf(Create c, boolean lock) {
         Schedule sch = c.schedule();
         if (sch == null || sch.standingInstructionId() == null) {
             return null;
@@ -472,7 +475,9 @@ public class OrderV2Service implements OrderV2UseCase {
         if (!scheduling.on() || sch.occurrence() == null || sch.occurrence() < 2 || sch.recurrence() != null) {
             throw ProblemException.validation("schedule", "names a standing instruction and its occurrence number, from 2, and no recurrence");
         }
-        StandingInstruction si = scheduling.instructions().find(c.tenantId(), sch.standingInstructionId())
+        var plans = scheduling.instructions();
+        StandingInstruction si = (lock ? plans.findForUpdate(c.tenantId(), sch.standingInstructionId())
+                : plans.find(c.tenantId(), sch.standingInstructionId()))
                 .filter(i -> i.partyId().equals(c.partyId()))
                 .orElseThrow(() -> ProblemException.notFound("STANDING_INSTRUCTION_NOT_FOUND", "Standing instruction not found."));
         if (si.status() == StandingInstruction.Status.STOPPED) {
