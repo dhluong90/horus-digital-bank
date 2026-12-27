@@ -132,7 +132,7 @@ export function useCustomerLookup() {
   });
 }
 
-/** Blocks one customer, for every payment type or one. Never the path without a number: that one blocks every customer. */
+/** Blocks one customer, for every payment type or one. Always the path with a number; the path without one is not used. */
 export function useBlockCustomer() {
   const qc = useQueryClient();
   return useMutation({

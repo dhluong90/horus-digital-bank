@@ -448,6 +448,8 @@ createServer(async (req, res) => {
     // Test hooks: another person answers a request or a block before the one under test does.
     if (url.pathname === '/__answer-recall') { const r = S.recalls.find((x) => x.recallId === url.searchParams.get('id')); Object.assign(r, { status: 'REJECTED', checkerId: 'usr_x', decidedAt: iso(Date.now()), decisionReason: url.searchParams.get('reason') ?? '' }); res.writeHead(204); return res.end(); }
     if (url.pathname === '/__set-block') { const b = S.blocks.find((x) => x.blockId === url.searchParams.get('id')); Object.assign(b, { status: url.searchParams.get('status'), version: b.version + 1, liftedByName: 'Daniel Koh' }); res.writeHead(204); return res.end(); }
+    // A block from before the update has no customer number and stops every customer; the checker asked for it and it still waits.
+    if (url.pathname === '/__add-old-block') { S.blocks.push({ blockId: 'pb_old', status: 'PENDING_APPROVAL', reason: 'Fraud ring at one merchant.', createdBy: 'usr_daniel.koh', createdByName: 'Daniel Koh', createdAt: iso(Date.now() - HOUR), expiresAt: iso(Date.now() + 20 * HOUR), version: 1 }); res.writeHead(204); return res.end(); }
     if (url.pathname === '/config.json') return json(res, 200, { tenantName: 'Harbour Bank' });
     // ---- Keycloak stand-in: account chooser, then code and token with PKCE
     if (url.pathname === `${RE}/auth`) {

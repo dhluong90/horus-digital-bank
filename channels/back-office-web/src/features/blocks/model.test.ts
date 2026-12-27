@@ -20,7 +20,7 @@ describe('the list of blocks', () => {
   it('names the customer by the masked name, by the number alone when no name was checked, or as every customer', () => {
     expect(customerCell(block({ partyId: 'C-1001', partyNameMasked: 'Satish K***' }))).toEqual({ main: 'Satish K***', small: 'Customer ••••1001' });
     expect(customerCell(block({ partyId: 'C-5520' }))).toEqual({ main: 'Customer ••••5520', small: 'Name not checked' });
-    expect(customerCell(block({}))).toEqual({ main: '—', small: undefined });
+    expect(customerCell(block({}))).toEqual({ main: 'Every customer', small: undefined });
   });
 
   it('says every type unless the block names one, and reads the name its orders are sent under', () => {

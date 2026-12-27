@@ -145,7 +145,7 @@ test('a block someone else lifted first is read again, and the typed reason stay
   await expect(page.getByTestId('block-changed')).toHaveText('Daniel Koh already lifted this block.');
   await expect(page.getByTestId('lift-send')).toHaveCount(0);
   await shoot(page, 'blocks-changed-by-someone');
-  await expect(page.getByLabel('Reason for lifting the block')).toHaveValue('My reason.');
+  await expect(page.getByLabel('Your reason (not sent)')).toHaveValue('My reason.');
 });
 
 test('a viewer has no menu item and a direct link reads No access', async ({ page }) => {
@@ -202,3 +202,20 @@ for (const [verb, reason, ended] of [
     await expect(page.getByTestId('reject')).toHaveCount(0);
   });
 }
+
+test('an old block without a customer number reads "Every customer", and its asker with the checker role may lift it while it waits', async ({ page }) => {
+  await signInAs(page, 'daniel', '/blocks');
+  await page.request.get(`${MOCK}/__add-old-block`);
+  await page.goto('/blocks');
+  const row = page.getByTestId('block-row').filter({ hasText: 'Fraud ring at one merchant.' });
+  await expect(row).toContainText('Every customer');
+  await expect(row).not.toContainText('—');
+  // Waiting and asked by the signed-in checker: lift is offered. An approved block asked by the same person would only show the note.
+  await row.getByRole('button', { name: 'Lift the block on Every customer' }).click();
+  await expect(page.getByRole('heading', { name: 'Lift the block' })).toBeFocused();
+  await expect(page.getByTestId('lift-send')).toBeVisible();
+  // The approval screen reads the same.
+  await page.goto('/approvals/block/pb_old');
+  await expect(page.getByText('Every customer').first()).toBeVisible();
+  await expect(page.getByText('Fraud ring at one merchant.').first()).toBeVisible();
+});

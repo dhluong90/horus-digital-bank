@@ -88,7 +88,7 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
                 </span>
               ) : null}
             </div>
-            <p className="caps" id="ask-why" style={{ marginTop: 20 }}>
+            <p className="caps" id="ask-why" style={{ marginTop: 20, marginBottom: 8 }}>
               {t('ask.why')}
             </p>
             <div role="radiogroup" aria-labelledby="ask-why" className="opts-list">
@@ -183,7 +183,7 @@ export function RecallCaseView({ paymentId, known, onBack, onPayment, onDone }: 
         ]
       : [
           ['case.step.sent', clock(c?.requestedAt)],
-          ['case.step.team', ''],
+          ['case.step.team', c && c.status !== 'REQUESTED' ? clock(c.decidedAt) : ''],
           ['case.step.bank', ''],
           ['case.step.answer', clock(c?.answeredAt)],
         ];

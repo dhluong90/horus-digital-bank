@@ -18,15 +18,15 @@ export interface CustomerCell {
 }
 
 export function customerCell(b: PaymentBlock): CustomerCell {
-  // A block always names one customer; a record without a number reads as a dash, never as everyone.
-  if (!b.partyId) return { main: '—', small: undefined };
+  // A block made before the update may have no number: it still stops every customer, and says so.
+  if (!b.partyId) return { main: t('blocks.everyCustomer'), small: undefined };
   if (!b.partyNameMasked) return { main: customerLabel(b.partyId), small: t('blocks.nameNotChecked') };
   return { main: b.partyNameMasked, small: customerLabel(b.partyId) };
 }
 
-/** Once a block is approved, neither the person who asked for it nor the customer themselves lifts it: a second person does, as with every decision here. The API checks again. */
+/** While a block waits, someone with the checker role may lift their own request (D-151). Once a block is approved, neither the person who asked for it nor the customer themselves lifts it: a second person does, as with every decision here. The API checks again. */
 export function whyNotLift(b: PaymentBlock, me: { subject: string; linkedCustomers: readonly string[] }): 'asker' | 'ownAccount' | null {
-  if (b.createdBy === me.subject) return 'asker';
+  if (b.status === 'APPROVED' && b.createdBy === me.subject) return 'asker';
   if (b.partyId && me.linkedCustomers.includes(b.partyId)) return 'ownAccount';
   return null;
 }
