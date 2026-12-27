@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import com.horus.bap.commons.money.Money;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
@@ -59,15 +60,24 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      *                              set's amount threshold for the type.
      * @param schedule              profile {@code schedule}: NONE refuses a future date, ONE_OFF accepts a future date, RECURRING
      *                              also accepts {@code schedule.recurrence} (422 SCHEDULE_NOT_ALLOWED otherwise)
+     * @param proxyMethods          profile {@code methods} of the type that are PayNow kinds: any of PAYNOW_MOBILE, PAYNOW_NRIC,
+     *                              PAYNOW_UEN and SGQR. A PROXY creditor whose name check is of another kind is refused with 422
+     *                              PROXY_KIND_NOT_ALLOWED (#695); omitted accepts every kind, as before
      */
     public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active,
                               @NotNull @Pattern(regexp = "REQUIRED|OPTIONAL") @DefaultValue("OPTIONAL") String nameCheck,
                               @Pattern(regexp = "^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") String signatureRequiredFrom,
-                              @NotNull @Pattern(regexp = "NONE|ONE_OFF|RECURRING") @DefaultValue("NONE") String schedule) {
+                              @NotNull @Pattern(regexp = "NONE|ONE_OFF|RECURRING") @DefaultValue("NONE") String schedule,
+                              List<@NotBlank @Pattern(regexp = "PAYNOW_MOBILE|PAYNOW_NRIC|PAYNOW_UEN|SGQR") String> proxyMethods) {
 
         /** The type without a schedule setting (NONE): for tests and callers that predate scheduling. */
         public PaymentType(String serviceLevel, boolean active, String nameCheck, String signatureRequiredFrom) {
-            this(serviceLevel, active, nameCheck, signatureRequiredFrom, "NONE");
+            this(serviceLevel, active, nameCheck, signatureRequiredFrom, "NONE", null);
+        }
+
+        /** The type without a list of PayNow kinds: it takes every kind. */
+        public PaymentType(String serviceLevel, boolean active, String nameCheck, String signatureRequiredFrom, String schedule) {
+            this(serviceLevel, active, nameCheck, signatureRequiredFrom, schedule, null);
         }
 
         /**
@@ -76,6 +86,7 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
          */
         @ConstructorBinding
         public PaymentType {
+            proxyMethods = proxyMethods == null || proxyMethods.isEmpty() ? null : List.copyOf(proxyMethods);
             if (signatureRequiredFrom != null) {
                 String[] parts = signatureRequiredFrom.trim().split(" ");
                 if (parts.length != 2) {
