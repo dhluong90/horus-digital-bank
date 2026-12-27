@@ -65,7 +65,7 @@ const baseUrl = typeof location === 'undefined' ? 'http://localhost' : location.
 // fetch is looked up per call so test doubles installed after import are honoured.
 const common = { baseUrl, credentials: 'include' as const, fetch: (req: Request) => (navigator.onLine === false ? Promise.reject(new NotSentError()) : globalThis.fetch(req)) };
 
-/** Fired when a call other than sign-in answers 401: the session is over, so the app goes back to sign-in. */
+/** Fired when a call other than sign-in answers 401, with the path of the call as `detail`. What it means is decided in `useSession`. */
 export const sessionEvents = new EventTarget();
 export const SESSION_EXPIRED = 'session-expired';
 /** Fired when the customer asks to sign out. */
@@ -83,8 +83,9 @@ export const unauthorized: Middleware = {
     madeIn.set(request, epoch);
   },
   onResponse({ request, response }) {
-    if (response.status === 401 && madeIn.get(request) === epoch && !new URL(request.url).pathname.startsWith('/v1/sessions')) {
-      sessionEvents.dispatchEvent(new Event(SESSION_EXPIRED));
+    const { pathname } = new URL(request.url);
+    if (response.status === 401 && madeIn.get(request) === epoch && !pathname.startsWith('/v1/sessions')) {
+      sessionEvents.dispatchEvent(new CustomEvent<string>(SESSION_EXPIRED, { detail: pathname }));
     }
   },
 };

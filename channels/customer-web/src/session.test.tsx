@@ -258,9 +258,25 @@ describe('a log-out the bank has not done (#716)', () => {
     // The other tab got it done.
     who = null;
     localStorage.removeItem('sign-out-wanted');
+    localStorage.removeItem('session-started');
+    const asked = closes;
     other.postMessage('ended');
     expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(closes).toBe(asked);
     other.close();
+  });
+
+  it('the tab that logs out leaves nothing on the device before it tells the others, and asks the bank once', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    const kept: unknown[] = [];
+    const post = vi.spyOn(BroadcastChannel.prototype, 'postMessage').mockImplementation(() => void kept.push([localStorage.getItem('sign-out-wanted'), localStorage.getItem('session-started')]));
+    await logOut(user);
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    post.mockRestore();
+    expect(kept.at(-1)).toEqual([null, null]);
+    expect(closes).toBe(1);
   });
 });
 
@@ -301,6 +317,74 @@ describe('the end of a session by its time, and late answers (#716)', () => {
     nothingShownButLogIn();
   });
 
+  /** Opened again after 15 minutes: the payments reads are refused until Home, which answers later, has renewed the token. */
+  const runOutToken = (home: () => Response) => {
+    let renewed = false;
+    const refused = { n: 0 };
+    server.use(
+      http.get('*/v1/home', async () => {
+        await delay(200);
+        const answer = home();
+        renewed = answer.ok;
+        return answer as HttpResponse<null>;
+      }),
+      http.get('*/v1/payments/*', () => {
+        if (renewed) return undefined;
+        refused.n += 1;
+        return problem(401, 'UNAUTHENTICATED');
+      }),
+    );
+    return refused;
+  };
+  const again = () => {
+    cleanup();
+    FakeEventSource.reset();
+    openApp();
+  };
+
+  it('a reload after 20 minutes with a token that ran out opens the account, and the lists fill', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    localStorage.setItem('session-started', String(Date.now() - 20 * 60_000));
+    const refused = runOutToken(() => HttpResponse.json({ displayName: 'Satish', accounts: [{ accountId: '100-1', name: 'Everyday', maskedNumber: '0001', balance: sgd(123456), availableBalance: sgd(123456) }] }));
+    let logIn = false;
+    const watch = new MutationObserver(() => (logIn ||= screen.queryByLabelText('Username') !== null));
+    watch.observe(document.body, { childList: true, subtree: true });
+    again();
+    expect(await screen.findByRole('heading', { name: /Satish/ })).toBeInTheDocument();
+    expect(await screen.findByText(/S\$7,777\.00/)).toBeInTheDocument();
+    expect(refused.n).toBeGreaterThan(0);
+    await tab(user, 'Activity');
+    expect(await screen.findByText(/Kopi Corner/)).toBeInTheDocument();
+    watch.disconnect();
+    expect(logIn).toBe(false);
+    expect(closes).toBe(0);
+  });
+
+  it('Home refuses after a log-in on this device: the bank closes the session first, and a reload stays on log-in', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    runOutToken(() => problem(401, 'UNAUTHENTICATED'));
+    again();
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    expect(closes).toBe(1);
+    expect(who).toBeNull();
+    server.resetHandlers();
+    again();
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    nothingShownButLogIn();
+    expect(closes).toBe(1);
+  });
+
+  it('payments still refuse after Home has answered: the session ends at the bank', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    server.use(http.get('*/v1/payments/*', () => problem(401, 'UNAUTHENTICATED')));
+    again();
+    expect(await screen.findByText('Your session has ended. Please log in again to continue.')).toBeInTheDocument();
+    expect(closes).toBe(1);
+  });
+
   it('a first visit goes to log-in without asking the bank to close anything', async () => {
     openApp();
     expect(await screen.findByLabelText('Username')).toBeInTheDocument();
@@ -326,6 +410,7 @@ describe('the end of a session by its time, and late answers (#716)', () => {
     for (const wake of ['time', '401']) {
       const user = userEvent.setup();
       await firstCustomer(user);
+      const post = vi.spyOn(BroadcastChannel.prototype, 'postMessage');
       // Logged in again in another tab; its message did not reach this one.
       localStorage.setItem('session-started', String(Date.now() + 1));
       if (wake === 'time') {
@@ -337,6 +422,9 @@ describe('the end of a session by its time, and late answers (#716)', () => {
       }
       expect(await screen.findByRole('heading', { name: /Satish/ })).toBeInTheDocument();
       expect(closes).toBe(0);
+      // The tab in use would start anew and lose what the customer typed.
+      expect(post).not.toHaveBeenCalledWith('ended');
+      post.mockRestore();
       vi.useRealTimers();
       cleanup();
       FakeEventSource.reset();
