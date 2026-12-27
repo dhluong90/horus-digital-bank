@@ -10,7 +10,6 @@ import com.horus.bap.payments.application.port.out.OrderReferences.Brief;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.RecallStore;
 import com.horus.bap.payments.config.M4Properties;
-import com.horus.bap.payments.domain.model.HolderNameMask;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -21,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Activity and receipts (#322). Entries are read from the core for every call and never kept (DB-Q-08); our orders are joined in
@@ -32,18 +32,20 @@ public class ActivityService implements ActivityUseCase {
     private final CoreEntries core;
     private final OrderReferences references;
     private final OrderV2Store orders;
+    private final MaskedPayees payees;
     private final RecallStore recalls;
     private final RecallUseCase recallUseCase;
     private final Clock clock;
     private final ZoneId zone;
     private final M4Properties.Activity props;
 
-    public ActivityService(CoreEntries core, OrderReferences references, OrderV2Store orders, RecallStore recalls, RecallUseCase recallUseCase,
-                           Clock clock, ZoneId zone, M4Properties.Activity props) {
+    public ActivityService(CoreEntries core, OrderReferences references, OrderV2Store orders, MaskedPayees payees, RecallStore recalls,
+                           RecallUseCase recallUseCase, Clock clock, ZoneId zone, M4Properties.Activity props) {
         this.recallUseCase = recallUseCase;
         this.core = core;
         this.references = references;
         this.orders = orders;
+        this.payees = payees;
         this.recalls = recalls;
         this.clock = clock;
         this.zone = zone;
@@ -63,13 +65,16 @@ public class ActivityService implements ActivityUseCase {
             }
         });
         Map<String, Brief> joined = references.byReference(tenantId, partyId, refs);
+        List<Brief> inProgress = cursor == null && props.inProgress() > 0
+                ? references.inProgress(tenantId, partyId, accountId, props.inProgress()) : List.of();
+        Map<String, String> names = payees.asConfirmed(tenantId, Stream.concat(joined.values().stream(), inProgress.stream())
+                .map(Brief::paymentId).distinct().toList());
         List<Item> items = new ArrayList<>();
         for (Entry e : page.data()) {
-            items.add(item(e, e.reference() == null ? null : joined.get(e.reference())));
+            Brief b = e.reference() == null ? null : joined.get(e.reference());
+            items.add(item(e, b == null ? null : b.withPayee(names.get(b.paymentId()))));
         }
-        List<Brief> inProgress = cursor == null && props.inProgress() > 0
-                ? references.inProgress(tenantId, partyId, accountId, props.inProgress()).stream().map(ActivityService::masked).toList()
-                : List.of();
+        inProgress = inProgress.stream().map(b -> b.withPayee(names.get(b.paymentId()))).toList();
         LocalDate earliest = page.earliestAvailableDate();
         return new Page(items, inProgress, page.nextCursor(), page.hasNext(), earliest != null && earliest.isAfter(from) ? earliest : null);
     }
@@ -83,7 +88,7 @@ public class ActivityService implements ActivityUseCase {
         }
         Entry e = page.data().get(0);
         Brief b = references.byReference(tenantId, partyId, List.of(reference)).get(reference);
-        return Optional.of(new Detail(item(e, b), e.payerNote()));
+        return Optional.of(new Detail(item(e, b == null ? null : b.withPayee(payees.asConfirmed(tenantId, b.paymentId()))), e.payerNote()));
     }
 
     @Override
@@ -91,10 +96,10 @@ public class ActivityService implements ActivityUseCase {
         PaymentOrderV2 o = orders.find(tenantId, paymentId).filter(x -> x.partyId().equals(partyId))
                 .orElseThrow(() -> ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment order " + paymentId + " not found."));
         String hubRef = o.submission() == null ? null : o.submission().hubReference();
-        Brief b = masked(new Brief(o.paymentId(), o.paymentType(), o.status().name(), o.creditorDisplayName(),
+        Brief b = new Brief(o.paymentId(), o.paymentType(), o.status().name(), payees.asConfirmed(tenantId, paymentId),
                 o.creditorReference() != null ? o.creditorReference() : o.remittance(), hubRef, o.endToEndId(), o.debtorAccountId(),
                 o.amount(), o.createdAt(), o.settledAt(), o.uetr(), o.hubPending(),
-                "ACCOUNT".equals(o.creditorKind()) ? o.creditorField("accountNumber") : null));
+                "ACCOUNT".equals(o.creditorKind()) ? o.creditorField("accountNumber") : null);
         String entryId = null;
         LocalDate booked = null;
         if (hubRef != null) {
@@ -112,16 +117,11 @@ public class ActivityService implements ActivityUseCase {
                 recallUseCase.assess(tenantId, partyId, paymentId, deviceId));
     }
 
+    /** An entry of the customer's own payment names the payee as the payment does: the core masks names its own way, and one payee reads one way. */
     private static Item item(Entry e, Brief b) {
-        boolean named = e.counterpartyNameMasked() != null && !e.counterpartyNameMasked().isBlank();
+        String counterparty = b != null && b.payeeName() != null ? b.payeeName() : e.counterpartyNameMasked();
+        boolean named = counterparty != null && !counterparty.isBlank();
         return new Item(e.entryId(), e.direction(), e.amount(), e.entryType(), e.bookingDate(), e.postedAt(), e.reference(),
-                named ? e.counterpartyNameMasked() : null, named ? null : e.description(), b == null ? null : masked(b));
-    }
-
-    /** The payee name leaves as masked as the order keeps it (D-099); masking twice changes nothing. */
-    private static Brief masked(Brief b) {
-        return new Brief(b.paymentId(), b.paymentType(), b.status(), b.payeeName() == null ? null : HolderNameMask.mask(b.payeeName()),
-                b.reference(), b.hubReference(), b.endToEndId(), b.debtorAccountId(), b.amount(), b.createdAt(), b.settledAt(), b.uetr(), b.hubPending(),
-                b.creditorAccountId());
+                named ? counterparty : null, named ? null : e.description(), b);
     }
 }

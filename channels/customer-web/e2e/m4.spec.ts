@@ -74,6 +74,30 @@ test('a settled payment shows its status, its receipt and shares it as a file', 
   expect((await download).suggestedFilename()).toMatch(/^receipt-pmt_/);
 });
 
+test('the receipt says To for a payee, and Type when the payment has none', async ({ page }) => {
+  await signIn(page);
+  await openActivity(page);
+  await page.getByRole('button', { name: /Ben L\*\*\*/ }).click();
+  await page.getByRole('button', { name: 'See receipt' }).click();
+  const first = page.getByRole('article', { name: 'Payment receipt' }).locator('dl .kv').first();
+  await expect(first.locator('dt')).toHaveText('To');
+  await expect(first.locator('dd')).toContainText('Ben L***');
+
+  await page.route(/\/v1\/payments\/pmt_\w+\/receipt$/, async (route) => {
+    const answer = await route.fetch();
+    const receipt = await answer.json();
+    delete receipt.payment.payeeName;
+    await route.fulfill({ response: answer, json: receipt });
+  });
+  await signIn(page);
+  await openActivity(page);
+  await page.getByRole('button', { name: /Ben L\*\*\*/ }).click();
+  await page.getByRole('button', { name: 'See receipt' }).click();
+  await expect(first.locator('dt')).toHaveText('Type');
+  await expect(first.locator('dd')).not.toContainText('Ben');
+  await snap(page, '14-rc-receipt-no-payee');
+});
+
 test('in progress payment says we are checking, with no way to ask it back', async ({ page }) => {
   await signIn(page);
   await openActivity(page);

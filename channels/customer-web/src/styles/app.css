@@ -360,6 +360,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .dup-k{margin:16px 0 8px}
 .dupcard{padding:14px 16px;border:0;border-radius:18px;background:var(--c-surface);box-shadow:var(--e1)}
 .dupcard .ic-arch{border-radius:50%;font-size:14px;font-weight:700;color:var(--c-accent)}
+.dupcard .t{white-space:normal;overflow-wrap:anywhere}
 .dupcard .v{font-size:16px}
 .dupsheet{position:relative;z-index:3;flex:none;margin:0;background:var(--c-surface);border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:10px 20px max(18px,env(safe-area-inset-bottom));box-shadow:var(--e5)}
 .dupsheet .grab{display:block;width:40px;height:4px;border-radius:2px;background:var(--c-line);margin:0 auto 14px}

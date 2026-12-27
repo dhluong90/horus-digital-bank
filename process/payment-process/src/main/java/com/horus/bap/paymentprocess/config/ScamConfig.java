@@ -10,6 +10,7 @@ import com.horus.bap.paymentprocess.application.port.in.ScamSteps;
 import com.horus.bap.paymentprocess.application.port.out.CallBackHoldGateway;
 import com.horus.bap.paymentprocess.application.port.out.CallBackHolds;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.DeviceGateway;
 import com.horus.bap.paymentprocess.application.port.out.FraudGateway;
 import com.horus.bap.paymentprocess.application.service.ScamService;
@@ -45,9 +46,9 @@ class ScamConfig {
 
     @Bean
     ScamSteps scamSteps(DeviceGateway devices, FraudGateway fraud, CallBackHoldGateway holds, CallBackHolds view, CaseStore cases,
-                        PaymentTypeProperties types, Clock clock, ScamProperties scam) {
+                        PaymentTypeProperties types, PaymentsGateway payments, Clock clock, ScamProperties scam) {
         var schedule = new CallBackSchedule(scam.callOpens(), scam.callCloses(), ZoneId.of(scam.callZone()));
-        return new ScamService(devices, fraud, holds, view, cases, types.catalog(), clock,
+        return new ScamService(devices, fraud, holds, view, cases, types.catalog(), payments, clock,
                 new ScamService.Settings(scam.enabled(), scam.warnScore(), scam.holdScore(), scam.velocityWindowHours(),
                         scam.callBackHours(), scam.expiryHours(), schedule));
     }

@@ -54,7 +54,7 @@ test('contract: result schemas carry no threshold, band or rule detail', () => {
     assert.ok(!/^ {6}enum:/m.test(schemaBlock(n)), `${n} is an open string, not a closed enum`);
     assert.ok(schemaBlock(n).includes('pattern: ^[A-Z][A-Z0-9_]*$'), n);
   }
-  assert.deepEqual(contractEnum('PayeeScheme'), ['ACCOUNT', 'MOBILE', 'NRIC', 'UEN']);
+  assert.deepEqual(contractEnum('PayeeScheme'), ['ACCOUNT', 'MOBILE', 'NRIC', 'UEN', 'BILLER', 'OVERSEAS']);
   assert.deepEqual(contractEnum('RiskSignal'), ['MULE_LISTED', 'REPORTED_BY_OTHER_BANKS', 'RECENTLY_OPENED_ACCOUNT', 'UNUSUAL_AMOUNT_FOR_PAYEE']);
 });
 
@@ -128,6 +128,20 @@ test('risk scoring scenarios: clean, new account, reported, mule listed, large t
     // A scheme the contract does not list (IBAN) is accepted too.
     const iban = await post(base, '/fraud/v1/payee-risk-assessments', 'r8', risk('x', { payee: { scheme: 'IBAN', value: 'GB82WEST12345698765432' } }));
     assert.equal(iban.status, 200);
+  });
+});
+
+test('every payee kind the payment process sends is scored: mobile, NRIC, UEN, biller, overseas (#717)', async () => {
+  await withServer(async (base) => {
+    for (const [i, scheme, value] of [[1, 'MOBILE', '+6591234567'], [2, 'NRIC', 'S1234567D'], [3, 'UEN', '201912345K'], [4, 'BILLER', 'SP-SERVICES'], [5, 'OVERSEAS', 'Maria Santos']]) {
+      assert.ok(contractEnum('PayeeScheme').includes(scheme), `${scheme} is listed in the contract`);
+      const r = await post(base, '/fraud/v1/payee-risk-assessments', `k${i}`, risk('x', { payee: { scheme, value } }));
+      assert.equal(r.status, 200, scheme);
+      assert.equal((await r.json()).score, 5, scheme);
+    }
+    // A listed mobile number is scored as the mule it is, as an account would be.
+    const mule = await post(base, '/fraud/v1/payee-risk-assessments', 'k6', risk('x', { payee: { scheme: 'MOBILE', value: '+6591110001' } }));
+    assert.equal((await mule.json()).muleListed, true);
   });
 });
 

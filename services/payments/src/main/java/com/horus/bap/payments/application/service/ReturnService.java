@@ -51,7 +51,7 @@ public class ReturnService implements OrderReturnHooks {
         }
         boolean recalled = u.recallId() != null || recalls.latestForPayment(o.tenantId(), o.paymentId())
                 .map(r -> r.status() == Recall.Status.SENT || r.status() == Recall.Status.ACCEPTED).orElse(false);
-        alerts.paymentReturned(o.tenantId(), o.partyId(), o.paymentId(), o.debtorAccountId(), o.amount(), o.creditorDisplayName(),
+        alerts.paymentReturned(o.tenantId(), o.partyId(), o.paymentId(), o.debtorAccountId(), o.amount(),
                 u.reasonCode(), recalled, u.returnReference() != null ? u.returnReference() : u.hubReference(),
                 u.statusAt() != null ? u.statusAt() : now, correlationId);
     }
