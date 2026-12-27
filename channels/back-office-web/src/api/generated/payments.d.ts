@@ -2016,6 +2016,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/accounts/{accountId}/registered-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the holder's full name of an account at this bank (service use)
+         * @description The full name behind `getAccountHolderName`, so the bank can screen the payee and make the order with it. The customer is only ever shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The name comes from the name check the customer (`X-Customer-Id`) made for this account while it counts (`payments.proxy-lookup.validity`). Without one the answer is `422 NAME_CHECK_REQUIRED`, unless `knownPayee` is true: then the name is read from the bank's core now. An account that is unknown, closed, blocked for credit or without a name is `422 ACCOUNT_NAME_UNAVAILABLE`; a core that does not answer is `503 CORE_UNAVAILABLE`, never a refusal. Every read is audited (caller, tenant, account, time; never the name), answered or not. The name is personal data: never logged, never in an event, never cached (`Cache-Control: no-store`).
+         */
+        get: operations["getAccountRegisteredName"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/accounts/balances:query": {
         parameters: {
             query?: never;
@@ -8841,6 +8861,50 @@ export interface operations {
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
             429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getAccountRegisteredName: {
+        parameters: {
+            query?: {
+                /** @description True when the calling service found, in the bank's own records, that this is a payee the customer saved or a repeating payment of the customer. Never passed on from a client. */
+                knownPayee?: boolean;
+            };
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Core account id as the core knows it, for example 100-200001-1. */
+                accountId: components["parameters"]["CoreAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The holder's full name. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`; the body is personal data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "accountId": "100-300001-5",
+                     *       "registeredName": "Rohan Nair"
+                     *     }
+                     */
+                    "application/json": {
+                        accountId: string;
+                        registeredName: string;
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            422: components["responses"]["Problem422"];
             503: components["responses"]["Problem503"];
         };
     };

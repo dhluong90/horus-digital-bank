@@ -51,6 +51,11 @@ public class ProxyLookupService implements ProxyLookupUseCase {
     }
 
     @Override
+    public boolean ownBank(Object bankCode) {
+        return bankCode instanceof String code && policy.onUsBankCodes().stream().anyMatch(own -> own.equalsIgnoreCase(code.trim()));
+    }
+
+    @Override
     public Resolution resolve(String tenantId, String method, String value) {
         String proxyType = policy.proxyType(method).orElseThrow(PaymentMethodUnknown::new);
         return switch (askHub(tenantId, proxyType, value.trim())) {

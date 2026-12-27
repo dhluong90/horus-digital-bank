@@ -12,4 +12,6 @@ public interface RegisteredNameReadAudit {
     String REGISTERED_NAME = "REGISTERED_NAME";
     /** What was read: the proxy kind and value of a lookup (#717). */
     String PAYEE = "PAYEE";
+    /** What was read: the holder's name of an account at this bank; the lookup is the account (#744). */
+    String OWN_BANK_NAME = "OWN_BANK_NAME";
 }

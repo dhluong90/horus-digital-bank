@@ -6,8 +6,10 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.AccountBalancesUseCase;
 import com.horus.bap.payments.application.port.in.AccountFactsUseCase;
 import com.horus.bap.payments.application.port.in.OwnBankNameUseCase;
+import com.horus.bap.payments.application.port.out.RegisteredNameReadAudit;
 import com.horus.bap.payments.domain.model.AccountBalance;
 import com.horus.bap.payments.domain.model.AccountFacts;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -20,9 +22,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Account facts and balances from the bank's core (D-080, D-098). The tenant comes from the token; nothing is stored. */
+/** Account facts and balances from the bank's core (D-080, D-098). The tenant comes from the token. Only a name check is stored (#744). */
 @RestController
 @RequestMapping("/api/v1/accounts")
 class AccountController {
@@ -33,8 +36,13 @@ class AccountController {
     private final AccountFactsUseCase accounts;
     private final AccountBalancesUseCase balances;
     private final OwnBankNameUseCase names;
+    private final RegisteredNameReadAudit nameReads;
+    private final Clock clock;
 
-    AccountController(AccountFactsUseCase accounts, AccountBalancesUseCase balances, OwnBankNameUseCase names) {
+    AccountController(AccountFactsUseCase accounts, AccountBalancesUseCase balances, OwnBankNameUseCase names,
+                      RegisteredNameReadAudit nameReads, Clock clock) {
+        this.nameReads = nameReads;
+        this.clock = clock;
         this.accounts = accounts;
         this.balances = balances;
         this.names = names;
@@ -91,6 +99,37 @@ class AccountController {
         Caller caller = Caller.current();
         OwnBankNameUseCase.HolderName name = names.holderName(caller.tenantId(), caller.requireCustomer(), accountId);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new HolderNameDto(name.accountId(), name.holderName()));
+    }
+
+    record RegisteredNameDto(String accountId, String registeredName) {
+        @Override
+        public String toString() {
+            return "RegisteredNameDto[accountId=" + accountId + "]";
+        }
+    }
+
+    /**
+     * The holder's full name of an account at this bank, for the payment process (#744): service scope only, for the customer the calling
+     * service acts for, never cached or logged, every read on the trail, answered or not.
+     */
+    @GetMapping("/{accountId}/registered-name")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.write')")
+    ResponseEntity<RegisteredNameDto> registeredName(@PathVariable String accountId,
+                                                     @RequestParam(defaultValue = "false") boolean knownPayee) {
+        if (accountId.isBlank() || accountId.length() > MAX_ACCOUNT_ID) {
+            throw new com.horus.bap.payments.application.service.OwnBankNameUnavailable();
+        }
+        Caller caller = Caller.current();
+        String party = caller.requireCustomer();
+        boolean answered = false;
+        try {
+            OwnBankNameUseCase.RegisteredName name = names.registeredName(caller.tenantId(), party, accountId, knownPayee);
+            answered = true;
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                    .body(new RegisteredNameDto(name.accountId(), name.registeredName()));
+        } finally {
+            nameReads.record(caller.tenantId(), accountId.trim(), caller.subject(), answered, clock.instant(), RegisteredNameReadAudit.OWN_BANK_NAME);
+        }
     }
 
     @PostMapping("/balances:query")

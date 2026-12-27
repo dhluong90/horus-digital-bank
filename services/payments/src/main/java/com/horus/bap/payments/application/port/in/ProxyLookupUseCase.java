@@ -121,4 +121,9 @@ public interface ProxyLookupUseCase {
      * @throws com.horus.bap.payments.domain.model.qr.QrPayloadInvalid the payload does not decode
      */
     boolean qrMatches(ProxyLookup lookup, String payload);
+
+    /** Whether a bank code is one of this bank's own ({@code payments.proxy-lookup.on-us-bank-codes}), in any case. */
+    default boolean ownBank(Object bankCode) {
+        return false;
+    }
 }
