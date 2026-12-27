@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { ActivityHub } from './ActivityHub';
+import { ReceiptView } from './Receipt';
 import { payerNoteOf } from '../../api/activityApi';
 import { groupByDay, signed } from './format';
 
@@ -70,6 +71,34 @@ describe('activity per account (D-118) and paging (D-116)', () => {
     expect(await screen.findByText('Savings interest')).toBeInTheDocument();
     expect(asked[asked.length - 1]).toBe('100-2');
     expect(screen.queryByText('Ben L***')).not.toBeInTheDocument();
+  });
+});
+
+describe('a payment that came back (#658)', () => {
+  // Sent on 15 December at 8:44 pm, settled the next morning. The bank does not say when it came back.
+  const returned = { ...payment, status: 'RETURNED', settledAt: '2026-12-16T01:30:00Z', progress: { headline: 'It came back', detail: 'The money is back in your account.' } };
+  const back = () => server.use(http.get('*/v1/payments/:paymentId/receipt', () => HttpResponse.json({ payment: returned, fromAccountId: '100-1' })));
+
+  it('its details show no time next to "Money came back"', async () => {
+    back();
+    renderHub();
+    await userEvent.click(await screen.findByRole('button', { name: /Ben L/ }));
+    await screen.findByRole('heading', { name: 'It came back' });
+    const steps = within(screen.getByRole('list', { name: 'Payment' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(steps).toEqual(['Sent · Everyday8:44 pm', 'Reached the receiving bank', 'Money came back']);
+  });
+
+  it('its receipt says when it was sent, and gives no other date', async () => {
+    back();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ReceiptView paymentId={PMT} accounts={accounts} onBack={() => undefined} onDone={() => undefined} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('It came back')).toBeInTheDocument();
+    expect(screen.getByText('Sent').nextElementSibling).toHaveTextContent('15 Dec, 8:44 pm');
+    expect(screen.queryByText('Date')).not.toBeInTheDocument();
+    expect(screen.queryByText(/9:30/)).not.toBeInTheDocument();
   });
 });
 

@@ -375,6 +375,9 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .held-banner>.ic{color:var(--c-ink-3);flex:none}
 .held-banner:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px}
 .act-sub{font-size:var(--t-small);color:var(--c-ink-3);margin:4px 0 8px}
+.row .s.ln{display:flex;gap:4px}
+.row .s.ln .w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .s.ln .tm{flex:none;white-space:nowrap}
 .row .s.wrap{white-space:normal}
 .held-row .ic-arch{background:var(--c-mint);color:var(--c-accent)}
 .held-row .v{display:flex;flex-direction:column;align-items:flex-end}

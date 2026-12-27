@@ -11,9 +11,10 @@ const sgd = (amountMinor: number) => ({ currency: 'SGD', amountMinor });
 const paynow = (over: Partial<CustomerLimit> = {}): CustomerLimit => ({ limitType: 'SG_P2P', currency: 'SGD', bankMaximum: sgd(500000), limit: sgd(200000), used: sgd(25000), ...over });
 
 let current: CustomerLimit = paynow();
+let more: CustomerLimit[] = [];
 const sets: Array<{ limit: { amountMinor: number }; stepUpToken?: string }> = [];
 const server = setupServer(
-  http.get('*/v1/payments/limits', () => HttpResponse.json({ limits: [current] })),
+  http.get('*/v1/payments/limits', () => HttpResponse.json({ limits: [current, ...more] })),
   http.post('*/v1/payments/limits/:type\\:set', async ({ request }) => {
     const b = (await request.json()) as { limit: { amountMinor: number }; stepUpToken?: string };
     sets.push(b);
@@ -27,6 +28,7 @@ afterAll(() => server.close());
 afterEach(() => {
   cleanup();
   current = paynow();
+  more = [];
   sets.length = 0;
 });
 
@@ -43,6 +45,24 @@ describe('Limits screens', () => {
     expect(row).toHaveTextContent(/Goes up to S\$3,000\.00.* on 16 Dec, 8:42 pm/);
     // No doubled currency symbol anywhere on the screen.
     expect(document.body.textContent).not.toMatch(/\$\s*\$/);
+  });
+
+  it('names the family allowance row for what it is, never "Daily limit"', async () => {
+    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', currency: 'SGD', bankMaximum: sgd(200000), used: sgd(0) }];
+    renderIt();
+    const row = await screen.findByRole('button', { name: /Family allowance/ });
+    expect(row).toHaveTextContent('S$2,000.00');
+    expect(screen.queryByText('Daily limit')).toBeNull();
+  });
+
+  it('says the customer has set none, and that the banks own limits still apply, when no figure is known', async () => {
+    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', currency: 'SGD', used: sgd(0) }];
+    renderIt();
+    const row = await screen.findByRole('button', { name: /Family allowance/ });
+    expect(row).toHaveTextContent('Not set by you');
+    expect(row).toHaveTextContent("The bank's own limits still apply.");
+    // A row that has a figure does not say it.
+    expect(await screen.findByRole('button', { name: /PayNow/ })).not.toHaveTextContent('Not set by you');
   });
 
   it('a lower limit is saved without a step-up and starts now', async () => {

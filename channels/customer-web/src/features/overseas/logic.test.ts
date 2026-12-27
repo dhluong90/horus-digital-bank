@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CorridorRoute, FxQuote } from '../../api/overseasApi';
 import { formatMoney } from '../../money';
-import { allFieldsOk, clockText, creditorOf, fieldsOf, formatOk, holdPercent, isOverseas, secondsLeft, totalFor, viewChanged } from './logic';
+import { allFieldsOk, clockText, creditorOf, fieldsOf, formatOk, holdPercent, isOverseas, secondsLeft, totalFor, viewChanged, whereItIs } from './logic';
 
 const quote: FxQuote = {
   quoteId: 'fxq_1',
@@ -105,5 +105,37 @@ describe('the confirmed view', () => {
     expect(viewChanged({ caseVersion: 'a' }, { caseVersion: 'b' })).toBe(true);
     expect(viewChanged({ caseVersion: 'a' }, { caseVersion: 'a' })).toBe(false);
     expect(viewChanged(null, { caseVersion: 'a' })).toBe(false);
+  });
+});
+
+describe('where a payment abroad is (#658)', () => {
+  const step = (name: string, sequence: number, title: string) => ({ step: name, sequence, title, line: `${title}.`, trackedAt: '2026-12-15T02:00:00Z' });
+  const sent = step('SENT', 1, 'Sent');
+  const late = { late: true, lateNotice: { title: 'We are looking into it', line: 'This is taking longer than usual.' } };
+  const track = (status: string, over: object = {}) => ({ paymentId: 'pmt_1', status, steps: [], late: false, ...over }) as Parameters<typeof whereItIs>[0]['tracking'];
+  const routes = ['SWIFT', 'PAYNOW_XB'] as const;
+  const whatever = [['nothing else', {}], ['steps', { steps: [sent] }], ['a late notice', { steps: [sent], ...late }]] as const;
+
+  for (const route of routes) {
+    for (const [what, over] of whatever) {
+      it.each(['REJECTED', 'FAILED', 'BLOCKED', 'EXPIRED'])(`${route} with ${what}: %s is not sent`, (status) => {
+        expect(whereItIs({ route, tracking: track(status, over), gets: null })).toEqual({ state: 'NOT_SENT', title: 'It was not sent', line: 'Nothing was sent. Your money did not move.' });
+      });
+      it(`${route} with ${what}: RETURNED came back`, () => {
+        expect(whereItIs({ route, tracking: track('RETURNED', over), gets: null })).toEqual({ state: 'RETURNED', title: 'It came back', line: 'The money is back in your account.' });
+      });
+    }
+    it(`${route}: the refusal is told in the bank's words, also when only the payment read has it`, () => {
+      const payment = { status: 'REJECTED', reasonMessage: 'The receiving bank refused it.' };
+      expect(whereItIs({ route, tracking: track('SENT', { steps: [sent] }), payment, gets: null })).toEqual({ state: 'NOT_SENT', title: 'It was not sent', line: 'The receiving bank refused it.' });
+      expect(whereItIs({ route, tracking: undefined, payment, gets: null })?.state).toBe('NOT_SENT');
+    });
+    it(`${route}: a payment still with the network is on its way`, () => {
+      expect(whereItIs({ route, tracking: track('SENT'), payment: { status: 'PENDING' }, gets: null })).toMatchObject({ state: 'MOVING', title: 'On its way' });
+    });
+  }
+
+  it('nothing is said while nothing was read', () => {
+    expect(whereItIs({ route: 'SWIFT', tracking: undefined, gets: null })).toBeNull();
   });
 });
