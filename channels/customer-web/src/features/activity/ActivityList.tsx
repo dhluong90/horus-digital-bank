@@ -6,9 +6,10 @@ import { AppBar } from '../../components/Chrome';
 import { Icon, type IconName } from '../../components/Icon';
 import { formatMoney } from '../../money';
 import { t } from '../../i18n';
+import { routeOfType } from '../overseas/logic';
 import { HeldRow } from '../hold/Held';
 import { AccountSheet } from './AccountSheet';
-import { clock, entryInstant, groupByDay, methodLabel, signed } from './format';
+import { entryInstant, groupByDay, methodLabel, rowClock, signed } from './format';
 
 export type Opened = { kind: 'payment'; paymentId: string } | { kind: 'entry'; accountId: string; reference: string };
 
@@ -137,15 +138,16 @@ function Body({ accountId, held, heldLoading, onOpen }: { accountId: string; hel
 /** A payment still on its way: the server's words for where it stands, plain text under the name. */
 function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => void }) {
   const out = payment.amount ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : undefined;
+  const abroad = routeOfType(payment.paymentType) !== null;
   return (
     <li className="row act-li">
       <button type="button" className="rowbtn" onClick={onOpen}>
         <span className="ic-arch tone-wait">
-          <Icon name="clock" />
+          <Icon name={abroad ? 'plane' : 'clock'} />
         </span>
         <span className="m">
           <span className="t">{payment.payeeName ?? methodLabel(payment.paymentType)}</span>
-          <span className="s">{t('activity.line.progress', { what: payment.progress.headline || methodLabel(payment.paymentType), time: clock(payment.createdAt) })}</span>
+          <span className="s">{t('activity.line.progress', { what: payment.progress.headline || methodLabel(payment.paymentType), time: rowClock(payment.createdAt) })}</span>
         </span>
         <span className="v">{out ? formatMoney(out) : ''}</span>
       </button>
@@ -155,6 +157,7 @@ function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => v
 
 function iconOf(e: ActEntry): { icon: IconName; tone: string } {
   if (e.payment && /BILL/.test(e.payment.paymentType ?? '')) return { icon: 'bill', tone: 'tone-bill' };
+  if (e.direction === 'DEBIT' && routeOfType(e.payment?.paymentType)) return { icon: 'plane', tone: 'tone-out' };
   if (e.direction === 'CREDIT') return { icon: e.payment ? 'undo' : 'down', tone: 'tone-in' };
   return e.payment ? { icon: 'send', tone: 'tone-out' } : { icon: 'bank', tone: 'tone-bank' };
 }
@@ -162,8 +165,12 @@ function iconOf(e: ActEntry): { icon: IconName; tone: string } {
 function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: string; onOpen: Props['onOpen'] }) {
   const { icon, tone } = iconOf(entry);
   const p = entry.payment;
-  const name = p?.payeeName ?? entry.counterpartyNameMasked ?? entry.description ?? t('activity.bank');
+  // The order of a payment abroad has no payee name, and the core's text for it is not for a customer.
+  const abroad = p && routeOfType(p.paymentType) ? methodLabel(p.paymentType) : undefined;
+  const name = p?.payeeName ?? entry.counterpartyNameMasked ?? abroad ?? entry.description ?? t('activity.bank');
   const what = p ? methodLabel(p.paymentType) : entry.counterpartyNameMasked && entry.description ? entry.description : t(entry.direction === 'CREDIT' ? 'activity.in' : 'activity.out');
+  // The type is already the name: say how far it got instead, in the bank's words.
+  const sub = name !== what ? what : abroad ? p?.progress.headline : undefined;
   const open = () => {
     if (p) onOpen({ kind: 'payment', paymentId: p.paymentId });
     else if (entry.reference) onOpen({ kind: 'entry', accountId, reference: entry.reference });
@@ -176,7 +183,7 @@ function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: st
       </span>
       <span className="m">
         <span className="t">{name}</span>
-        <span className="s">{t('activity.line', { what, time: clock(entryInstant(entry)) })}</span>
+        <span className="s">{sub ? t('activity.line', { what: sub, time: rowClock(entryInstant(entry)) }) : rowClock(entryInstant(entry))}</span>
       </span>
       <span className={entry.direction === 'CREDIT' ? 'v in' : 'v'}>{signed(entry.amount, entry.direction)}</span>
     </>
