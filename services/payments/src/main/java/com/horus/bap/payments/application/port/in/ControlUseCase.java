@@ -61,6 +61,9 @@ public interface ControlUseCase {
         Set<String> linkedCustomerIds
     ) {}
 
+    /** Refuses a time outside the bank's limit; null is the bank's own time. For a check before anything else is asked. */
+    void requireLapse(Long lapseAfterSeconds);
+
     ControlEvaluation evaluate(String tenantId, String partyId, String paymentType, String correlationId);
 
     PaymentControl setKillSwitch(SetKillSwitch command);

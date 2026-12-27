@@ -23,10 +23,12 @@ import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.application.service.PaymentUpdateHub;
 import com.horus.bap.paymentsbff.application.service.PaymentsService;
+import com.horus.bap.commons.web.ServiceTokenLimits;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.web.client.RestClient;
@@ -38,8 +40,9 @@ import tools.jackson.databind.ObjectMapper;
 class BeanConfig {
 
     @Bean
-    ServiceTokenProvider serviceTokens(ProcessProperties props, java.time.Clock clock) {
-        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock);
+    ServiceTokenProvider serviceTokens(ProcessProperties props, java.time.Clock clock, Environment env) {
+        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock,
+                ServiceTokenLimits.from(env));
     }
 
     @Bean

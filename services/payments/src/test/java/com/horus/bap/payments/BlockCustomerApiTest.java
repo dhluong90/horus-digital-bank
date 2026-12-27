@@ -265,6 +265,7 @@ class BlockCustomerApiTest {
         block(AISHA, "C-1001", "k-3", "{\"reason\":\"Scam alert\",\"lapseAfterSeconds\":600}").andExpect(status().isConflict());
         assertThat(rows("pay_payment_block")).isEqualTo(2);
 
+        when(customers.findHolderName("bank-a", "C-1002")).thenReturn(Optional.of("Lee Hui Min"));
         String approved = idOf(block(AISHA, "C-1002", "k-4", "{\"reason\":\"Scam alert\",\"lapseAfterSeconds\":60}")
             .andExpect(status().isCreated()));
         decide(DANIEL, approved, "approve", 1, "a-1", null).andExpect(status().isOk());
@@ -276,7 +277,7 @@ class BlockCustomerApiTest {
     @Test
     void aBlockFromAnEarlierReleaseKeepsItsEndAndIsReadApprovedAndLifted() throws Exception {
         for (String partyId : new String[] {null, "C-1001"}) {
-            String id = partyId == null ? "blk_all" : "blk_one";
+            String id = partyId == null ? "blk_00000000000000000000000ALL" : "blk_00000000000000000000000ONE";
             jdbc.sql("INSERT INTO pay_payment_block (tenant_id, block_id, party_id, status, reason, created_by, created_at, expires_at) "
                 + "VALUES ('bank-a', ?, ?, 'PENDING_APPROVAL', 'Hub incident', 'op-aisha', now() - interval '2 days', now() + interval '20 days')")
                 .params(java.util.Arrays.asList(id, partyId)).update();
@@ -365,7 +366,9 @@ class BlockCustomerApiTest {
         long limit = java.time.Duration.ofHours(24).toSeconds();
         List<String> refused = List.of("\"lapseAfterSeconds\":0", "\"lapseAfterSeconds\":-1", "\"lapseAfterSeconds\":" + (limit + 1),
             "\"expiresAt\":\"" + now.minusSeconds(1) + "\"", "\"expiresAt\":\"" + now.plusSeconds(limit + 600) + "\"",
-            "\"expiresAt\":\"2099-01-01T00:00:00Z\"");
+            "\"expiresAt\":\"2099-01-01T00:00:00Z\"",
+            // Both at once, each fine alone.
+            "\"expiresAt\":\"" + now.plusSeconds(600) + "\",\"lapseAfterSeconds\":600");
         int n = 0;
         for (String end : refused) {
             // A value outside the contract's own bounds is sent on purpose, so the contract check of the request is left out.
@@ -379,6 +382,7 @@ class BlockCustomerApiTest {
             }
         }
         assertThat(rows("pay_payment_block")).isZero();
+        assertThat(rows("pay_customer_lookup_audit")).isZero(); // refused before the customer was looked up
 
         // Nothing asked for is the bank's 24 hours. The longest time is allowed both ways, and the customer route has no field for an end time.
         old("ok-1", "{\"partyId\":\"C-1002\",\"reason\":\"Scam alert\",\"lapseAfterSeconds\":" + limit + "}").andExpect(status().isCreated());
@@ -417,11 +421,11 @@ class BlockCustomerApiTest {
     @Test
     void aBlockOfEveryCustomerFromAnEarlierReleaseIsListedAndLifted() throws Exception {
         jdbc.sql("INSERT INTO pay_payment_block (tenant_id, block_id, status, reason, created_by, created_at, expires_at, approved_by, "
-            + "approved_at, version) VALUES ('bank-a', 'blk_all', 'APPROVED', 'Hub incident', 'op-aisha', now(), now() + interval '1 day', "
+            + "approved_at, version) VALUES ('bank-a', 'blk_00000000000000000000000ALL', 'APPROVED', 'Hub incident', 'op-aisha', now(), now() + interval '1 day', "
             + "'op-x', now(), 2)").update();
         mvc.perform(get(BLOCKS).with(DANIEL)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-            .andExpect(jsonPath("$.data[0].blockId").value("blk_all")).andExpect(jsonPath("$.data[0].partyId").doesNotExist());
-        decide(DANIEL, "blk_all", "lift", 2, "l-1", "{\"reason\":\"Hub is back\"}").andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[0].blockId").value("blk_00000000000000000000000ALL")).andExpect(jsonPath("$.data[0].partyId").doesNotExist());
+        decide(DANIEL, "blk_00000000000000000000000ALL", "lift", 2, "l-1", "{\"reason\":\"Hub is back\"}").andExpect(status().isOk())
             .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("LIFTED"));
     }
 

@@ -2,6 +2,7 @@ package com.horus.bap.customerbff.config;
 
 import com.horus.bap.commons.session.SessionRefresher;
 import com.horus.bap.commons.session.SessionStore;
+import com.horus.bap.commons.web.ServiceTokenLimits;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.customerbff.adapter.out.identity.KeycloakIdentityProvider;
 import com.horus.bap.customerbff.adapter.out.identity.KeycloakProperties;
@@ -23,6 +24,7 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.web.client.RestClient;
@@ -52,9 +54,10 @@ class BeanConfig {
     }
 
     @Bean
-    ServiceTokenProvider serviceTokens(DownstreamProperties props, Clock clock) {
+    ServiceTokenProvider serviceTokens(DownstreamProperties props, Clock clock, Environment env) {
         var auth = props.serviceAuth();
-        return new ServiceTokenProvider(auth.tokenUri(), auth.clientId(), auth.clientSecret(), RestClient.builder(), clock);
+        return new ServiceTokenProvider(auth.tokenUri(), auth.clientId(), auth.clientSecret(), RestClient.builder(), clock,
+                ServiceTokenLimits.from(env));
     }
 
     @Bean

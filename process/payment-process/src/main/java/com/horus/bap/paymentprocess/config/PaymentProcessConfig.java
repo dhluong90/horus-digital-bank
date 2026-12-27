@@ -2,6 +2,7 @@ package com.horus.bap.paymentprocess.config;
 
 import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
+import com.horus.bap.commons.web.ServiceTokenLimits;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.paymentprocess.adapter.in.kafka.OrderEventConsumer;
@@ -62,6 +63,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -123,8 +125,9 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ServiceTokenProvider serviceTokenProvider(DownstreamProperties props, Clock clock) {
-        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock);
+    ServiceTokenProvider serviceTokenProvider(DownstreamProperties props, Clock clock, Environment env) {
+        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock,
+                ServiceTokenLimits.from(env));
     }
 
     @Bean

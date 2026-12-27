@@ -156,6 +156,7 @@ class ControlController {
         requireCustomerNumber(partyId);
         String reason = requireReason(body == null ? null : body.reason());
         refuseUnknown(body.unknown());
+        controls.requireLapse(body.lapseAfterSeconds());
         Caller caller = Caller.current();
         String actor = actorOf(caller);
         // Read before the transaction, judged inside it: no HTTP while a connection is held, and a replay gives the first answer.

@@ -147,20 +147,32 @@ public class ControlService implements ControlUseCase {
 
     /** One limit for both ways to give the end time, by the database clock. */
     private Instant endOf(CreateBlock c, Instant now) {
+        if (c.expiresAt() != null && c.lapseAfterSeconds() != null) {
+            throw ProblemException.validation("expiresAt", "give either expiresAt or lapseAfterSeconds, not both");
+        }
         Instant latest = now.plus(blockLapse);
         if (c.expiresAt() != null) {
             if (!c.expiresAt().isAfter(now) || c.expiresAt().isAfter(latest)) {
-                throw ProblemException.validation("expiresAt", "must be later than now and at most " + blockLapse.toHours() + " hours away");
+                throw ProblemException.validation("expiresAt", "must be later than now and at most " + inWords(blockLapse) + " away");
             }
             return c.expiresAt();
         }
         if (c.lapseAfterSeconds() == null) {
             return latest;
         }
-        if (c.lapseAfterSeconds() < 1 || c.lapseAfterSeconds() > blockLapse.toSeconds()) {
+        requireLapse(c.lapseAfterSeconds());
+        return now.plusSeconds(c.lapseAfterSeconds());
+    }
+
+    @Override
+    public void requireLapse(Long lapseAfterSeconds) {
+        if (lapseAfterSeconds != null && (lapseAfterSeconds < 1 || lapseAfterSeconds > blockLapse.toSeconds())) {
             throw ProblemException.validation("lapseAfterSeconds", "must be between 1 and " + blockLapse.toSeconds());
         }
-        return now.plusSeconds(c.lapseAfterSeconds());
+    }
+
+    private static String inWords(Duration d) {
+        return d.toSeconds() % 3600 == 0 ? d.toHours() + " hours" : d.toSeconds() + " seconds";
     }
 
     @Override

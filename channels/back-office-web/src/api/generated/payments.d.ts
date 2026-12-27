@@ -3362,7 +3362,7 @@ export interface components {
             lapseAfterSeconds?: number;
             /**
              * Format: date-time
-             * @description The end time, instead of `lapseAfterSeconds`. Later than now and within the same limit as `lapseAfterSeconds`; else `422 VALIDATION_FAILED`.
+             * @description The end time, instead of `lapseAfterSeconds`. Later than now and within the same limit as `lapseAfterSeconds`; else `422 VALIDATION_FAILED`, as for a request with both.
              */
             expiresAt?: string;
         };
