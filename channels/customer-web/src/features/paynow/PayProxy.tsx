@@ -116,6 +116,7 @@ export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExi
     setLookup(null);
     setPaymentId(null);
     setRejection(null);
+    attempt.dismiss();
     setText('');
     setStep('to');
   };
@@ -133,12 +134,16 @@ export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExi
 
   if (notice) {
     const retry = notice.tone === 'wait';
+    // At the review only the name check has run out, so a saved payee is still good. Anywhere else the payee itself failed the check.
+    const sameSaved = !!payee && step === 'review';
+    const change = t(mode === 'qr' ? 'reject.scanAgain' : sameSaved ? 'reject.checkAgain' : 'acct.changeNumber');
+    const onChange = payee && !sameSaved ? choosePayee : restart;
     return (
       <NoticeView
         title={notice.title}
         body={notice.body}
         tone={notice.tone}
-        primary={{ label: retry ? t('common.retry') : t(mode === 'qr' ? 'reject.scanAgain' : 'acct.changeNumber'), disabled: retry && attempt.waiting, onClick: retry && step === 'to' ? () => check() : restart }}
+        primary={{ label: retry ? t('common.retry') : change, disabled: retry && attempt.waiting, onClick: retry ? (step === 'to' ? () => check() : restart) : onChange }}
         secondary={{ label: t('reject.close'), onClick: onExit }}
       />
     );

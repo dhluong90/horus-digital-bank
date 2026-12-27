@@ -26,18 +26,24 @@ beforeAll(() => server.listen());
 beforeEach(() => {
   checked = [];
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  server.resetHandlers();
+});
 afterAll(() => server.close());
 
 const press = async (name: string | RegExp) => userEvent.click(await screen.findByRole('button', { name }));
-/** Pays S$5 to the saved payee; the bank refuses it with this code. */
-const refusedWith = async (code: string) => {
-  reasonCode = code;
+const open = () =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <PayProxy mode="proxy" accounts={accounts} payee={saved} onExit={() => {}} />
     </QueryClientProvider>,
   );
+const problem = (status: number, code: string) => HttpResponse.json({ status, code, title: 'Raw title' }, { status, headers: { 'Content-Type': 'application/problem+json' } });
+/** Pays S$5 to the saved payee; the bank refuses it with this code. */
+const refusedWith = async (code: string) => {
+  reasonCode = code;
+  open();
   await press('Continue');
   await press('5');
   await press('Review');
@@ -62,5 +68,38 @@ it('still checks the saved payee again when only the name check has to be repeat
   await refusedWith('NAME_MISMATCH');
   await userEvent.click(await screen.findByRole('button', { name: /check the name again/i }, { timeout: 5000 }));
   await waitFor(() => expect(checked).toHaveLength(2));
+  expect(checked[1]).toEqual(checked[0]);
+});
+
+it('lets the customer change the number of a saved payee whose name check failed (#682)', async () => {
+  let tries = 0;
+  server.use(
+    http.post('*/v1/payments/proxy-lookups', () => {
+      tries += 1;
+      return problem(404, 'PROXY_NOT_FOUND');
+    }),
+  );
+  open();
+  await press('Change the number');
+  expect(await screen.findByRole('textbox')).toHaveValue('');
+  expect(tries).toBe(1);
+
+  server.resetHandlers();
+  await userEvent.type(screen.getByRole('textbox'), '91234567');
+  await press('Check the name');
+  await screen.findByTestId('lookup-name');
+  expect(checked).toEqual([{ method: 'PAYNOW_MOBILE', value: '+6591234567' }]);
+});
+
+it('checks a saved payee again, and says so, when only its name check is no longer valid', async () => {
+  server.use(http.post('*/v1/payments', () => problem(409, 'PROXY_LOOKUP_EXPIRED')));
+  open();
+  await press('Continue');
+  await press('5');
+  await press('Review');
+  await press(/^(Send|Pay) S\$5/);
+  await press('Check the name again');
+  await screen.findByTestId('lookup-name');
+  expect(checked).toHaveLength(2);
   expect(checked[1]).toEqual(checked[0]);
 });
