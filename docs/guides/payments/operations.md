@@ -33,7 +33,7 @@ The hold ends 24 hours after it began (`HELD_PAYMENT_EXPIRY_HOURS`). A waiting p
 | `412` | The proposal changed since it was read. Read it again |
 | `422 FOUR_EYES_REQUIRED` | The person who proposed cannot decide, nor anyone who holds a customer id the proposer also holds |
 
-Who proposed, who decided, when, why and the outcome are in the decision itself and in the table `pay_held_payment_audit`, which can only be added to. The table also records refused attempts: the person, the step and the code. The payment trace shows who and the outcome, never the reason, because a viewer reads it.
+Who proposed, who decided, when, why and the outcome are in the decision itself and in the table `pay_held_payment_audit`, which can only be added to. The table also records refused attempts by a signed-in operator who holds the scope: a wrong role, the same person twice, the person's own payment or a missing `linked_customer_id`, with the person, the step and the code. A call without the scope is refused with `403` and is not recorded. The payment trace shows who and the outcome, never the reason, because a viewer reads it.
 
 A payment held before this release can only be refused (`409 HELD_PAYMENT_RELEASE_NOT_ALLOWED` for a release). The old service route `POST /api/v2/payment-orders/{paymentId}:clear-review` releases nothing any more: it answers `409 PAYMENT_STATE_CONFLICT`, is recorded with the calling client and logged as a warning. An integration that called it must use the decision routes.
 

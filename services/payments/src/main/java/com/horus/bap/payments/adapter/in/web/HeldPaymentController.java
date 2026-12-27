@@ -9,6 +9,7 @@ import com.horus.bap.payments.application.port.in.HeldPaymentUseCase;
 import com.horus.bap.payments.application.port.in.HeldPaymentUseCase.Decide;
 import com.horus.bap.payments.application.port.in.HeldPaymentUseCase.Operator;
 import com.horus.bap.payments.application.port.in.HeldPaymentUseCase.Propose;
+import com.horus.bap.payments.application.port.in.HeldPaymentUseCase.Step;
 import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.config.OpsAccess;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision;
@@ -70,13 +71,14 @@ class HeldPaymentController {
     }
 
     @PostMapping
-    @PreAuthorize(OpsAuth.HELD_MAKE)
+    @PreAuthorize(OpsAuth.HELD_COMMAND)
     ResponseEntity<DecisionDto> propose(@RequestHeader("Idempotency-Key") String key, @RequestBody ProposeRequest b, Authentication auth) {
+        String tenant = Caller.current().tenantId();
+        Operator maker = operator(auth);
+        decisions.requireRole(tenant, Step.PROPOSE, b.paymentId(), maker);
         String paymentId = text("paymentId", b.paymentId(), 64);
         Outcome outcome = oneOf(Outcome.class, "outcome", text("outcome", b.outcome(), 64));
         String reason = text("reason", b.reason(), MAX_REASON);
-        String tenant = Caller.current().tenantId();
-        Operator maker = operator(auth);
         return answer(idempotent.execute(tenant, "proposeHeldPaymentDecision", key,
                 String.join("|", "propose", maker.person().id(), paymentId, outcome.name(), reason), 201, DecisionDto.class,
                 () -> DecisionDto.of(decisions.propose(new Propose(tenant, paymentId, outcome, reason, maker, Correlation.current())))));
@@ -102,33 +104,36 @@ class HeldPaymentController {
     }
 
     @PostMapping("/{decisionId}:approve")
-    @PreAuthorize(OpsAuth.HELD_CHECK)
+    @PreAuthorize(OpsAuth.HELD_COMMAND)
     ResponseEntity<DecisionDto> approve(@PathVariable String decisionId, @RequestHeader("Idempotency-Key") String key,
                                         @RequestHeader(value = "If-Match", required = false) String ifMatch, Authentication auth) {
-        long expected = BlockVersion.parse(ifMatch);
         String tenant = Caller.current().tenantId();
         Operator checker = operator(auth);
+        decisions.requireRole(tenant, Step.APPROVE, decisionId, checker);
+        long expected = BlockVersion.parse(ifMatch);
         return answer(idempotent.execute(tenant, "approveHeldPaymentDecision", key,
                 String.join("|", "approve", checker.person().id(), decisionId, String.valueOf(expected)), 200, DecisionDto.class,
                 () -> DecisionDto.of(decisions.approve(new Decide(tenant, decisionId, expected, null, checker, Correlation.current())))));
     }
 
     @PostMapping("/{decisionId}:reject")
-    @PreAuthorize(OpsAuth.HELD_CHECK)
+    @PreAuthorize(OpsAuth.HELD_COMMAND)
     ResponseEntity<DecisionDto> reject(@PathVariable String decisionId, @RequestHeader("Idempotency-Key") String key,
                                        @RequestHeader(value = "If-Match", required = false) String ifMatch, @RequestBody RejectRequest b,
                                        Authentication auth) {
-        long expected = BlockVersion.parse(ifMatch);
-        String reason = text("reason", b.reason(), MAX_REASON);
         String tenant = Caller.current().tenantId();
         Operator checker = operator(auth);
+        decisions.requireRole(tenant, Step.REJECT, decisionId, checker);
+        long expected = BlockVersion.parse(ifMatch);
+        String reason = text("reason", b.reason(), MAX_REASON);
         return answer(idempotent.execute(tenant, "rejectHeldPaymentDecision", key,
                 String.join("|", "reject", checker.person().id(), decisionId, String.valueOf(expected), reason), 200, DecisionDto.class,
                 () -> DecisionDto.of(decisions.reject(new Decide(tenant, decisionId, expected, reason, checker, Correlation.current())))));
     }
 
+    /** The caller, whatever the role. {@code requireRole} runs before the request is checked and before a stored answer can be replayed. */
     private Operator operator(Authentication auth) {
-        return new Operator(access.actor(auth), LinkedCustomers.ofCaller(linkProps));
+        return new Operator(access.operator(auth), LinkedCustomers.ofCaller(linkProps));
     }
 
     private static String text(String field, String value, int max) {

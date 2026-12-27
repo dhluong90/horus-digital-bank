@@ -265,6 +265,48 @@ class HeldPaymentDecisionApiTest {
         assertThat(decision(id)).isEqualTo("PENDING_APPROVAL");
     }
 
+    /** A signed-in operator with the scope and the wrong role leaves a row; a call without the scope or without a person does not. */
+    @Test
+    void aWrongRoleIsRecordedForEachCommand() throws Exception {
+        held(pmt("RA"));
+        propose(daniel(), "p1", pmt("RA"), "RELEASE").andExpect(status().isForbidden()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FORBIDDEN")).andExpect(jsonPath("$.detail").value("The token does not allow this operation."));
+        assertThat(refused(pmt("RA"))).containsExactly("PROPOSE daniel FORBIDDEN");
+
+        propose(aisha(), "p2", pmt("RA"), "RELEASE").andExpect(status().isCreated());
+        String id = jdbc.sql("SELECT decision_id FROM pay_held_payment_decision WHERE payment_id = ?").param(pmt("RA")).query(String.class).single();
+        approve(operator("ben", MAKER), "p3", id).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        reject(operator("mei", "payments-ops-viewer"), "p4", id).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        approve(operator("noa"), "p5", id).andExpect(status().isForbidden());
+        List<String> rows = List.of("PROPOSE daniel FORBIDDEN", "APPROVE ben FORBIDDEN", "REJECT mei FORBIDDEN", "APPROVE noa FORBIDDEN");
+        assertThat(refused(pmt("RA"))).containsExactlyElementsOf(rows);
+
+        RequestPostProcessor noScope = person("bank-a", "daniel", List.of(MAKER, CHECKER), List.of("NONE"), "SCOPE_payments:operator");
+        for (RequestPostProcessor who : List.of(noScope, SERVICE)) {
+            propose(who, "p6", pmt("RA"), "RELEASE").andExpect(status().isForbidden());
+            approve(who, "p7", id).andExpect(status().isForbidden());
+            reject(who, "p8", id).andExpect(status().isForbidden());
+        }
+        assertThat(refused(pmt("RA"))).containsExactlyElementsOf(rows);
+        assertThat(state(pmt("RA"))).isEqualTo("PENDING_REVIEW");
+        assertThat(decision(id)).isEqualTo("PENDING_APPROVAL");
+    }
+
+    /** The role comes before everything else: no hint about the request or the decision, and no stored answer for a role taken away. */
+    @Test
+    void aWrongRoleLearnsNothing() throws Exception {
+        held(pmt("RB"));
+        propose(aisha(), "q1", pmt("RB"), "RELEASE").andExpect(status().isCreated());
+        propose(operator("aisha", CHECKER), "q1", pmt("RB"), "RELEASE").andExpect(status().isForbidden());
+        String id = jdbc.sql("SELECT decision_id FROM pay_held_payment_decision WHERE payment_id = ?").param(pmt("RB")).query(String.class).single();
+        approve(operator("ben", MAKER), "q2", "hpd_unknown").andExpect(status().isForbidden());
+        mvc.perform(post(URL + "/" + id + ":approve").with(operator("ben", MAKER)).header("Idempotency-Key", "q3")).andExpect(status().isForbidden());
+        send(URL, daniel(), "q4", "{}").andExpect(status().isForbidden());
+        approve(daniel(), "q5", id).andExpect(status().isOk());
+        approve(operator("daniel", MAKER), "q5", id).andExpect(status().isForbidden());
+        assertThat(refused(pmt("RB"))).containsExactly("PROPOSE aisha FORBIDDEN", "APPROVE ben FORBIDDEN", "APPROVE daniel FORBIDDEN");
+    }
+
     @Test
     void nobodyDecidesTheirOwnProposalEvenWithBothRoles() throws Exception {
         held(pmt("05"));

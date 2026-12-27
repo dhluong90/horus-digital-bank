@@ -23,9 +23,20 @@ public interface HeldPaymentUseCase {
     record Decide(String tenantId, String decisionId, long expectedVersion, String reason, Operator checker, String correlationId) {
     }
 
+    /** The three commands, named as in the audit row of a refused attempt. */
+    enum Step { PROPOSE, APPROVE, REJECT }
+
     /** {@code secondsLeft} is null once the proposal no longer waits. */
     record View(HeldPaymentDecision decision, Long secondsLeft) {
     }
+
+    /**
+     * Refuses with 403 a person without the role of the step, and records the attempt when the payment or decision exists. The commands
+     * check it themselves too; a caller runs it first, so that a request is not examined and a stored answer not replayed without the role.
+     *
+     * @param id the payment for PROPOSE, the decision for the other two; may be null or unknown
+     */
+    void requireRole(String tenantId, Step step, String id, Operator operator);
 
     View propose(Propose command);
 

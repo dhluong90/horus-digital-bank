@@ -1132,7 +1132,7 @@ export interface paths {
         put?: never;
         /**
          * Propose a decision on a held payment
-         * @description The maker proposes to release a payment held for a check, or to refuse it, and gives a reason. The payment does not move until a different person with the checker role approves. One proposal at most waits per payment (`409 HELD_PAYMENT_DECISION_WAITING`). The hold keeps running while a proposal waits: `holdEndsAt` is its end and `secondsLeft` the time left. After the end nothing can be proposed or decided (`409 HELD_PAYMENT_TIME_ENDED`). A payment held before decisions by two people existed can only be refused: a release answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`. An operator who is the paying customer is refused (`403 OPERATOR_IS_PARTY`), as is a token without the linked-customer claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Emits `payments.held-payment-decision.proposed.v1` and writes an audit row. A refused attempt (role, paying customer, missing claim) is recorded too.
+         * @description The maker proposes to release a payment held for a check, or to refuse it, and gives a reason. The payment does not move until a different person with the checker role approves. One proposal at most waits per payment (`409 HELD_PAYMENT_DECISION_WAITING`). The hold keeps running while a proposal waits: `holdEndsAt` is its end and `secondsLeft` the time left. After the end nothing can be proposed or decided (`409 HELD_PAYMENT_TIME_ENDED`). A payment held before decisions by two people existed can only be refused: a release answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`. An operator who is the paying customer is refused (`403 OPERATOR_IS_PARTY`), as is a token without the linked-customer claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Emits `payments.held-payment-decision.proposed.v1` and writes an audit row. An attempt on an existing payment by a signed-in operator who holds the scope but not the maker role, who is the paying customer, or whose token lacks the claim is refused and recorded too. A call without the scope is refused with `403` and not recorded.
          */
         post: operations["proposeHeldPaymentDecision"];
         delete?: never;
@@ -1172,7 +1172,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposed decision on a held payment
-         * @description A different person with the checker role approves, and the payment moves in the same transaction: a release moves it to `VALIDATED` (`payments.order.screened.v2`), a refusal to `BLOCKED` (`payments.order.blocked.v2`). Of two approvals at once one succeeds; the other answers `412` or `409`. After `holdEndsAt` the answer is `409 HELD_PAYMENT_TIME_ENDED` and the payment does not move. Emits `payments.held-payment-decision.approved.v1` and writes an audit row with both people. The proposer, or anyone who holds a customer identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`; such a refusal is recorded. A release of a payment held before decisions by two people existed answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`.
+         * @description A different person with the checker role approves, and the payment moves in the same transaction: a release moves it to `VALIDATED` (`payments.order.screened.v2`), a refusal to `BLOCKED` (`payments.order.blocked.v2`). Of two approvals at once one succeeds; the other answers `412` or `409`. After `holdEndsAt` the answer is `409 HELD_PAYMENT_TIME_ENDED` and the payment does not move. Emits `payments.held-payment-decision.approved.v1` and writes an audit row with both people. The proposer, or anyone who holds a customer identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`. That refusal is recorded, as is one for a missing checker role (`403`); a call without the scope is refused with `403` and not recorded. A release of a payment held before decisions by two people existed answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`.
          */
         post: operations["approveHeldPaymentDecision"];
         delete?: never;
@@ -1192,7 +1192,7 @@ export interface paths {
         put?: never;
         /**
          * Turn down a proposed decision on a held payment
-         * @description A different person with the checker role turns the proposal down with a reason. The payment stays held, its time keeps running, and a maker can propose again. Emits `payments.held-payment-decision.rejected.v1` and writes an audit row with both people. The proposer, or anyone who holds a customer identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`; such a refusal is recorded.
+         * @description A different person with the checker role turns the proposal down with a reason. The payment stays held, its time keeps running, and a maker can propose again. Emits `payments.held-payment-decision.rejected.v1` and writes an audit row with both people. The proposer, or anyone who holds a customer identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`. That refusal is recorded, as is one for a missing checker role (`403`); a call without the scope is refused with `403` and not recorded.
          */
         post: operations["rejectHeldPaymentDecision"];
         delete?: never;

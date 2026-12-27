@@ -5,7 +5,6 @@ import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.payments.application.port.in.HeldPaymentTimes;
 import com.horus.bap.payments.application.port.in.HeldPaymentUseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
-import com.horus.bap.payments.application.port.in.OrderV2UseCase.Step;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Transition;
 import com.horus.bap.payments.application.port.in.Paged;
 import com.horus.bap.payments.application.port.out.HeldPaymentDecisionStore;
@@ -58,9 +57,34 @@ public class HeldPaymentService implements HeldPaymentUseCase {
     }
 
     @Override
+    public void requireRole(String tenantId, Step step, String id, Operator operator) {
+        OpsRole role = step == Step.PROPOSE ? OpsRole.MAKER : OpsRole.CHECKER;
+        if (operator != null && operator.person() != null && operator.person().has(role)) {
+            return;
+        }
+        // The body the API answers for every refused token, so a wrong role reads the same with or without a record.
+        ProblemException refusal = new ProblemException(403, "FORBIDDEN", "Forbidden", "The token does not allow this operation.");
+        Attempt attempt = id == null ? null : attempt(tenantId, step, id, operator);
+        if (attempt == null) {
+            LOG.warn("a {} on an unknown payment or decision was refused: the {} role is missing", step, role);
+            throw refusal;
+        }
+        throw refused(attempt, "FORBIDDEN", refusal);
+    }
+
+    /** What a refused attempt was about; null when the bank has no such payment or decision. */
+    private Attempt attempt(String tenantId, Step step, String id, Operator operator) {
+        if (step == Step.PROPOSE) {
+            return orders.find(tenantId, id).map(o -> new Attempt(tenantId, id, null, null, operator, step.name())).orElse(null);
+        }
+        return store.find(tenantId, id).map(d -> new Attempt(tenantId, d.paymentId(), id, d.outcome(), operator, step.name())).orElse(null);
+    }
+
+    @Override
     public View propose(Propose c) {
-        Attempt attempt = new Attempt(c.tenantId(), c.paymentId(), null, c.outcome(), c.maker(), "PROPOSE");
-        OpsActor maker = require(attempt, OpsRole.MAKER);
+        Attempt attempt = new Attempt(c.tenantId(), c.paymentId(), null, c.outcome(), c.maker(), Step.PROPOSE.name());
+        requireRole(c.tenantId(), Step.PROPOSE, c.paymentId(), c.maker());
+        OpsActor maker = c.maker().person();
         PaymentOrderV2 order = orders.findForUpdate(c.tenantId(), c.paymentId())
                 .orElseThrow(() -> new OrderNotFound(c.paymentId()));
         requireNotParty(attempt, order);
@@ -78,7 +102,7 @@ public class HeldPaymentService implements HeldPaymentUseCase {
 
     @Override
     public View approve(Decide c) {
-        Locked locked = lock(c, "APPROVE");
+        Locked locked = lock(c, Step.APPROVE);
         Instant now = locked.now();
         if (locked.decision().outcome() == Outcome.RELEASE && holds.findHold(c.tenantId(), locked.decision().paymentId()).isEmpty()) {
             throw releaseNotAllowed(locked.decision().paymentId());
@@ -87,15 +111,15 @@ public class HeldPaymentService implements HeldPaymentUseCase {
         steps.save(approved);
         steps.record(approved, approved.decidedBy(), OpsRole.CHECKER.name(), approved.reason(), now, c.correlationId());
         // The decision is stored as APPROVED before the order moves, so the hook below finds no waiting proposal to lapse.
-        Transition move = approved.outcome() == Outcome.RELEASE ? Transition.of(Step.CLEAR_REVIEW)
-                : new Transition(Step.BLOCK, REFUSED, null, null);
+        Transition move = approved.outcome() == Outcome.RELEASE ? Transition.of(OrderV2UseCase.Step.CLEAR_REVIEW)
+                : new Transition(OrderV2UseCase.Step.BLOCK, REFUSED, null, null);
         transitions.transition(c.tenantId(), approved.paymentId(), move, c.correlationId());
         return view(approved, now);
     }
 
     @Override
     public View reject(Decide c) {
-        Locked locked = lock(c, "REJECT");
+        Locked locked = lock(c, Step.REJECT);
         HeldPaymentDecision rejected = locked.decision().rejected(personOf(c.checker().person()), c.reason(), locked.now());
         steps.save(rejected);
         steps.record(rejected, rejected.decidedBy(), OpsRole.CHECKER.name(), c.reason(), locked.now(), c.correlationId());
@@ -141,11 +165,12 @@ public class HeldPaymentService implements HeldPaymentUseCase {
     }
 
     /** The waiting decision, locked after its order, once this person may decide it and there is time left. */
-    private Locked lock(Decide c, String step) {
+    private Locked lock(Decide c, Step step) {
+        requireRole(c.tenantId(), step, c.decisionId(), c.checker());
         HeldPaymentDecision found = store.find(c.tenantId(), c.decisionId()).orElseThrow(() -> notFound(c.decisionId()));
         String paymentId = found.paymentId();
-        Attempt attempt = new Attempt(c.tenantId(), paymentId, c.decisionId(), found.outcome(), c.checker(), step);
-        OpsActor checker = require(attempt, OpsRole.CHECKER);
+        Attempt attempt = new Attempt(c.tenantId(), paymentId, c.decisionId(), found.outcome(), c.checker(), step.name());
+        OpsActor checker = c.checker().person();
         PaymentOrderV2 order = orders.findForUpdate(c.tenantId(), paymentId).orElseThrow(() -> new OrderNotFound(paymentId));
         HeldPaymentDecision d = store.findForUpdate(c.tenantId(), c.decisionId()).orElseThrow(() -> notFound(c.decisionId()));
         if (d.version() != c.expectedVersion()) {
@@ -169,15 +194,6 @@ public class HeldPaymentService implements HeldPaymentUseCase {
         // The stored end, the one the end of an undecided hold is checked against too.
         requireTime(times.holdOf(order.tenantId(), order.paymentId(), order.updatedAt()), order.paymentId(), now);
         return new Locked(d, now);
-    }
-
-    private OpsActor require(Attempt a, OpsRole role) {
-        Operator operator = a.operator();
-        if (operator == null || operator.person() == null || !operator.person().has(role)) {
-            throw refused(a, "FORBIDDEN", new ProblemException(403, "FORBIDDEN", "Forbidden",
-                    "This step needs the " + role.name().toLowerCase(java.util.Locale.ROOT) + " role."));
-        }
-        return operator.person();
     }
 
     private void requireNotParty(Attempt a, PaymentOrderV2 order) {
