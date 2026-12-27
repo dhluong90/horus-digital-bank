@@ -28,12 +28,14 @@ public class TraceService implements TraceUseCase {
     private final Transactions tx;
     private final OpsProperties props;
     private final Clock clock;
+    private final MaskedPayees payees;
 
-    public TraceService(TraceStore store, Transactions tx, OpsProperties props, Clock clock) {
+    public TraceService(TraceStore store, Transactions tx, OpsProperties props, Clock clock, MaskedPayees payees) {
         this.store = store;
         this.tx = tx;
         this.props = props;
         this.clock = clock;
+        this.payees = payees;
     }
 
     @Override
@@ -45,8 +47,9 @@ public class TraceService implements TraceUseCase {
         OpsSupport.Position after = OpsSupport.decode(cursor);
         List<TraceStore.OrderRow> rows = store.search(tenantId, q, after == null ? null : after.at(), after == null ? null : after.id(), n + 1);
         List<TraceStore.OrderRow> page = rows.size() > n ? rows.subList(0, n) : rows;
+        Map<String, String> names = payees.of(tenantId, page.stream().map(TraceStore.OrderRow::paymentId).toList());
         List<Hit> hits = page.stream().map(r -> new Hit(r.paymentId(), r.paymentType(), r.partyId(), r.status(), r.currency(), r.amountMinor(),
-                r.endToEndId(), r.hubReference(), HolderNameMask.mask(r.debtorName()), HolderNameMask.mask(r.creditorName()), r.createdAt(),
+                r.endToEndId(), r.hubReference(), HolderNameMask.mask(r.debtorName()), names.get(r.paymentId()), r.createdAt(),
                 r.repairCaseId())).toList();
         String next = rows.size() > n ? OpsSupport.encode(page.get(n - 1).createdAt(), page.get(n - 1).paymentId()) : null;
         return new Paged<>(hits, next);
@@ -97,7 +100,7 @@ public class TraceService implements TraceUseCase {
         Map<String, Object> created = new TreeMap<>();
         created.put("paymentType", o.paymentType());
         created.put("debtorName", unmasked ? o.debtorName() : HolderNameMask.mask(o.debtorName()));
-        created.put("creditorName", unmasked ? o.creditorName() : HolderNameMask.mask(o.creditorName()));
+        created.put("creditorName", unmasked && o.creditorName() != null ? o.creditorName() : payees.of(tenantId, paymentId));
         Step createdStep = new Step(o.createdAt(), "PROCESS", "Order created", null, created);
         for (TraceStore.OrderEvent ev : store.orderEvents(tenantId, paymentId)) {
             Map<String, Object> d = new TreeMap<>();

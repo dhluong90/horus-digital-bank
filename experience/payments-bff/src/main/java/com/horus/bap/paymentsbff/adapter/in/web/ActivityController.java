@@ -149,7 +149,7 @@ class ActivityController {
         return noStore(receipt);
     }
 
-    /** The same receipt as plain text, for the customer to keep or share. Only the customer's own facts; the payee stays masked. */
+    /** The same receipt as plain text, for the customer to keep or share. Only the customer's own facts, with the payee as {@code payments} names it: a person masked, a biller in full. */
     @GetMapping(value = "/{paymentId}/receipt", produces = MediaType.TEXT_PLAIN_VALUE)
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
     ResponseEntity<String> receiptText(@PathVariable String paymentId) {

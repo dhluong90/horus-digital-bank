@@ -230,6 +230,8 @@ class OpsApiTest {
     @Test
     void anUnknownOrderIsResolvedAsSettledFromTheHubAnswerAndApprovedByASecondPerson() throws Exception {
         unknownOrder();
+        // As the payment process leaves it: the payee is the name typed with the account number, and no checked name is stored (#723).
+        jdbc.sql("UPDATE pay_order SET creditor_display_name = NULL, creditor = creditor || '{\"name\":\"Lim Mei Ling\"}'::jsonb").update();
         mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].paymentId").value(P1)).andExpect(jsonPath("$.data[0].kind").value("UNKNOWN_OUTCOME"));
 
@@ -274,7 +276,7 @@ class OpsApiTest {
         assertThat(jdbc.sql("SELECT body FROM pay_alert WHERE kind = 'REPAIR_RESOLVED' AND party_id = 'C-1001' AND payment_id = ?").param(P1)
                 .query(String.class).single()).startsWith("SGD 250.00.").contains("went through");
         assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(String.class).single())
-                .contains("REPAIR_RESOLVED").contains("C-1001");
+                .contains("REPAIR_RESOLVED").contains("C-1001").contains("Lim M*** L***").doesNotContain("Mei Ling");
         // The same key again returns the first result.
         // (a replay of approve is answered from the stored result)
     }
@@ -449,21 +451,32 @@ class OpsApiTest {
                 MatchEngine.totalsOfLines(lines), lines, List.of(), 0);
     }
 
-    /** A bill payment names no person, so the order keeps no display name; the biller is in its creditor. The search names it, masked like any payee. */
+    /**
+     * A bill payment names no person, so the order keeps no display name; the biller is in its creditor. The search names it in full: a company of the
+     * bank's list. An account payee reads masked, in the search and the trace, and only masked in an unmasked export without a checked name (#723).
+     */
     @Test
-    void theSearchNamesTheBillerOfABillPaymentAndStillMasksIt() throws Exception {
+    void theSearchAndTheTraceNameABillerInFullAndAnAccountPayeeMasked() throws Exception {
         unknownOrder();
         jdbc.sql("""
-                UPDATE pay_order SET payment_type = 'BILL_PAYMENT', creditor_display_name = NULL,
+                UPDATE pay_order SET payment_type = 'BILL_PAYMENT', creditor_display_name = 'Typed Name',
                        creditor = '{"kind":"BILLER","billerCode":"ISLANDTEL","name":"Island Telco"}'::jsonb
                 WHERE payment_id = ?""").param(P1).update();
         mvc.perform(get("/api/v1/ops/payments?reference=" + E2E).with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.data[0].paymentId").value(P1)).andExpect(jsonPath("$.data[0].creditorName").value("Island T***"));
-        // An account payee is still named only by what the order holds: nothing held, nothing shown.
-        jdbc.sql("UPDATE pay_order SET creditor = '{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"}'::jsonb, payment_type = 'SG_FAST_ACCOUNT' WHERE payment_id = ?")
+                .andExpect(jsonPath("$.data[0].paymentId").value(P1)).andExpect(jsonPath("$.data[0].creditorName").value("Island Telco"));
+        // The unmasked export names the biller too, never a name sent with the validation.
+        mvc.perform(post("/api/v1/ops/payments/" + P1 + ":export-evidence").with(daniel()).header("Idempotency-Key", "x8")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"customer dispute 4471\",\"unmasked\":true}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.trace.steps[0].detail.creditorName").value("Island Telco"));
+        jdbc.sql("UPDATE pay_order SET creditor_display_name = NULL, creditor = '{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"}'::jsonb, payment_type = 'SG_FAST_ACCOUNT' WHERE payment_id = ?")
                 .param(P1).update();
         mvc.perform(get("/api/v1/ops/payments?reference=" + E2E).with(mei())).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].creditorName").doesNotExist());
+                .andExpect(jsonPath("$.data[0].creditorName").value("Lim M*** L***"));
+        mvc.perform(get("/api/v1/ops/payments/" + P1 + "/trace").with(mei())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.steps[0].detail.creditorName").value("Lim M*** L***"));
+        mvc.perform(post("/api/v1/ops/payments/" + P1 + ":export-evidence").with(daniel()).header("Idempotency-Key", "x9")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"customer dispute 4471\",\"unmasked\":true}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.trace.steps[0].detail.creditorName").value("Lim M*** L***"));
     }
 
     /** #734: a day is owned by one copy at a time; a day given up shows on the page until somebody matches it. */

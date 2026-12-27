@@ -26,6 +26,7 @@ import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.application.service.AlertService;
 import com.horus.bap.payments.application.service.MatchService;
 import com.horus.bap.payments.application.service.RepairService;
+import com.horus.bap.payments.application.service.MaskedPayees;
 import com.horus.bap.payments.application.service.TraceService;
 import java.time.Clock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -106,8 +107,8 @@ class OpsConfig {
     }
 
     @Bean
-    TraceUseCase traceUseCase(TraceStore store, Transactions tx, OpsProperties props, Clock clock) {
-        return new TraceService(store, tx, props, clock);
+    TraceUseCase traceUseCase(TraceStore store, Transactions tx, OpsProperties props, Clock clock, MaskedPayees payees) {
+        return new TraceService(store, tx, props, clock, payees);
     }
 
     @Bean

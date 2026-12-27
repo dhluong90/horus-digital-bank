@@ -44,6 +44,7 @@ button.rowbtn:active{background:var(--c-mint)}
 .btn.small + .amtcard{margin-top:16px}
 .amtcard b{display:block;font-size:16px;font-weight:700}
 .amtcard span{font-size:var(--t-small);color:var(--c-ink-3)}
+.amtcard>div>span:only-child{font-size:16px;font-weight:700;color:var(--c-ink)}
 .amtcard .amtbig,.amtcard .amtbig span{font-size:26px;font-weight:800;color:var(--c-ink);white-space:nowrap;font-variant-numeric:tabular-nums}
 .amtcard .amtbig .sym{font-size:.6em;margin-right:1px}
 .tline{list-style:none;margin:20px 0 18px;padding-left:2px}

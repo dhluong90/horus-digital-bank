@@ -8,8 +8,8 @@ import java.util.Optional;
 /** Reads the orders a new order may repeat. Every predicate carries the tenant. */
 public interface DuplicateOrderLookup {
 
-    /** The earlier order as stored; {@code payeeName} is the stored creditor name, not yet masked. */
-    record Row(String paymentId, String paymentType, Money amount, String payeeName, Instant createdAt) {
+    /** The earlier order. It carries no payee: {@code MaskedPayees} names it. */
+    record Row(String paymentId, String paymentType, Money amount, Instant createdAt) {
     }
 
     /**

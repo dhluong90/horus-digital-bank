@@ -252,7 +252,8 @@ class ScamHoldFlowTest {
         assertThat(Instant.parse(held.at("/hold/callBackBy").asString())).isAfter(Instant.now());
         assertThat(Instant.parse(held.at("/hold/holdExpiresAt").asString())).isAfter(Instant.parse(held.at("/hold/callBackBy").asString()));
         // Mule listed (100) plus a risk score of 95 (40) is far over the cut-off; the case gives no number, signal or reason.
-        assertThat(held.toString().toLowerCase()).doesNotContain("score", "signal", "scam", "fraud", "mule", "risk");
+        // The payment id is a random ULID; it may spell one of the words by chance, so it is left out of the scan.
+        assertThat(held.toString().replace(id, "<id>").toLowerCase()).doesNotContain("score", "signal", "scam", "fraud", "mule", "risk");
         assertThat(holds.scores.get(id)).isEqualTo(100);
         // The limit was reserved before the hold and is neither released nor sent while it lasts.
         assertThat(downstream.calls).contains("reserveLimit").doesNotContain("releaseLimit", "authorise", "submitToHub");
