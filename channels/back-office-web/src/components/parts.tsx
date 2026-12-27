@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ApiError } from '../api/client';
 import { problemWords } from '../api/problem';
 import { t } from '../i18n';
@@ -62,7 +62,7 @@ export function Blocked() {
   );
 }
 
-/** A list or page that could not load. A 403 reads "Blocked": the API refused the role, whatever the navigation showed. */
+/** A list or page that could not load. A 403 reads "No access": the API refused the role, whatever the navigation showed. */
 export function LoadError({ error }: { error: unknown }) {
   const words = problemWords(error);
   if (words.forbidden) return <Blocked />;
@@ -91,9 +91,11 @@ export interface FourEyesProps {
   second: { state: 'wait' | 'done' | 'bad'; title: string; sub: string };
   firstTitle?: string;
   firstSub?: string;
+  /** The title of a first person who has acted, when "prepared" is the wrong verb (a block is asked for). */
+  preparedTitle?: string;
 }
 
-export function FourEyes({ preparedBy, second, firstTitle, firstSub }: FourEyesProps) {
+export function FourEyes({ preparedBy, second, firstTitle, firstSub, preparedTitle }: FourEyesProps) {
   return (
     <section aria-label={t('fe.title')}>
       <div className="fe-h">
@@ -104,7 +106,7 @@ export function FourEyes({ preparedBy, second, firstTitle, firstSub }: FourEyesP
         <li className={`s ${preparedBy ? 'done' : 'wait'}`}>
           <span className="d">{preparedBy ? <Icon name="check" /> : null}</span>
           <div>
-            <b>{preparedBy ? t('fe.prepared', { name: preparedBy.name }) : (firstTitle ?? t('fe.youPrepare'))}</b>
+            <b>{preparedBy ? (preparedTitle ?? t('fe.prepared', { name: preparedBy.name })) : (firstTitle ?? t('fe.youPrepare'))}</b>
             <span className="t">{preparedBy ? preparedBy.when : (firstSub ?? t('fe.now'))}</span>
           </div>
         </li>
@@ -156,5 +158,16 @@ export function Diff({ rows }: { rows: readonly DiffRowData[] }) {
         );
       })}
     </div>
+  );
+}
+
+/** A page title that takes focus when it appears: after a decision the screen has moved on, and a keyboard or screen-reader user starts at the top. */
+export function FocusTitle({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <h1 ref={ref} tabIndex={-1}>
+      {children}
+    </h1>
   );
 }

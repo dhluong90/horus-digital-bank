@@ -2,7 +2,7 @@
  * Runtime settings and the area table. Nothing here is a business rule: the table says which scope in the
  * token opens which area. The API checks scope and role again on every call, so hiding an area is a courtesy.
  */
-export type AreaId = 'home' | 'repair' | 'approvals' | 'limits' | 'search' | 'match';
+export type AreaId = 'home' | 'repair' | 'approvals' | 'limits' | 'blocks' | 'search' | 'match';
 
 export interface AreaConfig {
   id: AreaId;
@@ -40,6 +40,7 @@ export const SCOPE = {
   make: 'svc:payments.ops.make',
   check: 'svc:payments.ops.check',
   operator: 'payments:operator',
+  recall: 'svc:payments.recall-approve',
 } as const;
 
 export const DEFAULT_CONFIG: AppConfig = {
@@ -62,6 +63,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     { id: 'repair', anyScope: [SCOPE.make, SCOPE.check], group: 'work' },
     { id: 'approvals', anyScope: [SCOPE.make, SCOPE.check, SCOPE.operator], group: 'work' },
     { id: 'limits', anyScope: [SCOPE.operator], group: 'work' },
+    { id: 'blocks', anyScope: [SCOPE.operator], group: 'work' },
     { id: 'search', anyScope: [SCOPE.read], group: 'lookup' },
     { id: 'match', anyScope: [SCOPE.read], group: 'lookup' },
   ],

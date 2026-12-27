@@ -19,8 +19,8 @@ const OPERATOR = ['payments:operator', 'svc:payments.callback-ops', 'svc:payment
 // The realm role the API asks for on every call, whatever the scope.
 const SESSION = 'payments-operator';
 const USERS = {
-  aisha: { sub: 'usr_aisha.tan', name: 'Aisha Tan', roles: ['payments-ops-maker', SESSION], scope: [READ, MAKE, ...OPERATOR], blurb: 'Maker. Prepares repairs and requests.' },
-  daniel: { sub: 'usr_daniel.koh', name: 'Daniel Koh', roles: ['payments-ops-checker', SESSION], scope: [READ, CHECK, ...OPERATOR], blurb: 'Checker. Approves what a maker prepares.' },
+  aisha: { sub: 'usr_aisha.tan', name: 'Aisha Tan', linked: ['party_siti'], roles: ['payments-ops-maker', SESSION], scope: [READ, MAKE, ...OPERATOR], blurb: 'Maker. Prepares repairs and requests.' },
+  daniel: { sub: 'usr_daniel.koh', name: 'Daniel Koh', linked: ['NONE'], roles: ['payments-ops-checker', SESSION], scope: [READ, CHECK, ...OPERATOR], blurb: 'Checker. Approves what a maker prepares.' },
   mei: { sub: 'usr_mei.ong', name: 'Mei Ong', roles: ['payments-ops-viewer', SESSION], scope: [READ], blurb: 'Viewer. Reads and exports masked evidence.' },
 };
 
@@ -73,7 +73,11 @@ function seed() {
     limitChanges: [{ changeId: 'lc_1', limitType: 'SG_P2P', channel: 'ALL', dailyLimit: sgd(300000), perPaymentLimit: sgd(200000), status: 'PENDING_APPROVAL', reason: 'Lower limit while the new proxy checks settle in.', proposedBy: 'usr_aisha.tan', proposedAt: iso(now - 20 * HOUR), version: 1 }],
     switches: [],
     switchChanges: [],
-    blocks: [{ blockId: 'pb_1', partyId: 'party_siti', status: 'PENDING_APPROVAL', reason: 'Customer reports a lost phone.', createdBy: 'usr_rina.lau', createdByName: 'Rina Lau', partyNameMasked: 'Siti B** R***', createdAt: iso(now - 2 * HOUR), expiresAt: iso(now + 21 * HOUR), version: 1 }],
+    blocks: [{ blockId: 'pb_1', partyId: 'party_siti', status: 'PENDING_APPROVAL', reason: 'Customer reports a lost phone.', createdBy: 'usr_rina.lau', createdByName: 'Rina Lau', partyNameMasked: 'Siti B** R***', createdAt: iso(now - 2 * HOUR), expiresAt: iso(now + 21 * HOUR), version: 1 },
+      // Approved blocks, for the list and for a checker to lift (#666).
+      { blockId: 'pb_2', partyId: 'C-1001', status: 'APPROVED', orderPaymentType: 'SG_P2P', paymentType: 'SG_P2P', reason: 'Customer did not know the payee.', createdBy: 'usr_aisha.tan', createdByName: 'Aisha Tan', approvedBy: 'usr_daniel.koh', approvedByName: 'Daniel Koh', partyNameMasked: 'Satish K***', createdAt: iso(now - 26 * HOUR), approvedAt: iso(now - 25 * HOUR), expiresAt: iso(now + 24 * HOUR), version: 2 },
+      { blockId: 'pb_3', partyId: 'C-4418', status: 'APPROVED', reason: 'Card and phone stolen together.', createdBy: 'usr_rina.lau', createdByName: 'Rina Lau', approvedBy: 'usr_daniel.koh', approvedByName: 'Daniel Koh', partyNameMasked: 'Farah A***', createdAt: iso(now - 6 * 24 * HOUR), approvedAt: iso(now - 6 * 24 * HOUR + HOUR), expiresAt: iso(now + 24 * HOUR), version: 2 },
+    ],
     // Requests for money back (#683). mr_ is the match run, so a recall is rcl_.
     recalls: [
       { recallId: 'rcl_1', paymentId: 'pay_01JH0951', partyId: 'party_satish', status: 'REQUESTED', reason: 'MISTAKE', evidence: 'I typed the wrong account', requestedAt: iso(now - 3 * HOUR), amount: sgd(4800), creditorNameMasked: 'Ben L***', paymentType: 'SG_P2P', paidAt: iso(now - 5 * 24 * HOUR) },
@@ -91,14 +95,14 @@ function json(res, status, body, headers = {}) {
 }
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 function tokenFor(u) {
-  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: u.sub, name: u.name, scope: u.scope.join(' '), realm_access: { roles: u.roles }, exp: Math.floor(Date.now() / 1000) + 3600 })}.x`;
+  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: u.sub, name: u.name, scope: u.scope.join(' '), realm_access: { roles: u.roles }, ...(u.linked ? { linked_customer_id: u.linked } : {}), exp: Math.floor(Date.now() / 1000) + 3600 })}.x`;
 }
 function caller(req) {
   const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
   if (!m) return null;
   try {
     const c = JSON.parse(Buffer.from(m[1].split('.')[1], 'base64url').toString());
-    return { sub: c.sub, name: c.name, scopes: new Set(String(c.scope).split(' ')), roles: c.realm_access?.roles ?? [] };
+    return { sub: c.sub, name: c.name, scopes: new Set(String(c.scope).split(' ')), roles: c.realm_access?.roles ?? [], linked: c.linked_customer_id };
   } catch {
     return null;
   }
@@ -129,7 +133,7 @@ const needRole = (res, u, ...roles) => {
   return false;
 };
 // The customers the lookup knows by number; the name is masked as the API masks it.
-const CUSTOMERS = { party_satish: 'Satish K****', party_siti: 'Siti B** R***', 'C-1001': 'Tan W*** M***' };
+const CUSTOMERS = { 'C-2093': 'Mohan R***', party_satish: 'Satish K****', party_siti: 'Siti B** R***', 'C-1001': 'Tan W*** M***' };
 // The customer service does not answer for this one: the lookup is a 503 and a block still starts, without a name.
 const CUSTOMER_DOWN = 'C-1003';
 const replies = new Map(); // Idempotency-Key -> { request, body } of a block that was made
@@ -288,6 +292,11 @@ async function api(req, res, url) {
   if (path === '/api/v1/bank-limit-caps' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.caps }); }
   if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.switches, paymentTypes: ['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW'] }); }
   if (path === '/api/v1/payment-blocks' && method === 'GET') { if (!need(res, u, 'payments:operator') || !needRole(res, u, 'maker', 'checker')) return; const st = q.get('status')?.split(','); return json(res, 200, { data: S.blocks.filter((b) => (!st || st.includes(b.status)) && (!q.get('partyId') || b.partyId === q.get('partyId'))) }); }
+  if ((m = /^\/api\/v1\/payment-blocks\/([^/:]+)$/.exec(path)) && method === 'GET') {
+    if (!need(res, u, 'payments:operator') || !needRole(res, u, 'maker', 'checker')) return;
+    const b = S.blocks.find((x) => x.blockId === m[1]);
+    return b ? json(res, 200, b, { ETag: `"${b.version}"` }) : problem(res, 404, 'NOT_FOUND', 'Not found', 'No such block.');
+  }
   if ((m = /^\/api\/v1\/payment-blocks\/customers\/([^/:]+)(:block)?$/.exec(path)) && method === (m[2] ? 'POST' : 'GET')) {
     if (!need(res, u, 'payments:operator') || !needRole(res, u, 'maker')) return;
     const partyId = decodeURIComponent(m[1]);
@@ -326,6 +335,9 @@ async function api(req, res, url) {
     if (!r) return problem(res, 404, 'RECALL_NOT_FOUND', 'Not found', 'No such request.');
     if (m[2] === '/case') return json(res, 200, r);
     const body = await readBody(req);
+    // The linked-customer claim (D-152): a token without it is refused, and a person is never the customer of the request they answer.
+    if (!u.linked) return problem(res, 403, 'FOUR_EYES_IDENTITY_UNKNOWN', 'Identity unknown', 'The token carries no linked-customer claim.');
+    if (u.linked.includes(r.partyId)) return fourEyes(res);
     if (r.status !== 'REQUESTED') return problem(res, 409, 'RECALL_STATE_CONFLICT', 'Already decided', 'This request was already decided.');
     if (m[2] === ':reject' && !body.reason?.trim()) return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', 'The request is not valid.', [{ field: 'reason', message: 'reason is required' }]);
     Object.assign(r, { status: m[2] === ':approve' ? 'SENT' : 'REJECTED', checkerId: u.sub, decidedAt: iso(Date.now()), ...(m[2] === ':approve' ? { sentAt: iso(Date.now()) } : {}), ...(body.reason ? { decisionReason: body.reason } : {}) });
@@ -379,7 +391,7 @@ async function api(req, res, url) {
     if (!im) return problem(res, 428, 'PRECONDITION_REQUIRED', 'Precondition required', 'If-Match is required.');
     if (im !== `"${b.version}"`) return problem(res, 412, 'VERSION_CONFLICT', 'Out of date', 'Reload the block.');
     const body = await readBody(req);
-    if (m[2] === 'approve' && b.createdBy === u.sub) return fourEyes(res);
+    if (b.createdBy === u.sub || u.linked?.includes(b.partyId)) return fourEyes(res);
     if (m[2] === 'lift' && !body.reason?.trim()) return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', 'The request is not valid.', [{ field: 'reason', message: 'reason is required' }]);
     Object.assign(b, m[2] === 'approve' ? { status: 'APPROVED', approvedBy: u.sub, approvedByName: u.name, approvedAt: iso(Date.now()) } : { status: 'LIFTED', liftedBy: u.sub, liftedByName: u.name, liftedAt: iso(Date.now()), liftedReason: body.reason }, { version: b.version + 1 });
     return json(res, 200, b, { ETag: `"${b.version}"` });
@@ -412,6 +424,9 @@ createServer(async (req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
   try {
     if (url.pathname === '/__reset') { seed(); sessions.clear(); replies.clear(); res.writeHead(204); return res.end(); }
+    // Test hooks: another person answers a request or a block before the one under test does.
+    if (url.pathname === '/__answer-recall') { const r = S.recalls.find((x) => x.recallId === url.searchParams.get('id')); Object.assign(r, { status: 'REJECTED', checkerId: 'usr_x', decidedAt: iso(Date.now()), decisionReason: url.searchParams.get('reason') ?? '' }); res.writeHead(204); return res.end(); }
+    if (url.pathname === '/__set-block') { const b = S.blocks.find((x) => x.blockId === url.searchParams.get('id')); Object.assign(b, { status: url.searchParams.get('status'), version: b.version + 1, liftedByName: 'Daniel Koh' }); res.writeHead(204); return res.end(); }
     if (url.pathname === '/config.json') return json(res, 200, { tenantName: 'Harbour Bank' });
     // ---- Keycloak stand-in: account chooser, then code and token with PKCE
     if (url.pathname === `${RE}/auth`) {

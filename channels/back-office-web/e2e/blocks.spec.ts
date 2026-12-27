@@ -1,0 +1,171 @@
+import { expect, test } from '@playwright/test';
+import { MOCK, reset, signInAs, signOut } from './support';
+import { shoot } from './shots';
+
+test.beforeEach(reset);
+
+test('a maker finds a customer, blocks all payments, and the new block shows at once', async ({ page }) => {
+  const keys: (string | null)[] = [];
+  const urls: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/payment-blocks')) {
+      keys.push(r.headers()['idempotency-key'] ?? null);
+      urls.push(new URL(r.url()).pathname);
+    }
+  });
+  await signInAs(page, 'aisha', '/blocks');
+  await expect(page.getByRole('link', { name: 'Payment blocks' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('block-row')).toHaveCount(3);
+  await expect(page.getByTestId('block-now')).toBeDisabled();
+  await expect(page.getByTestId('before-now')).toHaveText('Starts at once. Ends by itself unless a checker approves.');
+  await expect(page.getByTestId('press-find')).toBeVisible();
+  await page.getByLabel('Customer number').fill('C-2093');
+  await page.getByLabel('Customer number').press('Enter');
+  await expect(page.getByTestId('found')).toContainText('Mohan R***');
+  await expect(page.getByTestId('found')).toContainText('Check the name with the customer.');
+  await page.getByLabel('Reason', { exact: true }).fill('Customer called. A caller asked for the one-time code.');
+  await shoot(page, 'blocks-maker-customer-found');
+  await page.getByTestId('block-now').click();
+  await expect(page.getByTestId('started')).toHaveText('Mohan R*** is blocked');
+  await expect(page.getByTestId('started')).toBeFocused();
+  await expect(page.getByText('Aisha Tan asked')).toBeVisible();
+  await expect(page.getByText('A checker approves', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('block-row').first()).toContainText('Mohan R***');
+  await expect(page.getByTestId('block-row').first()).toContainText('Not yet approved');
+  await expect(page.getByTestId('block-row')).toHaveCount(4);
+  await shoot(page, 'blocks-started');
+  expect(urls).toEqual(['/api/v1/payment-blocks/customers/C-2093:block']);
+  expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+  await page.getByTestId('block-another').click();
+  await expect(page.getByLabel('Customer number')).toHaveValue('');
+});
+
+test('an unknown number is refused in words, and nothing is sent without a customer', async ({ page }) => {
+  let posted = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/payment-blocks')) posted += 1;
+  });
+  await signInAs(page, 'aisha', '/blocks');
+  await page.getByLabel('Reason', { exact: true }).fill('A reason');
+  await expect(page.getByTestId('block-now')).toBeDisabled();
+  await page.getByLabel('Customer number').fill('C-0000');
+  await page.getByTestId('find').click();
+  await expect(page.getByTestId('unknown-number')).toHaveText('No customer has this number. Check it again.');
+  await expect(page.getByLabel('Customer number')).toBeFocused();
+  await expect(page.getByLabel('Customer number')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByTestId('block-now')).toBeDisabled();
+  await shoot(page, 'blocks-unknown-number');
+  await page.getByLabel('Customer number').fill('C-0001');
+  await expect(page.getByTestId('unknown-number')).toHaveCount(0);
+  expect(posted).toBe(0);
+});
+
+test('when the name cannot be checked the block still starts, without a name', async ({ page }) => {
+  await signInAs(page, 'aisha', '/blocks');
+  await page.getByLabel('Customer number').fill('C-1003');
+  await page.getByTestId('find').click();
+  await expect(page.getByTestId('lookup-down')).toContainText('We could not check the name.');
+  await expect(page.getByTestId('lookup-down')).toContainText('You can still block. Check the number twice.');
+  await page.getByLabel('Payment type').selectOption({ label: 'PayNow' });
+  await page.getByLabel('Reason', { exact: true }).fill('Customer called about a payment they did not make.');
+  await shoot(page, 'blocks-name-not-checked');
+  await page.getByTestId('block-now').click();
+  await expect(page.getByTestId('started')).toHaveText('Customer ••••1003 is blocked');
+  const row = page.getByTestId('block-row').first();
+  await expect(row).toContainText('Name not checked');
+  await expect(row).toContainText('PayNow');
+  await signOut(page);
+  await signInAs(page, 'daniel', '/approvals');
+  await page.getByTestId('approval-row').filter({ hasText: '1003' }).click();
+  await expect(page.getByTestId('block-customer')).toContainText('Name not checked');
+  await shoot(page, 'approve-block-name-not-checked');
+});
+
+test('a customer already blocked for this is told so, and a retry keeps its Idempotency-Key', async ({ page }) => {
+  const keys: string[] = [];
+  let failed = false;
+  await page.route('**/payment-blocks/customers/C-1001:block', async (route) => {
+    keys.push(route.request().headers()['idempotency-key'] ?? '');
+    if (!failed) {
+      failed = true;
+      return route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ status: 503, code: 'UNAVAILABLE' }) });
+    }
+    return route.continue();
+  });
+  await signInAs(page, 'aisha', '/blocks');
+  await page.getByLabel('Customer number').fill('C-1001');
+  await page.getByTestId('find').click();
+  await expect(page.getByTestId('found')).toBeVisible();
+  await page.getByLabel('Payment type').selectOption({ label: 'PayNow' });
+  await page.getByLabel('Reason', { exact: true }).fill('Second try.');
+  await page.getByTestId('block-now').click();
+  await expect(page.getByTestId('block-problem')).toBeVisible();
+  await page.getByTestId('block-now').click();
+  await expect(page.getByTestId('already-blocked')).toHaveText('This customer is already blocked for this.');
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBe(keys[1]);
+  // A changed request is a new attempt.
+  await page.getByLabel('Reason', { exact: true }).fill('Second try, changed.');
+  await page.getByTestId('block-now').click();
+  await expect(page.getByTestId('already-blocked')).toBeVisible();
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
+test('a checker lifts an approved block with a reason, and the row goes', async ({ page }) => {
+  await signInAs(page, 'daniel', '/blocks');
+  await expect(page.getByTestId('block-form')).toHaveCount(0);
+  await expect(page.getByLabel('Customer number')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'See the request to block Siti B** R***' })).toBeVisible();
+  await shoot(page, 'blocks-checker');
+  const open = page.getByRole('button', { name: 'Lift the block on Satish K***' });
+  await open.click();
+  await expect(page.getByRole('heading', { name: 'Lift the block' })).toBeFocused();
+  await expect(page.getByTestId('lift-send')).toBeDisabled();
+  await page.getByLabel('Reason for lifting the block').fill('Customer came to the branch and showed ID.');
+  await shoot(page, 'blocks-checker-lifts');
+  // Escape closes the pane and returns to the button that opened it.
+  await page.getByLabel('Reason for lifting the block').press('Escape');
+  await expect(open).toBeFocused();
+  await open.click();
+  await page.getByLabel('Reason for lifting the block').fill('Customer came to the branch and showed ID.');
+  await page.getByTestId('lift-send').click();
+  await expect(page.getByTestId('lifted-line')).toHaveText('The block on Satish K*** is lifted.');
+  await expect(page.getByRole('heading', { name: 'Payment blocks', level: 1 })).toBeFocused();
+  await expect(page.getByTestId('block-row')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Lift the block on Satish K***' })).toHaveCount(0);
+});
+
+test('a block someone else lifted first is read again, and the typed reason stays', async ({ page }) => {
+  await signInAs(page, 'daniel', '/blocks');
+  await expect(page.getByText('Payment blocks').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Lift the block on Satish K***' }).click();
+  await page.getByLabel('Reason for lifting the block').fill('My reason.');
+  await fetch(`${MOCK}/__set-block?id=pb_2&status=LIFTED`);
+  await page.getByTestId('lift-send').click();
+  await expect(page.getByTestId('block-changed')).toHaveText('Daniel Koh already lifted this block.');
+  await expect(page.getByTestId('lift-send')).toHaveCount(0);
+  await shoot(page, 'blocks-changed-by-someone');
+  await expect(page.getByLabel('Reason for lifting the block')).toHaveValue('My reason.');
+});
+
+test('a viewer has no menu item and a direct link reads No access', async ({ page }) => {
+  await signInAs(page, 'mei', '/blocks');
+  await expect(page.getByRole('link', { name: 'Payment blocks' })).toHaveCount(0);
+  await expect(page.getByTestId('blocked')).toContainText('No access');
+  await shoot(page, 'blocks-viewer');
+});
+
+test('a block in Approvals names the customer and the maker, and a checker approves it', async ({ page }) => {
+  await signInAs(page, 'aisha', '/approvals/block/pb_1');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Block payments from Siti B** R***');
+  await expect(page.getByText('Rina Lau').first()).toBeVisible();
+  await expect(page.getByTestId('approve')).toHaveCount(0);
+  // Siti is Aisha's own account (her token links it): read only, with the reason.
+  await expect(page.getByTestId('own-note')).toHaveText('This is your own account. Another person must decide.');
+  await shoot(page, 'approve-block-own-account');
+  await signOut(page);
+  await signInAs(page, 'daniel', '/approvals/block/pb_1');
+  await shoot(page, 'approve-a-block');
+  await page.getByTestId('approve').click();
+  await expect(page.getByTestId('decided')).toContainText('Approved. Two people agreed.');
+});
