@@ -1,0 +1,66 @@
+name: acceptance
+
+# Final acceptance run of the MVP payments (#598): one job per block, each on its own clean runner. Runs only on throw-away ci/accept-* branches.
+on:
+  push:
+    branches: ['ci/accept-**']
+
+permissions:
+  contents: read
+
+jobs:
+  block:
+    name: block ${{ matrix.block }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        block: ['7', '8', '5', '1', '9', '12', '2a', '4', '3b', '2b', '13', '3a', '6', '14']
+    defaults:
+      run:
+        shell: bash
+    env:
+      TZ: Asia/Singapore
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Install the engines (the only step that gets the token)
+        run: tools/install-engines.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Install the browser
+        working-directory: channels/customer-web
+        run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: Run the block
+        env:
+          ACCEPT_PAYEES: ${{ contains(fromJSON('["4", "5"]'), matrix.block) && secrets.ACCEPT_PAYEES || '' }}   # only the blocks that need it
+        run: tools/acceptance/block.sh ${{ matrix.block }}
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: acceptance-${{ matrix.block }}
+          path: accept-out/
+          retention-days: 3
+
+  result:
+    if: always()
+    needs: block
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every block has to pass
+        env:
+          RESULT: ${{ needs.block.result }}
+        run: test "$RESULT" = success
