@@ -20,7 +20,7 @@ import { isYearly, planLine, planRhythm } from './plan';
 import { usePlanName } from './planName';
 
 type Sel = { kind: 'plan'; id: string } | { kind: 'once'; entry: OnceScheduled };
-type Screen = { name: 'list' } | { name: 'detail'; sel: Sel } | { name: 'stopped'; who: string } | { name: 'cancelled'; who: string };
+type Screen = { name: 'list' } | { name: 'detail'; sel: Sel } | { name: 'stopped'; who: string; dueToday: boolean } | { name: 'cancelled'; who: string };
 
 interface Props {
   accounts: ReadonlyArray<Account>;
@@ -38,7 +38,7 @@ export function Upcoming({ accounts, onPayAccount, onPayBill, onExit }: Props) {
       return <UpcomingList onOpen={(sel) => setScreen({ name: 'detail', sel })} onPayAccount={onPayAccount} onPayBill={onPayBill} onBack={onExit} />;
     case 'detail':
       return screen.sel.kind === 'plan' ? (
-        <PlanDetail id={screen.sel.id} onBack={toList} onStopped={(who) => setScreen({ name: 'stopped', who })} />
+        <PlanDetail id={screen.sel.id} onBack={toList} onStopped={(who, dueToday) => setScreen({ name: 'stopped', who, dueToday })} />
       ) : (
         <OnceDetail entry={screen.sel.entry} accounts={accounts} onBack={toList} onCancelled={(who) => setScreen({ name: 'cancelled', who })} onExit={onExit} />
       );
@@ -48,10 +48,10 @@ export function Upcoming({ accounts, onPayAccount, onPayBill, onExit }: Props) {
           kicker={t('up.stopped.kicker')}
           icon="info"
           title={t('up.stopped.title')}
-          sub={t('up.stopped.sub')}
+          sub={screen.dueToday ? `${t('up.stopped.sub')} ${t('up.stop.today')}` : t('up.stopped.sub')}
           rows={[
             [t('up.row.to'), screen.who],
-            [t('up.row.money'), t('up.row.notMoved')],
+            ...(screen.dueToday ? [] : ([[t('up.row.money'), t('up.row.notMoved')]] as const)),
           ]}
           dock={<ResultDock onList={toList} onDone={onExit} />}
         />
@@ -232,13 +232,13 @@ function ConfirmSheet(props: { id: string; title: string; body: string; doLabel:
 /** Words for a refusal; the shared ones cover a wait and an unknown result. */
 const refusal = (e: unknown): string => (e instanceof ApiError && e.problem.status === 409 ? t('up.conflict') : t('up.actionFail'));
 
-function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void; onStopped: (who: string) => void }) {
+function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void; onStopped: (who: string, dueToday: boolean) => void }) {
   const plans = useStandingInstructions();
   const nameOf = usePlanName();
   const skip = usePlanAction('skip');
   const stop = usePlanAction('stop');
   // The skip sheet holds the date it was opened for: reading the plans again must not turn it into a skip of the next one.
-  const [sheet, setSheet] = useState<null | { what: 'skip'; date: string } | { what: 'stop' }>(null);
+  const [sheet, setSheet] = useState<null | { what: 'skip'; date: string } | { what: 'stop'; dueToday: boolean }>(null);
   const skipping = useAttempt('change');
   const stopping = useAttempt('change');
   const tries = useSkipTries();
@@ -306,11 +306,12 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
       },
     );
   };
-  const doStop = () => {
+  // Stopping does not call back a payment that has started. The plan tells only the next one not started, so its day is all there is to go by.
+  const doStop = (dueToday: boolean) => {
     stopping.clear();
     stop.mutate(
       { instructionId: id, idempotencyKey: stopKey.current },
-      { onSuccess: () => onStopped(name), onError: (e) => stopping.fail(e, refusal(e)) },
+      { onSuccess: () => onStopped(name, dueToday), onError: (e) => stopping.fail(e, refusal(e)) },
     );
   };
 
@@ -367,7 +368,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
                 </span>
                 <Icon name="chev" />
               </button>
-              <button type="button" className="lrow" onClick={() => { stopping.fresh(); setNote(null); setSheet({ what: 'stop' }); }}>
+              <button type="button" className="lrow" onClick={() => { stopping.fresh(); setNote(null); setSheet({ what: 'stop', dueToday: next <= todayIso() }); }}>
                 <span className="tile">
                   <Icon name="x" />
                 </span>
@@ -385,7 +386,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
       {sheet?.what === 'skip' && !moved ? (
         <ConfirmSheet id="skip-h" title={t('up.skip.title', { date: dayOf(sheet.date) })} body={t('up.skip.body')} doLabel={t('up.skip.do')} keepLabel={t('up.skip.keep')} pending={skip.isPending} attempt={skipping} onDo={() => doSkip(sheet.date)} onKeep={() => setSheet(null)} />
       ) : sheet?.what === 'stop' ? (
-        <ConfirmSheet id="stop-h" title={t('up.stop.title')} body={t('up.stop.body', { amount: formatMoney(plan.amount), rhythm: planRhythm(plan).toLowerCase(), name })} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={stopping} onDo={doStop} onKeep={() => setSheet(null)} />
+        <ConfirmSheet id="stop-h" title={t('up.stop.title')} body={[t('up.stop.body', { amount: formatMoney(plan.amount), rhythm: planRhythm(plan).toLowerCase(), name }), sheet.dueToday ? t('up.stop.today') : ''].filter(Boolean).join(' ')} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={stopping} onDo={() => doStop(sheet.dueToday)} onKeep={() => setSheet(null)} />
       ) : null}
     </div>
   );

@@ -624,6 +624,7 @@ export const en = {
   'up.skip.doneLast': 'Skipped. That was the last payment.',
   'up.stop.title': 'Stop this repeating payment?',
   'up.stop.body': '{amount} {rhythm} to {name}. No more will be sent.',
+  'up.stop.today': 'Today’s payment may already be on its way.',
   'up.stop.do': 'Stop payments',
   'up.stop.keep': 'Keep it',
   'up.stopped.kicker': 'Stopped',

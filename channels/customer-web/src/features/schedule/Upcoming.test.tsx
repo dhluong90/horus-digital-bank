@@ -15,6 +15,7 @@ const server = setupServer(
 );
 beforeAll(() => server.listen());
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   server.resetHandlers();
 });
@@ -73,4 +74,26 @@ it('names the payee of a plan, and shows the account only when the bank sends no
   // Two plans can go to one person, so the question names this one.
   await userEvent.click(screen.getByRole('button', { name: 'Stop this plan' }));
   expect(screen.getByRole('dialog', { name: 'Stop this repeating payment?' })).toHaveTextContent('S$50.00 every month to Lim M*** L***. No more will be sent.');
+});
+
+it.each([
+  ['due today', '2027-01-13', true],
+  ['due tomorrow', '2027-01-14', false],
+])('stopping a plan %s: says that the payment of the day may be on its way only on that day', async (_what, nextRun, told) => {
+  vi.useFakeTimers({ now: new Date('2027-01-12T17:00:00Z'), toFake: ['Date'] }); // 13 January, 01:00 in Singapore
+  const plan = { instructionId: 'sti_1', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', amount: sgd(5000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 2, nextRun };
+  server.use(
+    http.get('*/v1/payments/scheduled', () => HttpResponse.json({ data: [], hasNext: false })),
+    http.get('*/v1/payments/standing-instructions', () => HttpResponse.json({ data: [plan] })),
+    http.post('*/v1/payments/standing-instructions/*', () => HttpResponse.json({ ...plan, status: 'STOPPED', nextRun: undefined })),
+  );
+  open();
+  await userEvent.click(await screen.findByRole('button', { name: /Every month/ }));
+  await userEvent.click(screen.getByRole('button', { name: 'Stop this plan' }));
+  const words = /Today’s payment may already be on its way\./;
+  expect(!!screen.queryByText(words)).toBe(told);
+  await userEvent.click(screen.getByRole('button', { name: 'Stop payments' }));
+  await screen.findByRole('heading', { name: 'Your payments have stopped' });
+  expect(!!screen.queryByText(words)).toBe(told);
+  expect(!!screen.queryByText('Not moved')).toBe(!told);
 });
