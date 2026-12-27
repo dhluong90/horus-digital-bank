@@ -1,5 +1,6 @@
 package com.horus.bap.payments.adapter.in.web;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.in.KillSwitchUseCase.TypeState;
@@ -24,6 +25,7 @@ import com.horus.bap.payments.domain.model.ProxyLookup;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -71,7 +73,16 @@ final class Dtos {
     record EvaluateControlRequest(String paymentType) {
     }
 
-    record CreateBlockRequest(String partyId, String paymentType, String reason, Long lapseAfterSeconds, Instant expiresAt) {
+    /** {@code unknown} holds what the contract does not name, so that it is refused and not dropped. */
+    record CreateBlockRequest(String partyId, String paymentType, String reason, Long lapseAfterSeconds, Instant expiresAt,
+                              @JsonAnySetter Map<String, Object> unknown) {
+    }
+
+    /** No customer here: the path names the customer. */
+    record BlockCustomerRequest(String paymentType, String reason, Long lapseAfterSeconds, @JsonAnySetter Map<String, Object> unknown) {
+    }
+
+    record BlockCustomerDto(String partyId, String nameMasked) {
     }
 
     record LiftBlockRequest(String reason) {
@@ -83,7 +94,8 @@ final class Dtos {
      */
     record BlockDto(String blockId, String partyId, String paymentType, String orderPaymentType, String status, String reason,
                     String createdBy, Instant createdAt, Instant expiresAt, String approvedBy, Instant approvedAt,
-                    String liftedBy, Instant liftedAt, String liftedReason, long version) {
+                    String liftedBy, Instant liftedAt, String liftedReason, long version, String partyNameMasked,
+                    String createdByName, String approvedByName, String liftedByName) {
         /** The closed list {@code PaymentType} of the contract. Which of them names a type comes from the configured names. */
         static final Set<String> LISTED = Set.of("INTERNAL_TRANSFER", "OWN_TRANSFER", "SG_INTERNAL_OWN", "SG_INTERNAL_THIRD_PARTY", "SG_P2P",
             "SG_FAST", "SG_BILL", "BILL_PAYMENT");
@@ -93,7 +105,14 @@ final class Dtos {
                 : namesOf.apply(b.paymentType()).stream().filter(LISTED::contains).findFirst().orElse(null);
             return new BlockDto(b.blockId(), b.partyId(), listed, b.paymentType(), b.status().name(), b.reason(),
                 b.createdBy(), b.createdAt(), b.expiresAt(), b.approvedBy(), b.approvedAt(),
-                b.liftedBy(), b.liftedAt(), b.liftedReason(), b.version());
+                b.liftedBy(), b.liftedAt(), b.liftedReason(), b.version(), b.names().partyMasked(),
+                b.names().createdBy(), b.names().approvedBy(), b.names().liftedBy());
+        }
+
+        /** For a caller who is not an operator: what the block stops and until when. The two fields the contract requires stay, empty. */
+        BlockDto withoutStaff() {
+            return new BlockDto(blockId, partyId, paymentType, orderPaymentType, status, "", "", createdAt, expiresAt, null, approvedAt,
+                null, liftedAt, null, version, null, null, null, null);
         }
     }
 
@@ -182,13 +201,13 @@ final class Dtos {
         static ControlsDto of(ControlEvaluation e, Function<String, Set<String>> namesOf) {
             return new ControlsDto(e.partyId(), e.killSwitch(), e.killSwitchReason(), e.killSwitchActivatedAt(),
                 e.blocked(), e.allowed(), e.reasonCode(), e.reasonMessage(),
-                e.activeBlocks().stream().map(b -> BlockDto.of(b, namesOf)).toList(), e.version(), e.updatedAt());
+                e.activeBlocks().stream().map(b -> BlockDto.of(b, namesOf).withoutStaff()).toList(), e.version(), e.updatedAt());
         }
 
         static ControlsDto fromControl(PaymentControl c, ControlEvaluation eval, Function<String, Set<String>> namesOf) {
             return new ControlsDto(c.partyId(), c.killSwitch(), c.killSwitchReason(), c.killSwitchActivatedAt(),
                 eval.blocked(), eval.allowed(), eval.reasonCode(), eval.reasonMessage(),
-                eval.activeBlocks().stream().map(b -> BlockDto.of(b, namesOf)).toList(), c.version(), c.updatedAt());
+                eval.activeBlocks().stream().map(b -> BlockDto.of(b, namesOf).withoutStaff()).toList(), c.version(), c.updatedAt());
         }
     }
 

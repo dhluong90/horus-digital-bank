@@ -20,7 +20,7 @@ for (const who of ['aisha', 'daniel', 'mei'] as const) {
 
 test('a viewer who opens the limits address is refused by the API, not only by the navigation', async ({ page }) => {
   await signInAs(page, 'mei', '/limits');
-  await expect(page.getByTestId('blocked').first()).toContainText('Blocked');
+  await expect(page.getByTestId('blocked').first()).toContainText('No access');
 });
 
 test('a viewer is not told that nothing waits for approval: no count on Home, and Approvals is blocked', async ({ page }) => {
@@ -29,7 +29,7 @@ test('a viewer is not told that nothing waits for approval: no count on Home, an
   await expect(page.getByTestId('count-approvals')).toHaveCount(0);
   await expect(page.getByText(/waiting for (approval|a second person)/i)).toHaveCount(0);
   await page.goto('/approvals');
-  await expect(page.getByTestId('blocked')).toHaveText(/Blocked.*Your role does not open this area/);
+  await expect(page.getByTestId('blocked')).toHaveText(/No access.*Your role does not open this area/);
   await expect(page.getByText(/Nothing waits|waiting for a second person/)).toHaveCount(0);
 });
 

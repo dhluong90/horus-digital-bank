@@ -141,9 +141,13 @@ class M4ApiTest {
 
     /** An operator token with the given scope and linked-customer claim ({@code null}: no such claim). */
     static RequestPostProcessor operator(String who, String scope, List<String> linkedCustomers) {
+        return operator(who, scope, linkedCustomers, "payments-ops-checker");
+    }
+
+    static RequestPostProcessor operator(String who, String scope, List<String> linkedCustomers, String role) {
         return jwt().jwt(j -> {
             j.claim("tenant_id", TENANT).subject(who).claim("azp", "payments-operator").claim("preferred_username", who)
-                    .claim("realm_access", Map.of("roles", List.of("payments-operator")));
+                    .claim("realm_access", Map.of("roles", List.of("payments-operator", role)));
             if (linkedCustomers != null) {
                 j.claim("linked_customer_id", linkedCustomers);
             }
@@ -369,6 +373,46 @@ class M4ApiTest {
 
 
     // ---- #319: who may decide (An M1, M2) ---------------------------------------------------------------------------
+
+    @Test
+    void theOperatorReadsTheAmountTheMaskedPayeeAndThePaymentDateOfACase() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.amount").doesNotExist()).andExpect(jsonPath("$.creditorNameMasked").doesNotExist());
+        jdbc.sql("UPDATE pay_order SET settled_at = '2026-10-02T03:04:05Z'").update();
+        String amount = jdbc.sql("SELECT amount_minor FROM pay_order").query(String.class).single();
+
+        for (String at : List.of("queue", "case")) {
+            String url = at.equals("queue") ? "/api/v1/payment-recalls/queue?status=REQUESTED" : "/api/v1/payment-recalls/" + recallId() + "/case";
+            String c = at.equals("queue") ? "$.data[0]" : "$";
+            mvc.perform(get(url).with(operator("op-mai"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                    .andExpect(jsonPath(c + ".amount.currency").value("SGD")).andExpect(jsonPath(c + ".amount.amountMinor").value(Integer.parseInt(amount)))
+                    .andExpect(jsonPath(c + ".creditorNameMasked").value(org.hamcrest.Matchers.containsString("***")))
+                    .andExpect(jsonPath(c + ".paymentType").isNotEmpty()).andExpect(jsonPath(c + ".paidAt").value("2026-10-02T03:04:05Z"))
+                    .andExpect(jsonPath(c + ".evidence").value("I typed the wrong account"));
+        }
+        // The answer to a decision is the same case, so the screen needs no second read.
+        decide("reject", "x1", "op-mai", "{\"reason\":\"The payee did nothing wrong\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount.currency").value("SGD")).andExpect(jsonPath("$.paidAt").value("2026-10-02T03:04:05Z"));
+    }
+
+    @Test
+    void aMakerOrACheckerAnswersARecallAndAViewerDoesNot() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        String scope = "SCOPE_svc:payments.recall-approve";
+        RequestPostProcessor viewer = operator("op-view", scope, List.of("NONE"), "payments-ops-viewer");
+        mvc.perform(get("/api/v1/payment-recalls/queue").param("status", "REQUESTED").with(viewer)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/payment-recalls/" + recallId() + "/case").with(viewer)).andExpect(status().isForbidden());
+        for (String verb : List.of("approve", "reject")) {
+            mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":" + verb).with(viewer).header("Idempotency-Key", "v-" + verb)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"no\"}")).andExpect(status().isForbidden());
+        }
+        assertThat(jdbc.sql("SELECT status FROM pay_recall").query(String.class).single()).isEqualTo("REQUESTED");
+        mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":reject")
+                .with(operator("op-make", scope, List.of("NONE"), "payments-ops-maker")).header("Idempotency-Key", "m1")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"no\"}")).andExpect(status().isOk());
+    }
 
     @Test
     void anEmployeeWhoIsAlsoTheCustomerCannotApproveTheirOwnRecall() throws Exception {

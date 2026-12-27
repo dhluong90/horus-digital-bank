@@ -7,6 +7,7 @@ export type RepairCaseDetail = Schemas['RepairCaseDetail'];
 export type BankLimitChange = Schemas['BankLimitChange'];
 export type KillSwitchChange = Schemas['KillSwitchChange'];
 export type PaymentBlock = Schemas['PaymentBlock'];
+export type OperatorRecall = Schemas['OperatorRecall'];
 export type MatchRun = Schemas['MatchRun'];
 export type MatchItem = Schemas['MatchItem'];
 export type PrepareRepair = Schemas['PrepareRepair'];
@@ -107,8 +108,74 @@ export function useKillSwitchChanges(status?: ChangeStatus, enabled = true) {
 export function useKillSwitches(enabled = true) {
   return useQuery({ queryKey: ['switches', 'current'], enabled, queryFn: () => call(api().GET('/api/v1/kill-switches', {})) });
 }
-export function usePaymentBlocks(enabled = true) {
-  return useQuery({ queryKey: ['blocks'], enabled, queryFn: () => call(api().GET('/api/v1/payment-blocks', {})) });
+export function usePaymentBlocks(enabled = true, status?: readonly Schemas['BlockStatus'][]) {
+  return useQuery({
+    queryKey: ['blocks', 'list', status?.join(',') ?? 'all'],
+    enabled,
+    queryFn: () => call(api().GET('/api/v1/payment-blocks', { params: { query: status ? { status: [...status] } : {} }, querySerializer: { array: { style: 'form', explode: false } } })),
+  });
+}
+
+/** One block by id: read again after another person changed it (409, 412). */
+export function usePaymentBlock(blockId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['blocks', 'one', blockId],
+    enabled: enabled && Boolean(blockId),
+    queryFn: () => call(api().GET('/api/v1/payment-blocks/{blockId}', { params: { path: { blockId: blockId ?? '' } } })),
+  });
+}
+
+/** The masked name for a customer number. A 404, a 422 or a 503 is an ApiError the form reads. */
+export function useCustomerLookup() {
+  return useMutation({
+    mutationFn: (number: string) => call(api().GET('/api/v1/payment-blocks/customers/{partyId}', { params: { path: { partyId: number } } })),
+  });
+}
+
+/** Blocks one customer, for every payment type or one. Never the path without a number: that one blocks every customer. */
+export function useBlockCustomer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { number: string; key: string; reason: string; paymentType?: string }) =>
+      call(
+        api().POST('/api/v1/payment-blocks/customers/{partyId}:block', {
+          params: { path: { partyId: v.number }, header: { 'Idempotency-Key': v.key } },
+          body: { reason: v.reason, ...(v.paymentType ? { paymentType: v.paymentType } : {}) },
+        }),
+      ),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['blocks'] }),
+  });
+}
+
+// ---------------------------------------------------------------- money back (operator side)
+
+export function useRecallQueue(enabled = true) {
+  return useQuery({
+    queryKey: ['recalls', 'queue'],
+    enabled,
+    queryFn: () => call(api().GET('/api/v1/payment-recalls/queue', { params: { query: { status: 'REQUESTED' } } })),
+  });
+}
+
+export function useRecallCase(recallId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['recalls', 'case', recallId],
+    enabled: enabled && Boolean(recallId),
+    queryFn: () => call(api().GET('/api/v1/payment-recalls/{recallId}/case', { params: { path: { recallId: recallId ?? '' } } })),
+  });
+}
+
+export function useDecideRecall() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { recallId: string; key: string; decision: 'approve' | 'reject'; reason?: string }) => {
+      const params = { path: { recallId: v.recallId }, header: { 'Idempotency-Key': v.key } };
+      return v.decision === 'approve'
+        ? call(api().POST('/api/v1/payment-recalls/{recallId}:approve', { params, body: {} }))
+        : call(api().POST('/api/v1/payment-recalls/{recallId}:reject', { params, body: { reason: v.reason ?? '' } }));
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['recalls'] }),
+  });
 }
 
 /** One control as the API has it now. The lists above hold only what waits, so this is how a screen reads what was decided. */

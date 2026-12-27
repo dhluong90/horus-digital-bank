@@ -126,4 +126,13 @@ class RecallSwitchTest {
         assertThat(retry.backoff(6)).isEqualTo(Duration.ofMinutes(30));
         assertThat(retry.backoff(500)).isEqualTo(Duration.ofMinutes(30));
     }
+
+    /** A list of any length is one read of the orders. */
+    @Test
+    void theListOfCasesReadsItsPaymentsInOneQuery() {
+        var recalls = java.util.List.of(recall(Recall.Status.REQUESTED), recall(Recall.Status.REQUESTED));
+        assertThat(service(true).paymentsOf(T, recalls)).isEmpty();
+        verify(orders).findAll(T, java.util.List.of("pmt_1"));
+        verify(orders, never()).find(any(), any());
+    }
 }

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -18,6 +18,8 @@ const progress = { headline: 'Sent', detail: 'The money reached the receiving ba
 const payment = { paymentId: PMT, paymentType: 'SG_P2P', status: 'SETTLED', payeeName: 'Ben L***', amount: sgd(25000), createdAt: '2026-12-15T12:44:00Z', settledAt: '2026-12-15T12:44:05Z', progress };
 
 const asked: string[] = [];
+const sentBodies: unknown[] = [];
+let caseBody: Record<string, unknown> = { recallId: 'rcl_1', status: 'REQUESTED', requestedAt: '2026-12-16T01:00:00Z' };
 let recall: () => Response | Promise<Response> = () => HttpResponse.json({ recallId: 'rcl_1', status: 'REQUESTED' }, { status: 201 });
 const server = setupServer(
   http.get('*/v1/payments/held', () => HttpResponse.json({ data: [] })),
@@ -34,14 +36,19 @@ const server = setupServer(
   }),
   http.get('*/v1/payments/accounts/:accountId/activity/entry', () => HttpResponse.json({ entry: { entryId: 'e3', direction: 'CREDIT', amount: sgd(5000), postedAt: '2026-12-15T13:00:00Z', counterpartyNameMasked: 'Tan W*** J***' }, payerNote: '<b>Dinner with the whole family tonight at eight</b>' })),
   http.get('*/v1/payments/:paymentId/receipt', () => HttpResponse.json({ payment, fromAccountId: '100-1' })),
-  http.post('*/v1/payments/:paymentId/recall', () => recall()),
-  http.get('*/v1/payments/:paymentId/recall', () => HttpResponse.json({ recallId: 'rcl_1', status: 'REQUESTED', requestedAt: '2026-12-16T01:00:00Z' })),
+  http.post('*/v1/payments/:paymentId/recall', async ({ request }) => {
+    sentBodies.push(await request.json());
+    return recall();
+  }),
+  http.get('*/v1/payments/:paymentId/recall', () => HttpResponse.json(caseBody)),
 );
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
 afterEach(() => {
   cleanup();
   server.resetHandlers();
+  sentBodies.length = 0;
+  caseBody = { recallId: 'rcl_1', status: 'REQUESTED', requestedAt: '2026-12-16T01:00:00Z' };
   asked.length = 0;
 });
 
@@ -102,6 +109,29 @@ describe('ask for it back (D-113, D-105)', () => {
     expect(await screen.findByRole('heading', { name: 'Request sent' })).toBeInTheDocument();
   });
 
+  it('says the bank is asked only after the team has checked, and promises no alert', async () => {
+    const user = await openAsk();
+    await user.click(await screen.findByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('We check it first, then ask their bank.')).toBeInTheDocument();
+    expect(screen.queryByText(/We will tell you/)).not.toBeInTheDocument();
+  });
+
+  it('sends the optional note as evidence, at most 105 characters, and leaves it out when empty', async () => {
+    const user = await openAsk();
+    await user.click(await screen.findByRole('button', { name: 'Send request' }));
+    await screen.findByRole('heading', { name: 'Request sent' });
+    expect(sentBodies).toEqual([{ reason: 'MISTAKE' }]);
+
+    const again = await openAsk();
+    const box = await screen.findByLabelText('Tell us more (optional)');
+    expect(box).toHaveAttribute('maxlength', '105');
+    expect(screen.getByText('Their bank may read this.')).toBeInTheDocument();
+    await again.type(box, '  I picked the wrong Ben from my list.  ');
+    await again.click(screen.getByRole('button', { name: 'Send request' }));
+    await waitFor(() => expect(sentBodies).toHaveLength(2));
+    expect(sentBodies[1]).toEqual({ reason: 'MISTAKE', evidence: 'I picked the wrong Ben from my list.' });
+  });
+
   it('refuses in neutral words that never name a cause', async () => {
     recall = () => HttpResponse.json({ type: 'about:blank', title: 'x', status: 422, code: 'RECALL_WINDOW_PASSED' }, { status: 422, headers: { 'Content-Type': 'application/problem+json' } });
     const user = await openAsk();
@@ -125,5 +155,34 @@ describe('words and money', () => {
       new Date('2026-12-15T13:00:00Z'),
     );
     expect(g.map((x) => x.label)).toEqual(['Today', 'Yesterday']);
+  });
+});
+
+describe('a request the team turned down', () => {
+  async function openCase() {
+    const user = userEvent.setup();
+    renderHub();
+    await user.click(await screen.findByRole('button', { name: /Ben L\*\*\*/ }));
+    await user.click(await screen.findByRole('button', { name: 'Ask for it back' }));
+    await user.click(await screen.findByRole('button', { name: 'Send request' }));
+    await user.click(await screen.findByRole('button', { name: 'See your request' }));
+  }
+
+  it('says the team turned it down, that nothing was returned, and shows two steps with the time it was decided', async () => {
+    caseBody = { recallId: 'rcl_1', status: 'REJECTED', requestedAt: '2026-12-16T01:00:00Z', decidedAt: '2026-12-16T03:30:00Z' };
+    await openCase();
+    expect(await screen.findByRole('heading', { name: 'We turned down your request' })).toBeInTheDocument();
+    expect(screen.getByText('Nothing was returned. Contact us if you need help.')).toBeInTheDocument();
+    const steps = screen.getAllByRole('listitem');
+    expect(steps.map((li) => li.querySelector('b')?.textContent)).toEqual(['Request sent', 'Our team checked it']);
+    expect(steps[1]?.textContent).toMatch(/\d/);
+    expect(screen.queryByText('We ask their bank')).not.toBeInTheDocument();
+  });
+
+  it('keeps the old words when their bank is the one that said no', async () => {
+    caseBody = { recallId: 'rcl_1', status: 'REFUSED', requestedAt: '2026-12-16T01:00:00Z', answeredAt: '2026-12-17T01:00:00Z' };
+    await openCase();
+    expect(await screen.findByRole('heading', { name: 'It could not be recalled' })).toBeInTheDocument();
+    expect(screen.getByText('Nothing was returned.')).toBeInTheDocument();
   });
 });

@@ -4,6 +4,7 @@ import com.horus.bap.commons.web.ProblemAdvice;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.service.BillerNotFound;
+import com.horus.bap.payments.application.service.BlockAlreadyInForce;
 import com.horus.bap.payments.application.service.BlockNotFound;
 import com.horus.bap.payments.application.service.BlockStateConflict;
 import com.horus.bap.payments.application.service.ControlVersionConflict;
@@ -51,6 +52,11 @@ class OrderErrors {
     @ExceptionHandler(BlockNotFound.class)
     ResponseEntity<ProblemBody> blockNotFound(BlockNotFound e, HttpServletRequest r) {
         return problems.problem(ProblemException.notFound("BLOCK_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(BlockAlreadyInForce.class)
+    ResponseEntity<ProblemBody> blockAlreadyInForce(BlockAlreadyInForce e, HttpServletRequest r) {
+        return problems.problem(ProblemException.conflict("BLOCK_ALREADY_IN_FORCE", e.getMessage()), r);
     }
 
     @ExceptionHandler(BlockStateConflict.class)

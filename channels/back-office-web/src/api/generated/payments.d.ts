@@ -813,15 +813,55 @@ export interface paths {
         };
         /**
          * List operator payment blocks
-         * @description Lists operator payment blocks for the tenant, optionally filtered by partyId.
+         * @description Lists operator payment blocks for the tenant, optionally filtered by partyId and status. For a payments maker or checker.
          */
         get: operations["listPaymentBlocks"];
         put?: never;
         /**
          * Apply an operator payment block immediately with a lapse time
-         * @description Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator. A block on a payment type stops its orders under any of the type's names. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved.
+         * @description Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator; an approved block runs until it is lifted. A block on a payment type stops its orders under any of the type's names. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved. A block always names one customer: without a well-formed `partyId`, or with a field this request does not take, the answer is `422 VALIDATION_FAILED` and nothing is saved. To stop a payment type for everyone, use the two-person switch (`/api/v1/kill-switches`). For a payments maker or checker.
          */
         post: operations["createPaymentBlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payment-blocks/customers/{partyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find the customer an operator wants to block
+         * @description Answers whose customer number this is, with the name masked, so the operator can check it before asking for a block. For a payments maker only. Every lookup is audited, whatever the answer.
+         */
+        get: operations["findBlockCustomer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payment-blocks/customers/{partyId}:block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Block one customer's payments immediately with a lapse time
+         * @description Starts a block on the customer in the path at once; it lapses at expiresAt unless a checker approves it. For a payments maker only. A block always names one customer. A field this request does not take is refused with `422 VALIDATION_FAILED`. An unknown number is refused with `422 CUSTOMER_NOT_FOUND`. When the customer service does not answer, the block still starts and has no `partyNameMasked`. `409 BLOCK_ALREADY_IN_FORCE`: a block of this customer already stops this payment type for as long. A block still waiting for approval that ends sooner does not count.
+         */
+        post: operations["blockCustomer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -859,7 +899,7 @@ export interface paths {
         put?: never;
         /**
          * Second-person approval for an immediate operator payment block
-         * @description Approves a pending block by a second operator so it remains active beyond the initial lapse window. A block on a type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse.
+         * @description Approves a pending block by a second operator so it remains active beyond the initial lapse window. A block on a type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse. For a payments checker only (D-150); any other role is a `403`. Nobody decides on a block of their own account: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer). An operator who is that customer gets `422 FOUR_EYES_REQUIRED`; a token without the claim gets `403 FOUR_EYES_IDENTITY_UNKNOWN`.
          */
         post: operations["approvePaymentBlock"];
         delete?: never;
@@ -879,7 +919,7 @@ export interface paths {
         put?: never;
         /**
          * Lift an active operator payment block
-         * @description Lifts a pending or approved operator block, recording the lift reason and emitting a control event. Another block of the same customer stays in force and in the list until it is lifted itself.
+         * @description Lifts a pending or approved operator block, recording the lift reason and emitting a control event. Another block of the same customer stays in force and in the list until it is lifted itself. For a payments checker only (D-150), in one step. `reason` is needed: without one the answer is `422 VALIDATION_FAILED` and the block stays. The checker who asked for a block may lift it until it is approved; after that it takes another checker, else `422 FOUR_EYES_REQUIRED`. Nobody decides on a block of their own account: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer). An operator who is that customer gets `422 FOUR_EYES_REQUIRED`; a token without the claim gets `403 FOUR_EYES_IDENTITY_UNKNOWN`.
          */
         post: operations["liftPaymentBlock"];
         delete?: never;
@@ -3083,6 +3123,20 @@ export interface components {
             sentAt?: string;
             /** Format: date-time */
             answeredAt?: string;
+            /** @description The amount of the payment. */
+            amount?: components["schemas"]["Money"];
+            /**
+             * @description The payee's name, masked for display.
+             * @example Tan W*** M***
+             */
+            creditorNameMasked?: string;
+            /** @description The payment type the order was sent under. Clients must accept a name they do not know. */
+            paymentType?: string;
+            /**
+             * Format: date-time
+             * @description When the payment was made.
+             */
+            paidAt?: string;
         };
         /** @description Recall cases in one status. */
         OperatorRecallList: {
@@ -3301,16 +3355,43 @@ export interface components {
             paymentType?: string;
         };
         CreateBlockRequest: {
+            /** @description The customer number. Needed, although the schema does not mark it required; without it the answer is `422 VALIDATION_FAILED`. */
             partyId?: string;
             /** @description A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type. */
             paymentType?: string;
             reason: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description How long the block runs without approval. Left out, it is the bank's own time, which is 24 hours or up to 72 as the bank sets. That time is also the longest one may ask for, whatever `maximum` says; else `422 VALIDATION_FAILED`.
+             */
             lapseAfterSeconds?: number;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description The end time, instead of `lapseAfterSeconds`. Later than now and within the same limit as `lapseAfterSeconds`; else `422 VALIDATION_FAILED`, as for a request with both.
+             */
             expiresAt?: string;
         };
+        /** @description The customer with this number, for an operator to check before asking for a block. */
+        BlockCustomer: {
+            partyId: string;
+            /**
+             * @description The customer's name, masked for display.
+             * @example Tan W*** M***
+             */
+            nameMasked: string;
+        };
+        BlockCustomerRequest: {
+            /** @description A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type. */
+            paymentType?: string;
+            reason: string;
+            /**
+             * Format: int64
+             * @description How long the block runs without approval. Left out, it is the bank's own time, which is 24 hours or up to 72 as the bank sets. That time is also the longest one may ask for, whatever `maximum` says; else `422 VALIDATION_FAILED`.
+             */
+            lapseAfterSeconds?: number;
+        };
         LiftBlockRequest: {
+            /** @description Why the block is lifted. Needed; a request without it is a `422 VALIDATION_FAILED`. */
             reason?: string;
         };
         PaymentBlock: {
@@ -3342,6 +3423,20 @@ export interface components {
             /** Format: date-time */
             liftedAt?: string;
             liftedReason?: string;
+            /**
+             * @description The customer's name, masked for display. Left out when it was not known when the block started.
+             * @example Tan W*** M***
+             */
+            partyNameMasked?: string;
+            /**
+             * @description The name of the operator who asked. Left out, like the other names, on a block of an earlier release.
+             * @example Aisha Tan
+             */
+            createdByName?: string;
+            /** @description The name of the operator who approved. */
+            approvedByName?: string;
+            /** @description The name of the operator who lifted. */
+            liftedByName?: string;
             /** Format: int64 */
             version: number;
         };
@@ -3358,6 +3453,7 @@ export interface components {
             allowed: boolean;
             reasonCode?: string;
             reasonMessage?: string;
+            /** @description What is blocked and until when. `reason` and `createdBy` are always empty here, and no other field about the operators or the customer's name is present. */
             activeBlocks: components["schemas"]["PaymentBlock"][];
             /** Format: int64 */
             version: number;
@@ -4830,6 +4926,11 @@ export interface components {
         };
     };
     parameters: {
+        /**
+         * @description The customer number.
+         * @example C-1001
+         */
+        BlockCustomerNumber: string;
         /** @description The direct debit's id, as the hub gave it. */
         MandateId: string;
         /** @description The customer's current device, from the session. Used to find the cooling-off of a newly bound device; without it no cooling-off applies. */
@@ -6116,6 +6217,8 @@ export interface operations {
         parameters: {
             query?: {
                 partyId?: string;
+                /** @description Only blocks in one of these statuses, separated by commas. */
+                status?: components["schemas"]["BlockStatus"][];
             };
             header?: {
                 /** @description Set by the edge, passed unchanged (AP-15). */
@@ -6155,6 +6258,92 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreateBlockRequest"];
+            };
+        };
+        responses: {
+            /** @description Idempotent replay of a previously created block. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentBlock"];
+                };
+            };
+            /** @description Block created and effective immediately. */
+            201: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentBlock"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    findBlockCustomer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /**
+                 * @description The customer number.
+                 * @example C-1001
+                 */
+                partyId: components["parameters"]["BlockCustomerNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer with this number. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockCustomer"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    blockCustomer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /**
+                 * @description The customer number.
+                 * @example C-1001
+                 */
+                partyId: components["parameters"]["BlockCustomerNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlockCustomerRequest"];
             };
         };
         responses: {

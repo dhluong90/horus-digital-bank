@@ -2,18 +2,19 @@ import { useState } from 'react';
 import { useSession } from '../../auth/AuthContext';
 import { opensArea } from '../../auth/token';
 import { ApiError } from '../../api/client';
-import { SCOPE } from '../../config';
 import { Link } from '../../components/Link';
 import { Panes } from '../../components/Shell';
-import { Blocked, Diff, Empty, FourEyes, Kv, LoadError, ProblemNote, Skeleton } from '../../components/parts';
+import { Blocked, Diff, Empty, FocusTitle, FourEyes, Kv, LoadError, ProblemNote, Skeleton } from '../../components/parts';
 import { Icon } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
 import { personName, word } from '../../labels';
 import { navigate } from '../../router';
 import { formatWhen } from '../../time';
-import { useControlNow, useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, usePaymentBlocks, useRepairAction, useRepairCase } from '../../api/queries';
-import { blockDiff, blockOutcome, changeOutcome, killSwitchDiff, liftHint, limitDiff, repairDiff, repairOutcome, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind, type Outcome } from './model';
+import { type ControlKind, useControlNow, useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, usePaymentBlocks, useRepairAction, useRepairCase } from '../../api/queries';
+import { blockDiff, blockOutcome, changeOutcome, isOwn, killSwitchDiff, liftHint, limitDiff, repairDiff, repairOutcome, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind, type Outcome } from './model';
 import { useApprovalItems, useNamedRequest } from './useApprovalItems';
+import { customerCell } from '../blocks/model';
+import { RecallDetail } from './RecallDetail';
 import { hubSentence } from '../repair/words';
 import { formatMoney } from '../../money';
 
@@ -22,6 +23,7 @@ const AFTER_APPROVE: Record<ApprovalKind, readonly MessageKey[]> = {
   limit: ['after.limit.1', 'after.limit.2', 'after.limit.3'],
   killSwitch: ['after.switch.1', 'after.switch.2'],
   block: ['after.block.1', 'after.block.2'],
+  recall: [],
 };
 
 const ENDED: Record<Outcome['verb'], { state: 'done' | 'bad'; title: MessageKey }> = {
@@ -41,6 +43,8 @@ interface Decided {
   result: string | undefined;
   preparer: string;
   preparedAt: string;
+  /** What the API says became of the request, when it says more than approved or turned down. */
+  sentence?: string | undefined;
 }
 
 export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: string | undefined }) {
@@ -66,10 +70,14 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
   // The first request opens by itself only when the address names none, and once every list is here so that it cannot change.
   const selected = showDecided ? undefined : (shown ?? (named ? byId.item : loading ? undefined : items[0]));
   if (selected && (selected.key !== open?.key || selected.version !== open.version)) setOpen(selected);
-  const canDecide = me.scopes.has(SCOPE.check);
-  const mine = (i: ApprovalItem) => i.preparedBy !== '' && i.preparedBy === me.subject;
-  const forYou = items.filter((i) => !mine(i));
-  const yours = items.filter(mine);
+  const mine = (i: ApprovalItem) => isOwn(i, me);
+  const canDecide = (i: ApprovalItem) => me.scopes.has(i.decideScope);
+  const forYou = items.filter((i) => !mine(i) && canDecide(i));
+  const waitingChecker = items.filter((i) => !mine(i) && !canDecide(i));
+  // A block on the caller's own account that someone else asked for is not the caller's request: it has its own heading.
+  const ownAccount = (i: ApprovalItem) => i.kind === 'block' && mine(i) && i.preparedBy !== me.subject;
+  const yours = items.filter((i) => mine(i) && !ownAccount(i));
+  const accountOwn = items.filter(ownAccount);
 
   if (!opensArea(me, 'approvals')) {
     return (
@@ -87,7 +95,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       <span />
       <span className="sub">
         <small>
-          {i.typeLabel} · {personName(i.preparedBy, i.preparedByName, me, i.preparerFallback)}
+          {i.kind === 'recall' ? i.typeLabel : `${i.typeLabel} · ${personName(i.preparedBy, i.preparedByName, me, i.preparerFallback)}`}
         </small>
         <small>{formatWhen(i.preparedAt)}</small>
       </span>
@@ -104,8 +112,20 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       {error ? <LoadError error={error} /> : null}
       {forYou.length > 0 ? (
         <>
-          <div className="group-h caps">{t(canDecide ? 'approvals.forYou' : 'approvals.forChecker')}</div>
+          <div className="group-h caps">{t('approvals.forYou')}</div>
           {forYou.map(row)}
+        </>
+      ) : null}
+      {waitingChecker.length > 0 ? (
+        <>
+          <div className="group-h caps">{t('approvals.waitingChecker')}</div>
+          {waitingChecker.map(row)}
+        </>
+      ) : null}
+      {accountOwn.length > 0 ? (
+        <>
+          <div className="group-h caps">{t('approvals.ownAccount')}</div>
+          {accountOwn.map(row)}
         </>
       ) : null}
       {yours.length > 0 ? (
@@ -122,15 +142,16 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
     return (
       <Panes area="approvals" detail={t('approvals.decidedCrumb')} list={list} side={<div />}>
         <div className="mh">
-          <h1>{decided.title}</h1>
-          <p data-testid="decided">{t(decided.verb === 'approve' ? 'approvals.approved' : lifted ? 'approvals.lifted' : 'approvals.rejected')}</p>
+          <FocusTitle>{decided.title}</FocusTitle>
+          <p data-testid="decided">{decided.sentence ?? t(decided.verb === 'approve' ? 'approvals.approved' : lifted ? 'approvals.lifted' : 'approvals.rejected')}</p>
           {decided.result ? <p data-testid="decided-result">{decided.result}</p> : null}
         </div>
         <div className="card pad">
           <FourEyes
             ended
             preparedBy={{ name: decided.preparer, when: formatWhen(decided.preparedAt) }}
-            second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : lifted ? 'fe.liftedBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
+            {...(decided.kind === 'recall' ? { preparedTitle: decided.preparer } : decided.kind === 'block' ? { preparedTitle: t('blocks.asked', { name: decided.preparer }) } : {})}
+            second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : lifted ? 'fe.liftedBy' : decided.kind === 'recall' ? 'fe.turnedDownBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
           />
           {newer ? <Newer onOpen={() => show(newer)} /> : null}
           <p style={{ marginTop: 16 }}>
@@ -180,6 +201,21 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
     );
   }
 
+  if (selected?.kind === 'recall') {
+    return (
+      <RecallDetail
+        key={selected.key}
+        item={selected}
+        own={mine(selected)}
+        unlisted={!loading && !listed}
+        list={list}
+        onDecided={(verb, sentence) =>
+          setDecided({ key: selected.key, kind: 'recall', verb, title: selected.title, result: undefined, preparer: t('recall.asked'), preparedAt: selected.preparedAt, sentence })
+        }
+      />
+    );
+  }
+
   if (!selected) {
     return (
       <Panes area="approvals" list={list} side={<div />}>
@@ -193,7 +229,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       key={`${selected.key}@${selected.preparedAt}`}
       item={selected}
       own={mine(selected)}
-      canDecide={canDecide}
+      canDecide={canDecide(selected)}
       unlisted={!loading && !listed}
       onOpenNewer={newer ? () => show(newer) : undefined}
       list={list}
@@ -209,7 +245,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
 interface DetailProps {
   item: ApprovalItem;
   own: boolean;
-  /** The person is a checker. The API asks for the role on every decision. */
+  /** The person may decide this kind. The API asks for the role on every decision. */
   canDecide: boolean;
   /** The request is not in the lists of what waits. */
   unlisted: boolean;
@@ -237,7 +273,8 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
   const switches = useKillSwitches(item.kind === 'killSwitch');
   const repair = useRepairCase(item.kind === 'repair' ? item.id : undefined);
   const blocks = usePaymentBlocks(item.kind === 'block');
-  const now = useControlNow(item.kind === 'repair' ? 'limit' : item.kind, item.id, unlisted && item.kind !== 'repair');
+  const isControl = item.kind !== 'repair' && item.kind !== 'recall';
+  const now = useControlNow(isControl ? (item.kind as ControlKind) : 'limit', item.id, unlisted && isControl);
   const control = useDecideControl();
   const repairAction = useRepairAction();
   const intent = useIntentKey();
@@ -288,10 +325,12 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
       : own
         ? { state: 'wait', title: t('fe.checkerApproves'), sub: t('fe.waitingChecker') }
         : { state: 'wait', title: t(canDecide ? 'fe.youDecide' : 'fe.checkerApproves'), sub: canDecide ? t('fe.now') : t('fe.waiting') };
+  // The customer's own block asked for by someone else is not this person's request, and says why they cannot decide it.
+  const ownAccount = item.partyId !== undefined && me.linkedCustomers.includes(item.partyId);
   const heading: [MessageKey, MessageKey] = settled
     ? ['approvals.settled', onOpenNewer ? 'approvals.closedSub' : 'approvals.settledSub']
     : own
-      ? ['approvals.yourRequest', 'approvals.ownRequest']
+      ? [ownAccount && item.preparedBy !== me.subject ? 'approvals.ownAccount' : 'approvals.yourRequest', ownAccount ? 'blocks.ownAccount' : 'approvals.ownRequest']
       : canDecide
         ? ['approvals.yourDecision', 'approvals.yourDecisionSub']
         : ['approvals.needsChecker', 'approvals.needsCheckerSub'];
@@ -307,7 +346,7 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
         { onSuccess: done },
       );
     } else {
-      control.mutate({ kind: item.kind, id: item.id, version: item.version ?? 0, key: intent.key(), decision: verb, ...(verb === 'reject' ? { reason: reason.trim() } : {}) }, { onSuccess: done });
+      control.mutate({ kind: item.kind as ControlKind, id: item.id, version: item.version ?? 0, key: intent.key(), decision: verb, ...(verb === 'reject' ? { reason: reason.trim() } : {}) }, { onSuccess: done });
     }
   };
 
@@ -326,7 +365,12 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
           </div>
         </div>
       ) : null}
-      <FourEyes preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }} second={second} ended={settled} />
+      <FourEyes
+        preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }}
+        {...(item.kind === 'block' ? { preparedTitle: t('blocks.asked', { name: preparer }) } : {})}
+        second={second}
+        ended={settled}
+      />
       {outcome?.reason ? <Kv k={t('approvals.decisionReason')}>{outcome.reason}</Kv> : null}
       {item.kind === 'repair' && hub && !settled ? (
         <div className="note" data-testid="hub-evidence">
@@ -386,7 +430,7 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
     <Panes area="approvals" detail={item.typeLabel} list={list} side={side}>
       <div className="mh">
         <h1>{item.title}</h1>
-        <p>{t('approvals.preparedBy', { type: item.typeLabel, name: preparer, when: formatWhen(item.preparedAt) })}</p>
+        <p>{t(item.kind === 'block' ? 'approvals.askedByLine' : 'approvals.preparedBy', { type: item.typeLabel, name: preparer, when: formatWhen(item.preparedAt) })}</p>
       </div>
       <div className="card pad">
         <div className="caps" style={{ marginBottom: 12 }}>
@@ -394,12 +438,21 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
         </div>
         {settled ? rows.map((r) => <Kv key={r.label} k={r.label}>{r.after}</Kv>) : unread ? <LoadError error={unread} /> : waiting ? <Skeleton rows={3} /> : <Diff rows={rows} />}
         <div style={{ marginTop: 16 }}>
+          {item.block ? (
+            <div className="kv" data-testid="block-customer">
+              <span className="k">{t('blocks.customerLabel')}</span>
+              <span className="v">
+                {customerCell(item.block).main}
+                {customerCell(item.block).small ? <small>{customerCell(item.block).small}</small> : null}
+              </span>
+            </div>
+          ) : null}
           <div className="kv">
             <span className="k">{t('approvals.reason')}</span>
             <span className="v">{reasonText || '—'}</span>
           </div>
           <div className="kv">
-            <span className="k">{t('approvals.preparedByLabel')}</span>
+            <span className="k">{t(item.kind === 'block' ? 'approvals.askedByLabel' : 'approvals.preparedByLabel')}</span>
             <span className="v">
               {preparer}
               <small>{formatWhen(item.preparedAt)}</small>

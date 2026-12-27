@@ -26,33 +26,28 @@ async function keepsMyReason(page: Page, words: string): Promise<void> {
 }
 
 test('a maker opens a request of another maker, sees no Approve and reads who decides', async ({ page }) => {
-  await signInAs(page, 'aisha', '/approvals/block/pb_1');
+  const id = await otherMakerAsksForSwitch('SG_P2P', 'Scam wave');
+  await signInAs(page, 'aisha', `/approvals/killSwitch/${id}`);
   await expect(page.getByTestId('decision-heading')).toHaveText('A checker decides');
   await expect(page.getByTestId('decision-note')).toHaveText('Only a checker can approve this.');
   await expect(page.getByTestId('approve')).toHaveCount(0);
   await expect(page.getByTestId('reject')).toHaveCount(0);
   await expect(page.getByText('Waiting for a checker')).toBeVisible();
-  await expect(page.getByText('Waiting for you')).toHaveCount(0);
-
-  const id = await otherMakerAsksForSwitch('SG_P2P', 'Scam wave');
-  await page.goto(`/approvals/killSwitch/${id}`);
-  await expect(page.getByTestId('decision-note')).toHaveText('Only a checker can approve this.');
-  await expect(page.getByTestId('approve')).toHaveCount(0);
 });
 
 test('a limit approved by someone else first: the screen stays, says who decided, and the next request opens on a click', async ({ page }) => {
   // Opened from the list without an address: the first request is on the screen, a second one waits below it.
   await signInAs(page, 'daniel', '/approvals');
-  await expect(page.getByTestId('approval-row')).toHaveCount(2);
+  await expect(page.getByTestId('approval-row')).toHaveCount(4);
   const title = await page.getByRole('heading', { level: 1 }).innerText();
   expect(title).toContain('limit');
   await otherCheckerDecides('bank-limit-changes/lc_1:approve');
   await page.getByTestId('approve').click();
 
   await staysOn(page, title, 'A colleague approved');
-  await expect(page.getByTestId('approval-row')).toHaveCount(1);
+  await expect(page.getByTestId('approval-row')).toHaveCount(3);
 
-  await page.getByTestId('approval-row').click();
+  await page.getByTestId('approval-row').filter({ hasText: 'Block payments' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Block payments');
   await expect(page.getByTestId('decided-first')).toHaveCount(0);
   await expect(page.getByTestId('approve')).toBeEnabled();
@@ -80,7 +75,7 @@ test('a block lifted by someone else first: the typed reason stays and the scree
   await otherCheckerDecides('payment-blocks/pb_1:lift', 'Customer called');
   await page.getByTestId('reject-send').click();
 
-  await staysOn(page, title, 'A colleague lifted the block');
+  await staysOn(page, title, 'Omar Lee lifted the block');
   await expect(page.getByText('Customer called')).toBeVisible();
   await keepsMyReason(page, 'She has the phone back');
 });
@@ -167,7 +162,7 @@ test('the limits cannot be read: the address still opens its own request, or say
 
   await page.route('**/api/v1/bank-limit-changes/lc_1', broken);
   await page.reload();
-  await expect(page.getByTestId('approval-row')).toHaveCount(1);
+  await expect(page.getByTestId('approval-row')).toHaveCount(3);
   await expect(page.getByTestId('named-unread')).toBeVisible();
   await expect(page.getByTestId('approve')).toHaveCount(0);
 });
@@ -199,7 +194,7 @@ for (const address of ['limit/lc_none', 'repair/rc_0048', 'other/lc_1']) {
     await signInAs(page, 'daniel', `/approvals/${address}`);
     await expect(page.getByText('This request was not found.')).toBeVisible();
     await expect(page.getByTestId('approve')).toHaveCount(0);
-    await expect(page.getByTestId('approval-row')).toHaveCount(2);
+    await expect(page.getByTestId('approval-row')).toHaveCount(4);
   });
 }
 
@@ -223,8 +218,8 @@ for (const address of ['/approvals', '/approvals/limit/lc_1']) {
       await route.continue();
     });
     await page.goto(address);
-    // The block has arrived; the limit, which is older and so the first in the list, has not.
-    await expect(page.getByTestId('approval-row')).toHaveCount(1);
+    // The others have arrived; the limit, which is the oldest and so the first in the list, has not.
+    await expect(page.getByTestId('approval-row')).toHaveCount(3);
     await expect(page.getByTestId('approve')).toHaveCount(0);
     release();
 
@@ -241,7 +236,7 @@ for (const address of ['/approvals', '/approvals/limit/lc_1']) {
     });
     await page.waitForTimeout(5_100); // the lists are read again on focus once they are five seconds old
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
-    await expect(page.getByTestId('approval-row')).toHaveCount(3);
+    await expect(page.getByTestId('approval-row')).toHaveCount(5);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('PayNow limit, All channels');
   });
 }

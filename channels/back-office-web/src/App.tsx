@@ -4,6 +4,7 @@ import { Shell } from './components/Shell';
 import { Skeleton } from './components/parts';
 import { segments, useLocation } from './router';
 import { ApprovalsScreen } from './features/approvals/ApprovalsScreen';
+import { BlocksScreen } from './features/blocks/BlocksScreen';
 import { HomeScreen } from './features/home/HomeScreen';
 import { LimitsScreen } from './features/limits/LimitsScreen';
 import { MatchScreen } from './features/match/MatchScreen';
@@ -25,6 +26,8 @@ function Routes() {
       return <Page id="approvals"><ApprovalsScreen kind={a} id={b} /></Page>;
     case 'limits':
       return <Page id="limits"><LimitsScreen /></Page>;
+    case 'blocks':
+      return <Page id="blocks"><BlocksScreen /></Page>;
     case 'search':
       return <Page id="search"><SearchScreen /></Page>;
     case 'trace':

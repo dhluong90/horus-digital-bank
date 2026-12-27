@@ -1,6 +1,7 @@
 package com.horus.bap.payments.config;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.web.ServiceTokenLimits;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.payments.adapter.in.kafka.HubEventConsumer;
 import com.horus.bap.payments.adapter.in.scheduler.HoldReleaseJob;
@@ -53,6 +54,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -61,7 +63,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Payment Order v2 (#274): the order store, the ACL clients, the hub event inbox and the hold releaser. */
 @Configuration
-@EnableConfigurationProperties({PaymentsV2Properties.class, KillSwitchProperties.class})
+@EnableConfigurationProperties({PaymentsV2Properties.class, KillSwitchProperties.class, BlockProperties.class})
 class PaymentsV2Config {
 
     @Bean
@@ -101,23 +103,23 @@ class PaymentsV2Config {
      * {@code svc:on-behalf} nor {@code svc:iam.step-up.consume}, so an ACL cannot replay it to iam or name a customer.
      */
     @Bean
-    ServiceTokenProvider aclTokenProvider(PaymentsV2Properties p, Clock clock) {
+    ServiceTokenProvider aclTokenProvider(PaymentsV2Properties p, Clock clock, Environment env) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
-                RestClient.builder(), clock);
+                RestClient.builder(), clock, ServiceTokenLimits.from(env));
     }
 
     /** The token for iam alone (audience iam): it may spend a customer's step-up and name the customer. Never sent to an ACL. */
     @Bean
-    ServiceTokenProvider iamTokenProvider(PaymentsV2Properties p, Clock clock) {
+    ServiceTokenProvider iamTokenProvider(PaymentsV2Properties p, Clock clock, Environment env) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
-                p.serviceAuth().iamScope(), RestClient.builder(), clock);
+                p.serviceAuth().iamScope(), RestClient.builder(), clock, ServiceTokenLimits.from(env));
     }
 
     /** The token for the customer service alone (audience customer): reads and writes as a named customer. Never sent to an ACL. */
     @Bean
-    ServiceTokenProvider customerTokenProvider(PaymentsV2Properties p, Clock clock) {
+    ServiceTokenProvider customerTokenProvider(PaymentsV2Properties p, Clock clock, Environment env) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
-                p.serviceAuth().customerScope(), RestClient.builder(), clock);
+                p.serviceAuth().customerScope(), RestClient.builder(), clock, ServiceTokenLimits.from(env));
     }
 
     @Bean
@@ -276,8 +278,8 @@ class PaymentsV2Config {
     com.horus.bap.payments.application.port.in.ControlGate controlGate(
             com.horus.bap.payments.application.port.out.ControlStore controls,
             com.horus.bap.payments.application.port.out.KillSwitchStore switches,
-            com.horus.bap.payments.application.service.SwitchTypes types, Clock clock) {
-        return new com.horus.bap.payments.application.service.ControlGateService(controls, switches, types, clock);
+            com.horus.bap.payments.application.service.SwitchTypes types) {
+        return new com.horus.bap.payments.application.service.ControlGateService(controls, switches, types);
     }
 
     @Bean

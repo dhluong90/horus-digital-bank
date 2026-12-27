@@ -251,7 +251,7 @@ class KillSwitchApiTest {
 
         mvc.perform(post("/api/v1/payment-blocks/" + blockId + ":approve").with(MAKER).header("Idempotency-Key", "b-a0")
                 .header("If-Match", "\"1\""))
-            .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mvc.perform(post("/api/v1/payment-blocks/" + blockId + ":approve").with(CHECKER).header("Idempotency-Key", "b-a1")
                 .header("If-Match", "\"1\"")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
         createOrder("pmt_01JD00000000000000000000K3", "C-1002").andExpect(status().isUnprocessableEntity());

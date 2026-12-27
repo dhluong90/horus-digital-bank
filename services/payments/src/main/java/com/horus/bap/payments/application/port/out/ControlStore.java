@@ -15,6 +15,12 @@ public interface ControlStore {
 
     boolean upsertControl(PaymentControl control, long expectedVersion);
 
+    /** The time by the database clock, which every replica shares. */
+    Instant now();
+
+    /** Until the transaction ends, a second block request for the same customer waits here. */
+    void lockBlocksOf(String tenantId, String partyId);
+
     void insertBlock(PaymentBlock block);
 
     Optional<PaymentBlock> findBlock(String tenantId, String blockId);
