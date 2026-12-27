@@ -21,6 +21,7 @@ import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { FailureLine } from './FailureLine';
 import { useAttempt } from './useAttempt';
 import { useSource } from './useSource';
+import { AlreadyScheduled } from '../schedule/already';
 import { Booking } from '../schedule/Booking';
 import { PAY_NOW, formatDate, isLater, repeatLine, repeatReady, scheduleFields, type Schedule } from '../schedule/schedule';
 import { RepeatScreen, WhenRow, WhenScreen } from '../schedule/When';
@@ -228,6 +229,7 @@ export function PayAccount({ accounts, payee, again, onExit, onUpcoming, onOpenM
           amount={amount}
           who={name}
           account={maskAccount(accountNumber)}
+          yearly={schedule.repeat === 'YEARLY'}
           rows={[
             [t('acct.rowTo'), maskedName(name)],
             [t('acct.rowBank'), bankName],
@@ -554,9 +556,10 @@ function ReviewStep(props: {
         <Row k={t('acct.rowBank')} v={props.bankName} />
         <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
         <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
-        {day ? <Row k={t('bill.row.when')} v={formatDate(day)} /> : <Row k={t('acct.arrives')} v={t('acct.instantly')} />}
+        {day ? <Row k={t('bill.row.when')} v={formatDate(day, schedule.repeat === 'YEARLY')} /> : <Row k={t('acct.arrives')} v={t('acct.instantly')} />}
         {schedule.repeat !== 'none' ? <Row k={t('bill.row.repeats')} v={repeatLine(schedule)} /> : null}
       </dl>
+      {day ? <AlreadyScheduled to={{ name: props.name, accountNumber: props.accountNumber }} amount={amount} day={day} /> : null}
       {later ? <p className="hint">{t('sched.shift')}</p> : null}
       {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
       <FailureLine notice={attempt.notice} />

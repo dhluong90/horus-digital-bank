@@ -17,6 +17,7 @@ import { useAttempt } from '../payacct/useAttempt';
 import { useSource } from '../payacct/useSource';
 import { Sending } from '../payacct/PayAccount';
 import { Row } from '../payacct/Sent';
+import { AlreadyScheduled } from '../schedule/already';
 import { Booking } from '../schedule/Booking';
 import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import type { Rejection } from '../refusal/refusal';
@@ -213,6 +214,7 @@ export function PayBill({ accounts, again, onExit, onUpcoming, onOpenMoneyLock, 
           amount={amount}
           who={biller.billerName}
           biller
+          yearly={schedule.repeat === 'YEARLY'}
           rows={[
             [t('sched.to'), biller.billerName],
             [t('sched.booked.from'), `${from.name} ••• ${from.maskedNumber}`],
@@ -476,7 +478,7 @@ function ReviewStep(props: {
           <Row k={t('sched.to')} v={biller.billerName} />
           <Row k={props.refLabel} v={props.masked} />
           <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
-          <Row k={t('bill.row.when')} v={day ? formatDate(day) : t('sched.today')} />
+          <Row k={t('bill.row.when')} v={day ? formatDate(day, schedule.repeat === 'YEARLY') : t('sched.today')} />
           {schedule.repeat !== 'none' ? <Row k={t('bill.row.repeats')} v={repeatLine(schedule)} /> : null}
           <Row k={t('bill.row.fee')} v={t('bill.row.none')} />
         </dl>
@@ -486,6 +488,7 @@ function ReviewStep(props: {
             <span>{t('sched.shift')}</span>
           </p>
         ) : null}
+        {day ? <AlreadyScheduled to={{ biller }} amount={amount} day={day} /> : null}
         <FailureLine notice={attempt.notice} />
       </div>
       <Dock>

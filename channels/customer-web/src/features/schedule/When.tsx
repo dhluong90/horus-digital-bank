@@ -14,7 +14,7 @@ export function WhenRow({ schedule, onOpen }: { schedule: Schedule; onOpen: () =
   return (
     <button type="button" className="vst whenrow" onClick={onOpen}>
       <span className="tx">
-        <b>{later ? formatDate(schedule.date as string) : t('sched.today')}</b>
+        <b>{later ? formatDate(schedule.date as string, schedule.repeat === 'YEARLY') : t('sched.today')}</b>
         <span>{line}</span>
       </span>
       <Icon name="chev" />
@@ -59,7 +59,7 @@ export function WhenScreen({ schedule, onChange, onRepeat, onBack }: { schedule:
           <Option
             on={later}
             title={t('sched.onDate')}
-            sub={later ? formatDate(schedule.date as string) : t('sched.chooseDay')}
+            sub={later ? formatDate(schedule.date as string, schedule.repeat === 'YEARLY') : t('sched.chooseDay')}
             onClick={() => onChange({ ...schedule, date: schedule.date ?? nextDay(today) })}
           />
         </div>

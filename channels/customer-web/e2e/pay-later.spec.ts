@@ -99,18 +99,21 @@ for (const [width, height] of SIZES) {
       await press(page, 'Done');
       await press(page, 'Done');
       await press(page, 'Review');
-      await expect(page.getByText('Every month, after 6 payments')).toBeVisible();
+      await expect(page.getByText('Every month, 6 payments')).toBeVisible();
       await snap(page, '09-review-monthly');
       await press(page, 'Schedule S$50.00');
       await expect(page.getByRole('heading', { name: /^Goes on Wed/ })).toBeVisible({ timeout: 15_000 });
       await snap(page, '10-scheduled-monthly');
       await press(page, 'See upcoming payments');
       await snap(page, '11-upcoming-plan');
+      await expect(page.getByRole('button', { name: /^Landlord/ })).toBeVisible();
       await press(page, /S\$50\.00/);
       await snap(page, '12-plan');
       await press(page, /^Skip /);
       await press(page, 'Skip this payment');
       await expect(page.getByRole('status')).toContainText('Skipped. Next payment');
+      // The bank's day, after its calendar: never a weekend.
+      await expect(page.getByRole('button', { name: /^Skip (Mon|Tue|Wed|Thu|Fri), / })).toBeVisible();
       await press(page, /^Change the amount/);
       for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
       await page.keyboard.type('40');
@@ -121,10 +124,14 @@ for (const [width, height] of SIZES) {
       for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
       await page.keyboard.type('60');
       await press(page, 'Save');
+      await expect(page.getByText('Raise each payment to S$60.00')).toBeVisible();
+      await snap(page, '18-raise-code');
       await confirm(page);
       await expect(page.getByText('Saved. Each payment is now S$60.00.')).toBeVisible({ timeout: 15_000 });
-      await press(page, /^Stop all payments/);
-      await page.getByRole('button', { name: 'Stop all payments' }).last().click();
+      await press(page, 'Stop this plan');
+      await expect(page.getByRole('dialog')).toContainText('S$60.00 every month to Landlord. No more will be sent.');
+      await snap(page, '17-stop-plan');
+      await press(page, 'Stop payments');
       await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible();
     });
 
@@ -179,4 +186,53 @@ test('a payment refused on its day is shown as not sent', async ({ page }) => {
   await press(page, /Landlord/);
   await expect(page.getByText('Nothing was sent. Your account did not have enough money.')).toBeVisible();
   await snap(page, '15-not-sent');
+});
+
+test('the same payment scheduled twice: Review says so and does not stop it', async ({ page }) => {
+  await signIn(page);
+  const set = async () => {
+    await payPayee(page, /Landlord/);
+    await type(page, '50');
+    await pickDay(page, 5);
+    await press(page, 'Done');
+    await press(page, 'Review');
+  };
+  await set();
+  await expect(page.getByText(/^You already have/)).toHaveCount(0);
+  await press(page, 'Schedule S$50.00');
+  await expect(page.getByRole('heading', { name: /^Goes on Mon/ })).toBeVisible({ timeout: 15_000 });
+  await press(page, 'Done');
+  await set();
+  await expect(page.getByText(/^You already have S\$50\.00 to Landlord on \d+ \w+( \d{4})?\.$/)).toBeVisible();
+  await snap(page, '16-review-already');
+  await press(page, 'Schedule S$50.00');
+  await expect(page.getByRole('heading', { name: /^Goes on Mon/ })).toBeVisible({ timeout: 15_000 });
+});
+
+test('a yearly plan: every day shows its year, and a skip moves it by one year', async ({ page }) => {
+  await signIn(page);
+  await payPayee(page, /Landlord/);
+  await type(page, '50');
+  const asked = await pickDay(page, 2);
+  await press(page, /^Repeat/);
+  await page.getByRole('radio', { name: 'Every year' }).click();
+  await press(page, 'Done');
+  await press(page, 'Done');
+  await press(page, 'Review');
+  await expect(page.getByText('Every year, 6 payments')).toBeVisible();
+  const day = asked.match(/^\w+, (\d+ \w+)/)?.[1] ?? '';
+  const first = page.getByText(new RegExp(`^Wed, ${day} \\d{4}$`));
+  await expect(first).toBeVisible();
+  const year = Number((await first.innerText()).slice(-4));
+  await snap(page, '19-review-yearly');
+  await press(page, 'Schedule S$50.00');
+  await expect(page.getByRole('heading', { name: `Goes on Wed, ${day} ${year}` })).toBeVisible({ timeout: 15_000 });
+  await press(page, 'See upcoming payments');
+  await expect(page.locator('.arow', { hasText: 'Every year' }).locator('.dtile')).toContainText(String(year));
+  await snap(page, '20-upcoming-yearly');
+  await press(page, /Every year, 6 payments/);
+  await press(page, `Skip Wed, ${day} ${year}`);
+  await press(page, 'Skip this payment');
+  await expect(page.getByRole('status')).toContainText(new RegExp(`Skipped\\. Next payment \\w+, \\d+ \\w+ ${year + 1}\\.`));
+  await snap(page, '21-plan-yearly-skipped');
 });

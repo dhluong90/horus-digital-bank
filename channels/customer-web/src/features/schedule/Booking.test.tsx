@@ -59,8 +59,8 @@ it('names the working day the bank moved the payment to', async () => {
   reads({ status: 'PENDING', scheduledFor: '2027-01-02', runsOn: '2027-01-04' });
   open();
   await settle();
-  expect(screen.getByRole('heading', { name: 'Goes on Mon, 4 Jan' })).toBeInTheDocument();
-  expect(screen.getByText(/Sat, 2 Jan is not a working day/)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Goes on Mon, 4 Jan 2027' })).toBeInTheDocument();
+  expect(screen.getByText(/Sat, 2 Jan 2027 is not a working day/)).toBeInTheDocument();
   expect(onBooked).toHaveBeenCalledExactlyOnceWith('2027-01-04');
 });
 

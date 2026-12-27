@@ -89,7 +89,19 @@ let instructions = [];
 let mandates = [];
 /** Direct-debit commands by Idempotency-Key: a replay answers what the first one did, as payments-bff does. */
 const mandateKeys = new Map();
-const addMonth = (iso) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + 1); return d.toISOString().slice(0, 10); };
+/** Payment n (from 1) of a plan, before the calendar: counted from the first day asked for, a short month ends on its last day. */
+const planDay = (first, frequency, interval, n) => {
+  const d = new Date(`${first}T00:00:00Z`);
+  const by = (n - 1) * interval;
+  if (frequency === 'WEEKLY') { d.setUTCDate(d.getUTCDate() + 7 * by); return d.toISOString().slice(0, 10); }
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + by * (frequency === 'YEARLY' ? 12 : 1));
+  d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+  return d.toISOString().slice(0, 10);
+};
+/** The working day payment n runs, or undefined when the plan has ended before it. */
+const planRun = (i, n) => { const day = planDay(i.first, i.frequency, i.interval, n); return (i.count && n > i.count) || (i.endDate && day > i.endDate) ? undefined : workingDay(day); };
 const dayIn = (tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
 /** The bank's calendar of the stand-in: Saturday and Sunday go to Monday. */
 const workingDay = (iso) => { const d = new Date(`${iso}T00:00:00Z`); while (d.getUTCDay() % 6 === 0) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
@@ -102,7 +114,9 @@ function markScheduled(p) {
   if (waits(p)) p.runsOn = workingDay(p.scheduledFor);
   if (p.recurrence) {
     const r = p.recurrence;
-    instructions.unshift({ instructionId: `sti_${ulid()}`, status: 'ACTIVE', paymentType: p.type, fromAccountId: p.fromAccountId, amount: p.amount, payeeLabel: p.billerCode ?? `••••${p.creditor.accountNumber.slice(-4)}`, frequency: r.frequency, interval: r.interval ?? 1, ...(r.count ? { count: r.count } : {}), ...(r.endDate ? { endDate: r.endDate } : {}), nextOccurrence: waits(p) ? 1 : 2, nextRun: waits(p) ? p.runsOn : addMonth(p.scheduledFor) });
+    instructions.unshift({ instructionId: `sti_${ulid()}`, status: 'ACTIVE', paymentType: p.type, fromAccountId: p.fromAccountId, amount: p.amount, payeeLabel: p.billerCode ?? `••••${p.creditor.accountNumber.slice(-4)}`, payeeName: BILLERS.find((x) => x.billerCode === p.billerCode)?.billerName ?? maskName(payeeOf(p)), frequency: r.frequency, interval: r.interval ?? 1, ...(r.count ? { count: r.count } : {}), ...(r.endDate ? { endDate: r.endDate } : {}), nextOccurrence: waits(p) ? 1 : 2, first: p.scheduledFor });
+    const run = planRun(instructions[0], instructions[0].nextOccurrence);
+    if (run) instructions[0].nextRun = run; else instructions[0].status = 'COMPLETED';
   }
   if (!waits(p)) return finishFast(p);
   push(p);
@@ -167,7 +181,7 @@ function reset() {
   m4.reset();
   m6.reset();
   instructions = [
-    { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFA', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(50000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2026-12-18', runs: ['2026-12-18', '2027-01-18', '2027-02-18', '2027-03-18', '2027-04-18', '2027-05-18'] },
+    { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFA', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(50000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2026-12-18', first: '2026-12-18' },
   ];
   mandates = [
     { mandateId: 'mdt_greatline', status: 'PENDING_APPROVAL', accountId: '100-200001-1', billerId: 'GREATLINE', billerName: 'Greatline Insurance', billerReference: 'Policy 8841 2207', requestedLimit: sgd(30000), requestedAt: '2026-12-14T09:00:00Z', requestExpiresAt: '2026-12-21T09:00:00Z', suspended: false, cancelling: false, recentDebits: [] },
@@ -609,7 +623,7 @@ createServer(async (req, res) => {
     Object.assign(p, { status: 'REJECTED', reasonCode: 'SCHEDULE_CANCELLED', reasonMessage: 'Cancelled.' });
     res.writeHead(204); return res.end();
   }
-  const pub = ({ runs: _r, ...i }) => i;
+  const pub = ({ first: _f, ...i }) => i;
   // The single payments that wait, soonest first: the payee masked, a biller in full.
   if (path === '/v1/payments/scheduled' && req.method === 'GET') {
     const data = [...payments.values()].filter((p) => p.runsOn && !p.recurrence && p.status === 'PENDING').sort((a, b) => a.runsOn.localeCompare(b.runsOn))
@@ -638,7 +652,7 @@ createServer(async (req, res) => {
     if (i.status !== 'ACTIVE') return problem(res, 409, 'STANDING_INSTRUCTION_STATE_CONFLICT', 'Conflict');
     if (im[2] === 'stop') { i.status = 'STOPPED'; delete i.nextRun; return json(res, 200, pub(i)); }
     i.nextOccurrence += 1;
-    const next = i.runs ? i.runs[i.nextOccurrence - 1] : addMonth(i.nextRun);
+    const next = planRun(i, i.nextOccurrence);
     if (next) i.nextRun = next; else { i.status = 'COMPLETED'; delete i.nextRun; }
     return json(res, 200, pub(i));
   }

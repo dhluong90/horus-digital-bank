@@ -1,10 +1,9 @@
 import { StaleNote } from '../../components/StaleNote';
 import { useRef, useState, type ReactNode } from 'react';
 import { ApiError, isTooMany, isUnknown } from '../../api/client';
-import { useBillers } from '../../api/billsApi';
 import { useCancelScheduled, useChangePlanAmount, useListedScheduled, useOnceScheduled, usePlanAction, useScheduledStatus, useSkipTries, useStandingInstructions, type OnceScheduled } from '../../api/scheduledApi';
 import type { Account, Money, StandingInstruction } from '../../api/types';
-import { AmountPad } from '../../components/AmountPad';
+import { AmountFigure, AmountKeys } from '../../components/AmountPad';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay, MoneyInline } from '../../components/Money';
@@ -17,7 +16,8 @@ import { FailureLine } from '../payacct/FailureLine';
 import { useAttempt, type Attempt } from '../payacct/useAttempt';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 import { dateTile, formatDate, todayIso } from './schedule';
-import { planLine } from './plan';
+import { isYearly, planLine, planRhythm } from './plan';
+import { usePlanName } from './planName';
 
 type Sel = { kind: 'plan'; id: string } | { kind: 'once'; entry: OnceScheduled };
 type Screen = { name: 'list' } | { name: 'detail'; sel: Sel } | { name: 'stopped'; who: string } | { name: 'cancelled'; who: string };
@@ -86,30 +86,22 @@ function ResultDock({ onList, onDone }: { onList: () => void; onDone: () => void
   );
 }
 
-/** The plan's payee: a biller's code becomes its name. For an account the server sends its last digits and no name. */
-function usePlanName() {
-  const billers = useBillers();
-  return (p: StandingInstruction) => {
-    if (p.payeeLabel?.startsWith('•')) return t('up.account', { label: p.payeeLabel });
-    return billers.data?.find((b) => b.billerCode === p.payeeLabel)?.billerName ?? p.payeeLabel ?? p.reference ?? '';
-  };
-}
-
-function DateTile({ iso, muted }: { iso: string; muted?: boolean }) {
-  const [month, day] = dateTile(iso);
+function DateTile({ iso, yearly }: { iso: string; yearly?: boolean | undefined }) {
+  const [month, day, year] = dateTile(iso, yearly);
   return (
-    <span className={muted ? 'dtile grey' : 'dtile'} aria-hidden="true">
+    <span className="dtile" aria-hidden="true">
       <small>{month}</small>
       <b>{day}</b>
+      {year ? <small className="y">{year}</small> : null}
     </span>
   );
 }
 
-function UpRow(props: { iso: string; title: string; sub: string; amount: Money; onOpen: () => void }) {
+function UpRow(props: { iso: string; title: string; sub: string; amount: Money; yearly?: boolean; onOpen: () => void }) {
   return (
     <li>
-      <button type="button" className="arow" onClick={props.onOpen}>
-        <DateTile iso={props.iso} />
+      <button type="button" className="arow open" onClick={props.onOpen}>
+        <DateTile iso={props.iso} yearly={props.yearly} />
         <span className="who">
           {props.title}
           <small>{props.sub}</small>
@@ -117,6 +109,8 @@ function UpRow(props: { iso: string; title: string; sub: string; amount: Money; 
         <span className="amt">
           <MoneyInline money={props.amount} />
         </span>
+        <span className="sr-only">{formatDate(props.iso, props.yearly)}</span>
+        <Icon name="chev" />
       </button>
     </li>
   );
@@ -190,7 +184,7 @@ function UpcomingList({ onOpen, onPayAccount, onPayBill, onBack }: { onOpen: (s:
   const rows: Array<{ iso: string; node: ReactNode }> = [
     ...active.map((p) => ({
       iso: p.nextRun as string,
-      node: <UpRow key={`p-${p.instructionId}`} iso={p.nextRun as string} title={nameOf(p)} sub={planLine(p)} amount={p.amount} onOpen={() => onOpen({ kind: 'plan', id: p.instructionId })} />,
+      node: <UpRow key={`p-${p.instructionId}`} iso={p.nextRun as string} title={nameOf(p)} sub={planLine(p)} yearly={isYearly(p)} amount={p.amount} onOpen={() => onOpen({ kind: 'plan', id: p.instructionId })} />,
     })),
     ...waiting.map((o) => ({ iso: o.day, node: <UpRow key={`o-${o.paymentId}`} iso={o.day} title={o.who} sub={t('sched.checkDay')} amount={o.amount} onOpen={() => onOpen({ kind: 'once', entry: o })} /> })),
     ...past.map((o) => ({ iso: o.day, node: <OnceRow key={`o-${o.paymentId}`} entry={o} onOpen={() => onOpen({ kind: 'once', entry: o })} /> })),
@@ -264,6 +258,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
   const name = nameOf(plan);
   const live = plan.status === 'ACTIVE' && !!plan.nextRun;
   const next = plan.nextRun;
+  const dayOf = (iso: string) => formatDate(iso, isYearly(plan));
 
   if (editing && live) {
     return (
@@ -291,7 +286,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
   // ahead: its key can bring back that answer. Any other try would skip the next payment instead.
   const lost = sheet?.what === 'skip' && tries.of(id, sheet.date).lost;
   const moved = sheet?.what === 'skip' && next !== sheet.date && !skip.isPending && (!lost || sheet.date <= todayIso());
-  const movedNote = moved ? [lost ? t('up.skip.unsure') : '', next ? t('up.skip.moved', { date: formatDate(next) }) : ''].filter(Boolean).join(' ') : '';
+  const movedNote = moved ? [lost ? t('up.skip.unsure') : '', next ? t('up.skip.moved', { date: dayOf(next) }) : ''].filter(Boolean).join(' ') : '';
 
   const doSkip = (date: string) => {
     skipping.clear();
@@ -301,7 +296,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
         onSuccess: (after) => {
           tries.setLost(id, date, false);
           setSheet(null);
-          setNote(after.nextRun ? t('up.skip.done', { date: formatDate(after.nextRun) }) : t('up.skip.doneLast'));
+          setNote(after.nextRun ? t('up.skip.done', { date: dayOf(after.nextRun) }) : t('up.skip.doneLast'));
         },
         onError: (e) => {
           if (isUnknown(e)) tries.setLost(id, date, true);
@@ -343,10 +338,9 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
             <div className="caps grouphead">{t('up.plan.nextHead')}</div>
             <ul className="arows">
               <li className="arow">
-                <DateTile iso={next} />
+                <DateTile iso={next} yearly={isYearly(plan)} />
                 <span className="who">
-                  {formatDate(next)}
-                  <small>{t('up.next')}</small>
+                  {dayOf(next)}
                 </span>
                 <span className="amt">
                   <MoneyInline money={plan.amount} />
@@ -359,7 +353,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
                   <Icon name="send" />
                 </span>
                 <span className="tx">
-                  <b>{t('up.plan.skip', { date: formatDate(next) })}</b>
+                  <b>{t('up.plan.skip', { date: dayOf(next) })}</b>
                 </span>
                 <Icon name="chev" />
               </button>
@@ -389,9 +383,9 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
         )}
       </div>
       {sheet?.what === 'skip' && !moved ? (
-        <ConfirmSheet id="skip-h" title={t('up.skip.title', { date: formatDate(sheet.date) })} body={t('up.skip.body')} doLabel={t('up.skip.do')} keepLabel={t('up.skip.keep')} pending={skip.isPending} attempt={skipping} onDo={() => doSkip(sheet.date)} onKeep={() => setSheet(null)} />
+        <ConfirmSheet id="skip-h" title={t('up.skip.title', { date: dayOf(sheet.date) })} body={t('up.skip.body')} doLabel={t('up.skip.do')} keepLabel={t('up.skip.keep')} pending={skip.isPending} attempt={skipping} onDo={() => doSkip(sheet.date)} onKeep={() => setSheet(null)} />
       ) : sheet?.what === 'stop' ? (
-        <ConfirmSheet id="stop-h" title={t('up.stop.title', { name })} body={t('up.stop.body')} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={stopping} onDo={doStop} onKeep={() => setSheet(null)} />
+        <ConfirmSheet id="stop-h" title={t('up.stop.title')} body={t('up.stop.body', { amount: formatMoney(plan.amount), rhythm: planRhythm(plan).toLowerCase(), name })} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={stopping} onDo={doStop} onKeep={() => setSheet(null)} />
       ) : null}
     </div>
   );
@@ -429,6 +423,7 @@ function PlanAmount({ plan, who, onBack, onSaved }: { plan: StandingInstruction;
     return (
       <ConfirmItsYou
         action="STANDING_INSTRUCTION_AMOUNT_RAISE"
+        line={t('up.amount.raise', { amount: formatMoney(amount) })}
         binding={{ instructionId: plan.instructionId, currency, amountMinor: String(amount.amountMinor) }}
         onToken={async (stepUpToken, idempotencyKey) => {
           await change.mutateAsync({ instructionId: plan.instructionId, amount, idempotencyKey, stepUpToken });
@@ -441,13 +436,16 @@ function PlanAmount({ plan, who, onBack, onSaved }: { plan: StandingInstruction;
   return (
     <div className="view">
       <AppBar title={t('up.plan.change')} onBack={onBack} />
-      <div className="content amountwrap">
+      <div className="content amountwrap lined">
         <div className="who">
           <div className="caps">{t('sched.to')}</div>
           <div className="n">{who}</div>
         </div>
-        <div className="caps">{t('up.amount.caps')}</div>
-        <AmountPad
+        <div className="caps amtlabel">{t('up.amount.caps')}</div>
+        <AmountFigure text={text} currency={currency} />
+        <p className="hint">{t('up.amount.now', { amount: formatMoney(plan.amount) })}</p>
+        <FailureLine notice={attempt.notice} />
+        <AmountKeys
           text={text}
           currency={currency}
           onChange={(v) => {
@@ -456,8 +454,6 @@ function PlanAmount({ plan, who, onBack, onSaved }: { plan: StandingInstruction;
             attempt.fresh();
           }}
         />
-        <p className="hint">{t('up.amount.now', { amount: formatMoney(plan.amount) })}</p>
-        <FailureLine notice={attempt.notice} />
       </div>
       <Dock>
         <button type="button" className="btn primary" disabled={!amount || amount.amountMinor === plan.amount.amountMinor || change.isPending || attempt.waiting} onClick={save}>

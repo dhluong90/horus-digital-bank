@@ -24,6 +24,8 @@ interface Props {
   biller?: boolean | undefined;
   /** The payee's account line, shown when the approval is a signature. */
   account?: string | undefined;
+  /** A yearly plan: its day always shows the year. */
+  yearly?: boolean | undefined;
   /** What the booked screen lists under the amount. */
   rows: ReadonlyArray<readonly [string, string]>;
   /** Called once with the working day it runs, when the order waits for its day. */
@@ -126,8 +128,8 @@ export function Booking(props: Props) {
     return (
       <Outcome
         kicker={t('sched.booked.kicker')}
-        title={t('sched.booked.title', { date: formatDate(day) })}
-        sub={asked && asked !== day ? t('sched.booked.moved', { date: formatDate(asked) }) : t('sched.booked.sub')}
+        title={t('sched.booked.title', { date: formatDate(day, props.yearly) })}
+        sub={asked && asked !== day ? t('sched.booked.moved', { date: formatDate(asked, props.yearly) }) : t('sched.booked.sub')}
         amount={amount}
         rows={props.rows}
         dock={dock}

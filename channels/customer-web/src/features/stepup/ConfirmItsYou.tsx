@@ -13,6 +13,8 @@ import { canUseFaceId, faceIdProof } from './proof';
 interface Props {
   action: string;
   binding: Record<string, string>;
+  /** What is confirmed, in place of the general sentence. */
+  line?: string;
   /** Set when the server asked for signing: the sheet then shows what the approval covers. Never says why it was asked. */
   signing?: { amount: Money; to: string; account?: string };
   /** What the guarded request does, for the words when it fails. */
@@ -73,7 +75,7 @@ export async function deliverToPayment(paymentId: string, token: string, idempot
 }
 
 /** "Confirm it's you" (screens 22, 43, 48). The server decided it is needed; this screen only gets the proof. */
-export function ConfirmItsYou({ action, binding, signing, doing = 'change', onToken, onCancel, onCaseChanged, onNotPending, onPhoneTooNew }: Props) {
+export function ConfirmItsYou({ action, binding, line, signing, doing = 'change', onToken, onCancel, onCaseChanged, onNotPending, onPhoneTooNew }: Props) {
   const [phase, setPhase] = useState<Phase>('starting');
   const [challenge, setChallenge] = useState<StepUpChallenge | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -264,7 +266,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
       sheetClass="stepsheet"
       after={dock}
     >
-        {signing || !confirmed ? <p className="steplead">{t(signing ? 'stepup.sign.line' : 'stepup.line')}</p> : null}
+        {signing || !confirmed ? <p className="steplead">{signing ? t('stepup.sign.line') : (line ?? t('stepup.line'))}</p> : null}
         {signing ? (
           <dl className="jrows" aria-label={formatMoney(signing.amount)}>
             <JRow label={t('stepup.sign.amount')}>

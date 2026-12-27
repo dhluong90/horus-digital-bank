@@ -1,5 +1,5 @@
 import { cloneElement, type ReactElement } from 'react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -164,7 +164,7 @@ const cases: Case[] = [
   { screen: 'answer the repeat warning', path: /duplicate-answer$/, send: "Don't send it again", start: async () => { show(<DuplicateWarning paymentId="pmt_1" earlier={{ payeeNameMasked: 'Mei L***', amount: sgd(500), createdAt: later(-60_000) }} amount={sgd(500)} name="Mei Lin" onAnswered={nothing} />); } },
   { screen: 'ask for a payment back', path: /\/recall$/, send: 'Send request', start: async () => { show(<AskBack paymentId="pmt_1" onBack={nothing} onSent={nothing} onExisting={nothing} />); } },
   { screen: 'skip a scheduled payment', path: /:skip$/, send: 'Skip this payment', start: async () => { show(<Upcoming accounts={accounts} onPayAccount={nothing} onPayBill={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Skip/); } },
-  { screen: 'stop a scheduled plan', path: /:stop$/, send: 'Stop all payments', start: async () => { show(<Upcoming accounts={accounts} onPayAccount={nothing} onPayBill={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Stop/); } },
+  { screen: 'stop a scheduled plan', path: /:stop$/, send: 'Stop payments', start: async () => { show(<Upcoming accounts={accounts} onPayAccount={nothing} onPayBill={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Stop/); } },
   { screen: 'lower the amount of a plan', path: /:change-amount$/, send: 'Save', start: async () => { show(<Upcoming accounts={accounts} onPayAccount={nothing} onPayBill={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Change the amount/); await userEvent.keyboard('{Backspace}'); } },
   { screen: 'lower a limit', path: /:set$/, send: 'Save limit', start: async () => { limit = { limitType: 'SG_P2P', currency: 'SGD', bankMaximum: sgd(500000), limit: sgd(200000), used: sgd(0) }; show(<Limits onExit={nothing} />); await press(/PayNow/); await digits('150'); } },
   { screen: 'lock money', path: /\/money-locks$/, send: 'Lock S$5.00', start: async () => { show(<MoneyLock accounts={accounts} onExit={nothing} />); await press('Lock money'); await digits('5'); } },
@@ -504,6 +504,9 @@ describe('skipping one payment of a plan', () => {
     await press(/^Skip/);
   };
   const skipped = () => HttpResponse.json({ ...plan, nextRun: '2027-02-05' });
+  // The dates name their year only when it is not this one.
+  beforeEach(() => void vi.useFakeTimers({ now: new Date('2026-12-28T03:00:00Z'), toFake: ['Date'] }));
+  afterEach(() => void vi.useRealTimers());
 
   it('keeps its date and key when the plan moves on after a try with no answer', async () => {
     const seen = command(/:skip$/, [lost, skipped]);
@@ -512,9 +515,9 @@ describe('skipping one payment of a plan', () => {
     await press('Skip this payment');
     await screen.findByText(/We did not get an answer/);
     await readAgain();
-    expect(screen.getByRole('dialog')).toHaveTextContent('Skip Tue, 5 Jan?');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Skip Tue, 5 Jan 2027?');
     await press('Skip this payment');
-    await screen.findByText('Skipped. Next payment Fri, 5 Feb.');
+    await screen.findByText('Skipped. Next payment Fri, 5 Feb 2027.');
     expect(seen).toHaveLength(2);
     expect(seen[1]?.key).toBe(seen[0]?.key);
   });
@@ -529,7 +532,7 @@ describe('skipping one payment of a plan', () => {
     }
     await readAgain();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('status')).toHaveTextContent('The next payment is now Fri, 5 Feb.');
+    expect(screen.getByRole('status')).toHaveTextContent('The next payment is now Fri, 5 Feb 2027.');
     expect(seen).toHaveLength(answers.length);
   });
 
@@ -542,7 +545,7 @@ describe('skipping one payment of a plan', () => {
     await screen.findByText(/We did not get an answer/);
     await readAgain();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('status')).toHaveTextContent('Check Activity to see if it was paid. The next payment is now Fri, 5 Feb.');
+    expect(screen.getByRole('status')).toHaveTextContent('Check Activity to see if it was paid. The next payment is now Fri, 5 Feb 2027.');
     expect(seen).toHaveLength(1);
   });
 
@@ -567,7 +570,7 @@ describe('skipping one payment of a plan', () => {
     await screen.findByText(/We did not get an answer/);
     await press('Keep it');
     await readAgain();
-    await press('Skip Fri, 5 Feb');
+    await press('Skip Fri, 5 Feb 2027');
     await press('Skip this payment');
     await waitFor(() => expect(seen).toHaveLength(4));
     expect(seen[3]?.key).not.toBe(seen[0]?.key);

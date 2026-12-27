@@ -22,9 +22,12 @@ export function todayIso(at: Date = now()): string {
 
 const utc = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
-/** "Fri 18 Dec": a calendar day, worded only. */
-export function formatDate(iso: string): string {
-  return new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(utc(iso));
+/** Shows the year of a day that is not in this year, or when `always`: the days of a yearly plan look alike without it. */
+const yearOf = (iso: string, always: boolean): { year?: 'numeric' } => (always || iso.slice(0, 4) !== todayIso().slice(0, 4) ? { year: 'numeric' } : {});
+
+/** "Fri, 18 Dec", and "Wed, 13 Jan 2027" in another year: a calendar day, worded only. */
+export function formatDate(iso: string, withYear = false): string {
+  return new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', ...yearOf(iso, withYear) }).format(utc(iso));
 }
 
 /** "18 Dec 2027" */
@@ -32,10 +35,15 @@ export function formatDateLong(iso: string): string {
   return new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(utc(iso));
 }
 
-/** The month and day for a date tile: ["Dec", "18"]. */
-export function dateTile(iso: string): [string, string] {
+/** "13 Jan", or "13 Jan 2027" in another year. */
+export function formatDayMonth(iso: string, withYear = false): string {
+  return new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', day: 'numeric', month: 'short', ...yearOf(iso, withYear) }).format(utc(iso));
+}
+
+/** The month, the day and, where it is needed, the year for a date tile: ["Jan", "13", "2027"]. */
+export function dateTile(iso: string, withYear = false): [string, string, string] {
   const month = new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', month: 'short' }).format(utc(iso));
-  return [month, String(utc(iso).getUTCDate())];
+  return [month, String(utc(iso).getUTCDate()), yearOf(iso, withYear).year ? iso.slice(0, 4) : ''];
 }
 
 export interface MonthGrid {
@@ -66,10 +74,10 @@ export function repeatReady(s: Schedule): boolean {
   return s.ends.by === 'count' ? s.ends.count >= 1 : /^\d{4}-\d{2}-\d{2}$/.test(s.ends.date);
 }
 
-/** "Every month, after 6 payments" for a screen line, empty when it does not repeat. */
+/** "Every month, 6 payments" for a screen line, empty when it does not repeat. */
 export function repeatLine(s: Schedule): string {
   if (s.repeat === 'none') return '';
-  const ends = s.ends.by === 'count' ? t('sched.ends.after').toLowerCase() + ' ' + t('sched.ends.afterN', { count: String(s.ends.count) }) : t('sched.ends.until', { date: formatDateLong(s.ends.date) }).toLowerCase();
+  const ends = s.ends.by === 'count' ? s.ends.count === 1 ? t('sched.ends.one') : t('sched.ends.afterN', { count: String(s.ends.count) }) : t('sched.ends.until', { date: formatDateLong(s.ends.date) }).toLowerCase();
   return t('sched.repeat.line', { every: t(`sched.repeat.${s.repeat}`), ends });
 }
 

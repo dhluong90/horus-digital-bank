@@ -438,9 +438,11 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .dtile{width:48px;height:48px;border-radius:var(--r-tile);background:var(--c-mint);color:var(--c-accent-deep);display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none;line-height:1.1}
 .dtile small{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--c-ink-2)}
 .dtile b{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
-.dtile.grey{background:var(--c-hair)}
+.dtile .y{font-size:10px;letter-spacing:0}
 .arows{list-style:none;margin-top:8px}
 .arow{display:grid;grid-template-columns:48px 1fr auto;gap:14px;align-items:center;min-height:64px;width:100%;padding:8px 0;text-align:left}
+.arow.open{grid-template-columns:48px 1fr auto 20px}
+.arow.open>.ic{width:20px;height:20px;color:var(--c-ink-3)}
 .arow .who{font-size:15px;font-weight:700;line-height:1.35;min-width:0;overflow-wrap:anywhere}
 .arow .who small{display:block;font-size:13px;font-weight:500;color:var(--c-ink-3);margin-top:1px}
 .arow .amt{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;line-height:1.35}
@@ -526,10 +528,11 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 
 /* amount */
 .amtlabel{margin-top:var(--s-5)}
-.jv .amount{display:inline-block;min-width:50%;max-width:100%;margin:4px 0 0;padding:4px 0 6px;border:0;border-bottom:2px solid var(--c-accent);border-radius:0;background:none;box-shadow:none;font-size:48px;line-height:1.15;color:var(--c-ink)}
-.jv .amount.long{font-size:40px}
-.jv .amount small{font-size:.58em}
-.jv .amount .zero{color:var(--c-ink-3)}
+.amountwrap.lined .amount{margin:4px 0 0}
+.jv .amount,.lined .amount{display:inline-block;min-width:50%;max-width:100%;margin:4px 0 0;padding:4px 0 6px;border:0;border-bottom:2px solid var(--c-accent);border-radius:0;background:none;box-shadow:none;font-size:48px;line-height:1.15;color:var(--c-ink)}
+.jv .amount.long,.lined .amount.long{font-size:40px}
+.jv .amount small,.lined .amount small{font-size:.58em}
+.jv .amount .zero,.lined .amount .zero{color:var(--c-ink-3)}
 .jv .keypad{padding:0 var(--s-5) var(--s-1);margin-bottom:0}
 .jv .key:active{background:var(--c-arch)}
 .jv .key:disabled{opacity:.35}

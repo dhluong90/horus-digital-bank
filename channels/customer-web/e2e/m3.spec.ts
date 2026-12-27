@@ -152,22 +152,22 @@ test('repeat a payment every month, then skip one and stop the plan', async ({ p
   await page.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('button', { name: 'Review' }).click();
-  await expect(page.getByText(/Every month, after 6 payments/)).toBeVisible();
+  await expect(page.getByText(/Every month, 6 payments/)).toBeVisible();
   await page.getByRole('button', { name: 'Schedule S$30.00' }).click();
   await expect(page.getByRole('heading', { name: /^Goes on/ })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'See upcoming payments' }).click();
-  // The plan the server holds for the seeded customer: S$500 every month, after 6 payments.
-  await page.getByRole('button', { name: /••••6789/ }).click();
-  await expect(page.getByText('Every month, after 6 payments').first()).toBeVisible();
+  // The plan the server holds for the seeded customer: S$500 every month, 6 payments.
+  await page.getByRole('button', { name: /••• 6789/ }).click();
+  await expect(page.getByText('Every month, 6 payments').first()).toBeVisible();
   await snap(page, 's-08-plan');
   await page.getByRole('button', { name: /^Skip / }).click();
   await snap(page, 's-09-skip');
   await page.getByRole('button', { name: 'Skip this payment' }).click();
   await expect(page.getByRole('status')).toContainText('Skipped. Next payment');
   await expect(page.getByRole('status')).toContainText('18 Jan');
-  await page.getByRole('button', { name: 'Stop all payments' }).click();
+  await page.getByRole('button', { name: 'Stop this plan' }).click();
   await snap(page, 's-10-stop');
-  await page.getByRole('button', { name: 'Stop all payments' }).last().click();
+  await page.getByRole('button', { name: 'Stop payments' }).click();
   await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible();
   await snap(page, 's-11-stopped');
   await phone(page, 'repeat-payment-stopped');
@@ -196,9 +196,9 @@ test('an empty Upcoming says so and offers both payments that can wait', async (
   await signIn(page);
   await openPay(page, /^Upcoming payments/);
   // The seeded plan is there after a reset; stopping it leaves the list empty.
-  await page.getByRole('button', { name: /••••6789/ }).click();
-  await page.getByRole('button', { name: 'Stop all payments' }).click();
-  await page.getByRole('button', { name: 'Stop all payments' }).last().click();
+  await page.getByRole('button', { name: /••• 6789/ }).click();
+  await page.getByRole('button', { name: 'Stop this plan' }).click();
+  await page.getByRole('button', { name: 'Stop payments' }).click();
   await page.getByRole('button', { name: 'See upcoming payments' }).click();
   await expect(page.getByRole('heading', { name: 'Nothing scheduled' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pay an account number' })).toBeVisible();

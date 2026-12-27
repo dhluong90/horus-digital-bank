@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, paymentsApi, toApiError } from './client';
 import { parsePayment } from './activityApi';
 import { fetchPayment } from './queries';
@@ -145,12 +145,12 @@ export function useOnceScheduled() {
 }
 
 /** The server's current word on a scheduled payment: PENDING while it waits, then COMPLETED or REJECTED. */
-export function useScheduledStatus(paymentId: string) {
-  return useQuery<PaymentStatus, ApiError>({
+export const scheduledStatusQuery = (paymentId: string) =>
+  queryOptions<PaymentStatus, ApiError>({
     queryKey: ['payment', paymentId, 'scheduled'],
     queryFn: async () => (await fetchPayment(paymentId)).payment,
   });
-}
+export const useScheduledStatus = (paymentId: string) => useQuery(scheduledStatusQuery(paymentId));
 
 export function useCancelScheduled() {
   const qc = useQueryClient();

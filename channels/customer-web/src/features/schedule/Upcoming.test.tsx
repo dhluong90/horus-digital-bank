@@ -58,3 +58,19 @@ it('does not say that nothing is scheduled when the list cannot be read', async 
   expect(await screen.findByText('We could not load your payments.')).toBeInTheDocument();
   expect(screen.queryByText('Nothing scheduled')).toBeNull();
 });
+
+it('names the payee of a plan, and shows the account only when the bank sends no name', async () => {
+  const plan = { status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', amount: sgd(5000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2027-01-13' };
+  server.use(
+    http.get('*/v1/payments/scheduled', () => HttpResponse.json({ data: [], hasNext: false })),
+    http.get('*/v1/payments/standing-instructions', () => HttpResponse.json({ data: [{ ...plan, instructionId: 'sti_1', payeeName: 'Lim M*** L***' }, { ...plan, instructionId: 'sti_2' }] })),
+  );
+  open();
+  expect(await screen.findByRole('button', { name: /Account ••• 6789Every month, 6 payments/ })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: /Lim M\*\*\* L\*\*\*Every month, 6 payments/ }));
+  expect(await screen.findByText('Next payment', { selector: '.caps' })).toBeInTheDocument();
+  expect(screen.getByText('Lim M*** L***')).toBeInTheDocument();
+  // Two plans can go to one person, so the question names this one.
+  await userEvent.click(screen.getByRole('button', { name: 'Stop this plan' }));
+  expect(screen.getByRole('dialog', { name: 'Stop this repeating payment?' })).toHaveTextContent('S$50.00 every month to Lim M*** L***. No more will be sent.');
+});
