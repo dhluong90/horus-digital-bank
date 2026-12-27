@@ -180,11 +180,16 @@ class HeldPaymentFlowTest {
         await("order " + id + " held").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50))
                 .until(() -> "PENDING_REVIEW".equals(downstream.statusOf(id, "none")));
         // The wait is armed, so the hold step is over: a test that moves the clock then never makes the engine repeat that step.
-        String instance = cases.find("bank-a", id).orElseThrow().instanceId();
-        await("wait of " + id).atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50)).until(() ->
-                jdbc.sql("select count(*) from pre_timer where instance_id = :i and node_id = 'review-tick' and status = 'DUE'")
-                        .param("i", instance).query(Integer.class).single() == 1);
+        awaitArmed(id, "review-tick");
         return id;
+    }
+
+    /** Waits until the process has reached this timer, so every step before it is over. */
+    private void awaitArmed(String id, String timer) {
+        String instance = cases.find("bank-a", id).orElseThrow().instanceId();
+        await(timer + " of " + id).atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50)).until(() ->
+                jdbc.sql("select count(*) from pre_timer where instance_id = :i and node_id = :n and status = 'DUE'")
+                        .param("i", instance).param("n", timer).query(Integer.class).single() == 1);
     }
 
     private String held(String key) throws Exception {
@@ -267,6 +272,8 @@ class HeldPaymentFlowTest {
     private void awaitAsked(String id) {
         await("order " + id + " in PENDING_AUTH").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50))
                 .until(() -> "PENDING_AUTH".equals(downstream.statusOf(id, "none")));
+        // The order changes before the process notes when the customer was asked: only the timer after it shows that the time runs.
+        awaitArmed(id, "step-tick");
     }
 
     @Test
