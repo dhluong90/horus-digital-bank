@@ -1,0 +1,67 @@
+name: record
+
+# Records the review video of the payments (#342), one run per clean runner. Runs only on throw-away ci/record-* branches.
+on:
+  push:
+    branches: ['ci/record-**']
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    name: ${{ matrix.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2 # the reviews need the other runners
+      matrix:
+        run: [R1]
+    defaults:
+      run:
+        shell: bash
+    env:
+      TZ: Asia/Singapore
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # build-id.sh reads the history
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Install the engines (the only step that gets the token)
+        run: tools/install-engines.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Install the browser and ffmpeg
+        run: |
+          npm ci --no-audit --no-fund --prefix channels/customer-web
+          (cd channels/customer-web && npx playwright install --with-deps chromium)
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Record (the output stays off the public log)
+        run: |
+          (while sleep 10; do echo "$(date +%s) $(cut -d' ' -f1-3 /proc/loadavg) $(free -m | awk '/Mem:/{print $3}')"; done >"$RUNNER_TEMP/load.txt") &
+          if demos/payments/recording/run-all.sh ${{ matrix.run }} >"$RUNNER_TEMP/run.log" 2>&1
+          then rc=0; else rc=1; fi
+          grep -E '^(ok|FAIL|optional|skip) |^ +waiting |^\[ *[0-9]+ min\]|^Not between|is not |^The ' "$RUNNER_TEMP/run.log" || true
+          mkdir -p demos/payments/recording/raw && cp "$RUNNER_TEMP/load.txt" demos/payments/recording/raw/
+          exit "$rc"
+      - name: Keep only the result lines of the scripts, because everyone can read the upload
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in demos/payments/recording/raw/logs/*.log; do sed -i -E '/^[[:space:]]*(PASS|OK|FAIL):/!d' "$f"; done
+      - name: Upload the clips
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: clips-${{ matrix.run }}
+          path: demos/payments/recording/raw/
+          retention-days: 1
