@@ -166,17 +166,31 @@ export function lastSentBack({ repairCase: c, audit }: Pick<RepairCaseDetail, 'r
   return { verb: 'rejected', by: last?.actor, byName: last?.actorName, at: last?.at ?? c.lastRejectedAt, reason: last?.detail ?? c.lastRejectReason };
 }
 
+/** The payee for a sentence: the masked name, or "the payee" when the payment keeps no name. */
 export function recallPayee(r: OperatorRecall): string {
-  return r.creditorNameMasked ?? t('recall.theirBank');
+  return r.creditorNameMasked || t('recall.thePayee');
+}
+
+/** The amount and who was paid. The amount shows with or without a name, and a missing name is said in words. */
+export function recallPayment(r: OperatorRecall): string {
+  const payee = r.creditorNameMasked;
+  if (!r.amount) return payee || t('recall.noName');
+  const amount = formatMoney(r.amount);
+  return payee ? t('recall.paymentValue', { amount, payee }) : t('recall.paymentNoName', { amount });
+}
+
+function recallTitle(r: OperatorRecall): string {
+  if (!r.amount) return t('approvals.recallTitle');
+  const amount = formatMoney(r.amount);
+  return r.creditorNameMasked ? t('approvals.recallRow', { amount, payee: r.creditorNameMasked }) : t('approvals.recallRowNoName', { amount });
 }
 
 export function recallItem(r: OperatorRecall): ApprovalItem {
-  const title = r.amount && r.creditorNameMasked ? t('approvals.recallRow', { amount: formatMoney(r.amount), payee: r.creditorNameMasked }) : t('approvals.recallTitle');
   return {
     key: `recall:${r.recallId}`,
     kind: 'recall',
     id: r.recallId,
-    title,
+    title: recallTitle(r),
     typeLabel: t('approvals.type.recall'),
     preparedBy: '',
     preparedByName: undefined,
