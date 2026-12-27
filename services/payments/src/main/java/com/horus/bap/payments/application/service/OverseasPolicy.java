@@ -7,7 +7,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -53,7 +55,8 @@ public record OverseasPolicy(Map<String, String> routeLevels, Map<String, Corrid
     /**
      * @param cap                 most one payment may convert to, in the debit currency, read on the quote's converted amount; null for none
      * @param purposeRequired     whether the customer is asked for a purpose (D-131)
-     * @param purposes            purpose code to the label the customer reads; empty means any well-formed code is passed on
+     * @param purposes            purpose code to the label the customer reads, in the order the customer sees them (D-150); empty means any
+     *                            well-formed code is passed on
      * @param beneficiaryFields   what the order must carry about the beneficiary
      * @param identifierMethods   proxy methods a PayNow route resolves the beneficiary with (D-136)
      * @param quoteValidity       how long a quote on this route may be held (D-133); a hub expiry beyond it is cut back to it; null keeps the hub's
@@ -62,7 +65,7 @@ public record OverseasPolicy(Map<String, String> routeLevels, Map<String, Corrid
     public record Route(Money cap, boolean purposeRequired, Map<String, String> purposes, Set<Field> beneficiaryFields,
                         List<String> identifierMethods, Duration quoteValidity, List<Fee> fees) {
         public Route {
-            purposes = Map.copyOf(purposes);
+            purposes = inOrder(purposes);
             beneficiaryFields = Set.copyOf(beneficiaryFields);
             identifierMethods = List.copyOf(identifierMethods);
             fees = List.copyOf(fees);
@@ -85,10 +88,15 @@ public record OverseasPolicy(Map<String, String> routeLevels, Map<String, Corrid
 
     public OverseasPolicy {
         routeLevels = Map.copyOf(routeLevels);
-        corridors = Map.copyOf(corridors);
+        corridors = inOrder(corridors);
         resolutionDeadline = Map.copyOf(resolutionDeadline);
         resolutionWorkingDays = Map.copyOf(resolutionWorkingDays);
         wording = Map.copyOf(wording);
+    }
+
+    /** An unmodifiable copy that keeps the configured order, which {@code Map.copyOf} does not. */
+    private static <V> Map<String, V> inOrder(Map<String, V> configured) {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(configured));
     }
 
     /** No overseas route: a profile with no overseas payment type. */
