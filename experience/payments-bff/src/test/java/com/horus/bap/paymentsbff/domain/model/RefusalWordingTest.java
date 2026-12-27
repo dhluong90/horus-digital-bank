@@ -94,7 +94,8 @@ class RefusalWordingTest {
     @Test
     void controlRefusalsAreShownPlainlyAndAScreeningCauseIsNeverNamed() {
         assertThat(RefusalWording.publicCode("PAYMENT_TYPE_SUSPENDED")).isEqualTo("PAYMENT_TYPE_SUSPENDED");
-        assertThat(RefusalWording.forCustomer("PAYMENT_BLOCKED")).startsWith("This payment cannot be made right now. Nothing was sent.");
+        assertThat(RefusalWording.publicCode("PAYMENT_BLOCKED")).isEqualTo("PAYMENT_DECLINED");
+        assertThat(RefusalWording.forCustomer("PAYMENT_BLOCKED")).isEqualTo(RefusalWording.GENERIC);
         for (String code : List.of("SANCTIONS_HIT", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED")) {
             assertThat(RefusalWording.publicCode(code)).isEqualTo("PAYMENT_DECLINED");
         }
@@ -114,7 +115,7 @@ class RefusalWordingTest {
     void notScreenedAndTheOtherScreeningCodesAreShownAsOneNeutralRefusalThatNeverSaysScreening() {
         for (String code : List.of("NOT_SCREENED", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED", "SANCTIONS_HIT")) {
             assertThat(RefusalWording.publicCode(code)).isEqualTo("PAYMENT_DECLINED");
-            assertThat(RefusalWording.forCustomer(code)).isEqualTo("This payment cannot be made right now. Nothing was sent. Contact us if you need help.")
+            assertThat(RefusalWording.forCustomer(code)).isEqualTo(RefusalWording.GENERIC)
                     .doesNotContainIgnoringCase("screen").doesNotContainIgnoringCase("sanction");
         }
     }
