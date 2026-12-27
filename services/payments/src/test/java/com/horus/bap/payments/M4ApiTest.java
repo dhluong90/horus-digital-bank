@@ -878,7 +878,8 @@ class M4ApiTest {
             cursor = page.path("hasNext").asBoolean() ? page.path("nextCursor").asString() : null;
         } while (cursor != null && seen.size() < 10);
         assertThat(seen).containsExactly(pid(5), pid(4), pid(3), pid(2), pid(1));
-        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").param("cursor", "n1.broken").with(bffFor("C-1001"))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").param("cursor", "n1.broken").with(bffFor("C-1001")))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
     @Test
