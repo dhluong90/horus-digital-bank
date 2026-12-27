@@ -10,6 +10,7 @@ import com.horus.bap.payments.application.port.out.RecallStore;
 import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.EvidenceText;
+import com.horus.bap.payments.domain.model.HolderNameMask;
 import com.horus.bap.payments.domain.model.Recall;
 import com.horus.bap.payments.domain.model.Recall.Status;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
@@ -256,6 +257,12 @@ public class RecallService implements RecallUseCase {
     @Override
     public Optional<Recall> latestForPayment(String tenantId, String partyId, String paymentId) {
         return store.latestForPayment(tenantId, paymentId).filter(c -> c.partyId().equals(partyId));
+    }
+
+    @Override
+    public Optional<PaymentFacts> paymentOf(Recall c) {
+        return orders.find(c.tenantId(), c.paymentId()).map(o -> new PaymentFacts(o.amount(), HolderNameMask.mask(o.creditorDisplayName()),
+                o.paymentType(), o.settledAt() != null ? o.settledAt() : o.createdAt()));
     }
 
     @Override

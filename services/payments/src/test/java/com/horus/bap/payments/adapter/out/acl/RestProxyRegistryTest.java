@@ -129,6 +129,21 @@ class RestProxyRegistryTest {
         assertThatThrownBy(() -> directory(serve(200, "{}")).holderName("bank-a", "C-1001")).isInstanceOf(CustomerDirectory.Unavailable.class);
     }
 
+    /** "No such customer" refuses a block; anything else is an outage, and an outage must not look like an unknown customer (#666). */
+    @Test
+    void onlyTheCustomerServicesOwnAnswerMeansThereIsNoSuchCustomer() throws IOException {
+        assertThat(directory(serve(200, "{\"fullName\":\"Tan Wei Ming\"}")).findHolderName("bank-a", "C-1001")).contains("Tan Wei Ming");
+        assertThat(path.get()).isEqualTo("GET /api/v1/parties/C-1001/payment-facts");
+        stop();
+        assertThat(directory(serve(404, "{\"code\":\"PARTY_NOT_FOUND\"}")).findHolderName("bank-a", "C-9999")).isEmpty();
+        stop();
+        for (int status : new int[] {404, 403, 500}) {
+            assertThatThrownBy(() -> directory(serve(status, "{}")).findHolderName("bank-a", "C-1001"))
+                    .isInstanceOf(CustomerDirectory.Unavailable.class);
+            stop();
+        }
+    }
+
     @Test
     void maskingKeepsOnlyTheLastDigits() {
         assertThat(ProxyRegistration.mask("MOBILE", "+6591234567")).isEqualTo("****4567");

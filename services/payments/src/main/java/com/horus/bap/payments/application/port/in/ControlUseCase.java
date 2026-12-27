@@ -28,16 +28,28 @@ public interface ControlUseCase {
         String reason,
         Instant expiresAt,
         String actor,
-        String correlationId
-    ) {}
+        String correlationId,
+        String actorName,
+        String partyNameMasked
+    ) {
+        public CreateBlock(String tenantId, String partyId, String paymentType, String reason, Instant expiresAt, String actor,
+                           String correlationId) {
+            this(tenantId, partyId, paymentType, reason, expiresAt, actor, correlationId, null, null);
+        }
+    }
 
     record ApproveBlock(
         String tenantId,
         String blockId,
         long expectedVersion,
         String actor,
-        String correlationId
-    ) {}
+        String correlationId,
+        String actorName
+    ) {
+        public ApproveBlock(String tenantId, String blockId, long expectedVersion, String actor, String correlationId) {
+            this(tenantId, blockId, expectedVersion, actor, correlationId, null);
+        }
+    }
 
     record LiftBlock(
         String tenantId,
@@ -45,14 +57,22 @@ public interface ControlUseCase {
         long expectedVersion,
         String reason,
         String actor,
-        String correlationId
+        String correlationId,
+        String actorName
     ) {}
 
     ControlEvaluation evaluate(String tenantId, String partyId, String paymentType, String correlationId);
 
     PaymentControl setKillSwitch(SetKillSwitch command);
 
+    /** A block with no {@code partyId} is for every customer. */
     PaymentBlock createBlock(CreateBlock command);
+
+    /**
+     * Blocks one customer (#666). {@code partyId} is required, so this can never block every customer. Throws {@code BlockAlreadyInForce}
+     * when a block of the same customer already stops this payment type. Call it in a transaction.
+     */
+    PaymentBlock blockCustomer(CreateBlock command);
 
     PaymentBlock approveBlock(ApproveBlock command);
 

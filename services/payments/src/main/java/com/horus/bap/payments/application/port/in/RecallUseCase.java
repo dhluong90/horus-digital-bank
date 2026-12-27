@@ -58,6 +58,13 @@ public interface RecallUseCase {
 
     Optional<Recall> latestForPayment(String tenantId, String partyId, String paymentId);
 
+    /** What an operator reads about the payment of a case (#683, D-152): the payee's name is masked. */
+    record PaymentFacts(com.horus.bap.commons.money.Money amount, String payeeMasked, String paymentType, Instant paidAt) {
+    }
+
+    /** The payment behind a case, read by the tenant of the case; empty when there is no such order. */
+    Optional<PaymentFacts> paymentOf(Recall recall);
+
     /** The operator's queue: cases in one status, oldest first. */
     java.util.List<Recall> list(String tenantId, Recall.Status status, int limit);
 

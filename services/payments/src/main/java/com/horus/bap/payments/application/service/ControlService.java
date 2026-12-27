@@ -3,6 +3,7 @@ package com.horus.bap.payments.application.service;
 import com.horus.bap.payments.application.port.in.ControlUseCase;
 import com.horus.bap.payments.application.port.out.ControlStore;
 import com.horus.bap.payments.application.port.out.EventPublisher;
+import com.horus.bap.payments.domain.model.BlockNames;
 import com.horus.bap.payments.domain.model.BlockStatus;
 import com.horus.bap.payments.domain.model.ControlAuditEntry;
 import com.horus.bap.payments.domain.model.ControlEvaluation;
@@ -108,11 +109,27 @@ public class ControlService implements ControlUseCase {
         Instant now = clock.instant();
         String blockId = "blk_" + ids.get();
         PaymentBlock block = PaymentBlock.create(
-            c.tenantId(), blockId, c.partyId(), everyType ? null : types.canonical(c.paymentType()), c.reason(), c.actor(), now, c.expiresAt());
+            c.tenantId(), blockId, c.partyId(), everyType ? null : types.canonical(c.paymentType()), c.reason(), c.actor(), now, c.expiresAt())
+            .withNames(new BlockNames(c.partyNameMasked(), c.actorName(), null, null));
         store.insertBlock(block);
         audit(c.tenantId(), ControlKind.OPERATOR_BLOCK, blockId, block.partyId(), "BLOCK_CREATED", c.actor(), c.reason(), now);
         events.controlChanged("payments.control.block-created.v1", c.tenantId(), blockId, c.correlationId(), blockPayload(block));
         return block;
+    }
+
+    @Override
+    public PaymentBlock blockCustomer(CreateBlock c) {
+        if (c.partyId() == null || c.partyId().isBlank()) {
+            throw new IllegalArgumentException("a customer block needs a customer");
+        }
+        String type = c.paymentType() == null || c.paymentType().isBlank() ? null : types.canonical(c.paymentType());
+        store.lockBlocksOf(c.tenantId(), c.partyId());
+        Instant now = clock.instant();
+        if (store.findEffectiveCandidateBlocks(c.tenantId(), c.partyId()).stream().map(types::named)
+                .anyMatch(b -> b.alreadyStops(c.partyId(), type, now))) {
+            throw new BlockAlreadyInForce();
+        }
+        return createBlock(c);
     }
 
     @Override
@@ -136,7 +153,7 @@ public class ControlService implements ControlUseCase {
         if (block.createdBy().equals(c.actor())) {
             throw new FourEyesViolation("Block approver must differ from creator");
         }
-        PaymentBlock approved = block.approve(c.actor(), now);
+        PaymentBlock approved = block.approve(c.actor(), c.actorName(), now);
         if (!store.updateBlock(approved, block.version())) {
             throw new ControlVersionConflict("Payment block version changed concurrently");
         }
@@ -162,7 +179,7 @@ public class ControlService implements ControlUseCase {
         if (block.status() != BlockStatus.PENDING_APPROVAL && block.status() != BlockStatus.APPROVED) {
             throw new BlockStateConflict("Payment block " + c.blockId() + " is already " + block.status());
         }
-        PaymentBlock lifted = block.lift(c.actor(), c.reason(), now);
+        PaymentBlock lifted = block.lift(c.actor(), c.actorName(), c.reason(), now);
         if (!store.updateBlock(lifted, block.version())) {
             throw new ControlVersionConflict("Payment block version changed concurrently");
         }

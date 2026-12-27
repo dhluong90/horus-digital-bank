@@ -1,6 +1,7 @@
 package com.horus.bap.payments.adapter.out.persistence;
 
 import com.horus.bap.payments.application.port.out.ControlStore;
+import com.horus.bap.payments.domain.model.BlockNames;
 import com.horus.bap.payments.domain.model.BlockStatus;
 import com.horus.bap.payments.domain.model.ControlAuditEntry;
 import com.horus.bap.payments.domain.model.ControlKind;
@@ -86,12 +87,18 @@ public class JdbcControlStore implements ControlStore {
     }
 
     @Override
+    public void lockBlocksOf(String tenantId, String partyId) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))").param("customer-block|" + tenantId + "|" + partyId)
+            .query().singleRow();
+    }
+
+    @Override
     public void insertBlock(PaymentBlock b) {
         jdbc.sql("""
             INSERT INTO pay_payment_block (
                 tenant_id, block_id, party_id, payment_type, status, reason,
-                created_by, created_at, expires_at, version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_by, created_at, expires_at, version, party_name_masked, created_by_name
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
             .params(
                 b.tenantId(),
@@ -103,7 +110,9 @@ public class JdbcControlStore implements ControlStore {
                 b.createdBy(),
                 ts(b.createdAt()),
                 ts(b.expiresAt()),
-                b.version()
+                b.version(),
+                b.names().partyMasked(),
+                b.names().createdBy()
             )
             .update();
     }
@@ -129,7 +138,7 @@ public class JdbcControlStore implements ControlStore {
         int rows = jdbc.sql("""
             UPDATE pay_payment_block
                SET status = ?, approved_by = ?, approved_at = ?, lifted_by = ?, lifted_at = ?,
-                   lifted_reason = ?, version = ?
+                   lifted_reason = ?, version = ?, approved_by_name = ?, lifted_by_name = ?
              WHERE tenant_id = ? AND block_id = ? AND version = ?
             """)
             .params(
@@ -140,6 +149,8 @@ public class JdbcControlStore implements ControlStore {
                 ts(b.liftedAt()),
                 b.liftedReason(),
                 b.version(),
+                b.names().approvedBy(),
+                b.names().liftedBy(),
                 b.tenantId(),
                 b.blockId(),
                 expectedVersion
@@ -281,7 +292,9 @@ public class JdbcControlStore implements ControlStore {
             rs.getString("lifted_by"),
             instant(rs.getTimestamp("lifted_at")),
             rs.getString("lifted_reason"),
-            rs.getLong("version")
+            rs.getLong("version"),
+            new BlockNames(rs.getString("party_name_masked"), rs.getString("created_by_name"), rs.getString("approved_by_name"),
+                rs.getString("lifted_by_name"))
         );
     }
 

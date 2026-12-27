@@ -88,6 +88,13 @@ class PaymentsConfig {
     }
 
     @Bean
+    com.horus.bap.payments.application.port.in.BlockCustomerUseCase blockCustomerUseCase(
+            com.horus.bap.payments.application.port.out.CustomerDirectory customers, JdbcClient jdbc, Clock clock) {
+        return new com.horus.bap.payments.application.service.BlockCustomerService(customers,
+            new com.horus.bap.payments.adapter.out.persistence.JdbcCustomerLookupAudit(jdbc), clock, Ulid::next);
+    }
+
+    @Bean
     LimitStore limitStore(JdbcClient jdbc) {
         return new JdbcLimitStore(jdbc);
     }

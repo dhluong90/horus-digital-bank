@@ -84,6 +84,11 @@ class ControlServiceTest {
         }
 
         @Override
+        public void lockBlocksOf(String tenantId, String partyId) {
+            // One thread: nothing to wait for.
+        }
+
+        @Override
         public void insertBlock(PaymentBlock block) {
             blocks.put(block.tenantId() + ":" + block.blockId(), block);
         }

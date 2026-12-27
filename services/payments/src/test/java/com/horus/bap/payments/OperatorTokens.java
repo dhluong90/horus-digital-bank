@@ -17,10 +17,32 @@ final class OperatorTokens {
         new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.read"),
         new SimpleGrantedAuthority("SCOPE_payments:operator")};
 
-    /** A person who signed in as an operator through the operator client. */
+    /** A person who signed in as an operator through the operator client, with the maker role (#665: the realm gives each one a role). */
     static RequestPostProcessor operator(String tenant, String subject) {
+        return withRole(tenant, subject, "payments-ops-maker");
+    }
+
+    /** A maker: asks for blocks, limits and switches; never approves a block or lifts one (D-150). */
+    static RequestPostProcessor maker(String tenant, String subject) {
+        return withRole(tenant, subject, "payments-ops-maker");
+    }
+
+    /** A checker: approves and lifts blocks someone else asked for (D-150). */
+    static RequestPostProcessor checker(String tenant, String subject) {
+        return withRole(tenant, subject, "payments-ops-checker");
+    }
+
+    /**
+     * A viewer as a mistaken realm mapping would sign in: the operator scopes are in the token, the role is the viewer's. The realm
+     * gives a viewer none of these scopes (#665); this token shows the API refuses the role as well.
+     */
+    static RequestPostProcessor viewer(String tenant, String subject) {
+        return withRole(tenant, subject, "payments-ops-viewer");
+    }
+
+    private static RequestPostProcessor withRole(String tenant, String subject, String role) {
         return jwt().jwt(j -> j.claim("tenant_id", tenant).subject(subject).claim("azp", "payments-operator")
-                .claim("preferred_username", subject).claim("realm_access", Map.of("roles", List.of("payments-operator"))))
+                .claim("preferred_username", subject).claim("realm_access", Map.of("roles", List.of("payments-operator", role))))
             .authorities(SCOPES);
     }
 

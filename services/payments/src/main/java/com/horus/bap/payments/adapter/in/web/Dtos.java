@@ -74,6 +74,13 @@ final class Dtos {
     record CreateBlockRequest(String partyId, String paymentType, String reason, Long lapseAfterSeconds, Instant expiresAt) {
     }
 
+    /** No customer here: the path names the customer. */
+    record BlockCustomerRequest(String paymentType, String reason, Long lapseAfterSeconds) {
+    }
+
+    record BlockCustomerDto(String partyId, String nameMasked) {
+    }
+
     record LiftBlockRequest(String reason) {
     }
 
@@ -83,7 +90,8 @@ final class Dtos {
      */
     record BlockDto(String blockId, String partyId, String paymentType, String orderPaymentType, String status, String reason,
                     String createdBy, Instant createdAt, Instant expiresAt, String approvedBy, Instant approvedAt,
-                    String liftedBy, Instant liftedAt, String liftedReason, long version) {
+                    String liftedBy, Instant liftedAt, String liftedReason, long version, String partyNameMasked,
+                    String createdByName, String approvedByName, String liftedByName) {
         /** The closed list {@code PaymentType} of the contract. Which of them names a type comes from the configured names. */
         static final Set<String> LISTED = Set.of("INTERNAL_TRANSFER", "OWN_TRANSFER", "SG_INTERNAL_OWN", "SG_INTERNAL_THIRD_PARTY", "SG_P2P",
             "SG_FAST", "SG_BILL", "BILL_PAYMENT");
@@ -93,7 +101,8 @@ final class Dtos {
                 : namesOf.apply(b.paymentType()).stream().filter(LISTED::contains).findFirst().orElse(null);
             return new BlockDto(b.blockId(), b.partyId(), listed, b.paymentType(), b.status().name(), b.reason(),
                 b.createdBy(), b.createdAt(), b.expiresAt(), b.approvedBy(), b.approvedAt(),
-                b.liftedBy(), b.liftedAt(), b.liftedReason(), b.version());
+                b.liftedBy(), b.liftedAt(), b.liftedReason(), b.version(), b.names().partyMasked(),
+                b.names().createdBy(), b.names().approvedBy(), b.names().liftedBy());
         }
     }
 

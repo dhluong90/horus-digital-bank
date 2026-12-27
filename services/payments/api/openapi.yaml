@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.31.0
+  version: 0.35.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -1895,7 +1895,7 @@ paths:
       tags:
       - payment-blocks
       summary: List operator payment blocks
-      description: Lists operator payment blocks for the tenant, optionally filtered by partyId.
+      description: Lists operator payment blocks for the tenant, optionally filtered by partyId and status. For a payments maker or checker.
       security:
       - oidc:
         - payments:read
@@ -1905,6 +1905,17 @@ paths:
         required: false
         schema:
           type: string
+      - name: status
+        in: query
+        required: false
+        description: Only blocks in one of these statuses, separated by commas.
+        style: form
+        explode: false
+        schema:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/BlockStatus'
       - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':
@@ -1927,7 +1938,8 @@ paths:
       description: >-
         Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator. A block on a
         payment type stops its orders under any of the type's names. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and
-        nothing is saved.
+        nothing is saved. A block without a `partyId` stops every customer; to block one customer, use
+        `POST /api/v1/payment-blocks/customers/{partyId}:block`. For a payments maker or checker.
       security:
       - oidc:
         - payments:write
@@ -1980,6 +1992,109 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE
+  /api/v1/payment-blocks/customers/{partyId}:
+    get:
+      operationId: findBlockCustomer
+      tags:
+      - payment-blocks
+      summary: Find the customer an operator wants to block
+      description: >-
+        Answers whose customer number this is, with the name masked, so the operator can check it before asking for a block. For a payments
+        maker only. Every lookup is audited, whatever the answer.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/BlockCustomerNumber'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The customer with this number.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockCustomer'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CUSTOMER_NOT_FOUND
+      - CUSTOMER_UNAVAILABLE
+      - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
+  /api/v1/payment-blocks/customers/{partyId}:block:
+    post:
+      operationId: blockCustomer
+      tags:
+      - payment-blocks
+      summary: Block one customer's payments immediately with a lapse time
+      description: >-
+        Starts a block on the customer in the path at once; it lapses at expiresAt unless a checker approves it. For a payments maker only.
+        A block always names one customer here. An unknown number is refused with `422 CUSTOMER_NOT_FOUND`. When the customer service does
+        not answer, the block still starts and has no `partyNameMasked`. `409 BLOCK_ALREADY_IN_FORCE`: a block of this customer already
+        stops this payment type.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/BlockCustomerNumber'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockCustomerRequest'
+      responses:
+        '201':
+          description: Block created and effective immediately.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlock'
+        '200':
+          description: Idempotent replay of a previously created block.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CUSTOMER_NOT_FOUND
+      - BLOCK_ALREADY_IN_FORCE
+      - PAYMENT_TYPE_UNKNOWN
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-blocks/{blockId}:
     get:
       operationId: getPaymentBlock
@@ -2023,7 +2138,8 @@ paths:
       summary: Second-person approval for an immediate operator payment block
       description: >-
         Approves a pending block by a second operator so it remains active beyond the initial lapse window. A block on a type no order uses
-        is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse.
+        is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse. For a payments checker only (D-150); any other
+        role is a `403`.
       security:
       - oidc:
         - payments:write
@@ -2077,7 +2193,8 @@ paths:
       summary: Lift an active operator payment block
       description: >-
         Lifts a pending or approved operator block, recording the lift reason and emitting a control event. Another block of the same
-        customer stays in force and in the list until it is lifted itself.
+        customer stays in force and in the list until it is lifted itself. For a payments checker only (D-150), in one step. `reason` is
+        needed: without one the answer is `422 VALIDATION_FAILED` and the block stays.
       security:
       - oidc:
         - payments:write
@@ -2124,6 +2241,7 @@ paths:
       - BLOCK_STATE_CONFLICT
       - VERSION_CONFLICT
       - PRECONDITION_REQUIRED
+      - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE
@@ -6573,6 +6691,15 @@ components:
             svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions
             svc:payments.trace-write: Record rule decisions for the trace; held by the payment process only and grants nothing else (D-142)
   parameters:
+    BlockCustomerNumber:
+      name: partyId
+      in: path
+      required: true
+      description: The customer number.
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
+      example: C-1001
     MandateId:
       name: mandateId
       in: path
@@ -7840,6 +7967,20 @@ components:
         answeredAt:
           type: string
           format: date-time
+        amount:
+          $ref: '#/components/schemas/Money'
+          description: The amount of the payment.
+        creditorNameMasked:
+          type: string
+          description: The payee's name, masked for display.
+          example: Tan W*** M***
+        paymentType:
+          type: string
+          description: The payment type the order was sent under. Clients must accept a name they do not know.
+        paidAt:
+          type: string
+          format: date-time
+          description: When the payment was made.
     OperatorRecallList:
       type: object
       description: Recall cases in one status.
@@ -8349,11 +8490,41 @@ components:
         expiresAt:
           type: string
           format: date-time
+    BlockCustomer:
+      type: object
+      description: The customer with this number, for an operator to check before asking for a block.
+      required:
+      - partyId
+      - nameMasked
+      properties:
+        partyId:
+          type: string
+        nameMasked:
+          type: string
+          description: The customer's name, masked for display.
+          example: Tan W*** M***
+    BlockCustomerRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        paymentType:
+          type: string
+          description: A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type.
+        reason:
+          type: string
+          maxLength: 200
+        lapseAfterSeconds:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 2592000
     LiftBlockRequest:
       type: object
       properties:
         reason:
           type: string
+          description: Why the block is lifted. Needed; a request without it is a `422 VALIDATION_FAILED`.
           maxLength: 200
     PaymentBlock:
       type: object
@@ -8406,6 +8577,20 @@ components:
           format: date-time
         liftedReason:
           type: string
+        partyNameMasked:
+          type: string
+          description: The customer's name, masked for display. Left out when it was not known when the block started.
+          example: Tan W*** M***
+        createdByName:
+          type: string
+          description: The name of the operator who asked. Left out, like the other names, on a block of an earlier release.
+          example: Aisha Tan
+        approvedByName:
+          type: string
+          description: The name of the operator who approved.
+        liftedByName:
+          type: string
+          description: The name of the operator who lifted.
         version:
           type: integer
           format: int64
