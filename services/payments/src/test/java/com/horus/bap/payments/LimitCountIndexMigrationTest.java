@@ -7,14 +7,11 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-/** #716, V59 on a table with 50,000 reservations: the index is built beside running payments, and the sum of one customer's day uses it. */
+/** #716, V59 on a table with 50,000 reservations: the sum of one customer's day uses it. */
 class LimitCountIndexMigrationTest {
 
     private static final String ROWS = """
@@ -25,7 +22,7 @@ class LimitCountIndexMigrationTest {
 
     private static Flyway flyway(PostgreSQLContainer db, String target) {
         return Flyway.configure().dataSource(db.getJdbcUrl(), db.getUsername(), db.getPassword()).schemas("payments")
-                .locations("classpath:db/migration").configuration(Map.of("flyway.postgresql.transactional.lock", "false")).target(target).load();
+                .locations("classpath:db/migration").target(target).load();
     }
 
     private static String text(Statement st, String sql) throws SQLException {
@@ -39,20 +36,16 @@ class LimitCountIndexMigrationTest {
     }
 
     @Test
-    @Timeout(value = 3, unit = TimeUnit.MINUTES)
-    void theIndexIsBuiltOutsideATransactionAndServesTheSumOfOneDay() throws SQLException {
+    void theIndexServesTheSumOfOneDay() throws SQLException {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:17-alpine")) {
             db.start();
             flyway(db, "58").migrate();
             try (Connection c = DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword()); Statement st = c.createStatement()) {
                 st.execute(ROWS.formatted(1, 50_000));
-                // What a build that was cut off leaves behind: an index of the same name.
-                st.execute("CREATE INDEX pay_limit_reservation_count_idx ON payments.pay_limit_reservation (tenant_id)");
 
                 flyway(db, "59").migrate();
 
                 st.execute("ANALYZE payments.pay_limit_reservation");
-                assertThat(text(st, "SELECT indisvalid FROM pg_index WHERE indexrelid = 'payments.pay_limit_reservation_count_idx'::regclass")).isEqualTo("t\n");
                 assertThat(text(st, "SELECT indexdef FROM pg_indexes WHERE indexname = 'pay_limit_reservation_count_idx'"))
                         .contains("(tenant_id, party_id, limit_type, business_date)");
                 assertThat(text(st, """

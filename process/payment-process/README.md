@@ -67,7 +67,7 @@ After the limit is reserved, `payment-order` asks the `pay-step-up` rule set whe
 
 **Installing #716.** In this order:
 
-1. `payments`, every replica. It answers the check before sending.
+1. `payments`, every replica. It answers the check before sending. On a filled table its new index (V59) locks writes to the limit reservations while it is built, so install in a quiet hour.
 2. `payments-bff`, every replica. It passes on the device that confirms; an older `payment-process` ignores it.
 3. `payment-process`: stop the old replicas before the new ones start, so that no old replica runs a step of the new definition. In the other order, with the cooling-off on, every confirmation is refused until `payments-bff` is updated.
 

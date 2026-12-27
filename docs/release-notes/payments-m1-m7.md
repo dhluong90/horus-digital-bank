@@ -67,7 +67,6 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - The wait never outlives the accepted rate of an overseas payment; such a payment ends unsent and is started again.
   - Payments already waiting at the update keep the earlier time.
   - Keep the new-device cooling-off (`NEW_DEVICE_COOLING_OFF_ENABLED`) off until the customer's token carries the `device_id` claim. With it on and no claim, no payment can be confirmed.
-  - `payments` builds an index at its first start without stopping payments; on a large table that start takes longer. [Details](../../services/payments/README.md).
 - **A released PayNow payment gets a fresh name check** (#701, D-156). Just before sending, `payments` looks the payee up again and sends only when it is the same person at the same bank; otherwise the payment ends unsent with the text of the name check. A QR payment keeps the end of its check. The installation order is the one above; update every `payments` replica before the bank lets PayNow payments go on; hub adapters must meet hub contract 1.5.0, where a `lookupId` pays the account it was resolved to. [Details](../../services/payments/README.md#paying-a-paynow-proxy)
 
 ## Known limits
