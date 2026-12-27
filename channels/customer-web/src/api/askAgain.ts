@@ -5,6 +5,9 @@ import { ApiError } from './client';
 const FIRST_MS = 5000;
 const MAX_MS = 120_000;
 
+/** How long to wait after the n-th failure in a row. */
+export const pauseAfter = (n: number, askedSeconds = 0): number => Math.max(Math.min(FIRST_MS * 2 ** (n - 1), MAX_MS), askedSeconds * 1000);
+
 type AnyQuery = Query<any, any, any, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** A failure that passes by itself: no connection, a busy bank or too many reads. Any other answer stays the same if asked again. */
@@ -36,6 +39,5 @@ export const askAgain =
     const { status, data, error } = q.state;
     if (status !== 'error') return next?.(q) ?? false;
     if (!isPassing(error) || (data === undefined && !always)) return false;
-    const asked = error instanceof ApiError ? (error.problem.retryAfterSeconds ?? 0) * 1000 : 0;
-    return Math.max(Math.min(FIRST_MS * 2 ** (n - 1), MAX_MS), asked);
+    return pauseAfter(n, error instanceof ApiError ? error.problem.retryAfterSeconds : 0);
   };

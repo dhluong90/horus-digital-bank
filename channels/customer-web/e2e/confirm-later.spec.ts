@@ -350,8 +350,8 @@ test('the news of a payment not sent leaves Home once its details were opened, a
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
   await page.waitForTimeout(800);
   await expect(over).toHaveCount(0);
-  const kept = () => page.evaluate(() => Object.values(localStorage).join());
-  expect(await kept()).toMatch(/^\{"pmt_\w+":\d+\}$/);
+  const kept = () => page.evaluate(() => Object.entries(localStorage).map(([k, v]) => (k === 'session-started' ? `${k} ${/^\d+$/.test(v) ? 'time' : v}` : v)).sort().join(' '));
+  expect(await kept()).toMatch(/^session-started time \{"pmt_\w+":\d+\}$/); // the time of the log-in, and which news was read
   // Read news does not come back at the next sign-in.
   await page.getByRole('button', { name: 'Profile', exact: true }).click();
   await page.getByRole('button', { name: /^(Sign|Log) out$/ }).click();
@@ -398,8 +398,8 @@ for (const [minutes, name] of [[240, 'after its time limit'], [10, 'before its t
     await app.getByRole('button', { name: 'Confirm it’s you' }).click();
     await enterCode(app);
     await expect(app.getByRole('heading', { name: 'You cannot confirm on this phone yet' })).toBeVisible();
-    await expect(app.getByText(minutes ? /This phone can confirm payments from .*\d{1,2}:\d{2} [ap]m\./ : 'This phone cannot confirm payments yet.')).toBeVisible();
-    await expect(app.getByText(/To send this one, confirm by .* on the phone you started it from\./)).toHaveCount(minutes === 240 ? 1 : 0);
+    await expect(app.getByText(/This phone can confirm payments from .*\d{1,2}:\d{2} [ap]m\./)).toHaveCount(minutes ? 1 : 0);
+    await expect(app.getByText(/To send this one, confirm by .* on the phone you started it from\./)).toHaveCount(minutes === 10 ? 0 : 1);
     await expect(app.getByText(/new phone|security|risk|wrong|attempt/i)).toHaveCount(0);
     await expect(app.getByRole('button', { name: 'Start again' })).toHaveCount(0);
     await snap(app, `phone-${minutes}`);
@@ -409,3 +409,47 @@ for (const [minutes, name] of [[240, 'after its time limit'], [10, 'before its t
     await app.context().close();
   });
 }
+
+test('a long name and a large amount stay whole on Home and in Activity (#716)', async ({ page }) => {
+  const by = new Date(Date.now() + 3_600_000).toISOString();
+  await page.route('**/v1/payments/held', (r) => r.fulfill({ json: { data: [], toConfirm: [{ paymentId: `pmt_${'1'.padStart(26, '0')}`, type: 'FAST_TRANSFER', fromAccountId: '100-200001-1', amount: { currency: 'SGD', amountMinor: 1234567800 }, createdAt: by, confirmBy: by, state: 'WAITING', payeeNameMasked: 'Wolfeschlegelsteinhausenbergerdorffwelche***' }] } }));
+  await page.reload();
+  const one = page.getByRole('button', { name: /12,345,678\.00/ });
+  const whole = async () => {
+    await expect(one).toBeVisible();
+    // No text of it is wider than its box, and nothing leaves the row.
+    expect(await one.evaluate((b) => [...b.querySelectorAll('*')].every((e) => !(e instanceof HTMLElement) || e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).display === 'inline') && b.scrollWidth <= b.clientWidth + 1)).toBe(true);
+  };
+  await whole();
+  await snap(page, 'long-name-home');
+  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await whole();
+  await snap(page, 'long-name-activity');
+});
+
+test('the bank cannot log the customer out: nothing is shown, a reload goes on with it, then the log-in page (#716)', async ({ page }) => {
+  let busy = true;
+  await page.route('**/v1/sessions/current', (r) => (busy ? r.fulfill({ status: 503, contentType: 'application/problem+json', body: '{"status":503}' }) : r.continue()));
+  let reads = 0;
+  await page.getByRole('button', { name: 'Profile' }).or(page.getByRole('button', { name: 'Open your profile' })).first().click();
+  await page.getByRole('button', { name: 'Log out' }).click();
+  page.on('request', (r) => { if (r.url().includes('/v1/home')) reads += 1; });
+  const notYet = page.getByRole('heading', { name: 'We could not log you out yet' });
+  const clean = async () => {
+    await expect(notYet).toBeVisible();
+    await expect(page.getByText(/Satish|S\$/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Log in' })).toHaveCount(0);
+    await expect(page.getByRole('navigation')).toHaveCount(0);
+  };
+  await clean();
+  await snap(page, 'logout-not-yet');
+  await page.reload();
+  await clean();
+  expect(reads).toBe(0);
+  busy = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('button', { name: 'Log in' })).toBeVisible();
+  await expect(page.getByText(/session has ended/i)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Log in' })).toBeVisible();
+});

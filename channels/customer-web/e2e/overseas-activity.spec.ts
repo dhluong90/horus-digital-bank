@@ -349,7 +349,7 @@ test('too many reads: the open payment stays on screen, and recovers by itself (
   const busy = /\/v1\/payments\/pmt_/;
   await page.route(busy, (r) => r.fulfill({ status: 429, headers: { 'Retry-After': '3', 'Content-Type': 'application/problem+json' }, body: JSON.stringify({ type: 'about:blank', title: 'Too Many Requests', status: 429, code: 'RATE_LIMITED' }) }));
   await page.request.post(`${edge}/__m6/advance`);
-  const note = page.getByText('We could not refresh this. What you see may be a little old.');
+  const note = page.getByText('We could not refresh this. Some details may be out of date.');
   await expect(note).toBeVisible();
   await expect(page.getByText('US$1,000.00')).toBeVisible();
   await expect(page.getByText('We could not open this payment')).toHaveCount(0);

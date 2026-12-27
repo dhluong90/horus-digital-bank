@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { SESSION_CLOSED, SESSION_EXPIRED, sessionEvents } from './api/client';
+import { pauseAfter } from './api/askAgain';
+import { nextSession, SESSION_CLOSED, SESSION_EXPIRED, sessionEvents } from './api/client';
 import { createQueryClient } from './api/queryClient';
 import { closePaymentStream } from './api/paymentStream';
-import { keys } from './api/queries';
+import { closeSession, keys } from './api/queries';
+import { SESSION_MINUTES } from './config';
 
 /** One signed-in customer, or a first look at whether there is one. */
 export interface Session {
@@ -15,6 +17,10 @@ export interface Session {
 const CHANNEL = 'customer-session';
 type Message = 'started' | 'ended';
 
+/** A log-out that takes longer than this is told as not done yet. */
+const SAY_SO_MS = 5000;
+const SESSION_MS = SESSION_MINUTES * 60_000;
+
 function open(base: QueryClient, id: number): Session {
   const client = createQueryClient();
   const own = client.getDefaultOptions();
@@ -23,20 +29,62 @@ function open(base: QueryClient, id: number): Session {
   return { id, client };
 }
 
+/** On the device, so that a reload knows them: that the customer wants to leave, or their time ran out, and when they signed in. Nothing of the customer. */
+const LEAVING = 'sign-out-wanted';
+const STARTED = 'session-started';
+type Why = 'asked' | 'time';
+
+const stored = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+const store = (key: string, value: string | null): void => {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Without storage it is known until the page is closed.
+  }
+};
+const wanted = (): Why | null => {
+  const v = stored(LEAVING);
+  return v === null ? null : v === 'time' ? 'time' : 'asked';
+};
+
+export interface SessionState {
+  session: Session | null;
+  /** Everything is off the screen, but the bank has not ended the session yet. `failed`: it was asked, and could not. */
+  leaving: { failed: boolean; tryAgain: () => Promise<void> } | null;
+  expired: boolean;
+  onSignedIn: () => void;
+}
+
 /**
- * The one place that starts and ends a session, however it ends: sign-out, a 401, or another tab. Each session has a cache of its own.
- * When it ends the cache is emptied and never used again, and the screens are unmounted with their streams and state. So nothing of one
- * customer can reach the next one, not even an answer that arrives late.
+ * The one place that starts and ends a session, however it ends: sign-out, a 401, its time, or another tab. Each session has a cache of
+ * its own. When it ends the cache is emptied and never used again, and the screens are unmounted with their streams and state. So
+ * nothing of one customer can reach the next one, not even an answer that arrives late.
+ *
+ * Sign-in is offered only when the bank has really ended the session: until then its cookie would open the account for whoever comes next.
  */
-export function useSession(): { session: Session | null; expired: boolean; onSignedIn: () => void } {
+export function useSession(): SessionState {
   const base = useQueryClient();
-  const [session, setSession] = useState<Session | null>(() => open(base, 0));
+  const [leaving, setLeaving] = useState<Why | null>(wanted);
+  const [failed, setFailed] = useState(false);
+  const [session, setSession] = useState<Session | null>(() => (leaving ? null : open(base, 0)));
   const [expired, setExpired] = useState(false);
   const current = useRef(session);
   const lastId = useRef(0);
   const tabs = useRef<BroadcastChannel | null>(null);
+  const opened = useRef(Date.now());
+  const attempt = useRef<() => Promise<void>>(() => Promise.resolve());
+  const isLeaving = useRef(false);
+  isLeaving.current = leaving !== null;
 
   const replace = useCallback((next: Session | null) => {
+    nextSession();
     closePaymentStream();
     current.current?.client.clear();
     current.current = next;
@@ -44,39 +92,139 @@ export function useSession(): { session: Session | null; expired: boolean; onSig
   }, []);
   const start = useCallback(() => {
     setExpired(false);
+    setLeaving(null);
+    opened.current = Date.now();
     replace(open(base, (lastId.current += 1)));
   }, [base, replace]);
+  const leave = useCallback(
+    (why: Why) => {
+      store(LEAVING, why);
+      setExpired(false);
+      setFailed(false);
+      setLeaving(why);
+      replace(null);
+    },
+    [replace],
+  );
 
   useEffect(() => {
-    const end = (e: Event) => {
+    const signOut = () => {
+      if (!current.current) return;
+      leave('asked');
+      tabs.current?.postMessage('ended' satisfies Message);
+    };
+    const end = () => {
       if (!current.current) return;
       // Only a session that was open can end: a first visit's 401 is not an expiry.
       const wasOpen = current.current.client.getQueryData(keys.home) !== undefined;
-      setExpired(wasOpen && e.type === SESSION_EXPIRED);
+      store(STARTED, null);
+      setExpired(wasOpen);
       replace(null);
       if (wasOpen) tabs.current?.postMessage('ended' satisfies Message);
     };
+    // The browser kept the whole page and shows it again: ask the bank who is signed in now.
+    const restored = (e: PageTransitionEvent) => {
+      if (!e.persisted || !current.current) return;
+      const why = wanted();
+      if (why) leave(why);
+      else start();
+    };
     sessionEvents.addEventListener(SESSION_EXPIRED, end);
-    sessionEvents.addEventListener(SESSION_CLOSED, end);
+    sessionEvents.addEventListener(SESSION_CLOSED, signOut);
+    window.addEventListener('pageshow', restored);
     const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CHANNEL);
     tabs.current = channel;
     if (channel) {
-      // Another tab signed in or out. Drop what is here and ask the bank who is signed in now.
+      // Another tab signed in or out. Drop what is here, and ask the bank who is signed in now, or help to end the session.
       channel.onmessage = (e: MessageEvent<Message>) => {
-        if (e.data === 'started' || current.current) start();
+        const why = wanted();
+        if (why) {
+          if (!isLeaving.current) leave(why);
+        } else if (e.data === 'started' || current.current || isLeaving.current) start();
       };
     }
     return () => {
       sessionEvents.removeEventListener(SESSION_EXPIRED, end);
-      sessionEvents.removeEventListener(SESSION_CLOSED, end);
+      sessionEvents.removeEventListener(SESSION_CLOSED, signOut);
+      window.removeEventListener('pageshow', restored);
       channel?.close();
       tabs.current = null;
     };
-  }, [replace, start]);
+  }, [leave, replace, start]);
+
+  // Nothing on the screen outlives the session, also when no call is made or none can be answered.
+  useEffect(() => {
+    if (!session) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const now = Date.now();
+    const at = Number(stored(STARTED));
+    // A time that is over already when the page opens is of an earlier session: the bank says whether there is one now.
+    const from = at > 0 && at <= now && now - at < SESSION_MS ? at : opened.current;
+    const check = () => {
+      clearTimeout(timer);
+      const left = from + SESSION_MS - Date.now();
+      if (left > 0) {
+        timer = setTimeout(check, left);
+        return;
+      }
+      if (session.client.getQueryData(keys.home) === undefined) return;
+      leave('time');
+      tabs.current?.postMessage('ended' satisfies Message);
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+    };
+  }, [session, leave]);
+
+  useEffect(() => {
+    if (!leaving) return;
+    let stopped = false;
+    let busy: Promise<void> | null = null;
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      clearTimeout(timer);
+      const { ended, retryAfterSeconds } = await closeSession();
+      if (stopped) return;
+      if (!ended) {
+        setFailed(true);
+        timer = setTimeout(() => void again(), pauseAfter((failures += 1), retryAfterSeconds));
+        return;
+      }
+      store(LEAVING, null);
+      store(STARTED, null);
+      setExpired(leaving === 'time');
+      setLeaving(null);
+      tabs.current?.postMessage('ended' satisfies Message);
+    };
+    // One at a time: a try that is asked for while one runs waits for that one.
+    const again = () =>
+      (busy ??= ask().finally(() => {
+        busy = null;
+      }));
+    const online = () => void again();
+    attempt.current = again;
+    window.addEventListener('online', online);
+    void again();
+    const slow = setTimeout(() => setFailed(true), SAY_SO_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      clearTimeout(slow);
+      window.removeEventListener('online', online);
+    };
+  }, [leaving]);
 
   const onSignedIn = () => {
+    store(LEAVING, null);
+    store(STARTED, String(Date.now()));
     start();
     tabs.current?.postMessage('started' satisfies Message);
   };
-  return { session, expired, onSignedIn };
+  return { session, leaving: leaving ? { failed, tryAgain: () => attempt.current() } : null, expired, onSignedIn };
 }

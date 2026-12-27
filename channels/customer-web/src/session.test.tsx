@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { delay, http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { customerApi } from './api/client';
 import { App } from './App';
 import { FakeEventSource } from './test/fakeEventSource';
 
@@ -15,6 +16,9 @@ let who: 'satish' | 'meiling' | null = null;
 let hang = false;
 /** Ends the first session with the next read. */
 let over = false;
+/** How the bank answers a log-out it cannot do, and how often it was asked. */
+let refuse: 429 | 503 | 'offline' | null = null;
+let closes = 0;
 
 const problem = (status: number, code: string) => HttpResponse.json({ type: 'about:blank', title: code, status, code }, { status, headers: { 'Content-Type': 'application/problem+json' } });
 const read = (path: string, answer: () => object) =>
@@ -37,6 +41,10 @@ const server = setupServer(
     return HttpResponse.json({ displayName: who }, { status: 201 });
   }),
   http.delete('*/v1/sessions/current', () => {
+    closes += 1;
+    if (refuse === 'offline') return HttpResponse.error();
+    if (refuse) return HttpResponse.json({ status: refuse, title: 'x' }, { status: refuse, headers: { 'Content-Type': 'application/problem+json', ...(refuse === 429 ? { 'Retry-After': '30' } : {}) } });
+    if (!who) return problem(401, 'UNAUTHENTICATED');
     who = null;
     return new HttpResponse(null, { status: 204 });
   }),
@@ -49,10 +57,13 @@ beforeEach(() => {
   who = null;
   hang = false;
   over = false;
+  refuse = null;
+  closes = 0;
   localStorage.clear();
   vi.stubGlobal('EventSource', FakeEventSource);
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   FakeEventSource.reset();
   vi.unstubAllGlobals();
@@ -72,12 +83,15 @@ async function openLimits(user: User) {
   await user.click(screen.getByRole('button', { name: /limits/i }));
 }
 
-async function firstCustomer(user: User) {
+const openApp = () =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <App />
     </QueryClientProvider>,
   );
+
+async function firstCustomer(user: User) {
+  openApp();
   await signIn(user, 'satish');
   await screen.findByRole('heading', { name: /Satish/ });
   await tab(user, 'Activity');
@@ -155,3 +169,143 @@ describe('one customer after the other on one device', () => {
     expect(FakeEventSource.instances.every((s) => s.closed)).toBe(true);
   });
 });
+
+const logOut = async (user: User) => {
+  await tab(user, 'Profile');
+  await user.click(screen.getByRole('button', { name: 'Log out' }));
+};
+const NOT_YET = 'We could not log you out yet';
+const nothingShown = () => {
+  expect(document.body.textContent).not.toMatch(FIRST);
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Log in' })).not.toBeInTheDocument();
+};
+
+describe('a log-out the bank has not done (#716)', () => {
+  it.each([429, 503, 'offline'] as const)('%s: nothing of the customer is shown, no log-in, and a reload does not open the account', async (how) => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    refuse = how;
+    await logOut(user);
+    expect(await screen.findByRole('heading', { name: NOT_YET })).toBeInTheDocument();
+    expect(screen.getByText('Your details are off this screen. Keep this page open while we try again.')).toBeInTheDocument();
+    nothingShown();
+
+    cleanup();
+    FakeEventSource.reset();
+    openApp();
+    nothingShown();
+    expect(await screen.findByRole('heading', { name: NOT_YET })).toBeInTheDocument();
+    nothingShown();
+
+    refuse = null;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    expect(screen.queryByText(/session has ended/i)).not.toBeInTheDocument();
+    expect(who).toBeNull();
+
+    cleanup();
+    openApp();
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    await secondSeesNothing(user);
+  });
+
+  it('clears the screen at once, says so after 5 seconds without an answer, and goes on trying by itself', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    await tab(user, 'Profile');
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.use(http.delete('*/v1/sessions/current', async () => { closes += 1; await delay('infinite'); }));
+    act(() => screen.getByRole('button', { name: 'Log out' }).click());
+    expect(screen.getByRole('status')).toHaveTextContent('Logging you out');
+    nothingShown();
+    await act(() => vi.advanceTimersByTimeAsync(5100));
+    expect(screen.getByRole('heading', { name: NOT_YET })).toBeInTheDocument();
+    server.resetHandlers();
+    refuse = 429;
+    // The first try is given up after 10 s, the next is 5 s later; then the bank asks for 30 s.
+    await act(() => vi.advanceTimersByTimeAsync(10_500));
+    expect(closes).toBe(2);
+    await act(() => vi.advanceTimersByTimeAsync(28_000));
+    expect(closes).toBe(2);
+    refuse = null;
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(closes).toBe(3);
+    vi.useRealTimers();
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+  });
+
+  it('a page the browser kept and shows again goes on with the log-out', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    refuse = 503;
+    localStorage.setItem('sign-out-wanted', 'asked');
+    act(() => void window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })));
+    nothingShown();
+    expect(await screen.findByRole('heading', { name: NOT_YET })).toBeInTheDocument();
+  });
+
+  it('another tab clears too and helps to end the session', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    refuse = 503;
+    localStorage.setItem('sign-out-wanted', 'asked');
+    const other = new BroadcastChannel('customer-session');
+    other.postMessage('ended');
+    expect(await screen.findByRole('heading', { name: NOT_YET })).toBeInTheDocument();
+    nothingShown();
+    // The other tab got it done.
+    who = null;
+    localStorage.removeItem('sign-out-wanted');
+    other.postMessage('ended');
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    other.close();
+  });
+});
+
+describe('the end of a session by its time, and late answers (#716)', () => {
+  it('leaves the screen when the time is over, also without a connection', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    refuse = 'offline';
+    vi.useFakeTimers({ now: Date.now() + 29 * 60_000, toFake: ['Date'] });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    nothingShown();
+    expect(await screen.findByRole('heading', { name: NOT_YET })).toBeInTheDocument();
+    refuse = null;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Your session has ended. Please log in again to continue.')).toBeInTheDocument();
+  });
+
+  it('counts from the log-in, not from a reload', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    cleanup();
+    localStorage.setItem('session-started', String(Date.now() - 30 * 60_000 + 700));
+    openApp();
+    await screen.findByRole('heading', { name: /Satish/ });
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    nothingShownButLogIn();
+  });
+
+  it('a late 401 of the first customer does not send the second one to log in', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    let answer: () => void = () => undefined;
+    const slow = new Promise<void>((r) => (answer = r));
+    let asked = false;
+    server.use(http.get('*/v1/home', async () => { asked = true; await slow; return problem(401, 'UNAUTHENTICATED'); }, { once: true }));
+    const late = customerApi.GET('/v1/home');
+    await waitFor(() => expect(asked).toBe(true));
+    await logOut(user);
+    await signIn(user, 'meiling');
+    await screen.findByRole('heading', { name: /Satish/ }); // the stand-in greets everybody so
+    answer();
+    await act(async () => expect((await late).response.status).toBe(401));
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+  });
+});
+const nothingShownButLogIn = () => expect(document.body.textContent).not.toMatch(FIRST);

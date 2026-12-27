@@ -68,12 +68,22 @@ const common = { baseUrl, credentials: 'include' as const, fetch: (req: Request)
 /** Fired when a call other than sign-in answers 401: the session is over, so the app goes back to sign-in. */
 export const sessionEvents = new EventTarget();
 export const SESSION_EXPIRED = 'session-expired';
-/** Fired when the customer signed out. */
+/** Fired when the customer asks to sign out. */
 export const SESSION_CLOSED = 'session-closed';
 
+/** Which session a call was made in. An answer that comes late says nothing about the session after it. */
+let epoch = 0;
+const madeIn = new WeakMap<Request, number>();
+export const nextSession = (): void => {
+  epoch += 1;
+};
+
 export const unauthorized: Middleware = {
+  onRequest({ request }) {
+    madeIn.set(request, epoch);
+  },
   onResponse({ request, response }) {
-    if (response.status === 401 && !new URL(request.url).pathname.startsWith('/v1/sessions')) {
+    if (response.status === 401 && madeIn.get(request) === epoch && !new URL(request.url).pathname.startsWith('/v1/sessions')) {
       sessionEvents.dispatchEvent(new Event(SESSION_EXPIRED));
     }
   },

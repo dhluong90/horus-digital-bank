@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { useSession } from './session';
-import { useHome, useSignOut } from './api/queries';
+import { signOut, useHome } from './api/queries';
 import { AppBar, TabBar, type Tab } from './components/Chrome';
+import { NoticeView } from './components/NoticeView';
 import { SignIn } from './features/auth/SignIn';
 import { HomeScreen, type QuickAction } from './features/home/Home';
 import { usePayMethods } from './api/methodsApi';
@@ -33,7 +34,7 @@ import { now, timeOfDay } from './clock';
 type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock' | 'limits' | 'alerts' | 'bills' | 'upcoming' | 'giro' | 'overseas';
 
 export function App() {
-  const { session, expired, onSignedIn } = useSession();
+  const { session, leaving, expired, onSignedIn } = useSession();
   return (
     <div className={`stage t-${timeOfDay(now())}`}>
       <div className="backdrop" aria-hidden="true">
@@ -44,9 +45,29 @@ export function App() {
           <QueryClientProvider key={session.id} client={session.client}>
             <Signed />
           </QueryClientProvider>
+        ) : leaving ? (
+          <Leaving {...leaving} />
         ) : (
           <SignIn expired={expired} onSignedIn={onSignedIn} />
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Between the customer's account and the sign-in page, until the bank has ended the session. */
+function Leaving({ failed, tryAgain }: { failed: boolean; tryAgain: () => Promise<void> }) {
+  // Only the customer's own try shows: the ones the app makes change nothing here, so a screen reader is not told each time.
+  const [trying, setTrying] = useState(false);
+  const again = () => {
+    setTrying(true);
+    void tryAgain().finally(() => setTrying(false));
+  };
+  if (failed) return <NoticeView tone="wait" title={t('logout.failed.title')} body={t('logout.failed.body')} primary={{ label: t(trying ? 'logout.again' : 'common.retry'), onClick: again, disabled: trying }} />;
+  return (
+    <div className="view">
+      <div className="proc">
+        <p role="status">{t('logout.working')}</p>
       </div>
     </div>
   );
@@ -64,7 +85,6 @@ function Signed() {
   // A type the bank added by configuration: PayNow opens under the bank's name and pays with that type (#682).
   const [payType, setPayType] = useState<ConfiguredType | null>(null);
   const [subview, setSubview] = useState(false);
-  const signOut = useSignOut();
   const held = useHeldPayments();
   const waitingStale = held.isError || (!held.data && held.errorUpdateCount > 0);
   // Read only when a payment to confirm names a saved payee, to fill it in when the customer starts again.
@@ -218,8 +238,8 @@ function Signed() {
               </span>
               <Icon name="chev" />
             </button>
-            <button type="button" className="btn primary" disabled={signOut.isPending} onClick={() => signOut.mutate()} style={{ marginTop: 16 }}>
-              {signOut.isPending ? t('profile.signingOut') : t('profile.signout')}
+            <button type="button" className="btn primary" onClick={signOut} style={{ marginTop: 16 }}>
+              {t('profile.signout')}
             </button>
           </div>
         </>

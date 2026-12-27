@@ -78,7 +78,7 @@ export function HomeScreen({ home, error, onAction, onProfile, onAlerts, held = 
       </div>
       <div className="sheet">
         {error && !home ? <ErrorBanner>{t('home.error')}</ErrorBanner> : null}
-        {error ? <StaleNote of={[{ isError: true, data: home }]} /> : <WaitingStale stale={waitingStale} />}
+        <StaleNote of={[{ isError: error !== null && error !== undefined, data: home }]} />
         <div className="acts">
           {ACTIONS.map(({ id, icon, primary: pri }) => (
             <button key={id} type="button" className={pri ? 'act pri' : 'act'} onClick={() => onAction(id)}>
@@ -89,6 +89,7 @@ export function HomeScreen({ home, error, onAction, onProfile, onAlerts, held = 
             </button>
           ))}
         </div>
+        <WaitingStale stale={waitingStale && !error} />
         {onOpenHeld && onOpenPayment ? <WaitingBanner payments={toConfirm} onOpen={onOpenPayment} onOpenAll={onOpenHeld} /> : null}
         {onOpenHeld ? <HeldBanner held={held} onOpen={onOpenHeld} /> : null}
         {home ? <AccountList home={home} /> : null}

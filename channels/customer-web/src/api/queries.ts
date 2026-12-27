@@ -45,14 +45,23 @@ export function useSignIn() {
   });
 }
 
-/** The app drops everything of this customer when it hears that the session is closed, as for a session that ends by itself. */
-export function useSignOut() {
-  return useMutation<void, ApiError>({
-    mutationFn: async () => {
-      await customerApi.DELETE('/v1/sessions/current');
-    },
-    onSuccess: () => void sessionEvents.dispatchEvent(new Event(SESSION_CLOSED)),
-  });
+/** The customer wants to leave: the app drops everything at once and then asks the bank to end the session (`useSession`). */
+export const signOut = (): void => void sessionEvents.dispatchEvent(new Event(SESSION_CLOSED));
+
+const CLOSE_WITHIN_MS = 10_000;
+
+/** Asks the bank to end the session. It has ended only when the bank says so, or does not know it any more; otherwise the cookie still opens the account. */
+export async function closeSession(): Promise<{ ended: boolean; retryAfterSeconds: number }> {
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), CLOSE_WITHIN_MS);
+  try {
+    const { response } = await customerApi.DELETE('/v1/sessions/current', { signal: late.signal });
+    return { ended: response.ok || response.status === 401, retryAfterSeconds: Number(response.headers.get('Retry-After')) || 0 };
+  } catch {
+    return { ended: false, retryAfterSeconds: 0 };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface PaymentAccepted {

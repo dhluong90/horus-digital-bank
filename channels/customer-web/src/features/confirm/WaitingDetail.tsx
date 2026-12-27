@@ -92,13 +92,14 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone, onAg
   }
   if (step === 'phoneTooNew') {
     // Nothing ended: the payment waits, and the phone it was started from can still confirm it.
+    const other = listed ? t('phoneNew.other', { time: limitText(listed.confirmBy) }) : t('phoneNew.otherNoTime');
     const tooLate = opensAt !== '' && listed !== undefined && Date.parse(opensAt) > Date.parse(listed.confirmBy);
     return (
       <NoticeView
         tone="wait"
         title={t('phoneNew.title')}
-        body={opensAt ? t('phoneNew.from', { time: limitText(opensAt) }) : t('phoneNew.noTime')}
-        detail={tooLate ? t('phoneNew.other', { time: limitText(listed.confirmBy) }) : undefined}
+        body={opensAt ? t('phoneNew.from', { time: limitText(opensAt) }) : other}
+        detail={tooLate ? other : undefined}
         primary={{ label: t('common.done'), onClick: onDone }}
       />
     );

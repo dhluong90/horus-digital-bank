@@ -63,7 +63,6 @@ export function ActivityList({ accounts, held, heldLoading, toConfirm, waitingSt
             </p>
           )
         ) : null}
-        <WaitingStale stale={waitingStale} />
         {elsewhere.map(({ account, n }) => (
           <button key={account.accountId} type="button" className="link" onClick={() => setAccountId(account.accountId)}>
             {t(n === 1 ? 'waiting.other.one' : 'waiting.other', { n: String(n), name: account.name })}
@@ -85,6 +84,9 @@ export function ActivityList({ accounts, held, heldLoading, toConfirm, waitingSt
     </>
   );
 }
+
+/** One line at most: when nothing could be refreshed, the general one says it all. */
+const Notes = ({ of, waitingStale }: { of: { isError: boolean; data: unknown }; waitingStale: boolean }) => (of.isError ? <StaleNote of={[of]} /> : <WaitingStale stale={waitingStale} />);
 
 function Body({ accountId, accounts, held, heldLoading, toConfirm, waitingStale, onOpen }: { accountId: string; accounts: Account[]; held: HeldPayment[]; heldLoading: boolean; toConfirm: ToConfirm[]; waitingStale: boolean; onOpen: Props['onOpen'] }) {
   const q = useAccountActivity(accountId);
@@ -114,7 +116,8 @@ function Body({ accountId, accounts, held, heldLoading, toConfirm, waitingStale,
   const groups = groupByDay(entries);
   const nothing = entries.length === 0 && inProgress.length === 0 && held.length === 0 && toConfirm.length === 0;
   if (nothing) {
-    return heldLoading || waitingStale ? null : (
+    if (q.isError || waitingStale) return <Notes of={q} waitingStale={waitingStale} />;
+    return heldLoading ? null : (
       <div className="emptyst">
         <h2>{t('activity.empty.title')}</h2>
         <p>{t('activity.empty.body')}</p>
@@ -123,7 +126,7 @@ function Body({ accountId, accounts, held, heldLoading, toConfirm, waitingStale,
   }
   return (
     <>
-      <StaleNote of={[q]} />
+      <Notes of={q} waitingStale={waitingStale} />
       <WaitingRows payments={toConfirm} onOpen={(paymentId) => onOpen({ kind: 'payment', paymentId })} />
       {inProgress.length > 0 || held.length > 0 ? (
         <section aria-labelledby="act-progress">
