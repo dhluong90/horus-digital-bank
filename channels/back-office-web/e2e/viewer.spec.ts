@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { reset, signInAs, signOut } from './support';
+import { readFile } from 'node:fs/promises';
+import { otherCheckerDecides, otherMakerPreparesRepair, reset, signInAs, signOut } from './support';
 
 test.beforeEach(reset);
 
@@ -40,4 +41,37 @@ test('match: an open repair case is a link for a maker and a checker, and plain 
   await expect(page.getByText('A repair case is open', { exact: true })).toBeVisible();
   await expect(page.getByTestId('to-repair')).toHaveCount(0);
   await expect(page.locator('a[href^="/repair"]')).toHaveCount(0);
+});
+
+test('trace: a maker and a checker read a colleague\'s note, a viewer and a masked file read "note recorded"', async ({ page }) => {
+  await otherMakerPreparesRepair('rc_0042');
+  await otherCheckerDecides('repair-cases/rc_0042:reject', 'Ask the hub again');
+  const readNote = async () => {
+    await page.getByTestId('filter-AUDIT').click();
+    await page.getByTestId('step').filter({ hasText: 'Rejected' }).click();
+  };
+  for (const who of ['aisha', 'daniel'] as const) {
+    await signInAs(page, who, '/trace/pay_01JH0042');
+    await readNote();
+    await expect(page.getByText('Ask the hub again', { exact: true })).toBeVisible();
+    await signOut(page);
+  }
+  await signInAs(page, 'mei', '/trace/pay_01JH0042');
+  await readNote();
+  await expect(page.getByText('note recorded', { exact: true })).toBeVisible();
+  await expect(page.getByText('Ask the hub again')).toHaveCount(0);
+  await signOut(page);
+
+  // The file decides, not the person: the same checker gets the note only in the unmasked file.
+  await signInAs(page, 'daniel', '/evidence/pay_01JH0042');
+  const file = async () => {
+    const download = page.waitForEvent('download');
+    await page.getByTestId('download').click();
+    return readFile(await (await download).path(), 'utf8');
+  };
+  const masked = await file();
+  expect(masked).toContain('note recorded');
+  expect(masked).not.toContain('Ask the hub again');
+  await page.getByLabel('Include names unmasked').check();
+  expect(await file()).toContain('Ask the hub again');
 });

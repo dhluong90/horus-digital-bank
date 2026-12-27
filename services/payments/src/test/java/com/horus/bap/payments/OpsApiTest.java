@@ -106,9 +106,11 @@ class OpsApiTest {
         jdbc.sql("ALTER TABLE pay_repair_audit DISABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_ops_audit DISABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_recon_audit DISABLE TRIGGER ALL").update();
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_repair_case, pay_repair_hub_check, pay_repair_audit, "
+        jdbc.sql("ALTER TABLE pay_callback_hold_audit DISABLE TRIGGER ALL").update();
+        jdbc.sql("TRUNCATE pay_callback_hold_audit, pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_repair_case, pay_repair_hub_check, pay_repair_audit, "
                 + "pay_rule_decision, pay_ops_audit, pay_match_run, pay_match_item, pay_money_case, pay_recon_audit, pay_alert, "
                 + "pay_limit_counter, pay_limit_reservation").update();
+        jdbc.sql("ALTER TABLE pay_callback_hold_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_repair_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_ops_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_recon_audit ENABLE TRIGGER ALL").update();
@@ -450,6 +452,48 @@ class OpsApiTest {
         // Another tenant cannot see the trace.
         mvc.perform(get("/api/v1/ops/payments/" + P1 + "/trace").with(person("bank-b", "zoe", "payments-ops-viewer", "SCOPE_svc:payments.ops.read")))
                 .andExpect(status().isNotFound());
+    }
+
+    /** The rows are written as earlier releases stored them: the rule applies when the trace is built (D-158). */
+    @Test
+    void aViewerAndAMaskedFileReadNoteRecordedAndAMakerAndACheckerReadTheNotes() throws Exception {
+        unknownOrder();
+        String[] stored = {"RESOLVE_SETTLED: spoke to finance", "ask the hub again", "customer confirmed by phone", "customer dispute 4471"};
+        jdbc.sql("""
+                INSERT INTO pay_repair_audit (tenant_id, audit_id, case_id, payment_id, action, actor, actor_name, actor_role, detail, at)
+                VALUES (:t, 'rau_old1', :c, :p, 'APPROVED', 'daniel', 'daniel', 'CHECKER', :approved, now() - interval '9 days'),
+                       (:t, 'rau_old2', :c, :p, 'REJECTED', 'daniel', 'daniel', 'CHECKER', :rejected, now() - interval '10 days')""")
+                .param("t", TENANT).param("c", caseId()).param("p", P1).param("approved", stored[0]).param("rejected", stored[1]).update();
+        jdbc.sql("""
+                INSERT INTO pay_callback_hold_audit (tenant_id, payment_id, action, actor, detail, at)
+                VALUES (:t, :p, 'HELD', 'svc', 'score 82; NEW_PAYEE', now() - interval '12 days'),
+                       (:t, :p, 'RELEASED', 'daniel', :released, now() - interval '11 days')""")
+                .param("t", TENANT).param("p", P1).param("released", stored[2]).update();
+        jdbc.sql("""
+                INSERT INTO pay_ops_audit (tenant_id, audit_id, action, payment_id, actor, actor_name, actor_role, reason, unmasked, at)
+                VALUES (:t, 'oau_old1', 'EXPORTED_EVIDENCE', :p, 'daniel', 'daniel', 'CHECKER', :reason, false, now() - interval '8 days')""")
+                .param("t", TENANT).param("p", P1).param("reason", stored[3]).update();
+
+        String viewer = traceAs(mei());
+        assertThat(viewer).doesNotContain(stored).doesNotContain("score 82", "NEW_PAYEE").contains("RESOLVE_SETTLED: note recorded", "\"RELEASED\"");
+        assertThat(traceAs(aisha())).contains(stored).contains("score 82; NEW_PAYEE").doesNotContain("note recorded");
+        assertThat(traceAs(daniel())).contains(stored).contains("score 82; NEW_PAYEE").doesNotContain("note recorded");
+        // The file decides, not the person: a checker's masked file has no note, and no file has the assessment.
+        for (var who : List.of(mei(), aisha(), daniel())) {
+            assertThat(fileAs(who, false)).doesNotContain(stored).doesNotContain("score 82", "NEW_PAYEE").contains("RESOLVE_SETTLED: note recorded");
+        }
+        assertThat(fileAs(daniel(), true)).contains(stored).doesNotContain("score 82", "NEW_PAYEE");
+    }
+
+    private String traceAs(RequestPostProcessor who) throws Exception {
+        return mvc.perform(get("/api/v1/ops/payments/" + P1 + "/trace").with(who)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    private String fileAs(RequestPostProcessor who, boolean unmasked) throws Exception {
+        return mvc.perform(post("/api/v1/ops/payments/" + P1 + ":export-evidence").with(who).header("Idempotency-Key", "f" + keys++)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"yearly audit\",\"unmasked\":" + unmasked + "}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString();
     }
 
     // ---- #330 match -------------------------------------------------------------------------------------------------

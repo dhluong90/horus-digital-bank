@@ -200,7 +200,7 @@ async function api(req, res, url) {
           return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', detail, [{ field: 'reasonCode', code: 'INVALID', message: detail }]);
         }
         Object.assign(c, { status: 'AWAITING_APPROVAL', preparedAction: body.action, ...(body.reasonCode ? { preparedReasonCode: body.reasonCode } : {}), preparedBy: u.sub, preparedByName: u.name, preparedAt: iso(Date.now()), preparedNote: body.note, preparedCheckId: body.hubCheckId });
-        logAudit(c, 'PREPARED', u, 'MAKER', body.note);
+        logAudit(c, 'PREPARED', u, 'MAKER', `${body.action}${body.reasonCode ? ` ${body.reasonCode}` : ''}`);
         return json(res, 200, view(c));
       }
       if (verb === 'approve') {
@@ -210,7 +210,7 @@ async function api(req, res, url) {
         if (c.preparedBy === u.sub) return fourEyes(res);
         const outcome = { RESOLVE_SETTLED: 'SETTLED', RESOLVE_FAILED: 'FAILED', RELEASE: 'RELEASED', RAISE_MONEY_CASE: 'MONEY_CASE_RAISED' }[c.preparedAction];
         Object.assign(c, { status: 'DONE', outcome, decidedBy: u.sub, decidedByName: u.name, decidedAt: iso(Date.now()) });
-        logAudit(c, 'APPROVED', u, 'CHECKER');
+        logAudit(c, 'APPROVED', u, 'CHECKER', `${c.preparedAction}${body.note ? `: ${body.note}` : ''}`);
         const p = S.payments.find((x) => x.paymentId === c.paymentId);
         if (p) p.status = outcome === 'SETTLED' ? 'SETTLED' : outcome === 'FAILED' ? 'FAILED' : p.status;
         return json(res, 200, view(c));
@@ -240,7 +240,7 @@ async function api(req, res, url) {
     if (!need(res, u, READ)) return;
     const p = S.payments.find((x) => x.paymentId === m[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found', 'No such payment.');
-    return json(res, 200, traceOf(p));
+    return json(res, 200, traceOf(p, u.scopes.has(MAKE) || u.scopes.has(CHECK)));
   }
   if ((m = /^\/api\/v1\/ops\/payments\/([^/:]+):export-evidence$/.exec(path)) && method === 'POST') {
     if (!need(res, u, READ)) return;
@@ -249,10 +249,10 @@ async function api(req, res, url) {
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found', 'No such payment.');
     if (body.unmasked && !u.scopes.has(CHECK)) return problem(res, 403, 'UNMASKED_EXPORT_FORBIDDEN', 'Forbidden', 'Only a checker may export unmasked names.');
     if (!body.reason || body.reason.length < 3) return problem(res, 400, 'VALIDATION_FAILED', 'A reason is required', 'reason must be 3 to 200 characters');
-    const trace = traceOf(p);
+    const trace = traceOf(p, Boolean(body.unmasked));
     const fingerprint = createHash('sha256').update(JSON.stringify(trace)).digest('hex');
     const role = u.roles[0] ?? '';
-    S.audit.push({ action: 'EXPORTED_EVIDENCE', paymentId: p.paymentId, actor: u.sub, reason: body.reason, unmasked: Boolean(body.unmasked) });
+    S.audit.push({ action: 'EXPORTED_EVIDENCE', paymentId: p.paymentId, actor: u.sub, reason: body.reason, unmasked: Boolean(body.unmasked), actorName: u.name, actorRole: u.scopes.has(MAKE) || u.scopes.has(CHECK) ? roleOf(u) : 'VIEWER', at: iso(Date.now()) });
     return json(res, 200, { fileName: `${p.paymentId}-evidence.json`, paymentId: p.paymentId, exportedAt: iso(Date.now()), exportedBy: u.name, exportedByRole: role.includes('viewer') ? 'Viewer' : role.includes('checker') ? 'Checker' : 'Maker', reason: body.reason, unmasked: Boolean(body.unmasked), trace, fingerprint });
   }
 
@@ -424,7 +424,13 @@ function stopsOf(type) {
   return S.switches.find((x) => x.paymentType === type)?.stops ?? [];
 }
 
-function traceOf(p) {
+/** `notes`: the reader gets the text a colleague wrote; otherwise "note recorded" stands in its place, as `payments` does (D-158). */
+function traceOf(p, notes) {
+  const detailOf = (a) => {
+    if (notes || !a.detail) return a.detail;
+    if (a.action === 'REJECTED') return 'note recorded';
+    return a.action === 'APPROVED' ? a.detail.replace(/: .*$/s, ': note recorded') : a.detail;
+  };
   const t0 = Date.parse(p.createdAt);
   const rule = (n, stage, ruleSet, ver, summary, published) => ({ at: iso(t0 + n * 1000), kind: 'RULE', title: `${stage}: passed`, detail: { stage, ruleSet, ruleSetVersion: ver, outcome: 'PASSED', summary, publishedAt: published } });
   const steps = [
@@ -436,7 +442,8 @@ function traceOf(p) {
     { at: iso(t0 + 34000), kind: 'PROCESS', title: 'No answer in 30 seconds', detail: { status: 'UNKNOWN', previousStatus: 'SENT' } },
   ];
   const c = S.cases.find((x) => x.paymentId === p.paymentId);
-  for (const a of c?.audit ?? []) steps.push({ at: a.at, kind: 'AUDIT', title: a.action.charAt(0) + a.action.slice(1).toLowerCase().replace(/_/g, ' '), actor: a.actorName, detail: { trail: 'REPAIR', role: a.actorRole } });
+  for (const a of c?.audit ?? []) steps.push({ at: a.at, kind: 'AUDIT', title: a.action.charAt(0) + a.action.slice(1).toLowerCase().replace(/_/g, ' '), actor: a.actorName, detail: { trail: 'repair', role: a.actorRole, ...(a.detail ? { detail: detailOf(a) } : {}) } });
+  for (const a of S.audit.filter((x) => x.action === 'EXPORTED_EVIDENCE' && x.paymentId === p.paymentId)) steps.push({ at: a.at, kind: 'AUDIT', title: 'Exported evidence', actor: a.actorName, detail: { trail: 'ops', role: a.actorRole, detail: notes ? a.reason : 'note recorded' } });
   steps.sort((a, b) => a.at.localeCompare(b.at));
   return { paymentId: p.paymentId, status: p.status, currency: p.currency, amountMinor: p.amountMinor, hubReference: p.hubReference, steps };
 }

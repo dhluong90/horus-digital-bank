@@ -57,7 +57,7 @@ public class TraceService implements TraceUseCase {
 
     @Override
     public Trace trace(String tenantId, String paymentId, OpsActor actor) {
-        Trace t = build(tenantId, paymentId, false);
+        Trace t = build(tenantId, paymentId, TraceNotes.onScreen(actor));
         tx.inTransaction(() -> {
             store.opsAudit(tenantId, "OPENED_TRACE", paymentId, actor.id(), actor.name(), role(actor), null, false, null, clock.instant());
             return null;
@@ -75,7 +75,7 @@ public class TraceService implements TraceUseCase {
         if (unmasked && !actor.has(OpsRole.CHECKER)) {
             throw new ProblemException(403, "UNMASKED_EXPORT_FORBIDDEN", "Forbidden", "Only a checker may export unmasked names.");
         }
-        Trace t = build(tenantId, paymentId, unmasked);
+        Trace t = build(tenantId, paymentId, TraceNotes.inFile(unmasked));
         Instant now = clock.instant();
         String fingerprint = fingerprint(t);
         tx.inTransaction(() -> {
@@ -93,14 +93,14 @@ public class TraceService implements TraceUseCase {
         return tx.inTransaction(() -> store.insertDecision(d, com.horus.bap.commons.web.Ulid.prefixed("rdc")));
     }
 
-    private Trace build(String tenantId, String paymentId, boolean unmasked) {
+    private Trace build(String tenantId, String paymentId, TraceNotes reader) {
         TraceStore.OrderRow o = store.order(tenantId, paymentId)
                 .orElseThrow(() -> ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment order " + paymentId + " not found."));
         List<Step> steps = new ArrayList<>();
         Map<String, Object> created = new TreeMap<>();
         created.put("paymentType", o.paymentType());
-        created.put("debtorName", unmasked ? o.debtorName() : HolderNameMask.mask(o.debtorName()));
-        created.put("creditorName", unmasked && o.creditorName() != null ? o.creditorName() : payees.of(tenantId, paymentId));
+        created.put("debtorName", reader.names() ? o.debtorName() : HolderNameMask.mask(o.debtorName()));
+        created.put("creditorName", reader.names() && o.creditorName() != null ? o.creditorName() : payees.of(tenantId, paymentId));
         Step createdStep = new Step(o.createdAt(), "PROCESS", "Order created", null, created);
         for (TraceStore.OrderEvent ev : store.orderEvents(tenantId, paymentId)) {
             Map<String, Object> d = new TreeMap<>();
@@ -138,7 +138,7 @@ public class TraceService implements TraceUseCase {
             Map<String, Object> d = new TreeMap<>();
             d.put("trail", a.source());
             put(d, "role", a.role());
-            put(d, "detail", a.detail());
+            put(d, "detail", reader.detail(a));
             steps.add(new Step(a.at(), "AUDIT", a.action(), a.actor(), d));
         }
         // The order is created before anything happens to it, so its step leads the list. It is the step built above, kept by reference
