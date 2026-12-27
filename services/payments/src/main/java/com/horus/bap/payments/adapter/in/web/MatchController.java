@@ -124,7 +124,7 @@ class MatchController {
     }
 
     @GetMapping("/api/v1/money-cases")
-    @PreAuthorize(OpsAuth.READ)
+    @PreAuthorize(OpsAuth.CASE_READ)
     Page<MoneyCaseDto> moneyCases(@RequestParam(required = false) String cursor, @RequestParam(defaultValue = "0") int limit) {
         return Page.of(match.moneyCases(Caller.current().tenantId(), cursor, limit), m -> MoneyCaseDto.of(m, sla));
     }

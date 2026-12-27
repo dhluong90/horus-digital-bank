@@ -617,6 +617,7 @@ export const en = {
   'match.class': 'Why',
   'match.openRepair': 'Open in repair',
   'match.openCase': 'Open the repair case',
+  'match.repairCaseOpen': 'A repair case is open',
   'match.openMoney': 'Open a money case',
   'match.moneyCaseOpen': 'A money case is open',
   'match.readOnly': 'Nothing changes by itself. A person decides.',

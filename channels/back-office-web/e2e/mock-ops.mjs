@@ -151,7 +151,7 @@ async function api(req, res, url) {
 
   // ---- repair
   if (path === '/api/v1/repair-cases' && method === 'GET') {
-    if (!need(res, u, READ)) return;
+    if (!need(res, u, READ) || !needRole(res, u, 'maker', 'checker')) return;
     const st = q.get('status');
     const data = S.cases.filter((c) => !st || c.status === st).map(view);
     return json(res, 200, { data });
@@ -160,7 +160,7 @@ async function api(req, res, url) {
     const c = S.cases.find((x) => x.caseId === m[1]);
     const verb = m[2];
     if (!verb && method === 'GET') {
-      if (!need(res, u, READ)) return;
+      if (!need(res, u, READ) || !needRole(res, u, 'maker', 'checker')) return;
       if (!c) return problem(res, 404, 'REPAIR_CASE_NOT_FOUND', 'Not found', 'No such repair case.');
       return json(res, 200, { repairCase: view(c), hubChecks: c.hubChecks, audit: c.audit, failedReasons: FAILED_REASONS });
     }

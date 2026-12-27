@@ -2397,7 +2397,7 @@ export interface paths {
         };
         /**
          * List repair cases
-         * @description The four-eyes queue, oldest first, in pages. Needs a payments operations role (viewer, maker or checker) and the scope `svc:payments.ops.read`. Tenant comes from the token.
+         * @description The four-eyes queue, oldest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158). Tenant comes from the token.
          */
         get: operations["listRepairCases"];
         put?: never;
@@ -2423,7 +2423,7 @@ export interface paths {
         };
         /**
          * Read a repair case
-         * @description The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised.
+         * @description The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
          */
         get: operations["getRepairCase"];
         put?: never;
@@ -2773,7 +2773,7 @@ export interface paths {
         };
         /**
          * List money cases
-         * @description Newest first, in pages.
+         * @description Newest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
          */
         get: operations["listMoneyCases"];
         put?: never;

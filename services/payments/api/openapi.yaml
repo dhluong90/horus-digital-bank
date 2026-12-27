@@ -5969,7 +5969,7 @@ paths:
       - repair-cases
       summary: List repair cases
       description: >-
-        The four-eyes queue, oldest first, in pages. Needs a payments operations role (viewer, maker or checker) and the scope `svc:payments.ops.read`. Tenant comes from the token.
+        The four-eyes queue, oldest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158). Tenant comes from the token.
       security:
       - oidc:
         - svc:payments.ops.read
@@ -6085,7 +6085,7 @@ paths:
       - repair-cases
       summary: Read a repair case
       description: >-
-        The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised.
+        The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
       security:
       - oidc:
         - svc:payments.ops.read
@@ -7033,7 +7033,7 @@ paths:
       - reconciliation
       summary: List money cases
       description: >-
-        Newest first, in pages.
+        Newest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
       security:
       - oidc:
         - svc:payments.ops.read
@@ -7093,7 +7093,7 @@ components:
             svc:payments.held-decisions: Propose, read and decide on a payment held for a check; the maker and checker roles on an operator session only (D-148, D-149)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
             svc:payments.screening-exempt: Service token scope (#309, D-110). Records that an own-account payment skipped name screening. Held by payment-process-svc only, never by a BFF client.
-            svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
+            svc:payments.ops.read: Search, trace and read the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128). Repair cases and money cases also need the maker or the checker role (D-158)
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
             svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions

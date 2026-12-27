@@ -58,6 +58,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - Payments answers with the limit's own name: send `SG_BILL`, read `BILL_PAYMENT`. A bank cap on an unknown type is now `422`.
 
 - **Viewers could approve** limits, switches and blocks, and decide held payments and recalls (#665). A bank with its own realm must change it there itself, in the order given, or every operator is locked out. [Steps](../guides/payments/operations.md).
+- **Viewers no longer read repair and money cases**; the API answers `403` (D-158). Someone who needs them gets the maker or the checker role. A viewer keeps Search, the trace and Match.
 
 - **A payment held for a check now finishes** (#674). Update `payments` before `payment-process`; an older `payments` does not know the step that ends an undecided hold. [Details](../../process/payment-process/README.md).
   - With no decision, the payment ends as refused after `heldPayment.expiryHours` of the bank profile, 24 hours by default.

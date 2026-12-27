@@ -327,9 +327,9 @@ Back-office APIs for signed-in operators; a customer or service token never open
 
 | Role (realm) | Scopes | May |
 | --- | --- | --- |
-| `payments-ops-maker` | `svc:payments.ops.read`, `svc:payments.ops.make` | claim a case (a 15-minute lease), check the hub, prepare one action, open a money case, run a match |
-| `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | approve or reject what another person prepared, clear a lapsed lease, export unmasked evidence with a reason; cannot claim |
-| `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace and the match, export masked evidence with a reason |
+| `payments-ops-maker` | `svc:payments.ops.read`, `svc:payments.ops.make` | read repair and money cases, claim a case (a 15-minute lease), check the hub, prepare one action, open a money case, run a match |
+| `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | read repair and money cases, approve or reject what another person prepared, clear a lapsed lease, export unmasked evidence with a reason; cannot claim |
+| `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace and the match, export masked evidence with a reason; repair cases and money cases answer `403` (D-158) |
 
 Maker and checker also get `svc:payments.held-decisions`; there the service checks the maker or checker role itself. They also get `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve` (limits, switches, blocks, call-back holds, recalls). Blocks and recalls also check the maker or checker role, and only a checker decides a limit or a switch (D-150). For the rest of limits and switches, and for call-back holds, the service checks the scope and `payments.operator.role`, which a viewer has too, so the realm mapping is what keeps a viewer out (#665). The role itself is mapped on the client `payments-operator`; without that mapping no operator token carries it and every call answers `403`.
 

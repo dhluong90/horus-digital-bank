@@ -231,7 +231,7 @@ class OpsApiTest {
         unknownOrder();
         // As the payment process leaves it: the payee is the name typed with the account number, and no checked name is stored (#723).
         jdbc.sql("UPDATE pay_order SET creditor_display_name = NULL, creditor = creditor || '{\"name\":\"Lim Mei Ling\"}'::jsonb").update();
-        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].paymentId").value(P1)).andExpect(jsonPath("$.data[0].kind").value("UNKNOWN_OUTCOME"));
 
         // A checker cannot claim; a viewer cannot claim.
@@ -387,10 +387,22 @@ class OpsApiTest {
     @Test
     void aRepairCaseOfAnotherTenantIsNotFound() throws Exception {
         unknownOrder();
-        mvc.perform(get("/api/v1/repair-cases/" + caseId()).with(person("bank-b", "zoe", "payments-ops-viewer", "SCOPE_svc:payments.ops.read")))
+        mvc.perform(get("/api/v1/repair-cases/" + caseId()).with(person("bank-b", "zoe", "payments-ops-maker", "SCOPE_svc:payments.ops.read")))
                 .andExpect(status().isNotFound());
-        mvc.perform(get("/api/v1/repair-cases").with(person("bank-b", "zoe", "payments-ops-viewer", "SCOPE_svc:payments.ops.read")))
+        mvc.perform(get("/api/v1/repair-cases").with(person("bank-b", "zoe", "payments-ops-maker", "SCOPE_svc:payments.ops.read")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void aMakerAndACheckerReadTheCasesAndAViewerDoesNot() throws Exception {
+        unknownOrder();
+        for (String url : List.of("/api/v1/repair-cases", "/api/v1/repair-cases/" + caseId(), "/api/v1/money-cases")) {
+            mvc.perform(get(url).with(mei())).andExpect(status().isForbidden()).andExpect(openApi().isValid(SPEC));
+            mvc.perform(get(url).with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+            mvc.perform(get(url).with(daniel())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+        }
+        // An unknown case answers a viewer the same way, so the answer does not say which cases exist (D-158).
+        mvc.perform(get("/api/v1/repair-cases/rpr_none").with(mei())).andExpect(status().isForbidden());
     }
 
     // ---- #329 trace -------------------------------------------------------------------------------------------------
@@ -523,7 +535,7 @@ class OpsApiTest {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"HUB-99 has no order of ours\"}"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.moneyCase.owner").value("Payments Operations"))
                 .andExpect(jsonPath("$.moneyCase.securityRaised").value(true));
-        mvc.perform(get("/api/v1/money-cases").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/money-cases").with(daniel())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].ageing.breached").value(false));
         // Opening it again returns the first case: one event, one audit row for the case, and one for the run.
         mvc.perform(post("/api/v1/ops/match-items/" + hubOnly + ":open-money-case").with(aisha()).header("Idempotency-Key", "o4")
@@ -635,11 +647,11 @@ class OpsApiTest {
     @Test
     void theQueueShowsAgeAndABreachAfterTheTargetOfItsKind() throws Exception {
         unknownOrder();
-        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].ageing.breached").value(false));
         // An UNKNOWN order unresolved for five hours is late: the target is four.
         jdbc.sql("UPDATE pay_repair_case SET opened_at = now() - interval '5 hours'").update();
-        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].ageing.breached").value(true)).andExpect(jsonPath("$.data[0].ageing.ageSeconds").value(
                         org.hamcrest.Matchers.greaterThanOrEqualTo(5 * 3600 - 60)));
     }
@@ -660,7 +672,7 @@ class OpsApiTest {
         // No customer alert: nothing was decided about the payment itself.
         assertThat(jdbc.sql("SELECT count(*) FROM pay_alert").query(Integer.class).single()).isZero();
         jdbc.sql("UPDATE pay_money_case SET due_at = now() - interval '1 hour'").update();
-        mvc.perform(get("/api/v1/money-cases").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/money-cases").with(daniel())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].ageing.breached").value(true));
         assertThat(id).isNotBlank();
     }
@@ -673,7 +685,7 @@ class OpsApiTest {
         demoSeed(); // repeatable: a second run changes nothing
         String seededOrder = "pmt_01JD0000000000000000SEED01";
         String seededCase = "rpr_01JD0000000000000000SEED01";
-        mvc.perform(get("/api/v1/repair-cases/" + seededCase).with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/repair-cases/" + seededCase).with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.repairCase.paymentId").value(seededOrder))
                 .andExpect(jsonPath("$.failedReasons").value(org.hamcrest.Matchers.hasItem("NOT_RECEIVED_BY_HUB")));
         mvc.perform(get("/api/v1/ops/match-runs").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))

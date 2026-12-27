@@ -81,6 +81,7 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
 function Run({ run, list, everyLine, setEveryLine }: { run: MatchRun; list: React.ReactNode; everyLine: boolean; setEveryLine: (v: boolean) => void }) {
   const me = useSession();
   const canMake = me.scopes.has(SCOPE.make);
+  const readsCases = canMake || me.scopes.has(SCOPE.check);
   const items = useMatchItems(run.runId, !everyLine);
   const [pick, setPick] = useState<string | null>(null);
   const rows = items.data?.data ?? [];
@@ -111,7 +112,9 @@ function Run({ run, list, everyLine, setEveryLine }: { run: MatchRun; list: Reac
       </div>
       {selected.classification ? <Kv k={t('match.class')}>{word('match.class', selected.classification)}</Kv> : null}
       {selected.detail ? <p className="hint">{selected.detail}</p> : null}
-      {selected.repairCaseId ? (
+      {selected.repairCaseId && !readsCases ? (
+        <Status tone="wait">{t('match.repairCaseOpen')}</Status>
+      ) : selected.repairCaseId ? (
         <a className="btn primary block" href={`/repair/${selected.repairCaseId}`} onClick={(e) => { e.preventDefault(); navigate(`/repair/${encodeURIComponent(selected.repairCaseId ?? '')}`); }} data-testid="to-repair">
           <Icon name="tool" size="sm" />
           {t('match.openCase')}
