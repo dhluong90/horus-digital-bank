@@ -182,14 +182,14 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     /** The account at this bank a saved payee stands for; null for a payee at another bank. */
     volatile String savedAccount;
 
-    /** What payments answers for the holder of an account at this bank (#744), and how each read was asked: account and "known payee". */
+    /** What payments answers for the holder of an account at this bank (#744), and how each read was asked: account and what the payee is known as. */
     volatile OwnBankName ownBankName = new OwnBankName("Rohan Nair", null);
     volatile boolean ownBankNameDown;
     final List<String> ownBankNameReads = java.util.Collections.synchronizedList(new ArrayList<>());
 
     @Override
-    public synchronized OwnBankName ownBankName(String tenantId, String customerId, String accountId, boolean knownPayee) {
-        ownBankNameReads.add(tenantId + "/" + customerId + "/" + accountId + "/" + knownPayee);
+    public synchronized OwnBankName ownBankName(String tenantId, String customerId, String accountId, KnownAs knownAs) {
+        ownBankNameReads.add(tenantId + "/" + customerId + "/" + accountId + "/" + knownAs);
         if (ownBankNameDown) {
             throw new com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException("payments is down", null);
         }

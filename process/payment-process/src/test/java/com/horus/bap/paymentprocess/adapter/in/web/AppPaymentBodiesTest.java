@@ -54,10 +54,31 @@ class AppPaymentBodiesTest {
         assertThat(start(PAYNOW_ABROAD)).isEqualTo(202);
     }
 
+    @Test
+    void thePayeesNameIsReadBeforeTheTransactionOpensAndNotForAReplay() {
+        var store = mock(com.horus.bap.commons.web.Idempotency.class);
+        var transactions = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        var payments = mock(com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.class);
+        var executor = new IdempotentExecutor(store, new org.springframework.transaction.support.TransactionTemplate(transactions), JsonMapper.builder().build());
+        java.util.function.Supplier<Integer> pay = () -> executor.execute("bank-a", "startPayment:C-1001", "k-1", "{}", 202, String.class,
+                () -> payments.prepare(null), prepared -> { payments.start(prepared); return "pmt_1"; }).status();
+
+        when(store.claim(anyString(), anyString(), anyString(), anyString())).thenReturn(new com.horus.bap.commons.web.Idempotency.Claim(false, 0, null));
+        assertThat(pay.get()).isEqualTo(202);
+        var order = org.mockito.Mockito.inOrder(payments, transactions);
+        order.verify(payments).prepare(null);
+        order.verify(transactions).getTransaction(any());
+        order.verify(payments).start((com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.Prepared) null);
+
+        when(store.claim(anyString(), anyString(), anyString(), anyString())).thenReturn(new com.horus.bap.commons.web.Idempotency.Claim(true, 202, "\"pmt_1\""));
+        assertThat(pay.get()).isEqualTo(200);
+        org.mockito.Mockito.verify(payments, org.mockito.Mockito.times(1)).prepare(null);
+    }
+
     private int start(String body) {
         when(tokens.verify(any())).thenReturn(new StartTokenPolicy.Verified("bank-a", "C-1001"));
         when(cipher.fingerprint(anyString(), anyString())).thenReturn("fp");
-        when(idempotent.execute(anyString(), anyString(), anyString(), anyString(), anyInt(), eq(Accepted.class), any()))
+        when(idempotent.execute(anyString(), anyString(), anyString(), anyString(), anyInt(), eq(Accepted.class), any(), any()))
                 .thenReturn(new IdempotentExecutor.Result<>(202, new Accepted("pmt_1", "PENDING", null), false));
         PaymentController controller = new PaymentController(null, idempotent, null, tokens,
                 new NewDeviceProperties(false, 12, 20000, "SGD", "device_id", "http://localhost:8087"), null, null, cipher,

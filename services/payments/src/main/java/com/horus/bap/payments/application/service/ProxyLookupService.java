@@ -1,5 +1,6 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.payments.application.port.in.OwnBankNameUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.PaymentHub.ProxyAnswer;
@@ -129,9 +130,11 @@ public class ProxyLookupService implements ProxyLookupUseCase {
     }
 
     @Override
-    public void spendKnownPayeeRead(String tenantId) {
+    public void spendKnownPayeeRead(String tenantId, OwnBankNameUseCase.KnownAs knownAs) {
         Instant now = clock.instant();
-        if (budget.recordAttempt(tenantId, ProxyLookupPolicy.KNOWN_PAYEE_COUNTER, policy.windowStart(now)) > policy.tenantMaxKnownPayeeReads()) {
+        boolean plan = knownAs == OwnBankNameUseCase.KnownAs.PLAN;
+        int used = budget.recordAttempt(tenantId, plan ? ProxyLookupPolicy.PLAN_COUNTER : ProxyLookupPolicy.SAVED_PAYEE_COUNTER, policy.windowStart(now));
+        if (used > (plan ? policy.tenantMaxPlanReads() : policy.tenantMaxSavedPayeeReads())) {
             throw new ProxyLookupRateLimited(policy.secondsToWindowEnd(now));
         }
     }

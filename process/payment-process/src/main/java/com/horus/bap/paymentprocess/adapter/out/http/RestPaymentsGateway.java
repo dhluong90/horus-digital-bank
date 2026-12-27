@@ -131,10 +131,11 @@ public class RestPaymentsGateway implements PaymentsGateway {
     }
 
     @Override
-    public OwnBankName ownBankName(String tenantId, String customerId, String accountId, boolean knownPayee) {
+    public OwnBankName ownBankName(String tenantId, String customerId, String accountId, KnownAs knownAs) {
         try {
             OwnBankNameReply r = HttpSupport.call("payments", () -> client.get()
-                    .uri("/api/v1/accounts/{accountId}/registered-name?knownPayee={knownPayee}", accountId, knownPayee)
+                    .uri(b -> b.path("/api/v1/accounts/{accountId}/registered-name")
+                            .queryParamIfPresent("knownAs", Optional.ofNullable(knownAs)).build(accountId))
                     .headers(h -> HttpSupport.headers(h, tokens, tenantId, customerId, null))
                     .retrieve()
                     .body(OwnBankNameReply.class));

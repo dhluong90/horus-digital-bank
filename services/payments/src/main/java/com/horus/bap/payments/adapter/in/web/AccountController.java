@@ -115,7 +115,7 @@ class AccountController {
     @GetMapping("/{accountId}/registered-name")
     @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.write')")
     ResponseEntity<RegisteredNameDto> registeredName(@PathVariable String accountId,
-                                                     @RequestParam(defaultValue = "false") boolean knownPayee) {
+                                                     @RequestParam(required = false) OwnBankNameUseCase.KnownAs knownAs) {
         if (accountId.isBlank() || accountId.length() > MAX_ACCOUNT_ID) {
             throw new com.horus.bap.payments.application.service.OwnBankNameUnavailable();
         }
@@ -123,12 +123,12 @@ class AccountController {
         String party = caller.requireCustomer();
         boolean answered = false;
         try {
-            OwnBankNameUseCase.RegisteredName name = names.registeredName(caller.tenantId(), party, accountId, knownPayee);
+            OwnBankNameUseCase.RegisteredName name = names.registeredName(caller.tenantId(), party, accountId, knownAs);
             answered = true;
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                     .body(new RegisteredNameDto(name.accountId(), name.registeredName()));
         } finally {
-            nameReads.recordOwnBank(caller.tenantId(), accountId.trim(), caller.subject(), party, knownPayee, answered, clock.instant());
+            nameReads.recordOwnBank(caller.tenantId(), accountId.trim(), caller.subject(), party, knownAs == null ? null : knownAs.name(), answered, clock.instant());
         }
     }
 

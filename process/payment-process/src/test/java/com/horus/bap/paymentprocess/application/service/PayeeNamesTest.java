@@ -3,7 +3,6 @@ package com.horus.bap.paymentprocess.application.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -16,6 +15,7 @@ import com.horus.bap.paymentprocess.application.port.out.CustomerGateway.PayeeFa
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.NameCheckUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.KnownAs;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.OwnBankName;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyPayee;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyRegisteredName;
@@ -55,8 +55,8 @@ class PayeeNamesTest {
         return pay(ExternalCreditor.unnamed(ROHAN, "HORUSSGSG"), payeeId, null);
     }
 
-    private void answers(boolean knownPayee, OwnBankName answer) {
-        when(payments.ownBankName("bank-a", "C-1001", ROHAN, knownPayee)).thenReturn(answer);
+    private void answers(KnownAs knownAs, OwnBankName answer) {
+        when(payments.ownBankName("bank-a", "C-1001", ROHAN, knownAs)).thenReturn(answer);
     }
 
     private static void refused(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, String code) {
@@ -66,7 +66,7 @@ class PayeeNamesTest {
 
     @Test
     void anAccountAtThisBankGetsTheFullNameOfTheCheck() {
-        answers(false, new OwnBankName("Rohan Nair", null));
+        answers(null, new OwnBankName("Rohan Nair", null));
         assertThat(names.named(payRohan(null)).name()).isEqualTo("Rohan Nair");
     }
 
@@ -87,8 +87,8 @@ class PayeeNamesTest {
 
     @Test
     void onlyTheCustomersOwnRecordOfThisVeryAccountMakesASavedPayee() {
-        answers(true, new OwnBankName("Rohan Nair", null));
-        answers(false, new OwnBankName(null, "NAME_CHECK_REQUIRED"));
+        answers(KnownAs.SAVED_PAYEE, new OwnBankName("Rohan Nair", null));
+        answers(null, new OwnBankName(null, "NAME_CHECK_REQUIRED"));
 
         saved("C-1001", ROHAN, "HORUSSGSG");
         assertThat(names.named(payRohan("pye_1")).name()).isEqualTo("Rohan Nair");
@@ -108,8 +108,8 @@ class PayeeNamesTest {
 
     @Test
     void aPaymentOfAPlanIsKnownAndADayInTheFutureAloneIsNot() {
-        answers(true, new OwnBankName("Rohan Nair", null));
-        answers(false, new OwnBankName(null, "NAME_CHECK_REQUIRED"));
+        answers(KnownAs.PLAN, new OwnBankName("Rohan Nair", null));
+        answers(null, new OwnBankName(null, "NAME_CHECK_REQUIRED"));
         ScheduleSpec plan = mock(ScheduleSpec.class);
         when(plan.standingInstructionId()).thenReturn("sti_1");
         assertThat(names.named(pay(ExternalCreditor.unnamed(ROHAN, "HORUSSGSG"), null, plan)).name()).isEqualTo("Rohan Nair");
@@ -118,17 +118,17 @@ class PayeeNamesTest {
 
     @Test
     void aClosedAccountIsRefusedAndABankThatCannotAnswerIsNot() {
-        answers(false, new OwnBankName(null, "ACCOUNT_NAME_UNAVAILABLE"));
+        answers(null, new OwnBankName(null, "ACCOUNT_NAME_UNAVAILABLE"));
         refused(() -> names.named(payRohan(null)), "CREDITOR_ACCOUNT_INVALID");
 
-        when(payments.ownBankName(any(), any(), any(), anyBoolean())).thenThrow(new DownstreamUnavailableException("down", null));
+        when(payments.ownBankName(any(), any(), any(), any())).thenThrow(new DownstreamUnavailableException("down", null));
         assertThatThrownBy(() -> names.named(payRohan(null))).isInstanceOf(NameCheckUnavailableException.class);
     }
 
     @Test
     void aNameTheBankCannotScreenIsRefusedWithoutShowingIt() {
         for (String bad : new String[] {null, " ", "Rohan N***", "Rohan\nNair"}) {
-            answers(false, new OwnBankName(bad, null));
+            answers(null, new OwnBankName(bad, null));
             refused(() -> names.named(payRohan(null)), "SCREENING_NAME_UNAVAILABLE");
         }
     }

@@ -14,7 +14,8 @@ CREATE TABLE pay_own_bank_name_check (
     CHECK (expires_at > checked_at)
 );
 
--- The trail of a read of this kind also names the customer it was made for, and whether it was read as a payee the bank already knows.
+-- The trail of a read of this kind also names the customer it was made for, and as what the bank knew the payee
+-- (SAVED_PAYEE, PLAN; null for a payee known by the name check only).
 ALTER TABLE pay_registered_name_read_audit
-    ADD COLUMN party_id    text,
-    ADD COLUMN known_payee boolean;
+    ADD COLUMN party_id text,
+    ADD COLUMN known_as text;

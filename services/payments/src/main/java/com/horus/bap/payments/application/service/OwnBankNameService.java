@@ -47,16 +47,16 @@ public class OwnBankNameService implements OwnBankNameUseCase {
     }
 
     @Override
-    public RegisteredName registeredName(String tenantId, String partyId, String accountId, boolean knownPayee) {
+    public RegisteredName registeredName(String tenantId, String partyId, String accountId, KnownAs knownAs) {
         String account = accountId.trim();
-        if (knownPayee) {
-            budget.spendKnownPayeeRead(tenantId);
+        if (knownAs != null) {
+            budget.spendKnownPayeeRead(tenantId, knownAs);
         }
         String checked = checks.validName(tenantId, partyId, account, clock.instant()).orElse(null);
         if (checked != null) {
             return new RegisteredName(account, checked);
         }
-        if (!knownPayee) {
+        if (knownAs == null) {
             throw new NameCheckRequired();
         }
         return new RegisteredName(account, payable(tenantId, account).holderName().strip());

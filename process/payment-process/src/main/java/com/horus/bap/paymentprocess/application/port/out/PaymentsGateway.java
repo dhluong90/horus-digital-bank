@@ -61,10 +61,13 @@ public interface PaymentsGateway {
 
     /**
      * The full name of the holder of an account at this bank, read by the service token for this customer (#744): from the customer's own
-     * name check while it counts, and for a {@code knownPayee} (a saved payee or a repeating payment) from the bank's core when there is
+     * name check while it counts, and for a payee the bank knows ({@code knownAs}, else null) from the bank's core when there is
      * none. Personal data: never logged, never returned to a channel.
      */
-    OwnBankName ownBankName(String tenantId, String customerId, String accountId, boolean knownPayee);
+    OwnBankName ownBankName(String tenantId, String customerId, String accountId, KnownAs knownAs);
+
+    /** Why the bank knows the payee without a name check: the customer saved it, or a plan of the customer pays it. */
+    enum KnownAs { SAVED_PAYEE, PLAN }
 
     /** The name, or the code payments refused with; never both. */
     record OwnBankName(String name, String refusal) {

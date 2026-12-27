@@ -5168,10 +5168,10 @@ paths:
         shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service
         token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The name comes from the
         name check the customer (`X-Customer-Id`) made for this account while it counts (`payments.proxy-lookup.validity`). Without one the
-        answer is `422 NAME_CHECK_REQUIRED`, unless `knownPayee` is true: then the name is read from the bank's core now. Reads with
-        `knownPayee` have a ceiling for the whole tenant: above it, `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After`. An account that is
+        answer is `422 NAME_CHECK_REQUIRED`, unless `knownAs` is sent: then the name is read from the bank's core now. Reads with
+        `knownAs` have a ceiling for the whole tenant, one for saved payees and one for plans: above it, `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After`. An account that is
         unknown, closed, blocked for credit or without a name is `422 ACCOUNT_NAME_UNAVAILABLE`; a core that does not answer is
-        `503 CORE_UNAVAILABLE`, never a refusal. Every read is audited (caller, tenant, customer, account, `knownPayee`, time; never the name), answered or not. The
+        `503 CORE_UNAVAILABLE`, never a refusal. Every read is audited (caller, tenant, customer, account, `knownAs`, time; never the name), answered or not. The
         name is personal data: never logged, never in an event, never cached (`Cache-Control: no-store`).
       security:
       - oidc:
@@ -5180,14 +5180,14 @@ paths:
         - payments:write
       parameters:
       - $ref: '#/components/parameters/CoreAccountId'
-      - name: knownPayee
+      - name: knownAs
         in: query
         required: false
-        description: True when the calling service found, in the bank's own records, that this is a payee the customer saved or a repeating
-          payment of the customer. Never passed on from a client.
+        description: Sent when the calling service found, in the bank's own records, that the customer saved this payee (`SAVED_PAYEE`) or
+          that this is a payment of the customer's plan (`PLAN`). Never passed on from a client.
         schema:
-          type: boolean
-          default: false
+          type: string
+          enum: [SAVED_PAYEE, PLAN]
       - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':

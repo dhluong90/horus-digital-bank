@@ -167,10 +167,10 @@ class PaymentController {
         Result<Accepted> r = idempotent.execute(who.tenantId(), "startPayment:" + customer, key,
                 fingerprint(b, remittance, creditorAccount) + overseasFingerprint(who.tenantId(), overseasCreditor)
                         + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
-                () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
+                () -> payments.prepare(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
                         Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel, who.deviceId(), b.billerCode(), b.billReference(), schedule(b),
-                        overseasCreditor))));
+                        overseasCreditor)), prepared -> Accepted.of(payments.start(prepared)));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {

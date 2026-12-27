@@ -340,7 +340,6 @@ public class OrderV2Service implements OrderV2UseCase {
         return expected;
     }
 
-    /** The order of an occurrence pays what the plan says: the same type, account, amount and creditor. */
     /**
      * The name of an account at this bank is the holder's full name, which the customer only saw masked (#744): it is marked, so every read
      * of the order or its plan masks it. The mark is the service's own; one in the request is dropped.
@@ -357,6 +356,7 @@ public class OrderV2Service implements OrderV2UseCase {
     /** In a stored ACCOUNT creditor: the name is the bank's own record, not what the customer typed. */
     public static final String NAME_FROM_BANK = "nameFromBank";
 
+    /** The order of an occurrence pays what the plan says: the same type, account, amount and creditor. */
     private void requireSamePlan(StandingInstruction plan, Create c, Map<String, Object> creditor) {
         boolean same = plan.paymentType().equals(c.paymentType()) && plan.debtorAccountId().equals(c.debtorAccountId())
                 && plan.amount().equals(c.amount()) && sameCreditor(plan.creditor(), creditor);

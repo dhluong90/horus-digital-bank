@@ -59,8 +59,25 @@ public interface PaymentUseCase {
         }
     }
 
-    /** Records the case and starts the process. The stages then run on their own; the result is read with {@link #get}. */
-    PaymentCase start(StartPayment command);
+    /** Reads what other services know about the payment (the account to pay from, the payee's name). Call it outside a transaction. */
+    Prepared prepare(StartPayment command);
+
+    /** Stores the payment and starts its process. */
+    PaymentCase start(Prepared payment);
+
+    /** Both steps, for a caller with no transaction open. */
+    default PaymentCase start(StartPayment command) {
+        return start(prepare(command));
+    }
+
+    /** A request with what was read for it: the currency of the account to pay from, and the creditor to store with its full name, never printed. */
+    record Prepared(StartPayment command, String debtorCurrency, ExternalCreditor creditor,
+                    com.horus.bap.paymentprocess.domain.model.OverseasCreditor overseas) {
+        @Override
+        public String toString() {
+            return "Prepared[" + command + "]";
+        }
+    }
 
     /** A customer sees only their own cases; a caller without a customer (a service) sees every case of the tenant. */
     PaymentCase get(String tenantId, String customerId, String paymentId);

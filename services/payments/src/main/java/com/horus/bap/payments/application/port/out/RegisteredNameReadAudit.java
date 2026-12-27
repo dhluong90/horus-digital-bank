@@ -8,8 +8,8 @@ public interface RegisteredNameReadAudit {
     /** Records one read, found or not, and commits at once so a refused or failed read is still on the trail. */
     void record(String tenantId, String lookupId, String caller, boolean found, Instant at, String kind);
 
-    /** The same for the holder of an account at this bank (#744): also the customer it was read for, and whether as a payee the bank knows. */
-    void recordOwnBank(String tenantId, String accountId, String caller, String partyId, boolean knownPayee, boolean found, Instant at);
+    /** The same for the holder of an account at this bank (#744): also the customer it was read for, and as what kind of known payee, or null. */
+    void recordOwnBank(String tenantId, String accountId, String caller, String partyId, String knownAs, boolean found, Instant at);
 
     /** What was read: the registered name of a lookup. */
     String REGISTERED_NAME = "REGISTERED_NAME";

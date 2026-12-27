@@ -84,7 +84,7 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
   /** The name rule of payment-process (#744): a PayNow link needs its own valid name check and no name, an account needs a full name. */
   function refuseBeneficiary(c) {
     const ben = c.beneficiary ?? {};
-    if (!c.proxyLookupId) return /^[^*\p{Cc}]{1,140}$/u.test(ben.name ?? '') ? null : 'VALIDATION_FAILED';
+    if (!c.proxyLookupId) return /^[\p{L}\p{M}\p{N} .,'/&()\-]{1,140}$/u.test(String(ben.name ?? '').trim()) ? null : 'VALIDATION_FAILED';
     const check = checkOf(c.proxyLookupId);
     if (!check || check.value !== ben.proxy?.value) return 'PROXY_LOOKUP_MISMATCH';
     return Date.parse(check.expiresAt) > Date.now() ? null : 'PROXY_LOOKUP_EXPIRED';

@@ -5,6 +5,7 @@ import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.NameCheckUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.KnownAs;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.OwnBankName;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyRegisteredName;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
@@ -48,7 +49,7 @@ public class PayeeNames {
             }
             return to;
         }
-        OwnBankName answer = read(() -> payments.ownBankName(c.tenantId(), c.customerId(), to.accountNumber(), knownPayee(c, to)));
+        OwnBankName answer = read(() -> payments.ownBankName(c.tenantId(), c.customerId(), to.accountNumber(), knownAs(c, to)));
         if (answer.refusal() != null) {
             throw "NAME_CHECK_REQUIRED".equals(answer.refusal())
                     ? new PaymentFailure("NAME_CHECK_REQUIRED", "This payment needs a name check that still counts.")
@@ -65,13 +66,14 @@ public class PayeeNames {
      * Only the bank's records say so: the payment is of a plan (the process itself starts those; a request cannot name one), or the
      * customer record holds this payee for this customer with this very account.
      */
-    private boolean knownPayee(StartPayment c, ExternalCreditor to) {
+    private KnownAs knownAs(StartPayment c, ExternalCreditor to) {
         if (c.schedule() != null && c.schedule().standingInstructionId() != null) {
-            return true;
+            return KnownAs.PLAN;
         }
-        return c.payeeId() != null && customers.payeeFacts(c.tenantId(), c.customerId(), c.payeeId())
+        boolean saved = c.payeeId() != null && customers.payeeFacts(c.tenantId(), c.customerId(), c.payeeId())
                 .filter(p -> c.customerId().equals(p.partyId()))
                 .filter(p -> to.accountNumber().equals(p.accountId()) && ownBank(p.bankCode())).isPresent();
+        return saved ? KnownAs.SAVED_PAYEE : null;
     }
 
     /** The beneficiary to store: with the registered name of its name check for a PayNow link, as typed for any other. */

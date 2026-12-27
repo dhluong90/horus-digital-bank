@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.horus.bap.payments.application.port.in.OwnBankNameUseCase.HolderName;
+import com.horus.bap.payments.application.port.in.OwnBankNameUseCase.KnownAs;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreAccounts.CoreUnavailable;
@@ -104,28 +105,28 @@ class OwnBankNameServiceTest {
     void theRegisteredNameComesFromTheCheckAndWithoutOneOnlyAKnownPayeeIsReadFresh() {
         core(ROHAN, "Rohan Nair", "ACTIVE");
         when(checks.validName("bank-a", "C-1001", ROHAN, NOW)).thenReturn(Optional.of("Rohan Nair"));
-        assertThat(service.registeredName("bank-a", "C-1001", ROHAN, false).registeredName()).isEqualTo("Rohan Nair");
+        assertThat(service.registeredName("bank-a", "C-1001", ROHAN, null).registeredName()).isEqualTo("Rohan Nair");
         verify(core, never()).holder(anyString(), anyString());
 
-        assertThatThrownBy(() -> service.registeredName("bank-a", "C-2002", ROHAN, false)).isInstanceOf(NameCheckRequired.class);
-        assertThat(service.registeredName("bank-a", "C-2002", ROHAN, true).registeredName()).isEqualTo("Rohan Nair");
+        assertThatThrownBy(() -> service.registeredName("bank-a", "C-2002", ROHAN, null)).isInstanceOf(NameCheckRequired.class);
+        assertThat(service.registeredName("bank-a", "C-2002", ROHAN, KnownAs.SAVED_PAYEE).registeredName()).isEqualTo("Rohan Nair");
     }
 
     @Test
     void aKnownPayeeWhoseAccountIsClosedIsRefusedAndACoreThatIsDownIsNot() {
         core("100-300009-0", "Old Account Holder", "CLOSED");
-        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", "100-300009-0", true)).isInstanceOf(OwnBankNameUnavailable.class);
+        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", "100-300009-0", KnownAs.SAVED_PAYEE)).isInstanceOf(OwnBankNameUnavailable.class);
         when(core.holder("bank-a", ROHAN)).thenThrow(new CoreUnavailable("core-acl did not answer", null));
-        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", ROHAN, true)).isInstanceOf(CoreUnavailable.class);
+        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", ROHAN, KnownAs.SAVED_PAYEE)).isInstanceOf(CoreUnavailable.class);
     }
 
     @Test
     void aReadForAKnownPayeeCountsAgainstTheTenantAndStopsBeforeTheCore() {
-        org.mockito.Mockito.doThrow(new ProxyLookupRateLimited(40)).when(lookups).spendKnownPayeeRead("bank-a");
-        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", ROHAN, true)).isInstanceOf(ProxyLookupRateLimited.class);
+        org.mockito.Mockito.doThrow(new ProxyLookupRateLimited(40)).when(lookups).spendKnownPayeeRead("bank-a", KnownAs.SAVED_PAYEE);
+        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", ROHAN, KnownAs.SAVED_PAYEE)).isInstanceOf(ProxyLookupRateLimited.class);
         verify(core, never()).holder(anyString(), anyString());
 
-        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", ROHAN, false)).isInstanceOf(NameCheckRequired.class);
-        verify(lookups, org.mockito.Mockito.times(1)).spendKnownPayeeRead("bank-a");
+        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", ROHAN, null)).isInstanceOf(NameCheckRequired.class);
+        verify(lookups, org.mockito.Mockito.times(1)).spendKnownPayeeRead("bank-a", KnownAs.SAVED_PAYEE);
     }
 }

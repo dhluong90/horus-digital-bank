@@ -418,7 +418,7 @@ class OtherBankPaymentFlowTest {
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.screened).containsOnly("Rohan Nair");
         assertThat(downstream.created.get(id).creditorName()).isEqualTo("Rohan Nair");
-        assertThat(downstream.ownBankNameReads).containsExactly("bank-a/C-1001/100-300001-5/false");
+        assertThat(downstream.ownBankNameReads).containsExactly("bank-a/C-1001/100-300001-5/null");
         assertThat(accepted.getResponse().getContentAsString() + done).doesNotContain("Rohan Nair");
         // the same request again, even with another text for the name, is the same payment
         assertThat(paymentId(start("k-own-744", toRohan("Mallory", null)))).isEqualTo(id);
@@ -434,7 +434,7 @@ class OtherBankPaymentFlowTest {
 
         assertThat(refused.getResponse().getStatus()).isEqualTo(422);
         assertThat(refused.getResponse().getContentAsString()).contains("NAME_CHECK_REQUIRED").doesNotContain("Rohan");
-        assertThat(downstream.ownBankNameReads).containsExactly("bank-a/C-1001/100-300001-5/true", "bank-a/C-1001/100-300001-5/false");
+        assertThat(downstream.ownBankNameReads).containsExactly("bank-a/C-1001/100-300001-5/SAVED_PAYEE", "bank-a/C-1001/100-300001-5/null");
     }
 
     @Test

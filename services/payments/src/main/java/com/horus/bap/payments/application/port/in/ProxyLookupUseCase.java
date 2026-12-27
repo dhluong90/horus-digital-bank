@@ -65,9 +65,8 @@ public interface ProxyLookupUseCase {
      */
     void spendLookupBudget(String tenantId, String partyId);
 
-    /** Counts one name read for a payee the bank knows, against the tenant's own ceiling (#744). @throws ProxyLookupRateLimited above it */
-    default void spendKnownPayeeRead(String tenantId) {
-    }
+    /** Counts one name read for a payee the bank knows, against the tenant's ceiling for saved payees or for plans (#744). @throws ProxyLookupRateLimited above it */
+    void spendKnownPayeeRead(String tenantId, OwnBankNameUseCase.KnownAs knownAs);
 
     /**
      * Counts one submit-time re-check of the proxy payee of an order (#384). The count is kept per order for good, in the
@@ -127,7 +126,5 @@ public interface ProxyLookupUseCase {
     boolean qrMatches(ProxyLookup lookup, String payload);
 
     /** Whether a bank code is one of this bank's own ({@code payments.proxy-lookup.on-us-bank-codes}), in any case. */
-    default boolean ownBank(Object bankCode) {
-        return false;
-    }
+    boolean ownBank(Object bankCode);
 }
