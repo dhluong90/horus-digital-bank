@@ -20,7 +20,7 @@ for (const who of ['aisha', 'daniel', 'mei'] as const) {
 
 test('a viewer who opens the limits address is refused by the API, not only by the navigation', async ({ page }) => {
   await signInAs(page, 'mei', '/limits');
-  await expect(page.getByTestId('blocked').first()).toContainText('Open to everyone');
+  await expect(page.getByTestId('blocked').first()).toContainText('No access');
 });
 
 test('a viewer is not told that nothing waits for approval: no count on Home, and Approvals is blocked', async ({ page }) => {

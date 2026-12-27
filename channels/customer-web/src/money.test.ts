@@ -3,7 +3,7 @@ import { formatMoney, formatMoneyShort, parseAmountInput, pressKey, sharePercent
 
 describe('money', () => {
   it('formats SGD minor units with separators and no floats', () => {
-    expect(formatMoney({ currency: 'SGD', amountMinor: 500000 })).toBe('S$5,000.01');
+    expect(formatMoney({ currency: 'SGD', amountMinor: 500000 })).toBe('S$5,000.00');
     expect(formatMoney({ currency: 'SGD', amountMinor: 5 })).toBe('S$0.05');
     expect(formatMoney({ currency: 'SGD', amountMinor: 123456789 })).toBe('S$1,234,567.89');
     expect(formatMoney({ currency: 'SGD', amountMinor: -3250 })).toBe('−S$32.50');
