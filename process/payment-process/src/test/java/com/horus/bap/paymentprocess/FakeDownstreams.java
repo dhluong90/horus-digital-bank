@@ -42,6 +42,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         Money total;
         Instant validUntil;
         Instant holdEndsAt;
+        boolean askedAhead;
     }
 
     static final String EVERYDAY = "100-200001-1";
@@ -316,6 +317,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     /** What payments does on the day of a scheduled order: SCHEDULED to INITIATED. The test then sends the event it would publish. */
     synchronized void activate(String paymentId) {
         order(paymentId).status = "INITIATED";
+        order(paymentId).askedAhead = false;
     }
 
     @Override
@@ -496,7 +498,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
         calls.add("requestAuthorisation");
-        if (!moved(key, order(paymentId), "PENDING_AUTH", "VALIDATED")) {
+        order(paymentId).askedAhead = "SCHEDULED".equals(order(paymentId).status) || order(paymentId).askedAhead;
+        if (!moved(key, order(paymentId), "PENDING_AUTH", "VALIDATED", "SCHEDULED")) {
             return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not validated"));
         }
         requestedAt = Instant.now();
@@ -520,7 +523,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         if (!stepUpToken.startsWith("sut_valid")) {
             return new Refused(new Refusal("STEP_UP_INVALID", "iam refused the token"));
         }
-        o.status = "VALIDATED";
+        o.status = o.askedAhead ? "SCHEDULED" : "VALIDATED"; // confirmed before its day, the order goes on waiting for it (D-122)
         return new Done(view(paymentId, o));
     }
 
