@@ -95,6 +95,23 @@ public class RestPaymentsGateway implements PaymentsGateway {
         }
     }
 
+    record PayeeReply(String lookupId, String tenantId, String partyId, String status, String scheme, String value, String bankCode) {
+        @Override
+        public String toString() {
+            return "PayeeReply[lookupId=" + lookupId + "]";
+        }
+    }
+
+    @Override
+    public Optional<ProxyPayee> proxyPayee(String tenantId, String lookupId) {
+        return getOptional(() -> client.get()
+                .uri("/api/v1/proxy-lookups/{lookupId}/payee", lookupId)
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
+                .retrieve()
+                .body(PayeeReply.class))
+                .map(r -> new ProxyPayee(r.lookupId(), r.tenantId(), r.partyId(), r.status(), r.scheme(), r.value(), r.bankCode()));
+    }
+
     @Override
     public Optional<ProxyRegisteredName> proxyRegisteredName(String tenantId, String lookupId) {
         return getOptional(() -> client.get()

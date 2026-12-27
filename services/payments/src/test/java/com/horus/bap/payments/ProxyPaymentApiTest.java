@@ -198,6 +198,37 @@ class ProxyPaymentApiTest {
                 .andExpect(jsonPath("$.expiresAt").exists());
     }
 
+    /** #717: payment-process reads the proxy kind and value in full for the fraud assessment; a customer token and another tenant cannot. */
+    @Test
+    void theServiceReadsThePayeeOfALookupInFullAndNoCustomerCan() throws Exception {
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG",
+                Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming"));
+        String id = lookupId(resolve("py1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/payee").with(service())).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.scheme").value("MOBILE")).andExpect(jsonPath("$.value").value(MOBILE))
+                .andExpect(jsonPath("$.partyId").value("C-1001")).andExpect(jsonPath("$.tenantId").value("bank-a"));
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/payee")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/payee")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-b")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"))))
+                .andExpect(status().isNotFound());
+        // The read is on the audit trail as a payee read, not a name read, and the unknown lookup is there too with found false; never the value.
+        var reader = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payment-process")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+        mvc.perform(get("/api/v1/proxy-lookups/pxl_unknown/payee").with(reader)).andExpect(status().isNotFound());
+        var rows = jdbc.sql("SELECT kind, found, caller FROM pay_registered_name_read_audit WHERE tenant_id = 'bank-a' AND lookup_id IN (:l, 'pxl_unknown') AND kind = 'PAYEE' ORDER BY found")
+                .param("l", id).query().listOfRows();
+        assertThat(rows).extracting(r -> r.get("found")).containsExactly(false, true);
+        // The refused read as another tenant is on its own trail: one row, not found.
+        assertThat(jdbc.sql("SELECT found FROM pay_registered_name_read_audit WHERE tenant_id = 'bank-b' AND lookup_id = :l AND kind = 'PAYEE'")
+                .param("l", id).query(Boolean.class).list()).containsExactly(false);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit WHERE lookup_id = :l AND kind = 'REGISTERED_NAME'").param("l", id)
+                .query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit x WHERE x::text LIKE :v").param("v", "%" + MOBILE + "%")
+                .query(Long.class).single()).isZero();
+    }
+
     /** #548: every read of the registered name is audited with the caller, tenant, lookup and time, and never the name; an unknown lookup too. */
     @Test
     void everyRegisteredNameReadIsAuditedWithoutTheName() throws Exception {

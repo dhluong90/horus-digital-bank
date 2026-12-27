@@ -220,6 +220,16 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return Optional.of(new ProxyRegisteredName(lookupId, tenantId, proxyLookupParty, proxyLookupStatus, proxyLookupExpiresAt, proxyRegisteredName));
     }
 
+    /** The payee payments holds for a lookup, as the fraud assessment reads it (#717): a PayNow mobile number unless a test sets another kind. */
+    volatile String proxyScheme = "MOBILE";
+    volatile String proxyValue = "+6591234567";
+
+    @Override
+    public synchronized Optional<ProxyPayee> proxyPayee(String tenantId, String lookupId) {
+        calls.add("proxyPayee");
+        return Optional.of(new ProxyPayee(lookupId, tenantId, proxyLookupParty, proxyLookupStatus, proxyScheme, proxyValue, null));
+    }
+
     // ---- Payment Order v2 and the simulated hub --------------------------------------------------------------------
 
     private OrdersV2Gateway.Order view(String paymentId, V2 o) {
