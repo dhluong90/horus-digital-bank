@@ -76,8 +76,10 @@ export function hubRows(methods: readonly PayMethod[] | null, options: { directD
     const row = rowOf(m);
     return row ? [m.available ? row : { ...row, live: false, sub: 'pay.unavailable' as MessageKey }] : [];
   });
-  // Two payment types draw one screen: the row appears once, at the first of them.
-  const once = fromBank.filter((r, i) => fromBank.findIndex((x) => x.key === r.key) === i);
+  // Two payment types draw one screen: the row appears once, at the first of them, and can be used when either type can.
+  const once = fromBank
+    .filter((r, i) => fromBank.findIndex((x) => x.key === r.key) === i)
+    .map((r) => fromBank.find((x) => x.key === r.key && x.live) ?? r);
   return [...once, ...ALWAYS.map((id) => ROWS[id]), ...(options.directDebits ? [ROWS.giro] : [])];
 }
 
