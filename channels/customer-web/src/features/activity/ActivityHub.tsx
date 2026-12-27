@@ -29,6 +29,7 @@ interface Props {
   held?: HeldPayment[];
   heldLoading?: boolean;
   toConfirm?: ToConfirm[];
+  waitingStale?: boolean;
   /** A payment to open at once, on top of the list. */
   startAt?: string | null;
   onAgain?: (again: Again) => void;
@@ -39,7 +40,7 @@ interface Props {
 }
 
 /** The M4 customer screens: activity, alerts, one payment, its receipt, and asking for it back. One screen at a time, back goes one step. */
-export function ActivityHub({ root, accounts, held = [], heldLoading = false, toConfirm = [], startAt = null, onAgain, onExit, onSubview }: Props) {
+export function ActivityHub({ root, accounts, held = [], heldLoading = false, toConfirm = [], waitingStale = false, startAt = null, onAgain, onExit, onSubview }: Props) {
   const [stack, setStack] = useState<Screen[]>(startAt ? [{ k: 'payment', paymentId: startAt }] : []);
   const top: Screen = stack[stack.length - 1] ?? { k: 'root' };
   useEffect(() => {
@@ -73,7 +74,7 @@ export function ActivityHub({ root, accounts, held = [], heldLoading = false, to
       return root === 'alerts' ? (
         <AlertsView onBack={() => onExit?.()} onOpenPayment={(paymentId) => push({ k: 'payment', paymentId })} onOpenAlert={(alert) => push({ k: 'alert', alert })} />
       ) : (
-        <ActivityList accounts={accounts} held={held} heldLoading={heldLoading} toConfirm={toConfirm} onOpen={open} />
+        <ActivityList accounts={accounts} held={held} heldLoading={heldLoading} toConfirm={toConfirm} waitingStale={waitingStale} onOpen={open} />
       );
   }
 }

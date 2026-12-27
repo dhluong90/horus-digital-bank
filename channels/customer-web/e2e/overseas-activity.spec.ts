@@ -120,12 +120,12 @@ for (const size of SIZES) {
     await expect(again.getByText('US$1,000.00').first()).toBeVisible();
     await expect(again.getByText('S$1,356.20')).toBeVisible();
     await snap(again, '32-tracking-bank');
-    await again.getByRole('button', { name: 'Back' }).click();
+    await again.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(track).toBeVisible();
 
     await page.request.post(`${edge}/__m6/advance`);
     await page.request.post(`${edge}/__m6/advance`);
-    await again.getByRole('button', { name: 'Back' }).click();
+    await again.getByRole('button', { name: 'Back', exact: true }).click();
     await row.click();
     await expect(again.getByRole('heading', { name: 'Credited' })).toBeVisible();
     await snap(again, '33-details-credited');
@@ -148,7 +148,7 @@ for (const size of SIZES) {
     await expect(again.getByText('Overseas PayNow link', { exact: true })).toBeVisible();
     await expect(again.getByText('You paid')).toBeVisible();
     await snap(again, '35-tracking-paynow');
-    await again.getByRole('button', { name: 'Back' }).click();
+    await again.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(again.getByRole('button', { name: 'Track this payment' })).toBeVisible();
     await again.context().close();
   });
@@ -188,7 +188,7 @@ for (const [name, pay, row, shot] of [
     await expect(again.getByText('The receiving bank could not take this payment. No money moved.')).toBeVisible();
     await expect(again.getByText(/^Sent$|On its way|You paid|Where it is|−/)).toHaveCount(0);
     await snap(again, `37-tracking-refused-${shot}`);
-    await again.getByRole('button', { name: 'Back' }).click();
+    await again.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(again.getByRole('heading', { name: 'It was not sent' })).toBeVisible();
     await expect(again.getByRole('button', { name: 'Track this payment' })).toHaveCount(0);
     await snap(again, `38-details-refused-${shot}`);
@@ -225,7 +225,7 @@ test('a bank transfer abroad that came back says so when the customer comes back
   }).toPass();
   await expect(again.locator('.tline .now')).toHaveCount(0);
   await snap(again, '39-tracking-returned');
-  await again.getByRole('button', { name: 'Back' }).click();
+  await again.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(again.getByRole('heading', { name: 'It came back' })).toBeVisible();
   await snap(again, '40-details-returned');
   await again.context().close();
@@ -274,4 +274,87 @@ test('a late payment abroad keeps its time on one line, and its result says not 
   await expect(again.getByRole('button', { name: /Overseas bank transfer/ })).toBeVisible();
   await snap(again, '44-activity-late');
   await again.context().close();
+});
+
+/** What the customer's address asks of the bank, by path. The edge allows 60 in a minute, the stream included. */
+function countReads(page: Page) {
+  const at: Array<{ t: number; path: string }> = [];
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname;
+    if (r.method() === 'GET' && path.startsWith('/v1/')) at.push({ t: Date.now(), path: path.replace(/pmt_\w+/, '{id}') });
+  });
+  const between = (from: number, to = Infinity) => at.filter((x) => x.t >= from && x.t < to);
+  return {
+    since: (from: number) => between(from).length,
+    /** The most in any 60 seconds. */
+    worst: () => Math.max(0, ...at.map((x) => between(x.t, x.t + 60_000).length)),
+    byPath: (from = 0) => JSON.stringify(between(from).reduce<Record<string, number>>((n, x) => ({ ...n, [x.path]: (n[x.path] ?? 0) + 1 }), {})),
+  };
+}
+
+test('following one payment abroad stays far below what the bank allows in a minute (#721)', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.request.post(`${edge}/__reset`);
+  const reads = countReads(page);
+  await logIn(page);
+  await payByBank(page);
+  const track = page.getByRole('button', { name: /^Track/ });
+  await track.click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('button', { name: /Overseas bank transfer/ }).click();
+  await track.click();
+  await page.request.post(`${edge}/__m6/advance`);
+  await expect(page.getByRole('list', { name: 'Where it is' }).getByRole('listitem')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await track.click();
+  await page.request.post(`${edge}/__m6/advance`);
+  await expect(page.getByRole('list', { name: 'Where it is' }).getByRole('listitem')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Credited' })).toBeVisible();
+  console.log(`READS journey ${reads.worst()} ${reads.byPath()}`);
+  const journey = reads.worst();
+
+  // One minute on the open page, with nothing new.
+  const quiet = Date.now();
+  await page.waitForTimeout(60_000);
+  console.log(`READS open page ${reads.since(quiet)} ${reads.byPath(quiet)}`);
+  const open = reads.since(quiet);
+
+  // The same minute without the stream.
+  await page.route('**/v1/payments/stream', (r) => r.fulfill({ status: 503, body: '' }));
+  await page.reload();
+  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('button', { name: /Overseas bank transfer/ }).click();
+  await track.click();
+  const down = Date.now();
+  await page.waitForTimeout(60_000);
+  console.log(`READS no stream ${reads.since(down)} ${reads.byPath(down)}`);
+  const none = reads.since(down);
+
+  expect(journey).toBeLessThan(45);
+  expect(open).toBeLessThan(10);
+  expect(none).toBeLessThan(30);
+});
+
+test('too many reads: the open payment stays on screen, and recovers by itself (#721)', async ({ page }) => {
+  await page.request.post(`${edge}/__reset`);
+  await logIn(page);
+  await payByBank(page);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('button', { name: /Overseas bank transfer/ }).click();
+  await expect(page.getByRole('button', { name: 'Track this payment' })).toBeVisible();
+  const busy = /\/v1\/payments\/pmt_/;
+  await page.route(busy, (r) => r.fulfill({ status: 429, headers: { 'Retry-After': '3', 'Content-Type': 'application/problem+json' }, body: JSON.stringify({ type: 'about:blank', title: 'Too Many Requests', status: 429, code: 'RATE_LIMITED' }) }));
+  await page.request.post(`${edge}/__m6/advance`);
+  const note = page.getByText('We could not refresh this. What you see may be a little old.');
+  await expect(note).toBeVisible();
+  await expect(page.getByText('US$1,000.00')).toBeVisible();
+  await expect(page.getByText('We could not open this payment')).toHaveCount(0);
+  await snap(page, '40-details-not-refreshed');
+  await page.unroute(busy);
+  await expect(page.getByRole('heading', { name: 'With another bank' })).toBeVisible({ timeout: 15_000 });
+  await expect(note).toHaveCount(0);
 });

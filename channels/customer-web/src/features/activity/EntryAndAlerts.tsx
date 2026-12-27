@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import type { Account } from '../../api/types';
 import { useAlerts, useEntryDetail, type Alert } from '../../api/activityApi';
 import { AppBar, Dock } from '../../components/Chrome';
@@ -18,11 +19,12 @@ export function EntryView({ accountId, reference, accounts, onBack, onDone }: { 
   return (
     <div className="view">
       <AppBar title={received ? '' : t('entry.title')} onBack={onBack} />
+      <StaleNote of={[q]} />
       {q.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
         </div>
-      ) : q.isError || !e ? (
+      ) : !e ? (
         <LoadError title={t('entry.error.title')} onRetry={() => void q.refetch()} />
       ) : (
         <>
@@ -79,10 +81,10 @@ export function EntryView({ accountId, reference, accounts, onBack, onDone }: { 
                   <dd>{e.description ?? e.entryType}</dd>
                 </div>
               ) : null}
-              {q.data.payerNote ? (
+              {q.data?.payerNote ? (
                 <div className="kv">
                   <dt>{t('money.note')}</dt>
-                  <dd>{q.data.payerNote}</dd>
+                  <dd>{q.data?.payerNote}</dd>
                 </div>
               ) : null}
             </dl>
@@ -105,12 +107,13 @@ export function AlertsView({ onBack, onOpenPayment, onOpenAlert }: { onBack: () 
   return (
     <div className="view">
       <AppBar title={t('alerts.title')} onBack={onBack} />
+      <StaleNote of={[q]} />
       {q.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
           <div className="skelrow" />
         </div>
-      ) : q.isError ? (
+      ) : q.data === undefined ? (
         <LoadError title={t('activity.error.title')} onRetry={() => void q.refetch()} />
       ) : alerts.length === 0 ? (
         <div className="content">

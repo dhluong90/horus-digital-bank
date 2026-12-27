@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { Icon } from '../../components/Icon';
 import { t } from '../../i18n';
 import { formatCallBy } from '../../clock';
@@ -86,4 +87,9 @@ export function WaitingRows({ payments, onOpen }: { payments: ToConfirm[]; onOpe
       {section('act-over', t('waiting.section.over'), payments.filter((p) => p.timedOut))}
     </>
   );
+}
+
+/** The list of payments that wait could not be read again: what is shown may be old, or something may be missing. */
+export function WaitingStale({ stale }: { stale: boolean }) {
+  return <StaleNote of={[{ isError: stale, data: null }]} text={t('waiting.stale')} />;
 }

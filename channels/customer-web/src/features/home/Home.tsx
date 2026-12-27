@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { ErrorBanner } from '../../components/Chrome';
 import { HarbourScene } from '../../components/Harbour';
 import { Icon, type IconName } from '../../components/Icon';
@@ -7,7 +8,7 @@ import { formatMoney } from '../../money';
 import { BANK_TIME_ZONE, now, wallClock } from '../../clock';
 import type { Home as HomeData, HeldPayment } from '../../api/types';
 import type { ToConfirm } from '../../api/toConfirm';
-import { WaitingBanner } from '../confirm/Waiting';
+import { WaitingBanner, WaitingStale } from '../confirm/Waiting';
 import { HeldBanner } from '../hold/Held';
 import type { ApiError } from '../../api/client';
 
@@ -34,11 +35,12 @@ interface Props {
   onAlerts?: () => void;
   held?: HeldPayment[];
   toConfirm?: ToConfirm[];
+  waitingStale?: boolean;
   onOpenPayment?: (paymentId: string) => void;
   onOpenHeld?: () => void;
 }
 
-export function HomeScreen({ home, error, onAction, onProfile, onAlerts, held = [], toConfirm = [], onOpenPayment, onOpenHeld }: Props) {
+export function HomeScreen({ home, error, onAction, onProfile, onAlerts, held = [], toConfirm = [], waitingStale = false, onOpenPayment, onOpenHeld }: Props) {
   const today = now();
   const greeting = t(greetingKey(wallClock(today).hour));
   const primary = home?.accounts[0];
@@ -75,7 +77,8 @@ export function HomeScreen({ home, error, onAction, onProfile, onAlerts, held = 
         </section>
       </div>
       <div className="sheet">
-        {error ? <ErrorBanner>{t('home.error')}</ErrorBanner> : null}
+        {error && !home ? <ErrorBanner>{t('home.error')}</ErrorBanner> : null}
+        {error ? <StaleNote of={[{ isError: true, data: home }]} /> : <WaitingStale stale={waitingStale} />}
         <div className="acts">
           {ACTIONS.map(({ id, icon, primary: pri }) => (
             <button key={id} type="button" className={pri ? 'act pri' : 'act'} onClick={() => onAction(id)}>

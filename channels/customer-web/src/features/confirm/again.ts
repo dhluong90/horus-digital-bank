@@ -17,6 +17,7 @@ export interface Again {
 
 const FORM_OF: Readonly<Record<string, AgainForm>> = {
   OWN_TRANSFER: 'transfer',
+  INTERNAL_TRANSFER: 'transfer',
   SG_INTERNAL_OWN: 'transfer',
   SG_FAST: 'account',
   SG_FAST_ACCOUNT: 'account',
@@ -31,10 +32,11 @@ const FORM_OF: Readonly<Record<string, AgainForm>> = {
 };
 
 /** The form that makes the same kind of payment, or null for a kind this app has no form for (D-107). */
-export function againOf(receipt: Receipt, known: { channelType?: string | undefined; payeeId?: string | undefined; creditAmount?: Money | null | undefined } = {}): Again | null {
+export function againOf(receipt: Receipt, known: { type?: string | undefined; channelType?: string | undefined; payeeId?: string | undefined; creditAmount?: Money | null | undefined } = {}): Again | null {
   const p = receipt.payment;
   // A type the bank added is paid on the PayNow screen, under its own name.
-  const form = known.channelType ? 'paynow' : FORM_OF[p.paymentType ?? ''];
+  // The type it was started with comes first: on the receipt a QR payment reads as PayNow.
+  const form = known.channelType ? 'paynow' : (FORM_OF[known.type ?? ''] ?? FORM_OF[p.paymentType ?? '']);
   if (!form) return null;
   const amount = form === 'overseas' ? known.creditAmount : p.amount;
   return {

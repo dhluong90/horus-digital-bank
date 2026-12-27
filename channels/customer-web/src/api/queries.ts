@@ -2,6 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, customerApi, paymentsApi, toApiError } from './client';
 import type { Home, PaymentRequest, PaymentStatus } from './types';
 
+/** A payment read this short a while ago is not read again when another screen opens it. The stream tells of a change meanwhile. */
+export const FRESH_MS = 3000;
+
 export const keys = {
   home: ['home'] as const,
   accounts: ['accounts'] as const,

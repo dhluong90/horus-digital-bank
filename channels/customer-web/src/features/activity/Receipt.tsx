@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useState } from 'react';
 import { fetchReceiptText, useReceipt } from '../../api/activityApi';
 import { useOverseasPayment } from '../../api/overseasApi';
@@ -53,11 +54,12 @@ export function ReceiptView({ paymentId, accounts, onBack, onDone }: { paymentId
   return (
     <div className="view">
       <AppBar title={t('receipt.title')} onBack={onBack} />
+      <StaleNote of={[q, abroad]} />
       {q.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
         </div>
-      ) : q.isError || !r ? (
+      ) : !r ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void q.refetch()} />
       ) : (
         <>

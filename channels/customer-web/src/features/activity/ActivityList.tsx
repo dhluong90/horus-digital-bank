@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useState } from 'react';
 import type { ActEntry, ActPayment } from '../../api/activityApi';
 import { useAccountActivity } from '../../api/activityApi';
@@ -8,7 +9,7 @@ import { Icon, type IconName } from '../../components/Icon';
 import { formatMoney } from '../../money';
 import { t } from '../../i18n';
 import { routeOfType } from '../overseas/logic';
-import { WaitingRows } from '../confirm/Waiting';
+import { WaitingRows, WaitingStale } from '../confirm/Waiting';
 import { HeldRow } from '../hold/Held';
 import { AccountSheet } from './AccountSheet';
 import { entryWithOwnName, withOwnAccountName } from './ownTransfer';
@@ -21,11 +22,13 @@ interface Props {
   held: HeldPayment[];
   heldLoading: boolean;
   toConfirm: ToConfirm[];
+  /** The list of payments that wait could not be read again. */
+  waitingStale: boolean;
   onOpen: (target: Opened) => void;
 }
 
 /** Screens 25 to 29, 31 to 33: one account's activity, 20 entries a page, picked with the selector. */
-export function ActivityList({ accounts, held, heldLoading, toConfirm, onOpen }: Props) {
+export function ActivityList({ accounts, held, heldLoading, toConfirm, waitingStale, onOpen }: Props) {
   const main = accounts[0];
   const [accountId, setAccountId] = useState<string | undefined>(
     // Where the soonest payment to confirm is, if any: the banner on Home leads here.
@@ -60,12 +63,13 @@ export function ActivityList({ accounts, held, heldLoading, toConfirm, onOpen }:
             </p>
           )
         ) : null}
+        <WaitingStale stale={waitingStale} />
         {elsewhere.map(({ account, n }) => (
           <button key={account.accountId} type="button" className="link" onClick={() => setAccountId(account.accountId)}>
             {t(n === 1 ? 'waiting.other.one' : 'waiting.other', { n: String(n), name: account.name })}
           </button>
         ))}
-        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} toConfirm={toConfirm.filter((p) => accountOf(p) === selected.accountId)} onOpen={onOpen} /> : null}
+        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} waitingStale={waitingStale} toConfirm={toConfirm.filter((p) => accountOf(p) === selected.accountId)} onOpen={onOpen} /> : null}
       </div>
       {picking && selected ? (
         <AccountSheet
@@ -82,7 +86,7 @@ export function ActivityList({ accounts, held, heldLoading, toConfirm, onOpen }:
   );
 }
 
-function Body({ accountId, accounts, held, heldLoading, toConfirm, onOpen }: { accountId: string; accounts: Account[]; held: HeldPayment[]; heldLoading: boolean; toConfirm: ToConfirm[]; onOpen: Props['onOpen'] }) {
+function Body({ accountId, accounts, held, heldLoading, toConfirm, waitingStale, onOpen }: { accountId: string; accounts: Account[]; held: HeldPayment[]; heldLoading: boolean; toConfirm: ToConfirm[]; waitingStale: boolean; onOpen: Props['onOpen'] }) {
   const q = useAccountActivity(accountId);
   if (q.isPending) {
     return (
@@ -93,7 +97,7 @@ function Body({ accountId, accounts, held, heldLoading, toConfirm, onOpen }: { a
       </div>
     );
   }
-  if (q.isError) {
+  if (q.data === undefined) {
     return (
       <div className="emptyst" role="alert">
         <h2>{t('activity.error.title')}</h2>
@@ -110,7 +114,7 @@ function Body({ accountId, accounts, held, heldLoading, toConfirm, onOpen }: { a
   const groups = groupByDay(entries);
   const nothing = entries.length === 0 && inProgress.length === 0 && held.length === 0 && toConfirm.length === 0;
   if (nothing) {
-    return heldLoading ? null : (
+    return heldLoading || waitingStale ? null : (
       <div className="emptyst">
         <h2>{t('activity.empty.title')}</h2>
         <p>{t('activity.empty.body')}</p>
@@ -119,6 +123,7 @@ function Body({ accountId, accounts, held, heldLoading, toConfirm, onOpen }: { a
   }
   return (
     <>
+      <StaleNote of={[q]} />
       <WaitingRows payments={toConfirm} onOpen={(paymentId) => onOpen({ kind: 'payment', paymentId })} />
       {inProgress.length > 0 || held.length > 0 ? (
         <section aria-labelledby="act-progress">

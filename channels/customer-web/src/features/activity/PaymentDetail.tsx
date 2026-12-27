@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useEffect, useRef } from 'react';
 import type { Account } from '../../api/types';
 import { useReceipt, type Receipt } from '../../api/activityApi';
@@ -7,7 +8,7 @@ import { MoneyInline } from '../../components/Money';
 import { t } from '../../i18n';
 import { AbroadDetail } from './AbroadDetail';
 import { useHeldPayments } from '../../api/heldApi';
-import { useOverseasPayment } from '../../api/overseasApi';
+import { useOverseasPayment, useTracking } from '../../api/overseasApi';
 import { markSeen } from '../confirm/seen';
 import { againOf, type Again } from '../confirm/again';
 import { WaitingDetail } from '../confirm/WaitingDetail';
@@ -57,7 +58,9 @@ export function PaymentDetail({
   // The payment itself has the reason it ended, which its receipt does not say.
   const read = useOverseasPayment(paymentId, abroad || over);
   const order = read.data;
-  const newLike = q.data ? againOf(q.data, { channelType: listed?.channelType, payeeId: listed?.payeeId, creditAmount: order?.creditor?.creditAmount }) : null;
+  // Read by the page abroad, only looked at here: one line speaks for all three.
+  const tracking = useTracking(paymentId, false);
+  const newLike = q.data ? againOf(q.data, { type: listed?.type, channelType: listed?.channelType, payeeId: listed?.payeeId, creditAmount: order?.creditor?.creditAmount }) : null;
   const startNew = newLike && onAgain ? () => onAgain(newLike) : undefined;
   // Nothing was sent because the time or the rate ran out: the same payment can be made anew.
   const ended = over || (p?.status === 'REJECTED' && RATE_GONE.has(order?.reasonCode ?? ''));
@@ -86,15 +89,16 @@ export function PaymentDetail({
   return (
     <div className="view" ref={view}>
       <AppBar title={t('detail.title')} onBack={onBack} />
+      <StaleNote of={[q, read, tracking]} />
       {q.isPending || (over && read.isPending) ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
           <div className="skelrow" />
         </div>
-      ) : q.isError ? (
+      ) : !receipt ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void q.refetch()} />
       ) : (
-        <Loaded receipt={receipt ?? q.data} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} onAgain={ended ? startNew : undefined} />
+        <Loaded receipt={receipt} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} onAgain={ended ? startNew : undefined} />
       )}
     </div>
   );

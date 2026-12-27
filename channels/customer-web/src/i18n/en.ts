@@ -38,6 +38,7 @@ export const en = {
   'home.qa.bills': 'Bills',
   'home.qa.payees': 'Payees',
   'home.noAccounts': 'No accounts yet',
+  'common.stale': 'We could not refresh this. What you see may be a little old.',
   'home.error': 'We could not load your accounts.',
   'pay.title': 'Pay',
   'pay.transfer': 'Between my accounts',

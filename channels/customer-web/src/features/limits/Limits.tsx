@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { useCancelLimitRaise, useCustomerLimits, useSetLimit } from '../../api/limitsApi';
@@ -288,11 +289,12 @@ export function Limits({ onExit }: { onExit: () => void }) {
       <div className="content">
         <h2 className="pagetitle">{t('limits.head')}</h2>
         <p className="pagesub">{t('limits.sub')}</p>
+        <StaleNote of={[limits]} />
         {limits.isPending ? (
           <p className="hint" role="status">
             {t('common.loading')}
           </p>
-        ) : limits.isError ? (
+        ) : limits.isError && (!limits.data || limits.error.code === 'FEATURE_NOT_ENABLED') ? (
           <>
             <ErrorBanner>{limits.error.code === 'FEATURE_NOT_ENABLED' ? t('limits.off') : (bffWording(limits.error) ?? t('limits.loadError'))}</ErrorBanner>
             {limits.error.code === 'FEATURE_NOT_ENABLED' ? null : (
