@@ -24,8 +24,11 @@ public interface OrderV2Steps {
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
-    /** Parks the order in PENDING_REVIEW for compliance (#305). */
-    Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
+    /**
+     * Holds the order for a check (#305). {@code waitsForDecision}: the instance that asks waits and sends the payment on when it is let go
+     * (#676); without it payments lets the payment only be refused.
+     */
+    Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision);
 
     /** Blocks the order after a true screening hit (#305). */
     Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId);

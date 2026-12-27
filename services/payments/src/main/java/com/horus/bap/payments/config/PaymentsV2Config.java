@@ -92,10 +92,12 @@ class PaymentsV2Config {
                 .collect(Collectors.toSet());
         Map<String, Money> floors = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().signatureFloor() != null)
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().signatureFloor()));
+        Map<String, java.util.Set<String>> kinds = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().proxyMethods() != null)
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> java.util.Set.copyOf(e.getValue().proxyMethods())));
         LoggerFactory.getLogger(PaymentsV2Config.class).info("payments.v2 effective signature-required-from floors: {}",
                 new java.util.TreeMap<>(floors));
         return new OrderV2Policy(levels, inactive, p.validUntil(), p.defaultValidUntil(), p.clockSkewGrace(),
-                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors);
+                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors, kinds);
     }
 
     /**
@@ -246,11 +248,14 @@ class PaymentsV2Config {
                                   com.horus.bap.payments.application.service.Scheduling scheduling,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderReturnHooks> returnHooks,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderRepairHooks> repairHooks,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderHoldHooks> holdHooks,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.HeldPaymentTimes> holdTimes,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.OverseasOrders> overseas) {
         OrderV2Service service = new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
                 v2.stepUp().orderSignAction(), lookups, payees, gate, billers, references, scheduling);
         returnHooks.ifAvailable(service::useReturnHooks);
         service.useRepairHooks(repairHooks::getIfAvailable);
+        service.useHoldHooks(holdHooks::getIfAvailable, holdTimes::getIfAvailable);
         overseas.ifAvailable(service::useOverseas);
         return service;
     }

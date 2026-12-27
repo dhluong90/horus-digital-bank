@@ -16,9 +16,13 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /** Search and trace reads over the order and its trails (V46). Every statement carries the tenant. */
 public class JdbcTraceStore implements TraceStore {
 
+    // A bill payment names no person, so its order keeps no display name: the biller is the name stored in its creditor. It is read
+    // only for a BILLER creditor and masked by the service like any payee; an account payee's name is read from the display name alone.
     private static final String ORDER = """
             SELECT o.payment_id, o.payment_type, o.party_id, o.status, o.currency, o.amount_minor, o.end_to_end_id, o.uetr, o.hub_reference,
-                   o.hub_status, o.debtor_name, o.creditor_display_name, o.created_at, o.submitted_at, o.status_at, o.reason_code,
+                   o.hub_status, o.debtor_name,
+                   COALESCE(o.creditor_display_name, CASE WHEN o.creditor->>'kind' = 'BILLER' THEN o.creditor->>'name' END) AS creditor_display_name,
+                   o.created_at, o.submitted_at, o.status_at, o.reason_code,
                    o.submission_state,
                    (SELECT r.case_id FROM pay_repair_case r WHERE r.tenant_id = o.tenant_id AND r.payment_id = o.payment_id
                      ORDER BY (r.status <> 'DONE') DESC, r.opened_at DESC LIMIT 1) AS repair_case_id
@@ -96,6 +100,10 @@ public class JdbcTraceStore implements TraceStore {
                   WHERE a.tenant_id = :t AND r.payment_id = :p
                 UNION ALL
                 SELECT 'ops', action, actor_name, actor_role, reason, at FROM pay_ops_audit WHERE tenant_id = :t AND payment_id = :p
+                UNION ALL
+                -- No reason here: a viewer reads the trace, and the decision routes keep the operators' reason from viewers.
+                SELECT 'held-decision', action || ' ' || outcome, actor_name, actor_role, NULL, at FROM pay_held_payment_audit
+                  WHERE tenant_id = :t AND payment_id = :p AND action <> 'REFUSED'
                 ORDER BY at""")
                 .param("t", tenantId).param("p", paymentId)
                 .query((rs, n) -> new AuditRow(rs.getString("source"), rs.getString("action"), rs.getString("actor"), rs.getString("role"),

@@ -44,12 +44,29 @@ public class OpsAccess {
         return r.contains(OpsRole.MAKER) || r.contains(OpsRole.CHECKER);
     }
 
-    /** The signed-in person; null when the call is not an operator session. */
+    /** A signed-in operator, whatever the role: the gate of a command whose service checks the role itself and records a refusal. */
+    public boolean signedIn(Authentication a) {
+        return a != null && session.allows(a);
+    }
+
+    /** The signed-in operator with the roles held, possibly none. Only for a call that passed {@link #signedIn}. */
+    public OpsActor operator(Authentication a) {
+        if (!signedIn(a)) {
+            throw new IllegalStateException("not an operator session");
+        }
+        return person(a, rolesOf(a));
+    }
+
+    /** The signed-in person; null when the call is not an operator session or the person has none of the roles. */
     public OpsActor actor(Authentication a) {
         Set<OpsRole> roles = rolesOf(a);
         if (roles.isEmpty()) {
             return null;
         }
+        return person(a, roles);
+    }
+
+    private static OpsActor person(Authentication a, Set<OpsRole> roles) {
         Jwt jwt = ((JwtAuthenticationToken) a).getToken();
         return new OpsActor(jwt.getSubject(), jwt.getClaimAsString("preferred_username"), roles);
     }

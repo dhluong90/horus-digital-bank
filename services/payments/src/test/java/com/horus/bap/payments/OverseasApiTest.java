@@ -643,19 +643,26 @@ class OverseasApiTest {
         assertThat(jdbc.sql("SELECT count(*) FROM pay_fx_quote").query(Long.class).single()).isZero();
     }
 
+    /** D-154 (#691): the purposes of each country, in the order the bank configures them; the countries come by name, as the contract says. */
     @Test
-    void eachCorridorOffersItsOwnPurposesAndAPurposeOfAnotherCorridorIsRefused() throws Exception {
+    void eachCorridorOffersItsOwnPurposesInTheConfiguredOrderAndAPurposeOfAnotherCorridorIsRefused() throws Exception {
+        String swift = "$.data[?(@.country=='%s')].routes[?(@.route=='SWIFT')].purposes[*].label";
         mvc.perform(get("/api/v2/overseas/corridors").with(customer("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.data[?(@.country=='US')].routes[0].purposes[*].code").value(org.hamcrest.Matchers.hasItems("SUPP", "SERV")))
-                .andExpect(jsonPath("$.data[?(@.country=='US')].routes[0].purposes[*].code").value(org.hamcrest.Matchers.not(
-                        org.hamcrest.Matchers.hasItem("ALMY"))))
-                .andExpect(jsonPath("$.data[?(@.country=='IN')].routes[?(@.route=='SWIFT')].purposes[*].code").value(
-                        org.hamcrest.Matchers.hasItems("EDUC", "ALMY")));
+                .andExpect(jsonPath("$.data[*].name").value(org.hamcrest.Matchers.contains("India", "Malaysia", "Thailand", "United Kingdom",
+                        "United States")))
+                .andExpect(jsonPath(swift.formatted("US")).value(org.hamcrest.Matchers.contains("Family support", "Education fees",
+                        "Purchase of goods", "Services", "Rent", "Supplier payment", "Salary", "Other")))
+                .andExpect(jsonPath(swift.formatted("GB")).value(org.hamcrest.Matchers.contains("Family support", "Education fees",
+                        "Purchase of goods", "Services", "Rent", "Tax payment", "Loan repayment", "Supplier payment", "Other")))
+                .andExpect(jsonPath(swift.formatted("IN")).value(org.hamcrest.Matchers.contains("Family support", "Education fees",
+                        "Medical treatment", "Purchase of goods", "Charity or donation", "Other")));
         hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
         String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
-        // ALMY (family support) is offered to India only
-        createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"ALMY\"")).andExpect(status().isUnprocessableEntity())
+        // TAXS (tax payment) is offered to the United Kingdom only
+        createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"TAXS\"")).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("PURPOSE_NOT_ALLOWED"));
+        // ALMY (family support) is the payment the demo makes to the United States
+        createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"ALMY\"")).andExpect(status().isCreated());
     }
 
     @Test

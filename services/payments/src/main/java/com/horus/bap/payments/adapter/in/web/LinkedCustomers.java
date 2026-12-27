@@ -7,13 +7,15 @@ import java.util.Set;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
-/** The customer numbers the signed-in operator holds as a customer, from the token's linked-customer claim. */
+/**
+ * The customer identities the signed-in operator also holds, from the token's linked-customer claim. Empty when the claim says the operator
+ * is no customer; {@code null} when the token has no such claim, and the caller must then refuse, because it cannot tell.
+ */
 final class LinkedCustomers {
 
     private LinkedCustomers() {
     }
 
-    /** Empty for an operator who is no customer; {@code null} when the token does not say, and then the caller must refuse. */
     static Set<String> of(M4Properties.Recall props) {
         Object claim = SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken t
                 ? t.getToken().getClaim(props.linkedCustomerClaim()) : null;

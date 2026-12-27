@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.38.0
+  version: 0.37.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -28,6 +28,8 @@ tags:
   description: Bank-set caps per payment type and channel; a change is proposed by one operator and approved by a second before it applies.
 - name: callback-holds
   description: A payment held for a bank call-back (D-105, #304). payment-process opens and settles a hold; an operator releases or cancels it by API (D-101).
+- name: held-payment-decisions
+  description: A person's decision on a payment held for a check; one operator proposes and a different one approves (D-148, D-149). Operator session only.
 - name: kill-switch
   description: Kill switch per payment type for every customer; a change is proposed by one operator and approved by a second. Operator session only.
 - name: limit-counters
@@ -379,7 +381,8 @@ paths:
         `schedule.standingInstructionId`, `payments` also creates the standing instruction and returns its id; this order is its first occurrence.
         Emits `payments.order.initiated.v2` or `payments.order.scheduled.v2`. The same key and body returns the stored order with `200` and
         `Idempotency-Replayed: true`. A proxy or QR creditor is checked against its confirmed lookup (`422 NAME_CHECK_REQUIRED`,
-        `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`); a `qrPayload` that does not decode answers
+        `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`), and the kind of that lookup must be one the payment type takes
+        (`422 PROXY_KIND_NOT_ALLOWED`, see the creditor schema); a `qrPayload` that does not decode answers
         `422 QR_PAYLOAD_INVALID`, and one whose proxy type is not in the method's `resolveWith` map `422 QR_PROXY_TYPE_UNSUPPORTED`.
         A new order is refused with `422 PAYMENT_TYPE_SUSPENDED` while an operator has the payment type switched off, `422 DIGITAL_PAYMENTS_FROZEN`
         while the customer froze payments, and `422 PAYMENT_BLOCKED` while an operator block applies (#305). The refusal fails closed: when the
@@ -449,6 +452,7 @@ paths:
       - BILLER_REFERENCE_INVALID
       - BILLER_DIRECTORY_UNAVAILABLE
       - NAME_CHECK_REQUIRED
+      - PROXY_KIND_NOT_ALLOWED
       - PROXY_LOOKUP_MISMATCH
       - QR_PAYLOAD_INVALID
       - QR_PROXY_TYPE_UNSUPPORTED
@@ -852,6 +856,8 @@ paths:
       description: >-
         VALIDATED to PENDING_REVIEW: the channel pre-check found a possible hit and a review case is open. Emits `payments.order.screening-hold.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
+        A caller that waits for the decision and sends the payment on sends `waitsForDecision: true`. Without it the held payment can only be
+        refused, not let go.
       security:
       - oidc:
         - payments:write
@@ -889,12 +895,16 @@ paths:
   /api/v2/payment-orders/{paymentId}:clear-review:
     post:
       operationId: clearPaymentOrderReviewV2
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - payment-orders-v2
       summary: Release an order after a cleared review
       description: >-
-        PENDING_REVIEW to VALIDATED. Emits `payments.order.screened.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
-        allow answers `409 PAYMENT_STATE_CONFLICT`.
+        Changed by #676 (D-149): this route no longer releases anything. A payment held for a check is released only through
+        `/api/v1/held-payment-decisions`, where two people decide. Every call that names an existing order answers
+        `409 PAYMENT_STATE_CONFLICT`, changes nothing, and is recorded with the calling client. An integration that still calls this route
+        gets that 409. The success answer below is kept for compatibility only and is no longer returned. Deprecated, sunset 2027-03-31.
       security:
       - oidc:
         - payments:write
@@ -938,6 +948,9 @@ paths:
       description: >-
         VALIDATED or PENDING_REVIEW to BLOCKED: a true hit on the channel pre-check, or a kill switch or operator block. Customer text is always the generic `PAYMENT_BLOCKED`; the real reason stays internal. Emits `payments.order.blocked.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
+        Changed by #676 (D-149): an order that is PENDING_REVIEW is blocked only from the end of its hold on (`holdEndsAt`), with or without
+        `onlyIfHeld`; before it the answer is `409 PAYMENT_STATE_CONFLICT` and nothing changes. Until then a held payment is refused only
+        through `/api/v1/held-payment-decisions`, where two people decide. A VALIDATED order is blocked as before.
       security:
       - oidc:
         - payments:write
@@ -2846,6 +2859,300 @@ paths:
       - CALLBACK_HOLD_NOT_FOUND
       - CALLBACK_HOLD_STATE_CONFLICT
       - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
+  /api/v1/held-payment-decisions:
+    get:
+      operationId: listHeldPaymentDecisions
+      tags:
+      - held-payment-decisions
+      summary: List proposed decisions on held payments
+      description: Lists the decisions of the caller's tenant, newest first; filter by status to see what waits for a second person. A maker or a checker only.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/HeldPaymentDecisionStatus'
+      - name: paymentId
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 64
+      - name: cursor
+        in: query
+        required: false
+        description: The `nextCursor` of the page before.
+        schema:
+          type: string
+          maxLength: 200
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+          default: 25
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Decisions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecisionPage'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
+    post:
+      operationId: proposeHeldPaymentDecision
+      tags:
+      - held-payment-decisions
+      summary: Propose a decision on a held payment
+      description: >-
+        The maker proposes to release a payment held for a check, or to refuse it, and gives a reason. The payment does not move until a
+        different person with the checker role approves. One proposal at most waits per payment (`409 HELD_PAYMENT_DECISION_WAITING`). The hold
+        keeps running while a proposal waits: `holdEndsAt` is its end and `secondsLeft` the time left. After the end nothing can be proposed or
+        decided (`409 HELD_PAYMENT_TIME_ENDED`). A payment whose hold was not made with `waitsForDecision` can only be refused: a release answers
+        `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`. An operator who is the paying customer is refused (`403 OPERATOR_IS_PARTY`), as is a token
+        without the linked-customer claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Emits `payments.held-payment-decision.proposed.v1` and writes
+        an audit row. An attempt on an existing payment by a signed-in operator who holds the scope but not the maker role, who is the paying
+        customer, or whose token lacks the claim is refused and recorded too. A call without the scope is refused with `403` and not recorded.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeHeldPaymentDecisionRequest'
+      responses:
+        '201':
+          description: Proposed and waiting for a second person.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '200':
+          description: Idempotent replay of the first answer, with the time left as it was then.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - ORDER_NOT_FOUND
+      - PAYMENT_NOT_HELD
+      - HELD_PAYMENT_TIME_ENDED
+      - HELD_PAYMENT_RELEASE_NOT_ALLOWED
+      - HELD_PAYMENT_DECISION_WAITING
+      - OPERATOR_IS_PARTY
+      - FOUR_EYES_IDENTITY_UNKNOWN
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
+  /api/v1/held-payment-decisions/{decisionId}:
+    get:
+      operationId: getHeldPaymentDecision
+      tags:
+      - held-payment-decisions
+      summary: Read a decision on a held payment
+      description: Returns who proposed, who decided, when, why, the outcome and the time left. A maker or a checker only.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - $ref: '#/components/parameters/HeldPaymentDecisionId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The decision.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - HELD_PAYMENT_DECISION_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
+  /api/v1/held-payment-decisions/{decisionId}:approve:
+    post:
+      operationId: approveHeldPaymentDecision
+      tags:
+      - held-payment-decisions
+      summary: Approve a proposed decision on a held payment
+      description: >-
+        A different person with the checker role approves, and the payment moves in the same transaction: a release moves it to `VALIDATED`
+        (`payments.order.screened.v2`), a refusal to `BLOCKED` (`payments.order.blocked.v2`). Of two approvals at once one succeeds; the other
+        answers `412` or `409`. After `holdEndsAt` the answer is `409 HELD_PAYMENT_TIME_ENDED` and the payment does not move. Emits
+        `payments.held-payment-decision.approved.v1` and writes an audit row with both people. The proposer, or anyone who holds a customer
+        identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`. That refusal is recorded, as is one for a missing checker role
+        (`403`); a call without the scope is refused with `403` and not recorded. A release of a payment whose hold was not made with
+        `waitsForDecision` answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`. An approval that reaches the end of the hold while it runs changes
+        nothing and answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - $ref: '#/components/parameters/HeldPaymentDecisionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Approved; the payment has moved.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - HELD_PAYMENT_DECISION_NOT_FOUND
+      - HELD_PAYMENT_DECISION_STATE_CONFLICT
+      - PAYMENT_NOT_HELD
+      - PAYMENT_STATE_CONFLICT
+      - HELD_PAYMENT_TIME_ENDED
+      - HELD_PAYMENT_RELEASE_NOT_ALLOWED
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - FOUR_EYES_REQUIRED
+      - OPERATOR_IS_PARTY
+      - FOUR_EYES_IDENTITY_UNKNOWN
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
+  /api/v1/held-payment-decisions/{decisionId}:reject:
+    post:
+      operationId: rejectHeldPaymentDecision
+      tags:
+      - held-payment-decisions
+      summary: Turn down a proposed decision on a held payment
+      description: >-
+        A different person with the checker role turns the proposal down with a reason. The payment stays held, its time keeps running, and a
+        maker can propose again. Emits `payments.held-payment-decision.rejected.v1` and writes an audit row with both people. The proposer, or
+        anyone who holds a customer identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`. That refusal is
+        recorded, as is one for a missing checker role (`403`); a call without the scope is refused with `403` and not recorded.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - $ref: '#/components/parameters/HeldPaymentDecisionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectHeldPaymentDecisionRequest'
+      responses:
+        '200':
+          description: Turned down; the payment stays held.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - HELD_PAYMENT_DECISION_NOT_FOUND
+      - HELD_PAYMENT_DECISION_STATE_CONFLICT
+      - PAYMENT_NOT_HELD
+      - HELD_PAYMENT_TIME_ENDED
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - FOUR_EYES_REQUIRED
+      - OPERATOR_IS_PARTY
+      - FOUR_EYES_IDENTITY_UNKNOWN
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE
@@ -6708,6 +7015,7 @@ components:
             payments:callback-ops: List, read, release and cancel call-back holds (D-101); held by no BFF client
             payments:recall-approve: Read the recall queue and approve or reject recalls (D-113, #319); held by the operator sign-in client only, never by a BFF client
             payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
+            svc:payments.held-decisions: Propose, read and decide on a payment held for a check; the maker and checker roles on an operator session only (D-148, D-149)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
             svc:payments.screening-exempt: Service token scope (#309, D-110). Records that an own-account payment skipped name screening. Held by payment-process-svc only, never by a BFF client.
             svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
@@ -6827,6 +7135,14 @@ components:
       schema:
         type: string
         pattern: ^bcc_[0-9A-Z]{26}$
+    HeldPaymentDecisionId:
+      name: decisionId
+      in: path
+      required: true
+      description: Decision id, hpd_-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^hpd_[0-9A-Z]{26}$
     KillSwitchChangeId:
       name: changeId
       in: path
@@ -8109,6 +8425,12 @@ components:
         settledAt:
           type: string
           format: date-time
+        fromAccountId:
+          type: string
+          description: The account the money left. Present only for a transfer between two accounts of the customer.
+        toAccountId:
+          type: string
+          description: The account the money went to. Present only for a transfer between two accounts of the customer; a payment to anyone else names no account here.
     ActivityEntry:
       type: object
       description: One core entry, enriched with its payment when there is one.
@@ -9027,6 +9349,123 @@ components:
         version:
           type: integer
           format: int64
+    HeldPaymentDecisionStatus:
+      type: string
+      description: >-
+        Where a proposed decision stands. `LAPSED` means the payment left the held state before a second person decided, for example because
+        its time ended. A client must tolerate a value it does not know.
+      enum:
+      - PENDING_APPROVAL
+      - APPROVED
+      - REJECTED
+      - LAPSED
+    HeldPaymentOutcome:
+      type: string
+      description: RELEASE lets the payment continue; REFUSE ends it.
+      enum:
+      - RELEASE
+      - REFUSE
+    ProposeHeldPaymentDecisionRequest:
+      type: object
+      required:
+      - paymentId
+      - outcome
+      - reason
+      properties:
+        paymentId:
+          type: string
+          maxLength: 64
+        outcome:
+          $ref: '#/components/schemas/HeldPaymentOutcome'
+        reason:
+          type: string
+          maxLength: 500
+          description: Why, for the second person and the audit. Never shown to a customer and not in the events.
+    RejectHeldPaymentDecisionRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+    HeldPaymentDecision:
+      type: object
+      required:
+      - decisionId
+      - paymentId
+      - outcome
+      - status
+      - reason
+      - proposedBy
+      - proposedByName
+      - proposedAt
+      - heldAt
+      - holdEndsAt
+      - version
+      properties:
+        decisionId:
+          type: string
+        paymentId:
+          type: string
+        outcome:
+          $ref: '#/components/schemas/HeldPaymentOutcome'
+        status:
+          $ref: '#/components/schemas/HeldPaymentDecisionStatus'
+        reason:
+          type: string
+        proposedBy:
+          type: string
+        proposedByName:
+          type: string
+        proposedAt:
+          type: string
+          format: date-time
+        decidedBy:
+          type: string
+          description: The second person. Absent while the proposal waits and when it lapsed.
+        decidedByName:
+          type: string
+        decidedAt:
+          type: string
+          format: date-time
+          description: When the second person decided, or when the proposal lapsed.
+        decisionReason:
+          type: string
+          description: Why the second person turned the proposal down.
+        heldAt:
+          type: string
+          format: date-time
+          description: When the hold began.
+        holdEndsAt:
+          type: string
+          format: date-time
+          description: When the hold ends. Nothing can be decided from this moment on.
+        secondsLeft:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Whole seconds until `holdEndsAt`, by the server's clock. Present while the proposal waits; 0 after the end.
+        nameCheckEnded:
+          type: boolean
+          description: >-
+            True when the payment's name check has already ended: "The name check has ended. If you let this go, it will be refused." Nothing is
+            sent then. False while the name check is still valid at the time of the answer. Present while the proposal waits, and absent for a
+            payment that needs no name check.
+        version:
+          type: integer
+          format: int64
+    HeldPaymentDecisionPage:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/HeldPaymentDecision'
+        nextCursor:
+          type: string
     KillSwitchChangeStatus:
       type: string
       description: Where a proposed change stands. A closed state machine, like BankLimitChangeStatus.
@@ -9731,6 +10170,14 @@ components:
         available:
           type: boolean
           description: False when the profile or an operator kill switch has the type off.
+        proxyMethods:
+          type: array
+          items:
+            type: string
+            enum: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR]
+          description: |
+            The kinds of PayNow payee the type takes, set by `payments.v2.payment-types.<type>.proxy-methods`. Left out for a type that
+            takes none. A creditor of another kind is refused with `422 PROXY_KIND_NOT_ALLOWED`.
     FastParticipantList:
       type: object
       required:
@@ -9947,7 +10394,11 @@ components:
         through the QR decoder (which may in turn yield a proxy or an account). Send exactly one of `value` or `qrPayload`. `proxyLookupId` points at the
         confirmed lookup whose masked name the customer saw; the payment type may require it (profile `nameCheck: REQUIRED`), else
         `422 NAME_CHECK_REQUIRED`; a record-mode lookup never counts as a name check. The lookup must belong to the order's `partyId` and,
-        for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`.
+        for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`. The kind of the lookup (`PAYNOW_MOBILE`,
+        `PAYNOW_NRIC`, `PAYNOW_UEN`, and `SGQR` with the method that resolved it) must be one of the PayNow `methods` the bank profile gives the
+        payment type, else `422 PROXY_KIND_NOT_ALLOWED` with a fixed text and no number or name. A type with no PayNow list takes no PayNow payee, and a recorded (record-mode) lookup, which stores no kind, is refused for every type. A bank
+        that added its own PayNow type must list its kinds before upgrading. The check
+        runs when the order is created, before any hold or hub call.
         When the QR payload fixes an amount or a reference, they are not editable: the order's `amount` must equal the QR amount and the
         reference (`remittance.creditorReference`) the QR reference, else `422 QR_AMOUNT_MISMATCH` or `422 QR_REFERENCE_MISMATCH`.
       required:
@@ -10719,6 +11170,13 @@ components:
         settledAt:
           type: string
           format: date-time
+        holdEndsAt:
+          type: string
+          format: date-time
+          description: >-
+            When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the
+            order is PENDING_REVIEW, and only for a caller with `svc:payments.read`; no other caller gets it. After it, a step with
+            `onlyIfHeld` may end the hold, and `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`.
     PaymentOrderPageV2:
       type: object
       required:
@@ -10749,6 +11207,12 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+        waitsForDecision:
+          type: boolean
+          default: false
+          description: >-
+            Read by `:hold-for-review` only. True when the caller waits for the decision on the hold and sends the payment on once it is let
+            go. When it is false or absent, nothing would send the payment on, so it can only be refused. Counts for this hold only.
     BlockOrderV2:
       type: object
       required:
@@ -10762,6 +11226,13 @@ components:
         reviewCaseId:
           type: string
           maxLength: 64
+        onlyIfHeld:
+          type: boolean
+          default: false
+          description: >-
+            True when the step ends a hold for a check because its time ran out (#674, D-146): the order is blocked only while it is still
+            PENDING_REVIEW and its hold has reached the end payments fixed, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came
+            first then stands. For an order that is PENDING_REVIEW the time rule applies without the field too.
     MoneyLockRequest:
       type: object
       required:

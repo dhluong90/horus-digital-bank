@@ -153,6 +153,38 @@ class ServiceOnlyScopeTest {
         });
     }
 
+    /** #676 (D-149): the decision on a payment held for a check has its own scope, for the operator client and its makers and checkers only. */
+    @Test
+    void onlyTheOperatorClientHoldsTheHeldDecisionsScopeAndItIsMappedToMakerAndChecker() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        List<String> holders = new ArrayList<>();
+        for (JsonNode client : realm.path("clients")) {
+            for (String list : new String[] {"defaultClientScopes", "optionalClientScopes"}) {
+                client.path(list).forEach(s -> {
+                    if (s.asString().equals("svc:payments.held-decisions")) {
+                        holders.add(client.path("clientId").asString());
+                    }
+                });
+            }
+        }
+        assertThat(holders).containsExactly("payments-operator");
+        List<String> roles = new ArrayList<>();
+        realm.path("scopeMappings").forEach(m -> {
+            if (m.path("clientScope").asString().equals("svc:payments.held-decisions")) {
+                m.path("roles").forEach(r -> roles.add(r.asString()));
+            }
+        });
+        assertThat(roles).containsExactlyInAnyOrder("payments-ops-maker", "payments-ops-checker");
+        // The scope carries the linked-customer claim the check on the paying customer reads.
+        List<String> claims = new ArrayList<>();
+        realm.path("clientScopes").forEach(cs -> {
+            if (cs.path("name").asString().equals("svc:payments.held-decisions")) {
+                cs.path("protocolMappers").forEach(pm -> claims.add(pm.path("config").path("claim.name").asString()));
+            }
+        });
+        assertThat(claims).contains("linked_customer_id");
+    }
+
     /** #304 (D-101): the operator client signs a person in with auth code and PKCE, never a password, and the operator scopes are mapped to the maker and checker roles (#665). */
     @Test
     void operatorClientUsesPkceAndTheOperatorScopesAreMappedToMakerAndChecker() throws Exception {
@@ -191,7 +223,8 @@ class ServiceOnlyScopeTest {
     @Test
     void aSeededViewerGetsNoScopeThatDecides() throws Exception {
         JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
-        List<String> decides = List.of("payments:operator", "svc:payments.callback-ops", "svc:payments.recall-approve");
+        List<String> decides = List.of("payments:operator", "svc:payments.callback-ops", "svc:payments.recall-approve",
+                "svc:payments.held-decisions");
         assertThat(operatorScopes(realm, "mei")).containsExactly("svc:payments.ops.read");
         for (String person : new String[] {"op-maker", "op-checker", "aisha", "daniel"}) {
             assertThat(operatorScopes(realm, person)).as(person).containsAll(decides);

@@ -13,6 +13,13 @@ final class OpsAuth {
      * person who asked, whatever their role.
      */
     static final String BY_CHECKER = " and @opsAccess.checker(authentication)";
+    /**
+     * The commands on a payment held for a check (D-149): the scope and a signed-in operator. The maker or checker role is checked by the
+     * service, which records the refusal, so every command must call the service's role check first.
+     */
+    static final String HELD_COMMAND = "hasAuthority('SCOPE_svc:payments.held-decisions') and @opsAccess.signedIn(authentication)";
+    /** Reading those decisions: the scope, then the maker or checker role. A viewer has neither. */
+    static final String HELD_READ = "hasAuthority('SCOPE_svc:payments.held-decisions') and @opsAccess.makerOrChecker(authentication)";
     /** The process that drives payments: the service scope alone, never an on-behalf token. */
     /** Rule decisions reported by the payment process (#332): a narrow trace-write scope, held by payment-process-svc only, no ops or order scope. */
     static final String TRACE_WRITE = "hasAuthority('SCOPE_svc:payments.trace-write')";

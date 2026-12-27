@@ -13,7 +13,7 @@ export const PAY_ROUTES = ['transfer', 'account', 'paynow', 'qr', 'bill'] as con
 export type PayRoute = (typeof PAY_ROUTES)[number];
 
 /** A next step on the refusal screen. The first one is the primary button. */
-export type RefusalAction = 'sendLeft' | 'change' | 'again' | 'checkAgain' | 'scanAgain' | 'payAgain' | 'moneyLock' | 'changeLimit' | 'home' | 'done';
+export type RefusalAction = 'sendLeft' | 'change' | 'again' | 'checkAgain' | 'scanAgain' | 'payAgain' | 'choosePayee' | 'moneyLock' | 'changeLimit' | 'home' | 'done';
 
 /** Which body the screen draws: the daily limit gauge, the most one payment can be, a limit of zero, the locked rows, the opening time, or a heading and one sentence. */
 export type RefusalKind = 'dailyLimit' | 'onePayment' | 'limitZero' | 'locked' | 'coolingOff' | 'plain';
@@ -39,6 +39,7 @@ export const WORDED = [
   'QR_AMOUNT_MISMATCH',
   'QR_REFERENCE_MISMATCH',
   'QR_EXPIRED',
+  'PROXY_KIND_NOT_ALLOWED',
 ] as const;
 export type Worded = (typeof WORDED)[number];
 
@@ -91,6 +92,8 @@ const ANY_ROUTE: ReadonlySet<string> = new Set([
   'DUPLICATE_DECLINED',
   'DUPLICATE_NOT_CONFIRMED',
 ]);
+/** Raised when a PayNow payee or a scanned QR is checked against the payment type, so only those routes word it. */
+const PAYEE_CODES: ReadonlySet<string> = new Set(['PROXY_KIND_NOT_ALLOWED']);
 const QR_CODES: ReadonlySet<string> = new Set(['QR_AMOUNT_MISMATCH', 'QR_REFERENCE_MISMATCH', 'QR_EXPIRED']);
 
 const plan = (kind: RefusalKind, wording: RefusalPlan['wording'], actions: readonly RefusalAction[], extra: Partial<RefusalPlan> = {}): RefusalPlan => ({
@@ -109,7 +112,7 @@ const plan = (kind: RefusalKind, wording: RefusalPlan['wording'], actions: reado
  */
 export function refusalFor(code: string | null, route: PayRoute, ctx: RefusalContext): RefusalPlan {
   const change: RefusalAction = ctx.amountEditable ? 'change' : route === 'qr' ? 'scanAgain' : 'again';
-  const known = code !== null && (ANY_ROUTE.has(code) || (QR_CODES.has(code) && (route === 'qr' || route === 'paynow')) || (code === 'NAME_MISMATCH' && route !== 'transfer' && route !== 'bill')) ? code : null;
+  const known = code !== null && (ANY_ROUTE.has(code) || (QR_CODES.has(code) && (route === 'qr' || route === 'paynow')) || (PAYEE_CODES.has(code) && (route === 'qr' || route === 'paynow')) || (code === 'NAME_MISMATCH' && route !== 'transfer' && route !== 'bill')) ? code : null;
   switch (known) {
     case 'PAYMENT_BLOCKED':
     case 'PAYMENT_TYPE_SUSPENDED':
@@ -150,6 +153,9 @@ export function refusalFor(code: string | null, route: PayRoute, ctx: RefusalCon
     case 'QR_REFERENCE_MISMATCH':
     case 'QR_EXPIRED':
       return plan('plain', known, ['scanAgain', 'home']);
+    case 'PROXY_KIND_NOT_ALLOWED':
+      // A new amount would be refused again: the way on is another payee.
+      return plan('plain', 'PROXY_KIND_NOT_ALLOWED', ['choosePayee', 'home']);
     default:
       return plan('plain', 'default', [change, 'home']);
   }
@@ -179,6 +185,7 @@ export const BFF_CODE_DECISIONS: Readonly<Record<string, 'mapped' | 'bank' | 'ov
   PAYMENT_TYPE_SUSPENDED: 'mapped',
   DIGITAL_PAYMENTS_FROZEN: 'mapped',
   PAYMENT_BLOCKED: 'mapped',
+  PROXY_KIND_NOT_ALLOWED: 'mapped',
   DUPLICATE_DECLINED: 'mapped',
   DUPLICATE_NOT_CONFIRMED: 'mapped',
   STEP_UP_EXPIRED: 'mapped',

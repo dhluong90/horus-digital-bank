@@ -101,6 +101,43 @@ class OrderEventCorrelatorTest {
         assertThat(calls).containsExactly("FAILED|NAME_MISMATCH|BE01");
     }
 
+    private static String heldOrderEvent(String type, String data) {
+        return "{\"specversion\":\"1.0\",\"id\":\"evt_h\",\"type\":\"" + type + "\",\"tenantid\":\"bank-a\",\"data\":" + data + "}";
+    }
+
+    /** #674: both ends of a hold wake the payment by its id, and nothing else of the event is passed on. */
+    @Test
+    void theEndOfAHoldWakesThePaymentByItsId() {
+        for (String type : List.of(OrderEventCorrelator.SCREENED_V2_EVENT_TYPE, OrderEventCorrelator.BLOCKED_V2_EVENT_TYPE)) {
+            List<String> calls = new ArrayList<>();
+            OrderEventCorrelator correlator = new OrderEventCorrelator((tenantId, messageName, key, vars, idem) -> {
+                calls.add(tenantId + "|" + messageName + "|" + key + "|" + vars + "|" + idem);
+                return CorrelationOutcome.DELIVERED;
+            }, json, OrderEventCorrelator.DEFAULT_RETRY_BACKOFFS, d -> { });
+
+            assertThat(correlator.handleMessage(heldOrderEvent(type, "{\"paymentId\":\"pmt_h\",\"reasonCode\":\"PAYMENT_BLOCKED\"}")))
+                    .isEqualTo(Result.CORRELATED);
+            assertThat(calls).containsExactly("bank-a|" + type + "|pmt_h|{paymentId=pmt_h}|evt_h");
+        }
+    }
+
+    /** #674: an order blocked without a hold has no waiting payment. The consumer is not held up by retries for it. */
+    @Test
+    void anEndOfAHoldNobodyWaitsForIsIgnoredAtOnce() {
+        AtomicInteger attempts = new AtomicInteger();
+        List<Duration> sleeps = new ArrayList<>();
+        OrderEventCorrelator correlator = new OrderEventCorrelator((tenantId, messageName, key, vars, idem) -> {
+            attempts.incrementAndGet();
+            return CorrelationOutcome.NOT_CORRELATED;
+        }, json, OrderEventCorrelator.DEFAULT_RETRY_BACKOFFS, sleeps::add);
+
+        assertThat(correlator.handleMessage(heldOrderEvent(OrderEventCorrelator.BLOCKED_V2_EVENT_TYPE, "{\"paymentId\":\"pmt_h\"}")))
+                .isEqualTo(Result.IGNORED);
+        assertThat(attempts).hasValue(1);
+        assertThat(sleeps).isEmpty();
+        assertThat(correlator.handleMessage(heldOrderEvent(OrderEventCorrelator.BLOCKED_V2_EVENT_TYPE, "{}"))).isEqualTo(Result.DROPPED);
+    }
+
     @Test
     void retriesOnNotCorrelatedAndCorrelatesOnceCatchIsArmed() {
         AtomicInteger attempts = new AtomicInteger();

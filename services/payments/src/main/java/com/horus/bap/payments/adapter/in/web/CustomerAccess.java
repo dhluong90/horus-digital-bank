@@ -29,6 +29,12 @@ final class CustomerAccess {
         return auth != null && auth.getAuthorities().stream().noneMatch(a -> PROCESS_SCOPES.contains(a.getAuthority()));
     }
 
+    /** True only for a service that holds {@code svc:payments.read}; {@code payments:read} is also held by the customer apps. */
+    static boolean serviceReader() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities().stream().anyMatch(a -> "SCOPE_svc:payments.read".equals(a.getAuthority()));
+    }
+
     /** A customer-scoped caller may only ask about its own party; any other party is refused with 403. */
     static void requireOwnParty(String partyId) {
         if (customerScoped() && (partyId == null || !partyId.equals(Caller.current().requireCustomer()))) {

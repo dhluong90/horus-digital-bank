@@ -186,6 +186,16 @@ public class OrderV2Service implements OrderV2UseCase {
         this.repairHooks = hooks;
     }
 
+    private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> holdHooks = () -> null;
+    private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.HeldPaymentTimes> holdTimes = () -> null;
+
+    /** Wires the hold for a check (#674): it learns when a hold begins and ends, and says when it ends. Looked up at use, as above. */
+    public void useHoldHooks(java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> hooks,
+                             java.util.function.Supplier<com.horus.bap.payments.application.port.in.HeldPaymentTimes> times) {
+        this.holdHooks = hooks;
+        this.holdTimes = times;
+    }
+
     private volatile OverseasOrders overseas;
 
     /** Wires the overseas creditor of M6 (#333 to #335): the corridor profile and the firm quote. Not set where no overseas type exists. */
@@ -471,6 +481,7 @@ public class OrderV2Service implements OrderV2UseCase {
                 || (value != null && !lookup.proxyValue().equals(value.toString().trim()))) {
             throw new ProxyLookupMismatch();
         }
+        requireProxyKind(c.paymentType(), lookup);
         requireQrFacts(lookup, c);
         Map<String, Object> stored = new LinkedHashMap<>();
         stored.put("kind", "PROXY");
@@ -484,6 +495,20 @@ public class OrderV2Service implements OrderV2UseCase {
             stored.put("name", lookup.payeeNameMasked());
         }
         return stored;
+    }
+
+    /**
+     * The kind of name check must be one the payment type takes (#695): the method of the stored lookup (never one the request
+     * names, so a recorded lookup with none is refused), and for a scanned QR also the method that resolved it. A type with no list takes
+     * none. The refusal text is fixed, so it names no number or name.
+     */
+    private void requireProxyKind(String paymentType, ProxyLookup lookup) {
+        boolean ok = lookup.method() != null && policy.takesProxyMethod(paymentType, lookup.method())
+                && (lookup.qr() == null || policy.takesProxyMethod(paymentType, lookup.qr().resolvedMethod()));
+        if (!ok) {
+            throw ProblemException.unprocessable("PROXY_KIND_NOT_ALLOWED", "Payee kind not allowed",
+                    "This payment type does not take this kind of PayNow payee.");
+        }
     }
 
     /**
@@ -608,18 +633,33 @@ public class OrderV2Service implements OrderV2UseCase {
             case ACTIVATE -> o -> o.activated(now);
             case VALIDATE, CLEAR_REVIEW -> o -> o.validated(t.creditorDisplayName(), now);
             case HOLD_FOR_REVIEW -> o -> o.move(OrderStateV2.PENDING_REVIEW, "payments.order.screening-hold.v2", now);
-            case BLOCK -> o -> o.blocked(t.reasonCode(), now);
+            case BLOCK, REFUSE_HELD -> o -> o.blocked(t.reasonCode(), now);
             case REQUEST_AUTHORISATION -> o -> o.move(OrderStateV2.PENDING_AUTH, "payments.order.pending-auth.v2", now);
             case EXPIRE -> o -> o.expired(now);
             case REJECT -> o -> o.rejected(t.reasonCode(), t.reasonMessage(), now);
         };
-        if (t.step() == Step.CLEAR_REVIEW && order.status() != OrderStateV2.PENDING_REVIEW) {
+        boolean held = order.status() == OrderStateV2.PENDING_REVIEW;
+        boolean decided = t.step() == Step.CLEAR_REVIEW || t.step() == Step.REFUSE_HELD;
+        if ((decided || t.onlyIfHeld()) && !held) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
+        }
+        if (decided || held && t.step() == Step.BLOCK) {
+            var times = holdTimes.get();
+            // Without the hold times nothing can say whether the hold has ended, so no step is taken.
+            if (times == null) {
+                throw conflict("The hold of order " + paymentId + " cannot be read.");
+            }
+            // Before the end two people decide, from the end on nobody does and the hold can only be closed (D-148, D-149).
+            boolean ended = times.ended(tenantId, paymentId, order.updatedAt());
+            if (decided == ended) {
+                throw conflict("The hold of order " + paymentId + (ended ? " has ended." : " has not ended."));
+            }
         }
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not INITIATED.");
         }
-        return view(commit(apply(order, step), correlationId));
+        // No channel transition settles or returns an order, so the return hooks of commit() have nothing to do here.
+        return view(commitOne(apply(order, step), correlationId, t.waitsForDecision()));
     }
 
     // ---- signing with the customer's step-up (#381) -----------------------------------------------------------------
@@ -1159,7 +1199,7 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     private PaymentOrderV2 commit(Change c, String correlationId, String eventId, HubUpdate cause) {
-        PaymentOrderV2 committed = commitOne(c, correlationId);
+        PaymentOrderV2 committed = commitOne(c, correlationId, false);
         OrderReturnHooks hooks = returnHooks;
         if (hooks == null || committed == null) {
             return committed;
@@ -1172,7 +1212,7 @@ public class OrderV2Service implements OrderV2UseCase {
             if (held.isPresent()) {
                 Change r = committed.applyHub(held.get(), clock.instant());
                 if (r.changed()) {
-                    PaymentOrderV2 returned = commitOne(r, correlationId);
+                    PaymentOrderV2 returned = commitOne(r, correlationId, false);
                     hooks.applied(returned, held.get(), eventId, clock.instant(), correlationId);
                     return returned;
                 }
@@ -1181,7 +1221,8 @@ public class OrderV2Service implements OrderV2UseCase {
         return committed;
     }
 
-    private PaymentOrderV2 commitOne(Change c, String correlationId) {
+    /** {@code waitsForDecision} counts only for a change that holds the order for a check. */
+    private PaymentOrderV2 commitOne(Change c, String correlationId, boolean waitsForDecision) {
         if (c.order() != null) {
             store.update(c.order());
             PaymentOrderV2 o = c.order();
@@ -1208,6 +1249,12 @@ public class OrderV2Service implements OrderV2UseCase {
                 hooks.orderUnknown(c.order().tenantId(), c.order().paymentId(), c.order().reasonCode(), correlationId);
             } else if (hooks != null && c.previous() == OrderStateV2.UNKNOWN) {
                 hooks.orderLeftUnknown(c.order().tenantId(), c.order().paymentId(), correlationId);
+            }
+            var held = holdHooks.get();
+            if (held != null && c.order().status() == OrderStateV2.PENDING_REVIEW) {
+                held.orderHeld(c.order().tenantId(), c.order().paymentId(), waitsForDecision, correlationId);
+            } else if (held != null && c.previous() == OrderStateV2.PENDING_REVIEW) {
+                held.orderLeftHold(c.order().tenantId(), c.order().paymentId(), correlationId);
             }
         }
         return c.order();

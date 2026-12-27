@@ -159,7 +159,7 @@ class OverseasPaymentsBffApiTest {
         String[][] cases = {{"CREDITOR_KIND_NOT_ALLOWED", "CREDITOR_KIND_NOT_ALLOWED", "This payment cannot be sent to that kind of beneficiary."},
             {"FX_QUOTE_EXPIRED", "FX_QUOTE_EXPIRED", "The rate has run out."}, {"FX_QUOTE_UNKNOWN", "FX_QUOTE_UNKNOWN", "We do not have that rate any more."},
             {"FX_QUOTE_USED", "FX_QUOTE_USED", "This rate was already used."}, {"PURPOSE_NOT_ALLOWED", "PURPOSE_NOT_ALLOWED", "That reason is not offered"},
-            {"NOT_SCREENED", "PAYMENT_DECLINED", "This payment cannot be made right now. Nothing was sent."},
+            {"NOT_SCREENED", "PAYMENT_DECLINED", "The payment could not be completed."},
             {"FX_QUOTE_FROM_THE_FUTURE", "PAYMENT_DECLINED", "The payment could not be completed."}};
         int i = 0;
         for (String[] c : cases) {
@@ -196,5 +196,17 @@ class OverseasPaymentsBffApiTest {
                 .andExpect(jsonPath("$.creditor.caseVersion").value(view.caseVersion(PMT, "SG_SWIFT_OUT", Money.ofMinor("SGD", 134250))))
                 .andReturn().getResponse().getContentAsString();
         assertThat(json).doesNotContain("creditorRef").doesNotContain("OVERSEAS1").doesNotContain("igest");
+    }
+
+    /** The app opens a finished payment abroad again from Activity, days later: the payee and what they get must still be there (#658). */
+    @Test
+    void aCompletedOverseasPaymentStillReadsBackTheMaskedBeneficiaryAndWhatTheyGet() throws Exception {
+        var view = new OverseasView("US", "CHASUS33", "A*** K***", "***9012", "fxq_1", Money.ofMinor("USD", 100000));
+        when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(new PaymentStatus(PMT, State.COMPLETED, "SG_SWIFT_OUT", FROM, null,
+                Money.ofMinor("SGD", 134250), null, null, null, null, Instant.parse("2026-12-10T09:00:00Z"), Instant.parse("2026-12-10T09:00:05Z"),
+                null, null, null, null, null, view)));
+        mvc.perform(get("/v1/payments/" + PMT).with(StepUpBffApiTest.satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.creditor.nameMasked").value("A*** K***"))
+                .andExpect(jsonPath("$.creditor.creditAmount.currency").value("USD")).andExpect(jsonPath("$.creditor.creditAmount.amountMinor").value(100000));
     }
 }

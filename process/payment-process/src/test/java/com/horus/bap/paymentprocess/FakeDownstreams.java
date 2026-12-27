@@ -17,10 +17,12 @@ import java.util.Optional;
 
 /**
  * Stands in for payments (with a simulated payment hub behind Payment Order v2), the account reads and the customer service: in memory,
- * idempotent on the key, and records every call except the reads of the hub wait.
+ * idempotent on the key, and records every call except the reads of the hub wait. An order moves only as the state table of payments
+ * allows: any other transition is the 409 payments answers, and a repeated key is answered with the order as it is.
  */
 class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway,
         com.horus.bap.paymentprocess.application.port.out.DuplicateLookup,
+        com.horus.bap.paymentprocess.application.port.out.PaymentStops,
         com.horus.bap.paymentprocess.application.port.out.ScreeningPort,
         com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway,
         com.horus.bap.paymentprocess.application.port.out.RuleDecisionSink {
@@ -34,16 +36,20 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         boolean hubPending;
         Instant submittedAt;
         String reasonCode;
+        String reasonMessage;
         String iso;
         int reads;
         Money total;
         Instant validUntil;
+        Instant holdEndsAt;
     }
 
     static final String EVERYDAY = "100-200001-1";
     static final String SAVINGS = "100-200002-9";
 
     final List<String> calls = new ArrayList<>();
+    /** Orders held by a caller that said it waits for the decision (#676). */
+    final java.util.Set<String> waitingHolds = new java.util.HashSet<>();
     /** The rule decisions payments holds for the trace, one per payment and decision key (#329). */
     final Map<String, com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord> ruleDecisions = new java.util.LinkedHashMap<>();
     volatile boolean ruleDecisionsDown;
@@ -60,11 +66,24 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     synchronized void reset() {
         calls.clear();
+        waitingHolds.clear();
         ruleDecisions.clear();
         ruleDecisionsDown = false;
         orders.clear();
         screeningAnswer = ScreeningStatus.CLEAR;
         screeningDown = false;
+        applied.clear();
+        accountStatuses.clear();
+        suspendedTypes.clear();
+        partyStop = null;
+        paymentsDown = false;
+        holdFor = java.time.Duration.ofHours(24);
+        clock = java.time.Clock.systemUTC();
+        orderReads.clear();
+        releasedBeforeExpiry = false;
+        rateExpired = false;
+        internalReasons.clear();
+        proxyLookupExpiresAt = Instant.now().plus(java.time.Duration.ofDays(1));
         proxyRegisteredName = "Tan Wei Ming";
         proxyLookupParty = "C-1001";
         proxyLookupStatus = "CONFIRMED";
@@ -110,9 +129,16 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
             return Optional.of(new AccountFacts(accountId, "C-1004", "SGD", "FROZEN", "EVERYDAY", List.of("LEGAL_HOLD")));
         }
         if (SAVINGS.equals(accountId)) {
-            return Optional.of(new AccountFacts(accountId, "C-1001", "SGD", "ACTIVE", "SAVINGS", List.of()));
+            return Optional.of(new AccountFacts(accountId, "C-1001", "SGD", statusOf(accountId), "SAVINGS", List.of()));
         }
-        return Optional.of(new AccountFacts(accountId, "C-1001", "SGD", "ACTIVE", "EVERYDAY", List.of()));
+        return Optional.of(new AccountFacts(accountId, "C-1001", "SGD", statusOf(accountId), "EVERYDAY", List.of()));
+    }
+
+    /** An account the bank changed while a payment waited; any other account is ACTIVE. */
+    final Map<String, String> accountStatuses = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private String statusOf(String accountId) {
+        return accountStatuses.getOrDefault(accountId, "ACTIVE");
     }
 
     @Override
@@ -198,7 +224,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     private OrdersV2Gateway.Order view(String paymentId, V2 o) {
         return new OrdersV2Gateway.Order(paymentId, o.status, o.hubPending, o.submittedAt == null ? null : "ACKNOWLEDGED",
-                o.submittedAt, o.reasonCode, null, o.iso, o.total, o.validUntil);
+                o.submittedAt, o.reasonCode, o.reasonMessage, o.iso, o.total, o.validUntil,
+                "PENDING_REVIEW".equals(o.status) ? o.holdEndsAt : null);
     }
 
     private V2 order(String paymentId) {
@@ -207,6 +234,35 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
             throw new IllegalStateException("no order " + paymentId);
         }
         return o;
+    }
+
+    /** The key of every transition that was made, so a repeat of it changes nothing. */
+    private final java.util.Set<String> applied = new java.util.HashSet<>();
+
+    private boolean moved(String key, V2 o, String to, String... from) {
+        if (applied.contains(key)) {
+            return true;
+        }
+        if (!List.of(from).contains(o.status)) {
+            return false;
+        }
+        o.status = to;
+        applied.add(key);
+        return true;
+    }
+
+    /** As {@link #moved}, for the calls whose 409 reaches the step as an exception, as the REST adapter throws it. */
+    private void move(String key, V2 o, String to, String... from) {
+        String before = o.status;
+        if (!moved(key, o, to, from)) {
+            throw stateConflict(before + " cannot move to " + to);
+        }
+    }
+
+    private static org.springframework.web.client.HttpClientErrorException stateConflict(String detail) {
+        return org.springframework.web.client.HttpClientErrorException.create(org.springframework.http.HttpStatus.CONFLICT, detail,
+                new org.springframework.http.HttpHeaders(),
+                "{\"code\":\"PAYMENT_STATE_CONFLICT\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     public final Map<String, OrdersV2Gateway.NewOrder> orders = new java.util.concurrent.ConcurrentHashMap<>();
@@ -235,6 +291,10 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     @Override
     public synchronized OrdersV2Gateway.Order get(String tenantId, String paymentId) {
+        orderReads.merge(paymentId, 1, Integer::sum);
+        if (paymentsDown) {
+            throw new DownstreamUnavailableException("payments answered 503", null);
+        }
         V2 o = order(paymentId);
         o.reads++;
         if (o.submittedAt != null) {
@@ -262,7 +322,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     public synchronized OrdersV2Gateway.Order validate(String tenantId, String key, String paymentId) {
         calls.add("validateOrder");
         V2 o = order(paymentId);
-        o.status = "VALIDATED";
+        move(key, o, "VALIDATED", "INITIATED");
         return view(paymentId, o);
     }
 
@@ -270,9 +330,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     public synchronized OrdersV2Gateway.Order reject(String tenantId, String key, String paymentId, String reasonCode,
                                                      String reasonMessage) {
         calls.add("rejectOrder");
-        orderAmount.remove(paymentId);
         V2 o = order(paymentId);
-        o.status = "REJECTED";
+        move(key, o, "REJECTED", "SCHEDULED", "INITIATED", "VALIDATED");
+        orderAmount.remove(paymentId);
         o.reasonCode = reasonCode;
         return view(paymentId, o);
     }
@@ -310,21 +370,109 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     }
 
     @Override
-    public synchronized OrdersV2Gateway.Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+    public synchronized OrdersV2Gateway.Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision) {
         calls.add("holdForReview");
+        if (waitsForDecision) {
+            waitingHolds.add(paymentId);
+        }
         V2 o = order(paymentId);
-        o.status = "PENDING_REVIEW";
+        move(key, o, "PENDING_REVIEW", "VALIDATED");
+        if (o.holdEndsAt == null && holdFor != null) { // fixed once; a replay answers the same end
+            o.holdEndsAt = clock.instant().plus(holdFor);
+        }
         return view(paymentId, o);
     }
+
+    /** The status payments holds now, or {@code none} while the order does not exist yet. */
+    synchronized String statusOf(String paymentId, String none) {
+        V2 o = v2.get(paymentId);
+        return o == null ? none : o.status;
+    }
+
+    /**
+     * An approved decision inside payments lets the order go; false when it comes too late. It is no call of the process: the process only
+     * ever sees the order's new state.
+     */
+    synchronized boolean approveRelease(String paymentId) {
+        return decidable(paymentId) && moved("release:" + paymentId, order(paymentId), "VALIDATED", "PENDING_REVIEW");
+    }
+
+    /** Payments takes no decision once the end of the hold has been reached. */
+    private boolean decidable(String paymentId) {
+        Instant ends = order(paymentId).holdEndsAt;
+        return ends == null || clock.instant().isBefore(ends);
+    }
+
+    /** An approved decision inside payments refuses the order; false when it comes too late. */
+    synchronized boolean approveRefusal(String paymentId) {
+        if (!decidable(paymentId)) {
+            return false;
+        }
+        V2 o = order(paymentId);
+        if (!moved("refuse:" + paymentId, o, "BLOCKED", "PENDING_REVIEW")) {
+            return false;
+        }
+        orderAmount.remove(paymentId);
+        o.reasonCode = "PAYMENT_BLOCKED";
+        o.reasonMessage = "INTERNAL_REASON";
+        return true;
+    }
+
+    /** Payments' clock, which a test moves together with the process's. */
+    volatile java.time.Clock clock = java.time.Clock.systemUTC();
+    /** How long payments lets a hold wait, from its own bank profile; null is a payments that does not say. */
+    volatile java.time.Duration holdFor = java.time.Duration.ofHours(24);
+    /** How often each order was asked for, answered or not. */
+    final Map<String, Integer> orderReads = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Payments cannot be reached for a read. */
+    volatile boolean paymentsDown;
+    /** The rate of an overseas order lapsed: payments ends the order FAILED at the submission and sends nothing. */
+    volatile boolean rateExpired;
+    /** When set, an approval given just before the end takes effect right before the process asks to end the order. */
+    volatile boolean releasedBeforeExpiry;
+    /** The internal reason each block carried. */
+    final Map<String, String> internalReasons = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Payment types switched off, and the stop on the customer (a freeze of their own or an operator block). */
+    final java.util.Set<String> suspendedTypes = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    volatile String partyStop;
 
     @Override
     public synchronized OrdersV2Gateway.Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId) {
         calls.add("blockOrder");
-        orderAmount.remove(paymentId);
         V2 o = order(paymentId);
-        o.status = "BLOCKED";
+        move(key, o, "BLOCKED", "VALIDATED", "PENDING_REVIEW");
+        orderAmount.remove(paymentId);
+        internalReasons.put(paymentId, reasonCode);
         o.reasonCode = "PAYMENT_BLOCKED";
+        o.reasonMessage = reasonCode;
         return view(paymentId, o);
+    }
+
+    /** Payments accepts this block only while the order is held and its end has been reached; a decision that came first keeps it. */
+    @Override
+    public synchronized Outcome endUndecided(String tenantId, String key, String paymentId, String reasonCode) {
+        calls.add("endUndecided");
+        if (releasedBeforeExpiry) {
+            moved("release:" + paymentId, order(paymentId), "VALIDATED", "PENDING_REVIEW"); // approved in time, committed only now
+        }
+        V2 o = order(paymentId);
+        if ("PENDING_REVIEW".equals(o.status) && (o.holdEndsAt == null || clock.instant().isBefore(o.holdEndsAt))) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "the hold has not ended"));
+        }
+        if (!moved(key, o, "BLOCKED", "PENDING_REVIEW")) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not in review"));
+        }
+        orderAmount.remove(paymentId);
+        internalReasons.put(paymentId, reasonCode);
+        o.reasonCode = "PAYMENT_BLOCKED";
+        o.reasonMessage = reasonCode;
+        return new Done(view(paymentId, o));
+    }
+
+    /** The stops in the order payments applies them when an order is made. */
+    @Override
+    public Optional<String> find(String tenantId, String partyId, String paymentType) {
+        return suspendedTypes.contains(paymentType) ? Optional.of("PAYMENT_TYPE_SUSPENDED") : Optional.ofNullable(partyStop);
     }
 
     /** When set, payments finds this earlier payment for every order (#303); the window each lookup asked for is kept (not in {@code calls}, so the existing exact call lists stay as they are). */
@@ -348,7 +496,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
         calls.add("requestAuthorisation");
-        order(paymentId).status = "PENDING_AUTH";
+        if (!moved(key, order(paymentId), "PENDING_AUTH", "VALIDATED")) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not validated"));
+        }
         requestedAt = Instant.now();
         if (validUntilIn != null) {
             order(paymentId).validUntil = requestedAt.plus(validUntilIn);
@@ -397,19 +547,36 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         if (orderAmount.get(paymentId).minorUnits() > everydayBalanceMinor) {
             return new Refused(new Refusal("INSUFFICIENT_FUNDS", "The available balance does not cover the amount."));
         }
-        o.status = "AUTHORISED";
+        if (!moved(key, o, "AUTHORISED", "VALIDATED")) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not validated"));
+        }
         return new Done(view(paymentId, o));
     }
 
     @Override
     public synchronized OrdersV2Gateway.Order submitToHub(String tenantId, String key, String paymentId) {
         calls.add("submitToHub");
+        V2 o = order(paymentId);
+        if (o.submittedAt != null && applied.contains(key)) {
+            return view(paymentId, o); // the same call again
+        }
+        if (!"AUTHORISED".equals(o.status)) {
+            throw stateConflict(o.status + " cannot be submitted");
+        }
+        if (orders.containsKey(paymentId) && orders.get(paymentId).proxyLookupId() != null && proxyLookupExpiresAt.isBefore(Instant.now())) {
+            throw stateConflict("the name check expired");
+        }
+        if (rateExpired) {
+            o.status = "FAILED";
+            o.reasonCode = "FX_QUOTE_EXPIRED";
+            return view(paymentId, o);
+        }
         hubSubmissions.merge(paymentId, 1, Integer::sum);
         if (hub == Hub.UNAVAILABLE) {
             throw new DownstreamUnavailableException("the payment hub is unavailable; nothing was sent", null);
         }
-        V2 o = order(paymentId);
         o.submittedAt = Instant.now();
+        applied.add(key);
         switch (hub) {
             case REJECT_AC04 -> {
                 o.status = "FAILED";

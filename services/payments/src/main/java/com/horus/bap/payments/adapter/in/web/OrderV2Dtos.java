@@ -41,10 +41,10 @@ final class OrderV2Dtos {
     record ValidateV2(String creditorDisplayName) {
     }
 
-    record ReviewV2(String reviewCaseId) {
+    record ReviewV2(String reviewCaseId, Boolean waitsForDecision) {
     }
 
-    record BlockV2(String reasonCode, String reviewCaseId) {
+    record BlockV2(String reasonCode, String reviewCaseId, Boolean onlyIfHeld) {
     }
 
     /** The customer's one-time step-up token (#381); payments spends it at iam, the caller never names the authorisation. */
@@ -77,7 +77,14 @@ final class OrderV2Dtos {
                       String endToEndId, LocalDate requestedExecutionDate, ScheduleDto schedule, MoneyV2 projectedDailyTotal,
                       String limitReservationId, String holdReference, boolean hubPending, SubmissionDto submission, String reasonCode, String reasonMessage,
                       String isoReasonCode, AuthorisationV2 authorisation, Instant createdAt, Instant updatedAt, Instant authorisedAt,
-                      Instant settledAt) {
+                      Instant settledAt, Instant holdEndsAt) {
+        /** The same order with the end of its hold for a check (#674); only a service caller reading a held order gets it. */
+        OrderV2Dto withHoldEndsAt(Instant endsAt) {
+            return new OrderV2Dto(paymentId, status, paymentType, partyId, debtorAccount, amount, creditor, creditorDisplayName, remittance,
+                    uetr, endToEndId, requestedExecutionDate, schedule, projectedDailyTotal, limitReservationId, holdReference, hubPending,
+                    submission, reasonCode, reasonMessage, isoReasonCode, authorisation, createdAt, updatedAt, authorisedAt, settledAt, endsAt);
+        }
+
         static OrderV2Dto of(View v) {
             PaymentOrderV2 o = v.order();
             RemittanceV2 remittance = o.remittance() == null && o.creditorReference() == null ? null
@@ -90,7 +97,7 @@ final class OrderV2Dtos {
                             : new ScheduleDto(v.schedule().standingInstructionId(), v.schedule().occurrence()),
                     MoneyV2.of(v.projectedDailyTotal()), o.limitReservationId(), o.holdReference(),
                     o.hubPending(), SubmissionDto.of(o.submission()), o.reasonCode(), o.reasonMessage(), o.isoReasonCode(), auth,
-                    o.createdAt(), o.updatedAt(), o.authorisedAt(), o.settledAt());
+                    o.createdAt(), o.updatedAt(), o.authorisedAt(), o.settledAt(), null);
         }
     }
 

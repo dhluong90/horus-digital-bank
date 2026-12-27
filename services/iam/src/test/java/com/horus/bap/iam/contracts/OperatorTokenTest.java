@@ -76,6 +76,26 @@ class OperatorTokenTest {
         scopes.removeIf(s -> !s.contains("payments"));
         assertThat(scopes).as("scopes of " + person).containsExactlyInAnyOrderElementsOf(catalogue.get(role));
         assertThat(token.path("azp").asString()).isEqualTo("payments-operator");
+
+        // The decision routes refuse a maker or checker whose token does not say which customer ids the person holds (#676).
+        TreeSet<String> linked = new TreeSet<>();
+        token.path("linked_customer_id").forEach(v -> linked.add(v.asString()));
+        if (role.equals("payments-ops-viewer")) {
+            assertThat(token.has("linked_customer_id")).as("linked ids of " + person).isFalse();
+        } else {
+            assertThat(linked).as("linked ids of " + person).isNotEmpty().isEqualTo(attribute(person, "linked_customer_id"));
+        }
+    }
+
+    /** The values of a user attribute in the realm file. */
+    private static TreeSet<String> attribute(String person, String name) {
+        TreeSet<String> out = new TreeSet<>();
+        for (JsonNode u : realm.path("users")) {
+            if (u.path("username").asString().equals(person)) {
+                u.path("attributes").path(name).forEach(v -> out.add(v.asString()));
+            }
+        }
+        return out;
     }
 
     /** Authorisation code with PKCE, as the back office does it. */

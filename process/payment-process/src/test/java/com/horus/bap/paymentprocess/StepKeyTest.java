@@ -62,7 +62,7 @@ class StepKeyTest {
             }
 
             @Override
-            public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+            public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision) {
                 throw new UnsupportedOperationException();
             }
 

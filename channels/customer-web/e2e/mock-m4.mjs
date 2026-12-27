@@ -11,11 +11,16 @@ const PAGE = 20;
 const WORDS = {
   SETTLED: ['Sent', 'The money reached the receiving bank.'],
   UNKNOWN: ['Checking your payment', 'Do not pay again. We will tell you.'],
+  SENT: ['On its way', 'The payment network has it. This usually takes a few seconds.'],
+  FAILED: ['Not sent', 'The payment could not be completed. No money moved.'],
   RETURNED: ['It came back', 'The money is back in your account.'],
+  PENDING_AUTH: ['Waiting for you', 'Confirm it is you to send this payment.'],
+  REJECTED: ['Not sent', 'The payment was not sent and no money moved.'],
 };
-const progress = (status) => ({ headline: WORDS[status][0], detail: WORDS[status][1] });
+export const progress = (status) => ({ headline: WORDS[status][0], detail: WORDS[status][1] });
 
-export function createM4() {
+/** `abroad()` lists the payments abroad of the M6 stand-in as payments orders: they show in the same activity and receipts. */
+export function createM4({ abroad = () => [] } = {}) {
   let orders, entries, alerts, recalls, nextCaseId;
 
   function reset() {
@@ -61,12 +66,14 @@ export function createM4() {
     if (req.method === 'GET' && path === '/v1/payments/alerts') return json(res, 200, { data: alerts, hasNext: false }, { 'Cache-Control': 'no-store' }), true;
     let m = path.match(/^\/v1\/payments\/accounts\/([^/]+)\/activity$/);
     if (req.method === 'GET' && m) {
-      const all = entries[m[1]];
+      const far = m[1] === '100-200001-1' ? abroad() : [];
+      const booked = far.filter((p) => p.settledAt).map((p) => ({ entryId: `x-${p.paymentId}`, direction: 'DEBIT', amount: p.amount, postedAt: p.settledAt, bookingDate: p.settledAt.slice(0, 10), reference: `HUB-${p.paymentId.slice(-4)}`, payment: p }));
+      const all = entries[m[1]] && [...booked, ...entries[m[1]]];
       if (!all) return problem(res, 404, 'ACCOUNT_NOT_FOUND', 'Not found'), true;
       const from = Number(url.searchParams.get('cursor') ?? 0);
       const data = all.slice(from, from + PAGE);
       const more = from + PAGE < all.length;
-      const inProgress = from === 0 && m[1] === '100-200001-1' ? [orders.get(pid(3))] : [];
+      const inProgress = from === 0 && m[1] === '100-200001-1' ? [...far.filter((p) => p.status === 'UNKNOWN' || p.status === 'SENT'), orders.get(pid(3))] : [];
       return json(res, 200, { data, inProgress, hasNext: more, ...(more ? { nextCursor: String(from + PAGE) } : {}) }, { 'Cache-Control': 'no-store' }), true;
     }
     m = path.match(/^\/v1\/payments\/accounts\/([^/]+)\/activity\/entry$/);
@@ -77,14 +84,15 @@ export function createM4() {
     }
     m = path.match(/^\/v1\/payments\/(pmt_\w+)\/(receipt|recall)$/);
     if (m) {
-      const p = orders.get(m[1]);
+      const far = abroad().find((x) => x.paymentId === m[1]);
+      const p = far ?? orders.get(m[1]);
       if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found'), true;
       if (m[2] === 'receipt' && req.method === 'GET') {
         if (String(req.headers.accept).includes('text/plain')) {
           res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': `attachment; filename="receipt-${p.paymentId}.txt"` });
           return res.end(`Payment receipt\nReference: ${p.reference}\nAmount: SGD ${(p.amount.amountMinor / 100).toFixed(2)}\nTo: ${p.payeeName}\n`), true;
         }
-        return json(res, 200, receipt(p), { 'Cache-Control': 'no-store' }), true;
+        return json(res, 200, { ...receipt(p), ...(far ? { recallOptions: { allowed: false, stepUpRequired: false } } : {}) }, { 'Cache-Control': 'no-store' }), true;
       }
       if (m[2] === 'recall' && req.method === 'GET') {
         const r = recalls.get(p.paymentId);
