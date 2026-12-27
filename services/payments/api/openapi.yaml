@@ -767,6 +767,62 @@ paths:
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - IDENTITY_UNAVAILABLE
+  /api/v2/payment-orders/{paymentId}/send-check:
+    get:
+      operationId: checkBeforeSendingV2
+      tags:
+      - payment-orders-v2
+      summary: Ask whether a payment that waited may still be sent
+      description: >-
+        For the process, right before a payment that waited is sent (#716). The payment is compared with the bank's caps of its channel and the
+        customer's own limit as they are now. `countedToday` is what counts on the day of its reservation up to and including this payment, over
+        all channels; what was reserved after it is not counted, so a payment that fitted when it was made still fits unless a limit was lowered.
+        A reservation that is not known, has ended, or belongs to another payment or party answers `409 PAYMENT_STATE_CONFLICT`. Reading changes
+        nothing.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - name: limitReservationId
+        in: query
+        required: true
+        description: The reservation made for this payment.
+        schema:
+          type: string
+          maxLength: 64
+      - name: channel
+        in: query
+        required: false
+        description: The channel the limit was reserved under; without one every cap of the type applies.
+        schema:
+          type: string
+          maxLength: 32
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The answer as of now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendCheck'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:activate:
     post:
       operationId: activatePaymentOrderV2
@@ -9864,6 +9920,30 @@ components:
           format: date-time
         limits:
           $ref: '#/components/schemas/AppliedLimits'
+    SendCheck:
+      type: object
+      required:
+      - paymentId
+      - fitsLimits
+      - countedToday
+      properties:
+        paymentId:
+          type: string
+        fitsLimits:
+          type: boolean
+          description: True when the payment still fits every limit that applies now.
+        reasonCode:
+          type: string
+          enum:
+          - PER_PAYMENT_LIMIT_EXCEEDED
+          - LIMIT_EXCEEDED
+          description: Which limit it is over; absent when it fits.
+        countedToday:
+          $ref: '#/components/schemas/Money'
+        validUntil:
+          type: string
+          format: date-time
+          description: The end of the accepted rate; absent for a payment without one.
     AppliedLimits:
       type: object
       description: >-

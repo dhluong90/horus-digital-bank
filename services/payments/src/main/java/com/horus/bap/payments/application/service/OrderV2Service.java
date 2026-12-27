@@ -668,7 +668,7 @@ public class OrderV2Service implements OrderV2UseCase {
         if (t.step() == Step.REQUEST_AUTHORISATION && t.limitReservationId() != null) {
             Change asked = apply(order, step); // the state is checked first, so a wrong state is not hidden behind the limit
             try {
-                limits.pinWhileWaiting(tenantId, t.limitReservationId(), paymentId);
+                limits.pinWhileWaiting(tenantId, t.limitReservationId(), paymentId, order.partyId());
             } catch (LimitReservationLapsed e) {
                 throw conflict(e.getMessage());
             }

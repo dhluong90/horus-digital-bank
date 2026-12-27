@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -253,6 +254,112 @@ class OrderV2LimitTest {
         assertThat(reservationStatus(reservationId)).isEqualTo("RELEASED");
         assertThat(counter()).isZero();
         assertThat(events("payments.limit.released.v1")).isEqualTo(1);
+    }
+
+    // ---- the check before a payment that waited is sent (#716) ---------------------------------------------------------
+
+    private static final Money SGD_1_000 = Money.ofMinor("SGD", 100_000);
+    private static final Money SGD_8_000 = Money.ofMinor("SGD", 800_000);
+    private static final Money SGD_20_000 = Money.ofMinor("SGD", 2_000_000);
+
+    private String reserveOn(String channel, String paymentId, Money amount) {
+        return tx.execute(s -> limits.reserve(new Reserve("bank-a", "limit:" + paymentId, paymentId, "C-1001", LIMIT_TYPE, null, amount, SGD_20_000,
+                CLOCK.instant().plus(TTL), "corr-" + paymentId, channel))).reservation().reservationId();
+    }
+
+    private void cap(String channel, long daily, long perPayment) {
+        jdbc.sql("""
+                INSERT INTO pay_bank_limit_cap (tenant_id, limit_type, channel, currency, daily_minor, per_payment_minor, change_id, approved_by, approved_at)
+                VALUES ('bank-a', ?, ?, 'SGD', ?, ?, 'bcc_1', 'op-checker', now())
+                ON CONFLICT (tenant_id, limit_type, channel) DO UPDATE SET daily_minor = excluded.daily_minor, per_payment_minor = excluded.per_payment_minor
+                """).params(LIMIT_TYPE, channel, daily, perPayment).update();
+    }
+
+    private void createP1() throws Exception {
+        mvc.perform(post("/api/v2/payment-orders").with(service("bank-a")).header("Idempotency-Key", "c1")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"paymentId":"%s","paymentType":"OWN_TRANSFER","partyId":"C-1001",
+                                 "debtorAccount":{"accountId":"100-200001-1","name":"Tan Wei Ming"},
+                                 "amount":{"currency":"SGD","amountMinor":100000},
+                                 "creditor":{"kind":"ACCOUNT","accountNumber":"0123456789"},
+                                 "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"}""".formatted(P1, E2E)))
+                .andExpect(status().isCreated());
+    }
+
+    private ResultActions sendCheck(String reservationId, String channel) throws Exception {
+        return mvc.perform(get("/api/v2/payment-orders/" + P1 + "/send-check").with(service("bank-a")).param("limitReservationId", reservationId)
+                .param("channel", channel)).andExpect(openApi().isValid(SPEC));
+    }
+
+    /** S$1,000.00 on the phone waits, S$8,000.00 goes on the web in between: nothing was lowered, so the phone payment may still be sent. */
+    @Test
+    void aWaitingPaymentStillFitsWhenAnotherChannelPaidInBetweenAndNothingWasLowered() throws Exception {
+        cap("MOBILE", 500_000, 500_000);
+        cap("WEB", 1_000_000, 1_000_000);
+        try {
+            createP1();
+            String waiting = reserveOn("MOBILE", P1, SGD_1_000);
+            CLOCK.set(T0.plusSeconds(60));
+            reserveOn("WEB", "pmt_01JD00000000000000000000L5", SGD_8_000);
+            assertThat(counter()).isEqualTo(900_000);
+
+            sendCheck(waiting, "MOBILE").andExpect(status().isOk()).andExpect(jsonPath("$.fitsLimits").value(true))
+                    .andExpect(jsonPath("$.reasonCode").doesNotExist()).andExpect(jsonPath("$.countedToday.amountMinor").value(100_000));
+
+            // A figure lowered during the wait stops it: the day first, then one payment.
+            cap("MOBILE", 99_999, 500_000);
+            sendCheck(waiting, "MOBILE").andExpect(jsonPath("$.fitsLimits").value(false)).andExpect(jsonPath("$.reasonCode").value("LIMIT_EXCEEDED"));
+            cap("MOBILE", 500_000, 99_999);
+            sendCheck(waiting, "MOBILE").andExpect(jsonPath("$.reasonCode").value("PER_PAYMENT_LIMIT_EXCEEDED"));
+            cap("MOBILE", 500_000, 500_000);
+            jdbc.sql("INSERT INTO pay_customer_limit (tenant_id, party_id, limit_type, currency, daily_minor, updated_at) "
+                    + "VALUES ('bank-a', 'C-1001', ?, 'SGD', 99999, now())").param(LIMIT_TYPE).update();
+            sendCheck(waiting, "MOBILE").andExpect(jsonPath("$.reasonCode").value("LIMIT_EXCEEDED"));
+        } finally {
+            jdbc.sql("DELETE FROM pay_bank_limit_cap").update();
+            jdbc.sql("DELETE FROM pay_customer_limit").update();
+        }
+    }
+
+    @Test
+    void whatWasReservedBeforeThePaymentCountsWithItAndWhatWasGivenBackDoesNot() throws Exception {
+        createP1();
+        reserveOn("WEB", "pmt_01JD00000000000000000000L6", SGD_8_000);
+        CLOCK.set(T0.plusSeconds(60));
+        String waiting = reserveOn("MOBILE", P1, SGD_1_000);
+        sendCheck(waiting, "MOBILE").andExpect(jsonPath("$.countedToday.amountMinor").value(900_000));
+        tx.executeWithoutResult(s -> limits.releaseByKey(new ReleaseByKey("bank-a", "limit:pmt_01JD00000000000000000000L6", "corr-1")));
+        sendCheck(waiting, "MOBILE").andExpect(jsonPath("$.countedToday.amountMinor").value(100_000));
+    }
+
+    @Test
+    void aReservationOfAnotherPaymentAnotherPartyOrNoneIsNeverAccepted() throws Exception {
+        createP1();
+        String another = reserveOn("MOBILE", "pmt_01JD00000000000000000000L7", SGD_1_000);
+        String ofMei = tx.execute(s -> limits.reserve(new Reserve("bank-a", "limit:mei", P1, "C-1002", LIMIT_TYPE, null, SGD_1_000, SGD_20_000,
+                CLOCK.instant().plus(TTL), "corr-mei", "MOBILE"))).reservation().reservationId();
+        call(":validate", "v1", "{}").andExpect(status().isOk());
+        for (String id : List.of(another, ofMei, "lim_01JD0000000000000000000ZZZ")) {
+            sendCheck(id, "MOBILE").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_STATE_CONFLICT"));
+            call(":request-authorisation", "r-" + id, "{\"limitReservationId\":\"" + id + "\"}").andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("PAYMENT_STATE_CONFLICT"));
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_limit_reservation WHERE pinned_at IS NOT NULL").query(Integer.class).single()).isZero();
+        assertThat(orders.get("bank-a", P1).order().status().name()).isEqualTo("VALIDATED");
+
+        // The end of the order leaves what was reserved for the other payment alone.
+        call(":authorise", "a1", "{\"limitReservationId\":\"" + another + "\"}").andExpect(status().isOk());
+        call(":submit-to-hub", "s1", null).andExpect(status().isConflict());
+        call(":reject", "x1", "{\"reasonCode\":\"PAYMENT_BLOCKED\",\"reasonMessage\":\"Not sent\"}").andExpect(status().isOk());
+        assertThat(reservationStatus(another)).isEqualTo("RESERVED");
+    }
+
+    @Test
+    void aReservationThatEndedAnswers409() throws Exception {
+        createP1();
+        String waiting = reserveOn("MOBILE", P1, SGD_1_000);
+        tx.executeWithoutResult(s -> limits.releaseByKey(new ReleaseByKey("bank-a", "limit:" + P1, "corr-1")));
+        sendCheck(waiting, "MOBILE").andExpect(status().isConflict());
     }
 
     @Test

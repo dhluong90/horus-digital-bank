@@ -300,6 +300,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/payment-orders/{paymentId}/send-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ask whether a payment that waited may still be sent
+         * @description For the process, right before a payment that waited is sent (#716). The payment is compared with the bank's caps of its channel and the customer's own limit as they are now. `countedToday` is what counts on the day of its reservation up to and including this payment, over all channels; what was reserved after it is not counted, so a payment that fitted when it was made still fits unless a limit was lowered. A reservation that is not known, has ended, or belongs to another payment or party answers `409 PAYMENT_STATE_CONFLICT`. Reading changes nothing.
+         */
+        get: operations["checkBeforeSendingV2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/payment-orders/{paymentId}:activate": {
         parameters: {
             query?: never;
@@ -3918,6 +3938,22 @@ export interface components {
             updatedAt: string;
             limits?: components["schemas"]["AppliedLimits"];
         };
+        SendCheck: {
+            paymentId: string;
+            /** @description True when the payment still fits every limit that applies now. */
+            fitsLimits: boolean;
+            /**
+             * @description Which limit it is over; absent when it fits.
+             * @enum {string}
+             */
+            reasonCode?: "PER_PAYMENT_LIMIT_EXCEEDED" | "LIMIT_EXCEEDED";
+            countedToday: components["schemas"]["Money"];
+            /**
+             * Format: date-time
+             * @description The end of the accepted rate; absent for a payment without one.
+             */
+            validUntil?: string;
+        };
         /** @description The limits kept here that apply on top of the rule set's own: a caller's daily and per-payment limit can only be lowered by them. A field is absent when nothing is set. */
         AppliedLimits: {
             /** @description The strictest approved bank cap for a day */
@@ -5662,6 +5698,43 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    checkBeforeSendingV2: {
+        parameters: {
+            query: {
+                /** @description The reservation made for this payment. */
+                limitReservationId: string;
+                /** @description The channel the limit was reserved under; without one every cap of the type applies. */
+                channel?: string;
+            };
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Payment id, type-prefixed ULID. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer as of now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendCheck"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
             503: components["responses"]["Problem503"];
         };
     };
