@@ -458,12 +458,16 @@ class OpsApiTest {
     void theSearchAndTheTraceNameABillerInFullAndAnAccountPayeeMasked() throws Exception {
         unknownOrder();
         jdbc.sql("""
-                UPDATE pay_order SET payment_type = 'BILL_PAYMENT', creditor_display_name = NULL,
+                UPDATE pay_order SET payment_type = 'BILL_PAYMENT', creditor_display_name = 'Typed Name',
                        creditor = '{"kind":"BILLER","billerCode":"ISLANDTEL","name":"Island Telco"}'::jsonb
                 WHERE payment_id = ?""").param(P1).update();
         mvc.perform(get("/api/v1/ops/payments?reference=" + E2E).with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].paymentId").value(P1)).andExpect(jsonPath("$.data[0].creditorName").value("Island Telco"));
-        jdbc.sql("UPDATE pay_order SET creditor = '{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"}'::jsonb, payment_type = 'SG_FAST_ACCOUNT' WHERE payment_id = ?")
+        // The unmasked export names the biller too, never a name sent with the validation.
+        mvc.perform(post("/api/v1/ops/payments/" + P1 + ":export-evidence").with(daniel()).header("Idempotency-Key", "x8")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"customer dispute 4471\",\"unmasked\":true}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.trace.steps[0].detail.creditorName").value("Island Telco"));
+        jdbc.sql("UPDATE pay_order SET creditor_display_name = NULL, creditor = '{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"}'::jsonb, payment_type = 'SG_FAST_ACCOUNT' WHERE payment_id = ?")
                 .param(P1).update();
         mvc.perform(get("/api/v1/ops/payments?reference=" + E2E).with(mei())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].creditorName").value("Lim M*** L***"));
