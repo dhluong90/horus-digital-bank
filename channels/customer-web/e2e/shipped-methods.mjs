@@ -22,3 +22,14 @@ export function shippedMethodList(yaml) {
   const data = shippedMethods(yaml).map((type) => ({ type, available: true, ...(proxy.includes(type) ? { displayName: names[type], paidLike: 'PAYNOW_PROXY' } : {}) }));
   return { data, directDebits };
 }
+
+/**
+ * The bank's name of each payment type it added, by the payment type payments uses (the value in `channel-types`), as payments-bff
+ * adds it to activity, receipts and limits.
+ * @param {string} yaml the text of the payments-bff application.yml @returns {Record<string, string>}
+ */
+export function paymentTypeNames(yaml) {
+  const block = /^ {4}channel-types:[^\n]*\n((?: {6}[^\n]*\n)+)/m.exec(yaml)?.[1] ?? '';
+  const paymentTypeOf = Object.fromEntries([...block.matchAll(/^ {6}([A-Z0-9_]+):\s*([A-Z0-9_]+)/gm)].map((m) => [m[1], m[2]]));
+  return Object.fromEntries(shippedMethodList(yaml).data.filter((m) => m.displayName).map((m) => [paymentTypeOf[m.type], m.displayName]));
+}

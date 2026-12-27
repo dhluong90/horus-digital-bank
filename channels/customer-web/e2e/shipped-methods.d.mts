@@ -2,3 +2,5 @@
 export function shippedMethods(yaml: string): string[];
 /** The methods list payments-bff answers with this configuration: names, the way each added type is paid, and direct debits. */
 export function shippedMethodList(yaml: string): { data: { type: string; available: boolean; displayName?: string; paidLike?: string }[]; directDebits: boolean };
+/** The bank's name of each type it added, by the payment type payments uses. */
+export function paymentTypeNames(yaml: string): Record<string, string>;

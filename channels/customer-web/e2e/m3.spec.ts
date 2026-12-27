@@ -19,9 +19,17 @@ async function snap(page: Page, name: string) {
   if (keep) await page.setViewportSize(keep);
 }
 
-async function signIn(page: Page, giro = false) {
+/** SHOTS681=<folder> writes the direct-debit screens at phone width for the design review. */
+async function phone(page: Page, name: string) {
+  const folder = process.env['SHOTS681'];
+  if (!folder) return;
+  mkdirSync(folder, { recursive: true });
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: resolve(folder, `390x844-${name}.png`) });
+}
+
+async function signIn(page: Page) {
   if (!process.env['E2E_BASE_URL']) await page.request.post(`http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}/__reset`);
-  if (giro) await page.addInitScript(() => localStorage.setItem('horus.feature.giro', 'on'));
   await page.goto('/?hour=8');
   await page.getByLabel('Username').fill('satish');
   await page.getByLabel('Password').fill('Satish-demo-1');
@@ -193,20 +201,38 @@ test('an empty Upcoming says so and offers to pay a bill', async ({ page }) => {
   await snap(page, 's-13-empty');
 });
 
-test('direct debits are not offered while the feature is off', async ({ page }) => {
+test('direct debits are not offered when the bank has them off (#681)', async ({ page }) => {
+  // The same methods list, from a bank that does not offer direct debits.
+  await page.route('**/v1/payments/methods', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), directDebits: false } });
+  });
   await signIn(page);
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Upcoming payments/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Direct debits/ })).toHaveCount(0);
 });
 
+test('a customer with no direct debits reads that requests show here (#681)', async ({ page }) => {
+  await page.route('**/v1/payments/direct-debits', (route) => route.fulfill({ json: { directDebits: [] } }));
+  await signIn(page);
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^Direct debits/ })).toContainText('Who can collect from you');
+  await page.getByRole('button', { name: /^Direct debits/ }).click();
+  await expect(page.getByRole('heading', { name: 'No direct debits' })).toBeVisible();
+  await expect(page.getByText('Requests from organisations show here.')).toBeVisible();
+  await phone(page, 'direct-debits-empty');
+});
+
 test('a direct debit limit above what the organisation asked for is refused', async ({ page }) => {
-  await signIn(page, true);
+  await signIn(page);
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect(page.getByText('1 waiting for you')).toBeVisible();
+  await phone(page, 'pay-page');
   await page.getByRole('button', { name: /^Direct debits/ }).click();
   await expect(page.getByRole('heading', { name: 'Who can collect from you' })).toBeVisible();
   await snap(page, 'g-01-list');
+  await phone(page, 'direct-debits-list');
   await page.getByRole('button', { name: /Greatline Insurance/ }).click();
   await expect(page.getByText('Until you cancel it')).toBeVisible();
   await snap(page, 'g-02-request');
@@ -219,7 +245,12 @@ test('a direct debit limit above what the organisation asked for is refused', as
 });
 
 test('approve with step-up, see the debits, lower the limit without step-up, raise with step-up, cancel with step-up', async ({ page }) => {
-  await signIn(page, true);
+  // The bank refuses a command without an Idempotency-Key: every one the app sends carries one.
+  const commands: Array<{ url: string; key: string | undefined }> = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/v1\/payments\/direct-debits\//.test(r.url())) commands.push({ url: r.url(), key: r.headers()['idempotency-key'] });
+  });
+  await signIn(page);
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await page.getByRole('button', { name: /^Direct debits/ }).click();
   await page.getByRole('button', { name: /Greatline Insurance/ }).click();
@@ -230,6 +261,7 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await expect(page.getByRole('heading', { name: 'Direct debit approved' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Greatline Insurance can collect up to S$300.00 each time.')).toBeVisible();
   await snap(page, 'g-05-approved');
+  await phone(page, 'direct-debit-approved');
   await page.getByRole('button', { name: 'See my direct debits' }).click();
   await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
   await expect(page.getByText('S$92.15').first()).toBeVisible();
@@ -253,6 +285,9 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await confirm(page);
   await expect(page.getByRole('heading', { name: 'This direct debit is cancelled' })).toBeVisible({ timeout: 15_000 });
   await snap(page, 'g-08-cancelled');
+  await phone(page, 'direct-debit-cancelled');
+  expect(commands.map((c) => c.url.split(':').at(-1))).toEqual(['approve', 'set-limit', 'set-limit', 'cancel']);
+  expect(commands.every((c) => typeof c.key === 'string' && c.key.length > 0)).toBe(true);
 });
 
 /** The edge's limiter refuses before anything reaches the bank: `times` approvals, each with the wait in the header. */
@@ -270,7 +305,7 @@ async function tooManyApprovals(page: Page, seconds: number, times: number) {
   );
 }
 const openGreatline = async (page: Page) => {
-  await signIn(page, true);
+  await signIn(page);
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await page.getByRole('button', { name: /^Direct debits/ }).click();
   await page.getByRole('button', { name: /Greatline Insurance/ }).click();
