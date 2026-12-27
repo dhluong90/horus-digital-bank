@@ -596,6 +596,18 @@ class ScheduledPaymentsApiTest {
                 .andExpect(status().isUnprocessableContent());
     }
 
+    /** #723: a payment that waits for its day names its payee as it was typed, masked; one without a name says none. */
+    @Test
+    void theScheduledListNamesThePayeeMasked() throws Exception {
+        String named = pmt();
+        create(named, "SG_INTERNAL_OWN", "2026-12-21", null).andExpect(status().isCreated());
+        jdbc.sql("UPDATE pay_order SET creditor = creditor || '{\"name\":\"Lim Mei Ling\"}'::jsonb WHERE payment_id = ?").param(named).update();
+        create(pmt(), "SG_INTERNAL_OWN", "2026-12-28", null).andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/scheduled-payments").param("partyId", "C-1001").with(service())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].payeeName").value("Lim M*** L***"))
+                .andExpect(jsonPath("$.data[1].payeeName").doesNotExist());
+    }
+
     @Test
     void theChannelBffWithOnlyTheCustomerScopesReachesItsOwnCustomersEndpointsAndNoOneElses() throws Exception {
         String id = pmt();

@@ -72,7 +72,7 @@ const COOLING_ACCOUNT = '7777777777';
 // Call-back hold (#304): this payee holds the payment for a call (it stays PENDING and carries `hold`); the next one ends it HOLD_CANCELLED.
 const HOLD_ACCOUNT = '6666666666';
 const HOLD_CANCELLED_ACCOUNT = '5555555555';
-// Repeat warning (#303): this payee's payments wait for the answer, with the customer's own earlier payment (masked payee, amount, time).
+// Repeat warning (#303): this payee's payments wait for the answer, with the customer's own earlier payment (masked payee, amount, time). A bill with this reference does the same, with the biller in full.
 const DUPLICATE_ACCOUNT = '4444444444';
 // Bills, pay later, repeats (#310 to #312) and direct debits (#313, #314, contract of #509).
 const BILLERS = [
@@ -81,6 +81,7 @@ const BILLERS = [
   { billerCode: 'SUNRISE', billerName: 'Sunrise Utilities', kind: 'UTILITY', referenceRegex: '^[0-9]{10}$' },
   { billerCode: 'ISLAND', billerName: 'Island Telco', kind: 'UTILITY', referenceRegex: '^[A-Z]{2}[0-9]{8}$' },
   { billerCode: 'BAYFRONT', billerName: 'Bayfront Town Council', kind: 'UTILITY', referenceRegex: '^[0-9]{10}$' },
+  { billerCode: 'NORTHSHORE', billerName: 'Northshore Water, Gas and Electricity Services', kind: 'UTILITY', referenceRegex: '^[0-9]{10}$' },
 ];
 let instructions = [];
 let mandates = [];
@@ -179,6 +180,7 @@ function finishFast(p) {
   if (p.creditor?.accountNumber === '8888888888') Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' });
   else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
   else if (p.creditor?.accountNumber === DUPLICATE_ACCOUNT && !p.duplicateAnswered) Object.assign(p, { duplicate: { earlier: { payeeNameMasked: 'Rohan N***', amount: p.amount, createdAt: new Date(Date.now() - 4 * 60_000).toISOString() } } });
+  else if (p.billReference === DUPLICATE_ACCOUNT && !p.duplicateAnswered) Object.assign(p, { duplicate: { earlier: { payeeNameMasked: BILLERS.find((x) => x.billerCode === p.billerCode).billerName, amount: p.amount, createdAt: new Date(Date.now() - 4 * 60_000).toISOString() } } });
   else if (p.creditor?.accountNumber === HOLD_ACCOUNT) Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), contact: { phoneMasked: '+65 •••• 0001', bankName: 'Harbour Bank' } } });
   else if (p.creditor?.accountNumber === HOLD_CANCELLED_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'HOLD_CANCELLED', reasonMessage: 'The bank could not reach you in time.' });
   else if (p.creditor?.accountNumber === COOLING_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'COOLING_OFF_ACTIVE', reasonMessage: 'A new device was bound recently.', opensAt: new Date(Date.now() + 12 * 3_600_000).toISOString() });
@@ -272,6 +274,7 @@ createServer(async (req, res) => {
       const payee = payees.find((x) => x.payeeId === b.payeeId);
       const needs = payee ? payee.newPayee || b.amount.amountMinor >= SIGNING_FROM : b.amount.amountMinor >= 100000;
       p.creditor = b.creditorAccount;
+      p.billReference = b.billReference;
       p.lookup = lk;
       // Like payment-process: the pay confirms the lookup; a lookup that is already confirmed ends the payment REJECTED.
       if (lk) { p.alreadyConfirmed = lk.confirmed === true; lk.confirmed = true; lk.status = 'CONFIRMED'; }
