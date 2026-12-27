@@ -16,20 +16,26 @@ import reactor.core.publisher.Mono;
 
 /**
  * Per-caller limits on the channel routes (AP-18): commands (POST) and queries (GET) have separate budgets per
- * minute. The caller is the device id header, else the client address; the user id replaces it once the edge
- * validates tokens. The answer is a problem document with Retry-After.
+ * minute. Log-out has its own, so that a busy address cannot keep a customer signed in. The caller is the device id
+ * header, else the client address; the user id replaces it once the edge validates tokens. The answer is a problem
+ * document with Retry-After.
  */
 @Component
 class RateLimitFilter implements GlobalFilter, Ordered {
 
+    private static final String LOG_OUT = "/v1/sessions/current";
+
     private final FixedWindowRateLimiter limiter = new FixedWindowRateLimiter(Clock.systemUTC(), 60_000);
     private final int commandsPerMinute;
     private final int queriesPerMinute;
+    private final int logOutsPerMinute;
 
     RateLimitFilter(@Value("${edge.rate-limit.commands-per-minute:10}") int commandsPerMinute,
-                    @Value("${edge.rate-limit.queries-per-minute:60}") int queriesPerMinute) {
+                    @Value("${edge.rate-limit.queries-per-minute:60}") int queriesPerMinute,
+                    @Value("${edge.rate-limit.log-outs-per-minute:10}") int logOutsPerMinute) {
         this.commandsPerMinute = commandsPerMinute;
         this.queriesPerMinute = queriesPerMinute;
+        this.logOutsPerMinute = logOutsPerMinute;
     }
 
     @Override
@@ -41,7 +47,14 @@ class RateLimitFilter implements GlobalFilter, Ordered {
             var address = request.getRemoteAddress();
             caller = address == null ? "unknown" : address.getAddress().getHostAddress();
         }
-        long wait = limiter.tryAcquire((command ? "cmd:" : "qry:") + caller, command ? commandsPerMinute : queriesPerMinute);
+        long wait;
+        if (HttpMethod.DELETE.equals(request.getMethod()) && LOG_OUT.equals(request.getPath().value())) {
+            wait = limiter.tryAcquire("out:" + caller, logOutsPerMinute);
+        } else if (command) {
+            wait = limiter.tryAcquire("cmd:" + caller, commandsPerMinute);
+        } else {
+            wait = limiter.tryAcquire("qry:" + caller, queriesPerMinute);
+        }
         if (wait == 0) {
             return chain.filter(exchange);
         }
