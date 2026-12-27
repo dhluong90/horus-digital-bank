@@ -29,6 +29,23 @@ if "$repo_root/tools/apply-profile.sh" --emit-env "$tmp/order.yaml" >/dev/null 2
   echo "FAIL: warnScore above holdScore was accepted" >&2; exit 1
 fi
 grep -q SCORES_OUT_OF_ORDER "$tmp/err" || { echo "FAIL: no SCORES_OUT_OF_ORDER" >&2; exit 1; }
+# #674: the end of a hold for a check reaches the environment of payments, and a value out of bounds is refused.
+sed -e '/^heldPayment:/,/expiryHours/s/expiryHours: 24 /expiryHours: 6 /' "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/held.yaml"
+out="$("$repo_root/tools/apply-profile.sh" --emit-env "$tmp/held.yaml")"
+grep -qx HELD_PAYMENT_EXPIRY_HOURS=6 <<<"$out" || { echo "FAIL: expected HELD_PAYMENT_EXPIRY_HOURS=6 in:" >&2; echo "$out" >&2; exit 1; }
+if command -v docker >/dev/null 2>&1; then
+  printf '%s\n' "$out" > "$tmp/held.env"
+  got="$(docker compose --env-file "$tmp/held.env" -f "$repo_root/deploy/compose.yml" config --format json \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["payments"]["environment"]["HELD_PAYMENT_EXPIRY_HOURS"])')"
+  [ "$got" = 6 ] || { echo "FAIL: compose payments has HELD_PAYMENT_EXPIRY_HOURS '$got'" >&2; exit 1; }
+fi
+for bad in 0 721; do
+  sed -e "/^heldPayment:/,/expiryHours/s/expiryHours: 24 /expiryHours: $bad /" "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/heldbad.yaml"
+  if "$repo_root/tools/apply-profile.sh" --emit-env "$tmp/heldbad.yaml" >/dev/null 2>"$tmp/err"; then
+    echo "FAIL: heldPayment.expiryHours $bad was accepted" >&2; exit 1
+  fi
+  grep -q "heldPayment.expiryHours: HOURS_INVALID" "$tmp/err" || { echo "FAIL: no HOURS_INVALID for $bad" >&2; exit 1; }
+done
 # The values must reach the running service: the env file made from the 24 h profile, resolved by compose for payment-process.
 if command -v docker >/dev/null 2>&1; then
   "$repo_root/tools/apply-profile.sh" --emit-env "$tmp/h24.yaml" > "$tmp/profile.env"

@@ -20,6 +20,9 @@ export interface ActPayment {
   amount?: Money;
   createdAt?: string;
   settledAt?: string;
+  /** Only a transfer between two of the customer's own accounts names them. */
+  fromAccountId?: string;
+  toAccountId?: string;
   progress: Progress;
 }
 
@@ -61,6 +64,8 @@ export interface Receipt {
   hubReference?: string;
   bookingDate?: string;
   recall?: RecallCase;
+  /** The server's answer to whether the customer may ask for it back now; absent when it did not say. */
+  recallAllowed?: boolean;
 }
 
 export interface Alert {
@@ -117,6 +122,8 @@ export function parsePayment(v: unknown): ActPayment | undefined {
     amount: money(p['amount']),
     createdAt: str(p['createdAt']),
     settledAt: str(p['settledAt']),
+    fromAccountId: str(p['fromAccountId']),
+    toAccountId: str(p['toAccountId']),
     progress: { headline: str(pr?.['headline']) ?? '', detail: str(pr?.['detail']) ?? '' },
   });
 }
@@ -163,11 +170,16 @@ export function parseRecall(v: unknown): RecallCase | undefined {
   return only<RecallCase>({ recallId, status, caseReference: str(r['caseReference']), requestedAt: str(r['requestedAt']), decidedAt: str(r['decidedAt']), answeredAt: str(r['answeredAt']) });
 }
 
+const allowed = (v: unknown): boolean | undefined => {
+  const a = obj(v)?.['allowed'];
+  return typeof a === 'boolean' ? a : undefined;
+};
+
 export function parseReceipt(raw: unknown): Receipt | undefined {
   const r = obj(raw);
   const payment = parsePayment(r?.['payment']);
   if (!r || !payment) return undefined;
-  return only<Receipt>({ payment, fromAccountId: str(r['fromAccountId']), hubReference: str(r['hubReference']), bookingDate: str(r['bookingDate']), recall: parseRecall(r['recall']) });
+  return only<Receipt>({ payment, fromAccountId: str(r['fromAccountId']), hubReference: str(r['hubReference']), bookingDate: str(r['bookingDate']), recall: parseRecall(r['recall']), recallAllowed: allowed(r['recallOptions']) });
 }
 
 export function parseAlerts(raw: unknown): AlertPage {

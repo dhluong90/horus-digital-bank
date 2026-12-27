@@ -58,6 +58,12 @@ class BeanConfig {
         return RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
     }
 
+    /** The only client for the payments service: every state in its answers is the one the customer may see (#661). */
+    private static RestClient paymentsClient(ProcessProperties props) {
+        return client(props.paymentsUrl(), props).mutate()
+                .requestInterceptor(new com.horus.bap.paymentsbff.adapter.out.payments.CustomerStateInterceptor()).build();
+    }
+
     @Bean
     com.horus.bap.paymentsbff.application.port.out.TokenExchange tokenExchange(ProcessProperties props, TokenExchangeProperties exchange, ObjectMapper json) {
         // No retry and no cache (ADR-0011): one try, 1 s to connect, 2 s to answer.
@@ -82,7 +88,7 @@ class BeanConfig {
 
     @Bean
     PaymentsGateway paymentsGateway(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
-        return new RestPaymentsGateway(client(props.paymentsUrl(), props), json, tokens);
+        return new RestPaymentsGateway(paymentsClient(props), json, tokens);
     }
 
     @Bean
@@ -140,7 +146,7 @@ class BeanConfig {
 
     @Bean
     ProxyRegistrationsGateway proxyRegistrationsGateway(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
-        return new RestProxyRegistrationsGateway(client(props.paymentsUrl(), props), json, tokens);
+        return new RestProxyRegistrationsGateway(paymentsClient(props), json, tokens);
     }
 
     @Bean
@@ -152,7 +158,7 @@ class BeanConfig {
     @Bean
     com.horus.bap.paymentsbff.application.port.out.DirectDebitsGateway directDebitsGateway(ProcessProperties props, ObjectMapper json,
                                                                                             ServiceTokenProvider tokens) {
-        return new com.horus.bap.paymentsbff.adapter.out.payments.RestDirectDebitsGateway(client(props.paymentsUrl(), props), json, tokens);
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestDirectDebitsGateway(paymentsClient(props), json, tokens);
     }
 
     @Bean
@@ -165,13 +171,13 @@ class BeanConfig {
     @Bean
     com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway scheduledPaymentsGateway(ProcessProperties props, ObjectMapper json,
                                                                                                        ServiceTokenProvider tokens) {
-        return new com.horus.bap.paymentsbff.adapter.out.payments.RestScheduledPaymentsGateway(client(props.paymentsUrl(), props), json, tokens);
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestScheduledPaymentsGateway(paymentsClient(props), json, tokens);
     }
 
     @Bean
     com.horus.bap.paymentsbff.application.port.out.OverseasGateway overseasGateway(ProcessProperties props, ObjectMapper json,
                                                                                     ServiceTokenProvider tokens) {
-        return new com.horus.bap.paymentsbff.adapter.out.payments.RestOverseasGateway(client(props.paymentsUrl(), props), json, tokens);
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestOverseasGateway(paymentsClient(props), json, tokens);
     }
 
     @Bean
@@ -183,7 +189,7 @@ class BeanConfig {
     @Bean
     com.horus.bap.paymentsbff.application.port.out.MoneyLocksGateway moneyLocksGateway(ProcessProperties props, ObjectMapper json,
                                                                                          ServiceTokenProvider tokens) {
-        return new com.horus.bap.paymentsbff.adapter.out.payments.RestMoneyLocksGateway(client(props.paymentsUrl(), props), json, tokens);
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestMoneyLocksGateway(paymentsClient(props), json, tokens);
     }
 
     @Bean
@@ -196,13 +202,13 @@ class BeanConfig {
     @Bean
     com.horus.bap.paymentsbff.application.port.out.ActivityGateway activityGateway(ProcessProperties props, ObjectMapper json,
                                                                                     ServiceTokenProvider tokens) {
-        return new com.horus.bap.paymentsbff.adapter.out.payments.RestActivityGateway(client(props.paymentsUrl(), props), json, tokens);
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestActivityGateway(paymentsClient(props), json, tokens);
     }
 
     @Bean
     com.horus.bap.paymentsbff.application.port.out.CustomerLimitsGateway customerLimitsGateway(ProcessProperties props, ObjectMapper json,
                                                                                                 ServiceTokenProvider tokens) {
-        return new com.horus.bap.paymentsbff.adapter.out.payments.RestCustomerLimitsGateway(client(props.paymentsUrl(), props), json, tokens);
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestCustomerLimitsGateway(paymentsClient(props), json, tokens);
     }
 
     @Bean
@@ -218,7 +224,7 @@ class BeanConfig {
     }
 
     @Bean
-    PaymentEventListener paymentEventListener(ObjectMapper json, PaymentUpdates updates) {
-        return new PaymentEventListener(json, updates);
+    PaymentEventListener paymentEventListener(ObjectMapper json, PaymentUpdates updates, PaymentProcess process, MethodsProperties methods) {
+        return new PaymentEventListener(json, updates, process, new com.horus.bap.paymentsbff.domain.model.PaymentTypes(methods.proxyPaymentTypes()));
     }
 }

@@ -54,8 +54,10 @@ export function hubRows(methods: readonly PayMethod[] | null, options: { giro?: 
       return row ? [m.available ? row : { ...row, live: false, sub: 'pay.unavailable' as MessageKey }] : [];
     });
   // Direct debits are offered only when the feature is switched on (it follows a contract still in review).
-  // Two payment types draw one screen: the row appears once, at the first of them.
-  const once = fromBank.filter((r, i) => fromBank.findIndex((x) => x.id === r.id) === i);
+  // Two payment types draw one screen: the row appears once, at the first of them, and can be used when either type can.
+  const once = fromBank
+    .filter((r, i) => fromBank.findIndex((x) => x.id === r.id) === i)
+    .map((r) => fromBank.find((x) => x.id === r.id && x.live) ?? r);
   return [...once, ...ALWAYS.map((id) => ROWS[id]), ...(options.giro ? [ROWS.giro] : [])];
 }
 

@@ -30,7 +30,7 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
             "QR_PAYLOAD_INVALID", "QR_PROXY_TYPE_UNSUPPORTED", "PROXY_LOOKUP_MISMATCH", "NAME_CHECK_REQUIRED", "PROXY_LOOKUP_EXPIRED",
             "PROXY_LOOKUP_NOT_FOUND", "PAYMENT_TYPE_SUSPENDED", "DIGITAL_PAYMENTS_FROZEN", "PAYMENT_BLOCKED",
             "SCHEDULE_NOT_ALLOWED", "EXECUTION_DATE_IN_PAST", "EXECUTION_DATE_TOO_FAR", "STANDING_INSTRUCTION_STOPPED",
-            "BILLER_REFERENCE_INVALID");
+            "BILLER_REFERENCE_INVALID", "PROXY_KIND_NOT_ALLOWED");
     static final String REFUSED = "REFUSED";
 
     private final RestClient client;
@@ -45,12 +45,12 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     record OrderReply(String paymentId, String status, Boolean hubPending, SubmissionReply submission, String reasonCode,
-                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil) {
+                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil, Instant holdEndsAt) {
         Order toOrder() {
             return new Order(paymentId, status, Boolean.TRUE.equals(hubPending), submission == null ? null : submission.state(),
                     submission == null ? null : submission.submittedAt(), reasonCode, reasonMessage, isoReasonCode,
                     projectedDailyTotal == null ? null : projectedDailyTotal.toMoney(),
-                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil());
+                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil(), holdEndsAt);
         }
     }
 
@@ -206,13 +206,19 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
-    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
-        return post(BASE + "/" + paymentId + ":hold-for-review", tenantId, key, Map.of("reviewCaseId", reviewCaseId));
+    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision) {
+        return post(BASE + "/" + paymentId + ":hold-for-review", tenantId, key,
+                waitsForDecision ? Map.of("reviewCaseId", reviewCaseId, "waitsForDecision", true) : Map.of("reviewCaseId", reviewCaseId));
     }
 
     @Override
     public Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId) {
         return post(BASE + "/" + paymentId + ":block", tenantId, key, Map.of("reasonCode", reasonCode, "reviewCaseId", reviewCaseId));
+    }
+
+    @Override
+    public Outcome endUndecided(String tenantId, String key, String paymentId, String reasonCode) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":block", tenantId, key, Map.of("reasonCode", reasonCode, "onlyIfHeld", true)));
     }
 
     @Override

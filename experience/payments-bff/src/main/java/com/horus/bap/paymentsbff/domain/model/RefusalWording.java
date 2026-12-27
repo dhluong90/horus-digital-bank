@@ -21,6 +21,7 @@ public final class RefusalWording {
             Map.entry("PROXY_LOOKUP_MISMATCH", "The name no longer matches. Nothing was sent. Check the name again."),
             Map.entry("PROXY_LOOKUP_EXPIRED", "The name check timed out. Nothing was sent. Check the name again."),
             Map.entry("NAME_CHECK_REQUIRED", "Check the name before you pay."),
+            Map.entry("PROXY_KIND_NOT_ALLOWED", "This kind of payment does not take that PayNow payee. Nothing was sent. Choose another way to pay."),
             Map.entry("NAME_MISMATCH", "The name does not match the account. No money moved. Check the name and try again."),
             Map.entry("LIMIT_EXCEEDED", "This payment is over your limit. No money moved. Lower the amount or change your limit in Settings."),
             Map.entry("PER_PAYMENT_LIMIT_EXCEEDED", "This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount."),
@@ -32,7 +33,6 @@ public final class RefusalWording {
             Map.entry("HOLD_CANCELLED", "This payment was cancelled. No money moved. Contact us if you need help."),
             Map.entry("PAYMENT_TYPE_SUSPENDED", "This payment type is not available right now. Nothing was sent. Try another way to pay."),
             Map.entry("DIGITAL_PAYMENTS_FROZEN", "Payments are switched off on this account. Nothing was sent. Contact us to switch them on."),
-            Map.entry("PAYMENT_BLOCKED", "This payment cannot be made right now. Nothing was sent. Contact us if you need help."),
             Map.entry("DUPLICATE_DECLINED", "You chose not to send it again. Nothing was sent and no money moved."),
             Map.entry("DUPLICATE_NOT_CONFIRMED", "We did not hear from you, so the payment was not sent. No money moved. Start it again if you still want it."),
             Map.entry("STEP_UP_EXPIRED", "The confirmation timed out. No money moved. Start the payment again."),
@@ -59,12 +59,6 @@ public final class RefusalWording {
             Map.entry("CREDITOR_KIND_NOT_ALLOWED", "This payment cannot be sent to that kind of beneficiary. Nothing was sent. Try another way to pay."),
             Map.entry("FX_QUOTE_NOT_APPLICABLE", "A rate is not needed for this payment. Nothing was sent."),
             Map.entry("BENEFICIARY_INCOMPLETE", "Some details of the person you are paying are missing. Nothing was sent."));
-
-    /**
-     * Codes of a screening outcome. The customer is told only that the payment cannot be made and to contact the bank: never that a screen
-     * ran, which party or list, or what it found. They keep the code {@link #DECLINED}, so the word "screening" never reaches the app.
-     */
-    private static final Set<String> SCREENING = Set.of("NOT_SCREENED", "SCREENING_UNAVAILABLE", "SCREENING_NAME_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED", "SANCTIONS_HIT");
 
     /** Shown for any code without fixed wording. Never names the cause. */
     public static final String GENERIC = "The payment could not be completed. No money moved. Please contact us if you need help.";
@@ -115,9 +109,6 @@ public final class RefusalWording {
 
     /** The customer message for a refusal code: fixed wording, else the generic text. Never the raw code or upstream text. */
     public static String forCustomer(String reasonCode) {
-        if (reasonCode != null && SCREENING.contains(reasonCode)) {
-            return WORDS.get("PAYMENT_BLOCKED");
-        }
         return of(reasonCode).orElse(GENERIC);
     }
 

@@ -412,6 +412,41 @@
       ]
     },
     {
+      "name": "svc:payments.held-decisions",
+      "protocol": "openid-connect",
+      "description": "Operator scope (#676, D-149). Proposes, reads and decides on payments held for a check (two people). Payments-operator client only, for makers and checkers. Adds linked_customer_id, as the recall scope does.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "linked_customer_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "linked_customer_id",
+            "claim.name": "linked_customer_id",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payments.screening-exempt",
       "protocol": "openid-connect",
       "description": "Service token scope (#309, D-110). Records that an own-account payment skipped name screening. Held by payment-process-svc only, never by a BFF client.",
@@ -1329,6 +1364,7 @@
         "payments:operator",
         "svc:payments.callback-ops",
         "svc:payments.recall-approve",
+        "svc:payments.held-decisions",
         "svc:payments.ops.read",
         "svc:payments.ops.make",
         "svc:payments.ops.check"
@@ -1541,6 +1577,13 @@
     },
     {
       "clientScope": "svc:payments.recall-approve",
+      "roles": [
+        "payments-ops-maker",
+        "payments-ops-checker"
+      ]
+    },
+    {
+      "clientScope": "svc:payments.held-decisions",
       "roles": [
         "payments-ops-maker",
         "payments-ops-checker"

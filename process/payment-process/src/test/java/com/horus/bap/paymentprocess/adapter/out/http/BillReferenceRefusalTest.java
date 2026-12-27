@@ -11,4 +11,10 @@ class BillReferenceRefusalTest {
     void aWrongBillReferenceIsARefusalOfTheOrderNotAnIncident() {
         assertThat(RestOrdersV2Gateway.PROXY_REFUSALS).contains("BILLER_REFERENCE_INVALID");
     }
+
+    /** #695: a PayNow kind the payment type does not take is refused when the order is created, so the case ends REFUSED. */
+    @Test
+    void aPayeeKindTheTypeDoesNotTakeIsARefusalOfTheOrderNotAnIncident() {
+        assertThat(RestOrdersV2Gateway.PROXY_REFUSALS).contains("PROXY_KIND_NOT_ALLOWED");
+    }
 }
