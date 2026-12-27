@@ -31,6 +31,8 @@ export interface RefusalProps {
   onChange: () => void;
   /** Start the payment again; defaults to `onChange`. */
   onAgain?: (() => void) | undefined;
+  /** Pay someone else: the refused payee, saved or typed, is not kept; defaults to `onAgain`. */
+  onChoosePayee?: (() => void) | undefined;
   onExit: () => void;
   /** Opens Money Lock from the refusal about locked money. */
   onOpenMoneyLock?: (() => void) | undefined;
@@ -95,6 +97,7 @@ const LABEL: Record<Step, MessageKey> = {
   change: 'reject.change',
   again: 'reject.again',
   checkAgain: 'reject.checkAgain',
+  choosePayee: 'reject.choosePayee',
   scanAgain: 'reject.scanAgain',
   payAgain: 'reject.holdAgain',
   moneyLock: 'ml.refusal.open',
@@ -112,6 +115,8 @@ function handlerOf(action: Step, p: RefusalProps): () => void {
     case 'scanAgain':
     case 'payAgain':
       return p.onAgain ?? p.onChange;
+    case 'choosePayee':
+      return p.onChoosePayee ?? p.onAgain ?? p.onChange;
     case 'moneyLock':
       return p.onOpenMoneyLock ?? p.onExit;
     case 'changeLimit':

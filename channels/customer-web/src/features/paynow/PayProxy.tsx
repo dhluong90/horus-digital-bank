@@ -41,12 +41,14 @@ const METHOD_OF_TYPE: Record<string, ProxyMethod> = { MOBILE: 'PAYNOW_MOBILE', N
 const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED', 'PROXY_LOOKUP_EXPIRED'];
 
 /** Pay a PayNow proxy or a scanned QR: check the name, then amount, review and pay; the server confirms the lookup. */
-export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const configured = mode === 'proxy' ? (paymentType ?? null) : null;
   const title = configured?.name ?? t(mode === 'qr' ? 'qr.title' : 'pn.title');
   const methods = configured?.proxyMethods ?? PROXY_METHODS;
   const [from, setFrom] = useSource(accounts);
   const currency = from?.balance.currency ?? 'SGD';
+  /** The saved payee being paid, until the customer chooses another one. */
+  const [payee, setPayee] = useState(savedPayee);
   const [step, setStep] = useState<Step>('to');
   const [draft, setDraft] = useState<ProxyDraft>({ method: METHOD_OF_TYPE[payee?.proxyType ?? ''] ?? methods[0] ?? 'PAYNOW_MOBILE', text: '' });
   const [qrText, setQrText] = useState('');
@@ -103,6 +105,19 @@ export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMon
     if (!fixed) setText('');
     setStep('to');
     if (payee?.proxyValue) setTimeout(check, 0);
+  };
+  /** The bank does not take this payee: an empty entry step, without the saved payee or the scanned code, which would be refused again. */
+  const choosePayee = () => {
+    lookupKey.current = null;
+    intentKey.current = null;
+    setPayee(null);
+    setDraft({ method: methods[0] ?? 'PAYNOW_MOBILE', text: '' });
+    setQrText('');
+    setLookup(null);
+    setPaymentId(null);
+    setRejection(null);
+    setText('');
+    setStep('to');
   };
   /** Back to the amount for the same payee, as a new intent, after a fresh name check. */
   const changeAmount = (next = '') => {
@@ -274,6 +289,7 @@ export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMon
           onSend={changeAmount}
           onChange={() => changeAmount()}
           onAgain={restart}
+          onChoosePayee={choosePayee}
           onExit={onExit}
           onOpenMoneyLock={onOpenMoneyLock}
           onOpenLimits={onOpenLimits}
