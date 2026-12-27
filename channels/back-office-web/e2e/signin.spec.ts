@@ -23,6 +23,27 @@ test('a viewer who opens the limits address is refused by the API, not only by t
   await expect(page.getByTestId('blocked').first()).toContainText('Blocked');
 });
 
+test('a viewer is not told that nothing waits for approval: no count on Home, and Approvals is blocked', async ({ page }) => {
+  await signInAs(page, 'mei');
+  await expect(page.getByTestId('count-match')).toBeVisible();
+  await expect(page.getByTestId('count-approvals')).toHaveCount(0);
+  await expect(page.getByText(/waiting for (approval|a second person)/i)).toHaveCount(0);
+  await page.goto('/approvals');
+  await expect(page.getByTestId('blocked')).toHaveText(/Blocked.*Your role does not open this area/);
+  await expect(page.getByText(/Nothing waits|waiting for a second person/)).toHaveCount(0);
+});
+
+test('approvals that could not be read show no count and no all-done message', async ({ page }) => {
+  await page.route('**/api/v1/payment-blocks', (route) => route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ title: 'Unavailable', status: 503 }) }));
+  await page.route(/\/api\/v1\/(bank-limit-changes|kill-switch-changes)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await signInAs(page, 'daniel');
+  await expect(page.getByTestId('count-repair')).not.toHaveText('—');
+  await expect(page.getByTestId('count-approvals')).toHaveText('—');
+  await page.goto('/approvals');
+  await expect(page.getByRole('main').getByRole('alert').first()).toBeVisible();
+  await expect(page.getByText(/Nothing waits|0 waiting/)).toHaveCount(0);
+});
+
 test('a reload returns to the same screen without a form, and sign-out ends the session', async ({ page }) => {
   await signInAs(page, 'daniel', '/approvals');
   await expect(page).toHaveURL(/\/approvals$/);
