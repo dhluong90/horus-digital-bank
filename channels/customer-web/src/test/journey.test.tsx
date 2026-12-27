@@ -300,6 +300,32 @@ describe('the Pay page follows what the bank configures (#681, #682)', () => {
     expect(screen.queryByText(/Some may be missing here/)).toBeNull();
   }, 15_000);
 
+  it('keeps the rows, the message and the focus while the ways to pay are read again, then moves on to the title', async () => {
+    let answer: (() => void) | null = null;
+    let hold = false;
+    server.use(http.get('*/v1/payments/methods', async () => {
+      if (!hold) return HttpResponse.json({ status: 403, code: 'SERVICE_UNAVAILABLE' }, { status: 403 });
+      await new Promise<void>((ok) => { answer = ok; });
+      return HttpResponse.json(bank.methods);
+    }));
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    await waitFor(() => expect(again).toHaveAttribute('aria-disabled', 'false'));
+    hold = true;
+    await user.click(again);
+    expect(await screen.findByRole('button', { name: 'Trying again' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: /To an account number/ })).toBeEnabled();
+    expect(screen.getByText(/Some may be missing here/)).toBeInTheDocument();
+    await waitFor(() => expect(answer).not.toBeNull());
+    answer!();
+    expect(await screen.findByRole('button', { name: /Direct debits/ })).toBeEnabled();
+    expect(screen.queryByText(/Some may be missing here/)).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Pay' })).toHaveFocus();
+  }, 15_000);
+
   it('does not offer direct debits when the bank has them off', async () => {
     server.use(http.get('*/v1/payments/methods', () => HttpResponse.json({ ...bank.methods, directDebitsOffered: false })));
     const user = userEvent.setup();

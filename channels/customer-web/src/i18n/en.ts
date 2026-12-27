@@ -58,6 +58,7 @@ export const en = {
   'pay.unavailable': 'Not available at your bank',
   'pay.loading': 'Loading',
   'pay.unread': 'We could not load all ways to pay. Some may be missing here.',
+  'pay.unread.reading': 'Trying again',
   'soon.title': 'Coming in the next release',
   'soon.body': 'This part of the app is on its way. Moving money between your accounts works today.',
   'soon.activity': 'Your payments will be listed here, newest first.',
