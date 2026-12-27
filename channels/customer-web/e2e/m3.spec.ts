@@ -189,6 +189,7 @@ test('a scheduled payment refused on the day says nothing was sent', async ({ pa
   await expect(page.getByText('Nothing was sent. Your limit is S$200.00 a day.')).toBeVisible();
   await expect(page.getByText(/scam|fraud|risk/i)).toHaveCount(0);
   await snap(page, 's-12-not-sent');
+  await phone(page, 'scheduled-payment-not-sent');
 });
 
 test('an empty Upcoming says so and offers to pay a bill', async ({ page }) => {

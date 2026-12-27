@@ -382,7 +382,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
     return (
       <Outcome
         kicker={t('up.day.kicker')}
-        icon="clock"
+        icon="info"
         title={t('up.day.title')}
         sub={why}
         rows={[
