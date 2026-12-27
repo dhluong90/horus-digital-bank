@@ -77,6 +77,10 @@ class HeldPaymentEndApiTest {
     static final RequestPostProcessor BFF = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
             new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
 
+    /** A caller with the wide scope only, such as a customer app's client. */
+    static final RequestPostProcessor APP = jwt().jwt(j -> j.claim("tenant_id", "bank-a"))
+            .authorities(new SimpleGrantedAuthority("SCOPE_payments:read"));
+
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired OrderV2UseCase orders;
@@ -133,6 +137,8 @@ class HeldPaymentEndApiTest {
 
         mvc.perform(get(ORDERS + id).with(BFF).header("X-Customer-Id", "C-1001")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PENDING_REVIEW")).andExpect(jsonPath("$.holdEndsAt").doesNotExist());
+        mvc.perform(get(ORDERS + id).with(APP)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_REVIEW")).andExpect(jsonPath("$.holdEndsAt").doesNotExist());
     }
 
     @Test
@@ -163,12 +169,25 @@ class HeldPaymentEndApiTest {
     void theEndNeverUndoesADecisionThatCameFirst() throws Exception {
         String id = pmt("D1");
         held(id);
-        heldAgo(id, Duration.ofHours(7));
         letGo(id);
+        heldAgo(id, Duration.ofHours(7));
 
         endUndecided(id, "e-after").andExpect(status().isConflict());
 
         assertThat(state(id)).isEqualTo("VALIDATED");
+    }
+
+    @Test
+    void aHoldThatHasReachedItsEndCannotBeLetGo() throws Exception {
+        String id = pmt("G1");
+        held(id);
+        heldAgo(id, Duration.ofHours(6).plusSeconds(1));
+
+        send(ORDERS + id + ":clear-review", "r-late", "{\"reviewCaseId\":\"rc-1\"}").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_STATE_CONFLICT"));
+        assertThat(state(id)).isEqualTo("PENDING_REVIEW");
+
+        endUndecided(id, "e-then").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("BLOCKED"));
     }
 
     @Test
@@ -181,33 +200,45 @@ class HeldPaymentEndApiTest {
         endUndecided(id, "e-old").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("BLOCKED"));
     }
 
-    /** The end and a release reach payments at the same moment: one of them wins, never both. */
+    /** A release and the end meet at the moment the hold ends: one of them wins, never both. The end is asked for until the hold is over. */
     @Test
     void ofAReleaseAndTheEndAtOnceExactlyOneWins() throws Exception {
-        for (int round = 0; round < 5; round++) {
+        for (int round = 0; round < 6; round++) {
             String id = pmt("F" + round);
             held(id);
-            heldAgo(id, Duration.ofHours(7));
+            jdbc.sql("UPDATE pay_held_payment SET ends_at = clock_timestamp() + interval '150 milliseconds' WHERE payment_id = :p").param("p", id).update();
+            long releaseAfterMillis = 50L * round; // rounds 0 to 2 before the end, 3 at it, 4 and 5 after it
             CountDownLatch start = new CountDownLatch(1);
-            Callable<Integer> release = () -> {
+            Callable<Boolean> release = () -> {
                 start.await();
+                Thread.sleep(releaseAfterMillis);
                 try {
                     letGo(id);
-                    return 200;
+                    return true;
                 } catch (ProblemException e) {
-                    return e.status();
+                    assertThat(e.status()).isEqualTo(409);
+                    return false;
                 }
             };
-            Callable<Integer> end = () -> {
+            Callable<Boolean> end = () -> {
                 start.await();
-                return endUndecided(id, "e-" + id).andReturn().getResponse().getStatus();
+                Instant giveUp = Instant.now().plusSeconds(20);
+                while (Instant.now().isBefore(giveUp)) {
+                    if (endUndecided(id, "e-" + id).andReturn().getResponse().getStatus() == 200) {
+                        return true;
+                    }
+                    if (!"PENDING_REVIEW".equals(state(id))) {
+                        return false;
+                    }
+                }
+                throw new AssertionError("the hold never ended");
             };
             try (var pool = Executors.newFixedThreadPool(2)) {
-                List<Future<Integer>> answers = List.of(pool.submit(release), pool.submit(end));
+                Future<Boolean> released = pool.submit(release);
+                Future<Boolean> ended = pool.submit(end);
                 start.countDown();
-                List<Integer> codes = List.of(answers.get(0).get(), answers.get(1).get());
-                assertThat(codes).containsExactlyInAnyOrder(200, 409);
-                assertThat(state(id)).isEqualTo(codes.get(0) == 200 ? "VALIDATED" : "BLOCKED");
+                assertThat(released.get()).isNotEqualTo(ended.get());
+                assertThat(state(id)).isEqualTo(released.get() ? "VALIDATED" : "BLOCKED");
             }
         }
     }
