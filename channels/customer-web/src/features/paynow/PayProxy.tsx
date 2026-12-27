@@ -180,6 +180,7 @@ export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMon
     case 'amount':
       return (
         <PayAmount
+          title={configured?.name}
           name={shownName}
           sub={lookup?.proxyValueMasked ?? ''}
           from={from}
@@ -215,6 +216,7 @@ export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMon
           name={shownName}
           masked={lookup.proxyValueMasked}
           mode={mode}
+          typeName={configured?.name}
           paymentType={configured?.type ?? (mode === 'qr' ? 'SGQR' : 'PAYNOW_PROXY')}
           amount={amount}
           reference={qr?.reference}
@@ -246,6 +248,7 @@ export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMon
           amount={amount}
           name={shownName}
           rows={[
+            ...(configured ? [[t('pn.rowType'), configured.name] as const] : []),
             [t(mode === 'qr' ? 'qr.rowFor' : 'pn.rowTo'), lookup?.proxyValueMasked ?? ''],
             [t('acct.rowFrom'), `${from.name} ••• ${from.maskedNumber}`],
           ]}
@@ -266,6 +269,7 @@ export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMon
           rejection={rejection}
           amount={amount}
           toName={shownName}
+          typeName={configured?.name}
           amountEditable={!fixed}
           onSend={changeAmount}
           onChange={() => changeAmount()}
@@ -285,6 +289,8 @@ function Review(props: {
   masked: string;
   mode: Mode;
   paymentType: string;
+  /** The bank's name of a type it added; the built-in types show none. */
+  typeName: string | undefined;
   amount: { currency: string; amountMinor: number };
   reference: string | undefined;
   lookup: ProxyLookup;
@@ -350,6 +356,7 @@ function Review(props: {
         <MoneyDisplay money={amount} className="big disp" />
         <dl className="jrows">
           <Row k={t('acct.rowTo')} v={props.name} />
+          {props.typeName ? <Row k={t('pn.rowType')} v={props.typeName} /> : null}
           <Row k={t(props.mode === 'qr' ? 'qr.rowFor' : 'pn.rowTo')} v={props.masked} />
           {props.reference ? <Row k={t('receipt.reference')} v={props.reference} /> : null}
           <SourceRow account={from} many={props.many} onPick={props.onPickSource} />

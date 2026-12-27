@@ -241,10 +241,10 @@ class CustomerRoutesApiTest {
                 .andExpect(jsonPath("$.data[0].type").value("OWN_TRANSFER")).andExpect(jsonPath("$.data[0].available").value(true))
                 .andExpect(jsonPath("$.data[1].type").value("SG_FAST_ACCOUNT")).andExpect(jsonPath("$.data[1].available").value(true))
                 .andExpect(jsonPath("$.data[2].type").value("PAYNOW_PROXY")).andExpect(jsonPath("$.data[2].available").value(false))
-                .andExpect(jsonPath("$.data[3].type").value("SGQR")).andExpect(jsonPath("$.data[3].available").value(false))
-                .andExpect(jsonPath("$.data[4].type").value("SG_XB_PAYNOW")).andExpect(jsonPath("$.data[4].available").value(false))
-                .andExpect(jsonPath("$.data[5].type").value("SG_SWIFT_OUT")).andExpect(jsonPath("$.data[5].available").value(true))
-                .andExpect(jsonPath("$.data[6].type").value("FAMILY_ALLOWANCE")).andExpect(jsonPath("$.data[6].available").value(true));
+                .andExpect(jsonPath("$.data[4].type").value("SGQR")).andExpect(jsonPath("$.data[4].available").value(false))
+                .andExpect(jsonPath("$.data[5].type").value("SG_XB_PAYNOW")).andExpect(jsonPath("$.data[5].available").value(false))
+                .andExpect(jsonPath("$.data[6].type").value("SG_SWIFT_OUT")).andExpect(jsonPath("$.data[6].available").value(true))
+                .andExpect(jsonPath("$.data[3].type").value("FAMILY_ALLOWANCE")).andExpect(jsonPath("$.data[3].available").value(true));
     }
 
     /** #682: a type the bank added carries its own name and the known way it is paid; the app has its own words for the built-in ones. */
@@ -252,9 +252,9 @@ class CustomerRoutesApiTest {
     void aTypeAddedByConfigurationCarriesTheBanksNameAndTheWayItIsPaid() throws Exception {
         when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("SG_FAMILY_ALLOWANCE", true));
         mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.data[6].displayName").value("Family allowance"))
-                .andExpect(jsonPath("$.data[6].paidLike").value("PAYNOW_PROXY"))
-                .andExpect(jsonPath("$.data[6].proxyMethods").value(org.hamcrest.Matchers.contains("PAYNOW_MOBILE")))
+                .andExpect(jsonPath("$.data[3].displayName").value("Family allowance"))
+                .andExpect(jsonPath("$.data[3].paidLike").value("PAYNOW_PROXY"))
+                .andExpect(jsonPath("$.data[3].proxyMethods").value(org.hamcrest.Matchers.contains("PAYNOW_MOBILE")))
                 .andExpect(jsonPath("$.data[2].proxyMethods").doesNotExist())
                 .andExpect(jsonPath("$.data[2].displayName").doesNotExist())
                 .andExpect(jsonPath("$.data[2].paidLike").doesNotExist());

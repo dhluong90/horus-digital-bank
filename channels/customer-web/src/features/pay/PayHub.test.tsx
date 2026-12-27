@@ -104,8 +104,8 @@ describe('PayHub with the ways to pay the bank ships (#680)', () => {
   const NO_SCREEN: Record<string, string> = {};
   const screenRows = (type: string) => ids([{ type, available: true }]).filter((id) => !ids([]).includes(id));
 
-  it('draws one Overseas row, after the ways to pay in Singapore, then Family allowance and direct debits', () => {
-    expect(ids(list.data, list.directDebitsOffered)).toEqual(['transfer', 'account', 'paynow', 'qr', 'overseas', 'FAMILY_ALLOWANCE', 'payees', 'receive', 'bills', 'upcoming', 'giro']);
+  it('draws Family allowance right after PayNow, one Overseas row after the ways to pay in Singapore, and direct debits last', () => {
+    expect(ids(list.data, list.directDebitsOffered)).toEqual(['transfer', 'account', 'paynow', 'FAMILY_ALLOWANCE', 'qr', 'overseas', 'payees', 'receive', 'bills', 'upcoming', 'giro']);
   });
 
   it('has a screen for every type, or a reason why not', () => {

@@ -55,14 +55,18 @@ test('pay a mobile number from Family allowance, and track it to the end', async
   await expect(page.getByRole('heading', { name: 'Family allowance' })).toBeVisible();
   await phone(page, 'family-allowance-name');
   await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('heading', { name: 'Family allowance' })).toBeVisible();
   await type(page, '400');
+  await phone(page, 'family-allowance-amount');
   await page.getByRole('button', { name: 'Review' }).click();
+  await expect(page.getByText('Family allowance', { exact: true })).toBeVisible();
   await phone(page, 'family-allowance-review');
   const sent = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/payments');
   await page.getByRole('button', { name: 'Send S$400.00' }).click();
   expect((await sent).postDataJSON()).toMatchObject({ type: 'FAMILY_ALLOWANCE', amount: { currency: 'SGD', amountMinor: 40000 } });
   await expect(page.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('NUR A** S**').first()).toBeVisible();
+  await expect(page.getByText('Family allowance', { exact: true })).toBeVisible();
   await phone(page, 'family-allowance-sent');
 });
 
@@ -70,7 +74,7 @@ test('Family allowance above its limit for one payment is refused, and nothing i
   await signIn(page);
   await payFamilyAllowance(page, '600');
   await page.getByRole('button', { name: 'Send S$600.00' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('above your limit for one payment', { timeout: 15_000 });
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('S$600 is above your Family allowance limit', { timeout: 15_000 });
   await expect(page.getByText(/Nothing was sent/)).toBeVisible();
   await phone(page, 'family-allowance-refused');
 });
