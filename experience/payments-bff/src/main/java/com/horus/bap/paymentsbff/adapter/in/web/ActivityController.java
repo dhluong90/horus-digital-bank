@@ -113,6 +113,9 @@ class ActivityController {
         for (JsonNode inProgress : page.path("inProgress")) {
             addWords(inProgress);
         }
+        for (JsonNode notSent : page.path("notSent")) {
+            addWords(notSent.path("payment"));
+        }
         return noStore(page);
     }
 

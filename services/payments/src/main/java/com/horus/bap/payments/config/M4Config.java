@@ -69,8 +69,8 @@ class M4Config {
     }
 
     @Bean
-    OrderReferences orderReferences(JdbcClient jdbc) {
-        return new JdbcOrderReferences(jdbc);
+    OrderReferences orderReferences(JdbcClient jdbc, PaymentsProperties props) {
+        return new JdbcOrderReferences(jdbc, ZoneId.of(props.businessZone()));
     }
 
     @Bean

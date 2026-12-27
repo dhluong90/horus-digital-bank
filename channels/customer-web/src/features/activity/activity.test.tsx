@@ -109,6 +109,49 @@ describe('a payment that came back (#658)', () => {
   });
 });
 
+describe('payments that were not sent stay in the list (#752)', () => {
+  const gone = (n: number, payeeName: string, at: string) => ({ at, payment: { ...payment, paymentId: `pmt_${String(n).padStart(26, '0')}`, payeeName, status: 'REJECTED', createdAt: at, settledAt: undefined, progress: { headline: 'Not sent', detail: 'The payment was not sent and no money moved.' } } });
+  const card = (n: number, postedAt: string) => ({ entryId: `c${n}`, direction: 'DEBIT', amount: sgd(1000 + n), postedAt, description: `Card ${n}` });
+  const names = () => screen.getAllByRole('listitem').map((li) => /Card \d|Payee \d/.exec(li.textContent ?? '')?.[0]);
+  const pagesAre = (first: object, second: object = {}) =>
+    server.use(http.get('*/v1/payments/accounts/:accountId/activity', ({ request }) => HttpResponse.json(new URL(request.url).searchParams.get('cursor') ? { data: [], hasNext: false, ...second } : { data: [], hasNext: false, ...first })));
+
+  it('at their place in time, over the pages, each once', async () => {
+    pagesAre(
+      { data: [card(1, '2026-12-15T10:00:00Z'), card(2, '2026-12-14T10:00:00Z')], notSent: [gone(1, 'Payee 1', '2026-12-15T11:00:00Z'), gone(2, 'Payee 2', '2026-12-14T11:00:00Z')], hasNext: true, nextCursor: 'n' },
+      { data: [card(3, '2026-12-12T10:00:00Z')], notSent: [gone(2, 'Payee 2', '2026-12-14T11:00:00Z'), gone(3, 'Payee 3', '2026-12-13T11:00:00Z'), gone(4, 'Payee 4', '2026-12-11T11:00:00Z')] },
+    );
+    renderHub();
+    expect(await screen.findByText('Payee 1')).toBeInTheDocument();
+    expect(names()).toEqual(['Payee 1', 'Card 1', 'Payee 2', 'Card 2']);
+    const row = screen.getByRole('button', { name: /Payee 1/ });
+    expect(row).toHaveTextContent('Not sent');
+    expect(row.textContent).toMatch(/[^−+]S\$250\.00$/);
+    await userEvent.click(screen.getByRole('button', { name: 'Show earlier' }));
+    expect(await screen.findByText('Card 3')).toBeInTheDocument();
+    expect(names()).toEqual(['Payee 1', 'Card 1', 'Payee 2', 'Card 2', 'Payee 3', 'Card 3', 'Payee 4']);
+  });
+
+  it('opens its details, also when the account has no entry', async () => {
+    pagesAre({ notSent: [gone(1, 'Payee 1', '2026-12-15T11:00:00Z')] });
+    server.use(
+      http.get('*/v1/payments/:paymentId/receipt', () => HttpResponse.json({ payment: gone(1, 'Payee 1', '2026-12-15T11:00:00Z').payment, fromAccountId: '100-1' })),
+      http.get('*/v1/payments/:paymentId', ({ params }) => HttpResponse.json({ paymentId: params['paymentId'], status: 'REJECTED', reasonCode: 'PAYMENT_DECLINED' })),
+    );
+    renderHub();
+    await userEvent.click(await screen.findByRole('button', { name: /Payee 1/ }));
+    expect(await screen.findByRole('heading', { name: /not sent$/i })).toBeInTheDocument();
+  });
+
+  it('is not listed again when an entry or a payment on its way tells it', async () => {
+    const [a, b] = [gone(1, 'Payee 1', '2026-12-15T11:00:00Z'), gone(2, 'Payee 2', '2026-12-15T11:00:00Z')];
+    pagesAre({ data: [{ ...card(1, '2026-12-15T10:00:00Z'), payment: a.payment }], inProgress: [{ ...b.payment, status: 'SENT' }], notSent: [a, b] });
+    renderHub();
+    expect(await screen.findByText('Payee 1')).toBeInTheDocument();
+    expect(names()).toEqual(['Payee 2', 'Payee 1']);
+  });
+});
+
 describe.each(['REJECTED', 'BLOCKED', 'FAILED', 'EXPIRED'])('a payment that was not sent: %s', (status) => {
   const unsent = { ...payment, status, settledAt: undefined, progress: { headline: 'Not sent', detail: 'The payment was not sent and no money moved.' } };
   const receiptIs = (p: object) => server.use(http.get('*/v1/payments/:paymentId/receipt', () => HttpResponse.json({ payment: p, fromAccountId: '100-1' })));
@@ -243,8 +286,8 @@ describe('words and money', () => {
     expect(signed(sgd(5000), 'CREDIT')).toBe('+S$50.00');
     const g = groupByDay(
       [
-        { entryId: 'a', direction: 'DEBIT', amount: sgd(1), postedAt: '2026-12-15T12:44:00Z' },
-        { entryId: 'b', direction: 'DEBIT', amount: sgd(1), postedAt: '2026-12-14T12:44:00Z' },
+        { at: '2026-12-15T12:44:00Z', entry: { entryId: 'a', direction: 'DEBIT', amount: sgd(1) } },
+        { at: '2026-12-14T12:44:00Z', entry: { entryId: 'b', direction: 'DEBIT', amount: sgd(1) } },
       ],
       new Date('2026-12-15T13:00:00Z'),
     );

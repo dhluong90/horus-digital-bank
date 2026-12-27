@@ -61,6 +61,20 @@ class ActivityBffApiTest {
                 .andExpect(jsonPath("$.inProgress[0].progress.headline").isNotEmpty());
     }
 
+    /** #752: every payment that was not sent reads the same, whatever its state inside the bank. */
+    @Test
+    void aPaymentThatWasNotSentReadsNotSentAndNothingMore() throws Exception {
+        when(payments.activity("bank-a", "C-1001", "100-200001-1", null, null)).thenReturn(JSON.readTree(
+                "{\"data\":[],\"hasNext\":false,\"notSent\":[" + java.util.stream.Stream.of("REJECTED", "BLOCKED", "FAILED")
+                        .map(s -> "{\"at\":\"2026-12-28T02:00:00Z\",\"payment\":{\"paymentId\":\"pmt_1\",\"status\":\"" + s + "\"}}")
+                        .collect(java.util.stream.Collectors.joining(",")) + "]}"));
+        var result = mvc.perform(get("/v1/payments/accounts/100-200001-1/activity").with(customer("C-1001")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+        for (int i = 0; i < 3; i++) {
+            result.andExpect(jsonPath("$.notSent[" + i + "].payment.progress.headline").value("Not sent"));
+        }
+    }
+
     /** #682: Activity and the receipt name a type the bank added by the bank's own name; a type the app knows gets none. */
     @Test
     void aPaymentOfATypeAddedByConfigurationCarriesTheBanksName() throws Exception {

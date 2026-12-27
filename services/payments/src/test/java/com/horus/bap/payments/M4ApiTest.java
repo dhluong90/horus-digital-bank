@@ -803,6 +803,75 @@ class M4ApiTest {
                 .andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
     }
 
+    /** An order made some minutes ago that ended as given. */
+    private String ended(int n, String status, String reason, int minutesAgo) {
+        String id = another(n);
+        jdbc.sql("UPDATE pay_order SET status = ?, reason_code = ?, settled_at = NULL, created_at = now() - make_interval(mins => ?) WHERE payment_id = ?")
+                .param(status).param(reason).param(minutesAgo).param(id).update();
+        return id;
+    }
+
+    private void noEntries() {
+        when(entries.list(eq(TENANT), anyString(), eq("100-200001-1"), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(Optional.of(new CoreEntries.Page(List.of(), null, false, null)));
+    }
+
+    /** #752: what the customer confirmed and was not sent stays in the list; what the customer cancelled or declined does not. */
+    @Test
+    void paymentsThatWereNotSentStayInTheActivityOfTheirOwnCustomerAndAccount() throws Exception {
+        settled();
+        noEntries();
+        ended(1, "REJECTED", "PAYMENT_BLOCKED", 10);
+        ended(2, "BLOCKED", "SCREENING_HIT", 20);
+        ended(3, "FAILED", null, 30);
+        ended(4, "REJECTED", "SCHEDULE_CANCELLED", 40);
+        ended(5, "REJECTED", "DUPLICATE_DECLINED", 50);
+        ended(6, "EXPIRED", "STEP_UP_EXPIRED", 60);
+        ended(7, "RETURNED", null, 70);
+        jdbc.sql("UPDATE pay_order SET party_id = 'C-1002' WHERE payment_id = ?").param(ended(8, "REJECTED", "PAYMENT_BLOCKED", 80)).update();
+        jdbc.sql("UPDATE pay_order SET debtor_account_id = '100-200002-9' WHERE payment_id = ?").param(ended(9, "REJECTED", "PAYMENT_BLOCKED", 90)).update();
+        jdbc.sql("UPDATE pay_order SET tenant_id = 'bank-b' WHERE payment_id = ?").param(ended(10, "REJECTED", "PAYMENT_BLOCKED", 100)).update();
+        String answer = mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent[*].payment.paymentId").value(org.hamcrest.Matchers.contains(pid(1), pid(2), pid(3))))
+                .andExpect(jsonPath("$.hasNext").value(false)).andReturn().getResponse().getContentAsString();
+        assertThat(answer).doesNotContain("PAYMENT_BLOCKED").doesNotContain("SCREENING").doesNotContain("reason");
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1002"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.notSent[*].payment.paymentId").value(org.hamcrest.Matchers.contains(pid(8))));
+    }
+
+    @Test
+    void paymentsThatWereNotSentPageOnceEachAlsoAtTheSameInstant() throws Exception {
+        settled();
+        noEntries();
+        for (int n = 1; n <= 5; n++) {
+            ended(n, "REJECTED", null, 10);
+        }
+        jdbc.sql("UPDATE pay_order SET created_at = '2026-12-01T02:03:04.123456Z' WHERE status = 'REJECTED'").update();
+        List<String> seen = new java.util.ArrayList<>();
+        String cursor = null;
+        do {
+            var request = get("/api/v1/accounts/100-200001-1/activity").param("limit", "2").with(bffFor("C-1001"));
+            var page = json.readTree(mvc.perform(cursor == null ? request : request.param("cursor", cursor)).andExpect(status().isOk())
+                    .andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString());
+            page.path("notSent").forEach(x -> seen.add(x.path("payment").path("paymentId").asString()));
+            cursor = page.path("hasNext").asBoolean() ? page.path("nextCursor").asString() : null;
+        } while (cursor != null && seen.size() < 10);
+        assertThat(seen).containsExactly(pid(5), pid(4), pid(3), pid(2), pid(1));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").param("cursor", "n1.broken").with(bffFor("C-1001"))).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void aPaymentForALaterDateThatWasNotSentStandsOnThatDate() throws Exception {
+        settled();
+        noEntries();
+        ended(1, "REJECTED", "LIMIT_EXCEEDED", 0);
+        jdbc.sql("UPDATE pay_order SET created_at = now() - interval '9 days', requested_execution_date = (now() AT TIME ZONE 'Asia/Singapore')::date - 2, "
+                + "updated_at = now() - interval '1 day' WHERE payment_id = ?").param(pid(1)).update();
+        String at = LocalDate.now(java.time.ZoneId.of("Asia/Singapore")).minusDays(2).atStartOfDay(java.time.ZoneId.of("Asia/Singapore")).toInstant().toString();
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent[0].at").value(at));
+    }
+
     // ---- D-139: who may ask for a payment back, how often, and with what proof ----------------------------------------------
 
     private static String pid(int n) {

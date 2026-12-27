@@ -2304,7 +2304,7 @@ export interface paths {
         };
         /**
          * List the activity of one account
-         * @description Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
+         * @description Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are shown above the first page, and payments that were not sent are in `notSent`. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
          */
         get: operations["listAccountActivity"];
         put?: never;
@@ -3331,10 +3331,21 @@ export interface components {
             description?: string;
             payment?: components["schemas"]["ActivityPayment"];
         };
+        /** @description A payment that the customer confirmed and that was not sent. */
+        NotSentPayment: {
+            /**
+             * Format: date-time
+             * @description Where it stands in the activity. The time it was made; for a payment for a later date, the start of that date.
+             */
+            at: string;
+            payment: components["schemas"]["ActivityPayment"];
+        };
         /** @description A page of activity. */
         ActivityPage: {
             data: components["schemas"]["ActivityEntry"][];
             inProgress?: components["schemas"]["ActivityPayment"][];
+            /** @description Payments of this account that were not sent (`REJECTED`, `BLOCKED` or `FAILED`), newest first, at most `limit`. No money moved. Each is on the page whose entries are around it in time, and on one page only, so a page can hold payments here and no entries. One that the customer cancelled or declined is left out. */
+            notSent?: components["schemas"]["NotSentPayment"][];
             nextCursor?: string;
             hasNext: boolean;
             /** Format: date */

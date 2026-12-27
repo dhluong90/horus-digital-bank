@@ -13,7 +13,7 @@ import { WaitingRows, WaitingStale } from '../confirm/Waiting';
 import { HeldRow } from '../hold/Held';
 import { AccountSheet } from './AccountSheet';
 import { entryWithOwnName, withOwnAccountName } from './ownTransfer';
-import { isNotSent, entryInstant, groupByDay, methodLabel, rowClock, signed } from './format';
+import { isNotSent, entryInstant, groupByDay, linesOf, methodLabel, rowClock, signed } from './format';
 
 export type Opened = { kind: 'payment'; paymentId: string } | { kind: 'entry'; accountId: string; reference: string };
 
@@ -113,8 +113,14 @@ function Body({ accountId, accounts, held, heldLoading, toConfirm, waitingStale,
   const pages = q.data.pages;
   const entries = pages.flatMap((p) => p.entries).map((e) => entryWithOwnName(e, accountId, accounts));
   const inProgress = (pages[0]?.inProgress ?? []).map((p) => withOwnAccountName(p, accountId, accounts));
-  const groups = groupByDay(entries);
-  const nothing = entries.length === 0 && inProgress.length === 0 && held.length === 0 && toConfirm.length === 0;
+  // Told once: a payment shown by its entry, on its way or waiting for the customer is not listed again as not sent.
+  const told = new Set([...entries.flatMap((e) => (e.payment ? [e.payment.paymentId] : [])), ...[...inProgress, ...held, ...toConfirm].map((p) => p.paymentId)]);
+  const notSent = pages
+    .flatMap((p) => p.notSent)
+    .filter((n) => !told.has(n.payment.paymentId) && told.add(n.payment.paymentId))
+    .map((n) => ({ ...n, payment: withOwnAccountName(n.payment, accountId, accounts) }));
+  const groups = groupByDay(linesOf(entries, notSent));
+  const nothing = groups.length === 0 && !q.hasNextPage && inProgress.length === 0 && held.length === 0 && toConfirm.length === 0;
   if (nothing) {
     if (q.isError || waitingStale) return <Notes of={q} waitingStale={waitingStale} />;
     return heldLoading ? null : (
@@ -147,9 +153,13 @@ function Body({ accountId, accounts, held, heldLoading, toConfirm, waitingStale,
         <section key={g.label} aria-label={g.label}>
           <h2 className="sec-h">{g.label}</h2>
           <ul className="rows">
-            {g.entries.map((e) => (
-              <EntryRow key={e.entryId} entry={e} accountId={accountId} onOpen={onOpen} />
-            ))}
+            {g.lines.map((l) =>
+              'entry' in l ? (
+                <EntryRow key={l.entry.entryId} entry={l.entry} accountId={accountId} onOpen={onOpen} />
+              ) : (
+                <ProgressRow key={l.notSent.paymentId} payment={l.notSent} at={l.at} onOpen={() => onOpen({ kind: 'payment', paymentId: l.notSent.paymentId })} />
+              ),
+            )}
           </ul>
         </section>
       ))}
@@ -171,8 +181,8 @@ function RowLine({ what, time }: { what: string; time: string }) {
   );
 }
 
-/** A payment still on its way: the server's words for where it stands, plain text under the name. */
-function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => void }) {
+/** A payment still on its way, or one that was not sent: the server's words for where it stands, plain text under the name. */
+function ProgressRow({ payment, at = payment.createdAt, onOpen }: { payment: ActPayment; at?: string | undefined; onOpen: () => void }) {
   const out = payment.amount && !isNotSent(payment.status) ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : payment.amount;
   const abroad = routeOfType(payment.paymentType) !== null;
   return (
@@ -183,7 +193,7 @@ function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => v
         </span>
         <span className="m">
           <span className="t">{payment.payeeName ?? methodLabel(payment)}</span>
-          <RowLine what={payment.progress.headline || methodLabel(payment)} time={rowClock(payment.createdAt)} />
+          <RowLine what={payment.progress.headline || methodLabel(payment)} time={rowClock(at)} />
         </span>
         <span className="v">{out ? formatMoney(out) : ''}</span>
       </button>
