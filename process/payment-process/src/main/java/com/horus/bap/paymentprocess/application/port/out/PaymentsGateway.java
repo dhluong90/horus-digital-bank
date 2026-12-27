@@ -59,6 +59,21 @@ public interface PaymentsGateway {
      */
     Optional<ProxyRegisteredName> proxyRegisteredName(String tenantId, String lookupId);
 
+    /**
+     * The full name of the holder of an account at this bank, read by the service token for this customer (#744): from the customer's own
+     * name check while it counts, and for a {@code knownPayee} (a saved payee or a repeating payment) from the bank's core when there is
+     * none. Personal data: never logged, never returned to a channel.
+     */
+    OwnBankName ownBankName(String tenantId, String customerId, String accountId, boolean knownPayee);
+
+    /** The name, or the code payments refused with; never both. */
+    record OwnBankName(String name, String refusal) {
+        @Override
+        public String toString() {
+            return "OwnBankName[refusal=" + refusal + "]";
+        }
+    }
+
     /** How long the name check behind a lookup counts, read by the service token. Empty when the lookup is unknown. */
     Optional<NameCheck> nameCheck(String tenantId, String lookupId);
 

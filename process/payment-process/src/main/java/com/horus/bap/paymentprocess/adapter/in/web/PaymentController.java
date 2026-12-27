@@ -7,6 +7,7 @@ import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.commons.web.TokenValidators;
+import com.horus.bap.paymentprocess.application.service.PayeeNames;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy;
 import com.horus.bap.paymentprocess.config.NewDeviceProperties;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Facts;
@@ -53,11 +54,13 @@ class PaymentController {
     private final NewDeviceProperties newDevice;
     private final com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds;
     private final com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher;
+    private final PayeeNames names;
 
     PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
                       NewDeviceProperties newDevice, DuplicateAnswers duplicates,
                       com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds,
-                      com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher) {
+                      com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher, PayeeNames names) {
+        this.names = names;
         this.holds = holds;
         this.cipher = cipher;
         this.duplicates = duplicates;
@@ -267,7 +270,7 @@ class PaymentController {
     }
 
     /** The typed account at another bank, trimmed and bounded; a value outside the limits answers 422 VALIDATION_FAILED. */
-    private static ExternalCreditor creditor(CreditorAccount to) {
+    private ExternalCreditor creditor(CreditorAccount to) {
         if (to == null) {
             return null;
         }
@@ -275,6 +278,9 @@ class PaymentController {
             throw ProblemException.validation("creditorAccount.kind", "must be ACCOUNT or OVERSEAS");
         }
         try {
+            if (names.ownBank(to.bankCode())) {
+                return ExternalCreditor.unnamed(to.accountNumber(), to.bankCode()); // the bank reads the holder's name itself (#744)
+            }
             return ExternalCreditor.of(to.accountNumber(), to.bankCode(), to.name());
         } catch (ExternalCreditor.Invalid e) {
             throw ProblemException.validation("creditorAccount." + e.field(), e.getMessage());

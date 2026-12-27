@@ -123,6 +123,31 @@ public class RestPaymentsGateway implements PaymentsGateway {
                         r.registeredName() == null ? null : r.registeredName().trim()));
     }
 
+    record OwnBankNameReply(String accountId, String registeredName) {
+        @Override
+        public String toString() {
+            return "OwnBankNameReply[accountId=" + accountId + "]";
+        }
+    }
+
+    @Override
+    public OwnBankName ownBankName(String tenantId, String customerId, String accountId, boolean knownPayee) {
+        try {
+            OwnBankNameReply r = HttpSupport.call("payments", () -> client.get()
+                    .uri("/api/v1/accounts/{accountId}/registered-name?knownPayee={knownPayee}", accountId, knownPayee)
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, customerId, null))
+                    .retrieve()
+                    .body(OwnBankNameReply.class));
+            return new OwnBankName(r == null ? null : r.registeredName(), null);
+        } catch (RestClientResponseException e) {
+            Problem p = HttpSupport.is(e, 422) ? readProblem(e) : null;
+            if (p == null || p.code() == null) {
+                throw new DownstreamUnavailableException("payments answered " + e.getStatusCode().value() + " for a name", e);
+            }
+            return new OwnBankName(null, p.code());
+        }
+    }
+
     record NameCheckReply(java.time.Instant expiresAt, Boolean renewable) {
     }
 

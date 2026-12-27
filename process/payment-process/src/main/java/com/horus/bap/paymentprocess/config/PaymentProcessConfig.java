@@ -89,6 +89,7 @@ import tools.jackson.databind.ObjectMapper;
     com.horus.bap.paymentprocess.adapter.out.process.OverseasLimitProperties.class,
     StartTokenProperties.class,
     NewDeviceProperties.class,
+    OwnBankProperties.class,
     ScreeningExemptionProperties.class,
     RuleDecisionProperties.class
 })
@@ -370,9 +371,16 @@ class PaymentProcessConfig {
                                   @org.springframework.beans.factory.annotation.Value("${horus.payment-process.qr-payload-ttl:PT1H}")
                                   java.time.Duration qrPayloadTtl,
                                   com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas,
-                                  com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder) {
+                                  com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder,
+                                  com.horus.bap.paymentprocess.application.service.PayeeNames names) {
         return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone(),
-                types.catalog(), qrVault, qrPayloadTtl, overseas, binder);
+                types.catalog(), qrVault, qrPayloadTtl, overseas, binder, names);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.service.PayeeNames payeeNames(com.horus.bap.paymentprocess.application.port.out.PaymentsGateway payments,
+                                  com.horus.bap.paymentprocess.application.port.out.CustomerGateway customers, OwnBankProperties ownBank, Clock clock) {
+        return new com.horus.bap.paymentprocess.application.service.PayeeNames(payments, customers, ownBank.bankCodes(), clock);
     }
 
     @Bean

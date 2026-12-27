@@ -177,6 +177,40 @@ class OverseasPaymentFlowTest {
                 + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":" + debitMinor + "}}";
     }
 
+    /** The body of the app for a PayNow link abroad (#744): the name check and no name. */
+    private static String paynowLinkIndia() {
+        return "{\"paymentType\":\"SG_XB_PAYNOW\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+                + "\"creditorAccount\":{\"kind\":\"OVERSEAS\",\"country\":\"IN\",\"beneficiary\":{\"proxy\":{\"method\":\"XB_PROXY\",\"value\":\"+919876543210\"}},"
+                + "\"quoteId\":\"fxq_01JZ9K3Q7M8T3V5R4N6P2B1CFD\",\"creditAmount\":{\"currency\":\"INR\",\"amountMinor\":637200},"
+                + "\"chargeBearer\":\"SHA\",\"purposeCode\":\"FAMT\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\"},"
+                + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":10250}}";
+    }
+
+    @Test
+    void aPayNowLinkAbroadTakesTheFullNameFromItsNameCheckAndShowsItMasked() throws Exception {
+        downstream.proxyScheme = "XB_PROXY";
+        downstream.proxyValue = "+919876543210";
+        downstream.proxyRegisteredName = "Rohan Kapoor";
+        MvcResult accepted = start("k-in-744", paynowLinkIndia());
+        String id = paymentId(accepted);
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20)).until(() -> !downstream.screened.isEmpty());
+
+        assertThat(downstream.screened).containsOnly("Rohan Kapoor");
+        assertThat(cases.find("bank-a", id)).isPresent();
+        String seen = mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse().getContentAsString();
+        assertThat(accepted.getResponse().getContentAsString() + seen).doesNotContain("Rohan Kapoor");
+    }
+
+    @Test
+    void aPayNowLinkAbroadWithTheNameCheckOfAnotherCustomerIsRefused() throws Exception {
+        downstream.proxyValue = "+919876543210";
+        downstream.proxyLookupParty = "C-2002";
+        MvcResult refused = start("k-in-foreign", paynowLinkIndia());
+        assertThat(refused.getResponse().getStatus()).isEqualTo(422);
+        assertThat(refused.getResponse().getContentAsString()).contains("PROXY_LOOKUP_MISMATCH");
+        assertThat(downstream.created).isEmpty();
+    }
+
     private MvcResult start(String key, String body) throws Exception {
         return processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());

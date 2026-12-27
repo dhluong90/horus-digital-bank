@@ -85,6 +85,9 @@ horus:
           ROLE_PAYMENT_OPS: [rules:read, rules:log:read]
 
 payment-process:
+  # This bank's own codes, the same list as PAYMENTS_ON_US_BANK_CODES of payments: the bank names the holder of such an account itself (#744).
+  own-bank:
+    bank-codes: ${PROCESS_OWN_BANK_CODES:HORUSSGSG}
   # The customer's bill reference can be a card number: sealed in the case, deleted when the case ends (#310). No default; the service
   # refuses to start without it.
   bill-reference:

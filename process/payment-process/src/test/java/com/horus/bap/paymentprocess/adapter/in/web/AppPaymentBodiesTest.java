@@ -12,8 +12,13 @@ import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.Accepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.PaymentCommand;
 import com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher;
+import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.service.PayeeNames;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy;
 import com.horus.bap.paymentprocess.config.NewDeviceProperties;
+import java.time.Clock;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -55,7 +60,8 @@ class AppPaymentBodiesTest {
         when(idempotent.execute(anyString(), anyString(), anyString(), anyString(), anyInt(), eq(Accepted.class), any()))
                 .thenReturn(new IdempotentExecutor.Result<>(202, new Accepted("pmt_1", "PENDING", null), false));
         PaymentController controller = new PaymentController(null, idempotent, null, tokens,
-                new NewDeviceProperties(false, 12, 20000, "SGD", "device_id", "http://localhost:8087"), null, null, cipher);
+                new NewDeviceProperties(false, 12, 20000, "SGD", "device_id", "http://localhost:8087"), null, null, cipher,
+                new PayeeNames(mock(PaymentsGateway.class), mock(CustomerGateway.class), Set.of("HORUSSGSG"), Clock.systemUTC()));
         Jwt token = Jwt.withTokenValue("t").header("alg", "none").claim("azp", "payments-bff").build();
         return controller.start("k-1", JsonMapper.builder().build().readValue(body, PaymentCommand.class), token, new MockHttpServletRequest())
                 .getStatusCode().value();

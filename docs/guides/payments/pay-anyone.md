@@ -57,6 +57,7 @@ sequenceDiagram
 | `PAYMENTS_PROXY_LOOKUP_MAX`, `_WINDOW` | payments | `10`, `PT1M` | Name checks one customer may make per window; the next gets `429 PROXY_LOOKUP_RATE_LIMITED` |
 | `PAYMENTS_PROXY_LOOKUP_TENANT_MAX` | payments | `1000` | Name checks all customers of a tenant may make together |
 | `PAYMENTS_PROXY_RECHECK_MAX` | payments | `3` | Payee re-checks at the hub when an order is submitted |
+| `PROCESS_OWN_BANK_CODES` | payment-process | `HORUSSGSG` | The same codes; the holder's name of such an account comes from the bank's own name check |
 | `PAYMENTS_ON_US_BANK_CODES` | payments | `HORUSSGSG` | The bank's codes at the hub; a proxy resolving to one is on-us |
 | `payments.proxy-lookup.methods` | payments | `PAYNOW_MOBILE`, `PAYNOW_NRIC`, `PAYNOW_UEN` | Maps a profile method to a proxy type |
 

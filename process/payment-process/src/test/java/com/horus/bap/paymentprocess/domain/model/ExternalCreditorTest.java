@@ -91,4 +91,13 @@ class ExternalCreditorTest {
         assertThatThrownBy(() -> ExternalCreditor.of(accountNumber, bankCode, name))
                 .isInstanceOfSatisfying(ExternalCreditor.Invalid.class, e -> assertThat(e.field()).isEqualTo(field));
     }
+
+    @Test
+    void anAccountOfThisBankHasNoNameUntilTheBankReadsItAndAMaskedPlanNameIsNoName() {
+        assertThat(ExternalCreditor.unnamed("100-300001-5", "HORUSSGSG").name()).isNull();
+        assertThat(ExternalCreditor.ofPlan("100-300001-5", "HORUSSGSG", "Rohan N***").name()).isNull();
+        assertThat(ExternalCreditor.ofPlan("0123456789", "DBSSSGSG", "Lim Mei Ling").name()).isEqualTo("Lim Mei Ling");
+        assertInvalid("0123456789", "DBSSSGSG", null, "name");
+        assertInvalid("0123456789", "DBSSSGSG", "Lim M***", "name");
+    }
 }

@@ -40,25 +40,14 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     private final java.time.Duration qrPayloadTtl;
     private final com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas;
     private final com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder;
-
-    public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
-                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
-                          com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl) {
-        this(cases, launcher, accounts, decisions, paymentIds, clock, limitZone, types, qrVault, qrPayloadTtl, null);
-    }
-
-    public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
-                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
-                          com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl,
-                          com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas) {
-        this(cases, launcher, accounts, decisions, paymentIds, clock, limitZone, types, qrVault, qrPayloadTtl, overseas, null);
-    }
+    private final PayeeNames names;
 
     public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
                           Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
                           com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl,
                           com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas,
-                          com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder) {
+                          com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder, PayeeNames names) {
+        this.names = names;
         this.binder = binder;
         this.overseas = overseas;
         this.qrVault = qrVault;
@@ -165,11 +154,11 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
      */
     private PaymentCase toOtherBank(StartPayment c) {
         rejectOverseas(c);
-        ExternalCreditor to = c.creditorAccount();
-        if (c.creditorAccountId() != null || to == null) {
+        if (c.creditorAccountId() != null || c.creditorAccount() == null) {
             throw new PaymentFailure("VALIDATION_FAILED",
                     "This payment type pays an account at another bank: send creditorAccount with accountNumber, bankCode and name.");
         }
+        ExternalCreditor to = names.named(c);
         return PaymentCase.open(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(),
                 to.accountNumber(), to.bankCode(), to.name(), c.payeeId(), c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
@@ -228,7 +217,9 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         }
         // The digest is made once, here, over exactly what is stored and sent on; nothing downstream normalises or re-reads it. No key means
         // no digest, and the payment is not started (503): there is no fallback to a plain account binding.
+        // The full name goes in first, so the digest, the sealed case, screening and the order all have it (#744).
         String paymentId = idFor(c);
+        to = names.named(c.tenantId(), c.customerId(), to);
         OverseasCreditor bound = to.withCreditorRef(binder.bind(c.tenantId(), paymentId, c.paymentType(), to));
         return PaymentCase.openOverseas(c.tenantId(), paymentId, c.customerId(), c.paymentType(), c.debtorAccountId(), type.route(), bound,
                 overseas.write(bound), c.amount(), c.remittanceInformation(), c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
