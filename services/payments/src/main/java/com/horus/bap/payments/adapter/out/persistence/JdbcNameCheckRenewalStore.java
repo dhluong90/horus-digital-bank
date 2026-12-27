@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** {@code pay_name_check_renewal} (V57), append-only, and the two tables that record a release. */
+/** {@code pay_name_check_renewal} (V58), append-only, and the two tables that record a release. */
 public class JdbcNameCheckRenewalStore implements NameCheckRenewalStore {
 
     private final JdbcClient jdbc;
