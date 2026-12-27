@@ -9,21 +9,19 @@ import { SCOPE } from '../../config';
 import { t } from '../../i18n';
 import { customerLabel, word } from '../../labels';
 import { navigate } from '../../router';
-import { formatMoney } from '../../money';
 import { formatWhen, formatWhenInline } from '../../time';
-import { recallAnswerSentence, recallPayee, type ApprovalItem } from './model';
+import { recallAnswerSentence, recallPayee, recallPayment, type ApprovalItem } from './model';
 import type { OperatorRecall } from '../../api/queries';
 
 /** The request itself: what the customer asks, in the same card on the open request and after someone else answered. */
 function Asks({ r }: { r: OperatorRecall }) {
-  const payee = recallPayee(r);
   return (
     <div className="card pad" data-testid="recall-asks">
       <div className="caps" style={{ marginBottom: 12 }}>
         {t('recall.asks')}
       </div>
       <Kv k={t('recall.payment')}>
-        {r.amount ? t('recall.paymentValue', { amount: formatMoney(r.amount), payee }) : payee}
+        {recallPayment(r)}
         {r.paymentType || r.paidAt ? <small>{[r.paymentType ? word('paymentType', r.paymentType) : '', r.paidAt ? formatWhen(r.paidAt) : ''].filter(Boolean).join(', ')}</small> : null}
       </Kv>
       <Kv k={t('recall.reason')}>{r.reason ? word('recall.reason', r.reason) : '—'}</Kv>
