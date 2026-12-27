@@ -7,6 +7,16 @@ package com.horus.bap.payments.application.service;
  */
 public interface OrderLimits {
 
+    /**
+     * The customer is asked to confirm (#716): the reservation is pinned, so it lasts as long as the wait does. Only the order's outcome,
+     * or an explicit release, ends it then.
+     *
+     * @throws LimitReservationLapsed when it already ended
+     */
+    default void pinWhileWaiting(String tenantId, String reservationId, String paymentId) {
+        pinForSubmission(tenantId, reservationId, paymentId);
+    }
+
     /** The submission is claimed: the reservation is pinned so the expiry sweep cannot give its amount back. */
     void pinForSubmission(String tenantId, String reservationId, String paymentId);
 

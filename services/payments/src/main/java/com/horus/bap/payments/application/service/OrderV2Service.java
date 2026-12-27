@@ -634,7 +634,7 @@ public class OrderV2Service implements OrderV2UseCase {
             case VALIDATE, CLEAR_REVIEW -> o -> o.validated(t.creditorDisplayName(), now);
             case HOLD_FOR_REVIEW -> o -> o.move(OrderStateV2.PENDING_REVIEW, "payments.order.screening-hold.v2", now);
             case BLOCK, REFUSE_HELD -> o -> o.blocked(t.reasonCode(), now);
-            case REQUEST_AUTHORISATION -> o -> o.move(OrderStateV2.PENDING_AUTH, "payments.order.pending-auth.v2", now);
+            case REQUEST_AUTHORISATION -> o -> o.awaitingCustomer(t.limitReservationId(), now);
             case EXPIRE -> o -> o.expired(now);
             case REJECT -> o -> o.rejected(t.reasonCode(), t.reasonMessage(), now);
         };
@@ -658,8 +658,22 @@ public class OrderV2Service implements OrderV2UseCase {
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not INITIATED.");
         }
+        if (t.step() == Step.REQUEST_AUTHORISATION && t.limitReservationId() != null) {
+            Change asked = apply(order, step); // the state is checked first, so a wrong state is not hidden behind the limit
+            try {
+                limits.pinWhileWaiting(tenantId, t.limitReservationId(), paymentId);
+            } catch (LimitReservationLapsed e) {
+                throw conflict(e.getMessage());
+            }
+            return view(commitOne(asked, correlationId, false));
+        }
         // No channel transition settles or returns an order, so the return hooks of commit() have nothing to do here.
         return view(commitOne(apply(order, step), correlationId, t.waitsForDecision()));
+    }
+
+    @Override
+    public Optional<Instant> rateEndsAt(PaymentOrderV2 order) {
+        return "OVERSEAS".equals(order.creditorKind()) ? overseas().quoteExpiry(order) : Optional.empty();
     }
 
     // ---- signing with the customer's step-up (#381) -----------------------------------------------------------------
