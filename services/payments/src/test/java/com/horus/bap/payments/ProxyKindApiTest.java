@@ -103,14 +103,18 @@ class ProxyKindApiTest {
     }
 
     private ResultActions order(String paymentType, String method, String value, String lookupId) throws Exception {
+        return order(paymentType, method, value, lookupId, "");
+    }
+
+    private ResultActions order(String paymentType, String method, String value, String lookupId, String extra) throws Exception {
         String body = """
                 {"paymentId":"%s","paymentType":"%s","partyId":"C-1001",
                  "debtorAccount":{"accountId":"acc_01JD00000000000000000000A1","name":"Tan Wei Ming"},
                  "amount":{"currency":"SGD","amountMinor":5000},
                  "creditor":{"kind":"PROXY","method":"%s","value":"%s","proxyLookupId":"%s"},
                  "remittance":{"unstructured":"Allowance"},
-                 "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"}"""
-                .formatted(P1, paymentType, method, value, lookupId, E2E);
+                 "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"%s}"""
+                .formatted(P1, paymentType, method, value, lookupId, E2E, extra);
         return mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", "c-" + method)
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
@@ -144,6 +148,20 @@ class ProxyKindApiTest {
         String body = order("SG_FAMILY_ALLOWANCE", "PAYNOW_NRIC", NRIC, lookup("PAYNOW_NRIC", NRIC)).andReturn().getResponse()
                 .getContentAsString();
         assertThat(body).doesNotContain(NRIC, "TAN W");
+    }
+
+    /** A payment for a later day or a repeat is refused when it is set up, not when the first payment falls due. */
+    @Test
+    void aLaterDatedOrRepeatedPaymentIsRefusedAtSetup() throws Exception {
+        String later = ",\"requestedExecutionDate\":\"" + java.time.LocalDate.now().plusDays(3) + "\"";
+        order("SG_FAMILY_ALLOWANCE", "PAYNOW_NRIC", NRIC, lookup("PAYNOW_NRIC", NRIC), later).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value(CODE));
+        String monthly = later + ",\"schedule\":{\"recurrence\":{\"frequency\":\"MONTHLY\",\"interval\":1,\"count\":3,"
+                + "\"businessDayRule\":\"FOLLOWING\"}}";
+        order("SG_FAMILY_ALLOWANCE", "PAYNOW_UEN", UEN, lookup("PAYNOW_UEN", UEN), monthly).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value(CODE));
+        assertThat(orders()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_standing_instruction").query(Integer.class).single()).isZero();
     }
 
     @Test
