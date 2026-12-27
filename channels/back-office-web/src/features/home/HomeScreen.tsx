@@ -1,4 +1,5 @@
 import { useSession } from '../../auth/AuthContext';
+import { opensArea } from '../../auth/token';
 import { appConfig, SCOPE } from '../../config';
 import { Icon } from '../../components/Icon';
 import { Link } from '../../components/Link';
@@ -24,6 +25,7 @@ export function HomeScreen() {
   const me = useSession();
   const counts = useQueueCounts();
   const ops = me.scopes.has(SCOPE.make) || me.scopes.has(SCOPE.check);
+  const approves = opensArea(me, 'approvals');
   const oldest = useRepairCases('OPEN', ops);
   const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: appConfig().timeZone }).format(new Date()));
   const queue = (to: string, title: string, sub: string, n: number | undefined) => (
@@ -45,7 +47,7 @@ export function HomeScreen() {
         <p>{t('home.queuesSub')}</p>
       </div>
       {ops ? queue('/repair', t('nav.repair'), t('home.repairSub'), counts.repair) : null}
-      {queue('/approvals', t('nav.approvals'), t('home.approvalsSub'), counts.approvals)}
+      {approves ? queue('/approvals', t('nav.approvals'), t('home.approvalsSub'), counts.approvals) : null}
       {me.scopes.has(SCOPE.read) ? queue('/match', t('home.matchTitle'), counts.latestRunDay ? t('home.matchSub', { day: formatBusinessDate(counts.latestRunDay) }) : t('home.matchNone'), counts.match) : null}
     </>
   );
@@ -62,10 +64,12 @@ export function HomeScreen() {
             <div className="l">{t('home.statRepair')}</div>
           </div>
         ) : null}
-        <div className="card stat">
-          <div className="n" data-testid="count-approvals">{counts.approvals ?? '—'}</div>
-          <div className="l">{t('home.statApprovals')}</div>
-        </div>
+        {approves ? (
+          <div className="card stat">
+            <div className="n" data-testid="count-approvals">{counts.approvals ?? '—'}</div>
+            <div className="l">{t('home.statApprovals')}</div>
+          </div>
+        ) : null}
         {me.scopes.has(SCOPE.read) ? (
           <div className="card stat">
             <div className="n" data-testid="count-match">{counts.match ?? '—'}</div>

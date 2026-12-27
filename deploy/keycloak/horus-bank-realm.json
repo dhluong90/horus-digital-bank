@@ -1527,21 +1527,30 @@
   },
   "scopeMappings": [
     {
-      "clientScope": "svc:payments.callback-ops",
+      "client": "payments-operator",
       "roles": [
         "payments-operator"
+      ]
+    },
+    {
+      "clientScope": "svc:payments.callback-ops",
+      "roles": [
+        "payments-ops-maker",
+        "payments-ops-checker"
       ]
     },
     {
       "clientScope": "svc:payments.recall-approve",
       "roles": [
-        "payments-operator"
+        "payments-ops-maker",
+        "payments-ops-checker"
       ]
     },
     {
       "clientScope": "payments:operator",
       "roles": [
-        "payments-operator"
+        "payments-ops-maker",
+        "payments-ops-checker"
       ]
     },
     {
@@ -1569,11 +1578,11 @@
     "realm": [
       {
         "name": "payments-operator",
-        "description": "A bank operator who may use the payments operator API: kill switch, operator block, control audit (D-101, #305). Held by people only, never by a service or customer client."
+        "description": "Marks a bank operator session on the payments API (D-101, #305). It opens no scope by itself: the maker and checker roles do (#665). Held by people only, never by a service or customer client."
       },
       {
         "name": "payments-ops-maker",
-        "description": "Payments operations maker (D-124): claims a repair case for a 15-minute lease, checks the hub, prepares a repair, opens a money case. Never approves."
+        "description": "Payments operations maker (D-124): claims a repair case for a 15-minute lease, checks the hub, prepares a repair, opens a money case. Never approves a repair."
       },
       {
         "name": "payments-ops-checker",
