@@ -23,7 +23,8 @@ const button = (name, o = {}) => page.getByRole('button', { name, exact: true, .
 const head = page.locator('.sthead h2'), steps = page.locator('.tline li');
 const step = async (name, fn) => { try { await fn(); log(`STEP ${name}: PASS`); } catch (e) { log(`STEP ${name}: FAIL`); throw e; } };
 let code = 0, id = '', navs = 0;
-const reads = [];
+const reads = [], gets = [];
+page.on('request', (r) => { if (r.method() === 'GET' && new URL(r.url()).pathname.startsWith('/v1/')) gets.push([Date.now(), new URL(r.url()).pathname.replace(/(pmt|acc)_\w+/, '{id}')]); });
 page.on('request', (r) => { if (/\/tracking$/.test(r.url())) reads.push(r.url()); });
 page.on('response', async (r) => { if (r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/payments') id ||= (await r.json().catch(() => ({}))).paymentId ?? ''; });
 /** The page must show the next step because of one pushed event for this payment, not because it read by itself. */
@@ -102,8 +103,13 @@ try {
     await expect(head).toHaveText('Credited', { timeout: 20000 });
     await expect(page.locator('.sttile.moved')).toBeVisible();
     await snap('7-details-credited');
+    // The state has to stay: a page that shows it for a moment and then an error is a failure.
+    await expect(head).toHaveText('Credited', { timeout: 1000 });
   });
   await step('8 no reload since Activity was opened', async () => { if (navs || !(await page.evaluate(() => window.__same === true))) throw new Error(`loaded again (${navs})`); });
 } catch (e) { code = e.signIn ? 4 : 1; await fail(page, 'LIVE', e); }
+const last = gets.filter(([at]) => at > Date.now() - 60000), by = {};
+for (const [, p] of last) by[p] = (by[p] ?? 0) + 1;
+log('reads of the app in the last minute:', last.length, JSON.stringify(by));
 log('LIVE LOOK:', code ? 'FAIL' : 'PASS');
 await browser.close(); process.exit(code);
