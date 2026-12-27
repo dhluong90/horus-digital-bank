@@ -13,7 +13,8 @@ import org.springframework.validation.annotation.Validated;
  * payment type (a code of the bank profile's {@code paymentTypes}) that decides whether it is available. A new type reaches the app
  * by adding a line here, not code (#191, #340).
  *
- * @param channelTypes channel type to profile payment type; the order of the file is kept
+ * @param channelTypes channel type to profile payment type; the order of the file is kept. A proxy type needs a payment
+ *                     type no built-in or other proxy type has, because its name is the name of all payments of that payment type
  * @param proxyTypes   the channel types, each one a key of {@code channelTypes}, that are paid like {@code PAYNOW_PROXY}: the customer
  *                     sends the {@code lookupId} of a confirmed name check, no account and no QR. The payment type behind each one is
  *                     the process type of the bank profile (creditor kind PROXY). This is what lets a new PayNow type be paid by
@@ -37,6 +38,9 @@ public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<
 
     private static final Set<String> BUILT_IN = Set.of("OWN_TRANSFER", "SG_FAST_ACCOUNT", "PAYNOW_PROXY", "SGQR", "BILL", "SG_SWIFT_OUT",
             "SG_XB_PAYNOW");
+    /** Payment types of built-in payments that have no line in {@code channelTypes}: bills and transfers inside the bank. */
+    private static final Set<String> BUILT_IN_PAYMENT_TYPES = Set.of("SG_BILL", "SG_INTERNAL_OWN", "SG_INTERNAL_THIRD_PARTY",
+            "INTERNAL_TRANSFER");
 
     public MethodsProperties {
         channelTypes = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(channelTypes));
@@ -48,6 +52,9 @@ public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<
             if (BUILT_IN.contains(t)) {
                 throw new IllegalArgumentException("payments-bff.methods.proxy-types: '" + t + "' is a built-in type and needs no entry");
             }
+        }
+        for (String t : proxyTypes) {
+            requireOwnPaymentType(t, channelTypes, proxyTypes);
         }
         // A bank's own settings merge with the shipped maps but replace the shipped list, so a shipped name can outlive its proxy type.
         Map<String, String> named = new LinkedHashMap<>(names == null ? Map.of() : names);
@@ -69,6 +76,22 @@ public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<
             kinds.put(t, List.copyOf(methods));
         }
         proxyMethods = java.util.Collections.unmodifiableMap(kinds);
+    }
+
+    /**
+     * The name of an added type is the name of every payment and limit of its payment type, so the payment type must be its own.
+     * A channel type that is neither built in nor in {@code proxyTypes} names nothing and may share it: a shipped line stays in the
+     * merged map after a bank leaves the type out.
+     */
+    private static void requireOwnPaymentType(String type, Map<String, String> channelTypes, Set<String> proxyTypes) {
+        String paymentType = channelTypes.get(type);
+        String other = channelTypes.entrySet().stream()
+                .filter(e -> !e.getKey().equals(type) && e.getValue().equals(paymentType))
+                .map(Map.Entry::getKey).filter(k -> BUILT_IN.contains(k) || proxyTypes.contains(k)).findFirst().orElse(null);
+        if (other != null || BUILT_IN_PAYMENT_TYPES.contains(paymentType)) {
+            throw new IllegalArgumentException("payments-bff.methods.channel-types: '" + type + "' needs a payment type of its own, but "
+                    + paymentType + " is also the payment type of " + (other == null ? "a built-in payment" : "'" + other + "'"));
+        }
     }
 
     /** True when the app may send this channel type: a built-in type or a configured channel type. Anything else is refused at the edge. */

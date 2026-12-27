@@ -63,4 +63,39 @@ class MethodsPropertiesTest {
         assertThatThrownBy(() -> bind(Map.of("channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "proxy-types", "SCHOOL_FEES", "names.SCHOOL_FEES", "School fees",
                 "proxy-methods.SCHOOL_FEES", "PAYNOW_MOBLE"))).rootCause().hasMessageContaining("PAYNOW_MOBLE");
     }
+
+    /** An added type gives its name to its payment type, so sharing one would rename payments of another type (#682). */
+    private static Map<String, String> schoolFeesOver(String paymentType, Map<String, String> more) {
+        Map<String, String> settings = new LinkedHashMap<>(Map.of("channel-types.SCHOOL_FEES", paymentType, "proxy-types", "SCHOOL_FEES",
+                "names.SCHOOL_FEES", "School fees", "proxy-methods.SCHOOL_FEES", "PAYNOW_UEN"));
+        settings.putAll(more);
+        return settings;
+    }
+
+    @Test
+    void anAddedTypeOverThePaymentTypeOfABuiltInTypeStopsTheStart() {
+        // SG_P2P is behind PAYNOW_PROXY in the settings; bills and transfers inside the bank have no line there
+        for (String taken : List.of("SG_P2P", "SG_BILL", "SG_INTERNAL_OWN", "SG_INTERNAL_THIRD_PARTY")) {
+            assertThatThrownBy(() -> bind(schoolFeesOver(taken, Map.of()))).as(taken)
+                    .rootCause().hasMessageContaining("payments-bff.methods.channel-types").hasMessageContaining("SCHOOL_FEES").hasMessageContaining(taken);
+        }
+        // Also when the bank puts its own payment type behind a built-in type
+        assertThatThrownBy(() -> bind(schoolFeesOver("SG_OWN_PAYNOW", Map.of("channel-types.PAYNOW_PROXY", "SG_OWN_PAYNOW"))))
+                .rootCause().hasMessageContaining("SG_OWN_PAYNOW");
+    }
+
+    @Test
+    void twoAddedTypesOverOnePaymentTypeStopTheStart() {
+        assertThatThrownBy(() -> bind(schoolFeesOver("SG_SCHOOL_FEES", Map.of("channel-types.CLUB_FEES", "SG_SCHOOL_FEES", "names.CLUB_FEES", "Club fees",
+                "proxy-methods.CLUB_FEES", "PAYNOW_UEN", "proxy-types", "SCHOOL_FEES,CLUB_FEES"))))
+                .rootCause().hasMessageContaining("SCHOOL_FEES").hasMessageContaining("CLUB_FEES").hasMessageContaining("SG_SCHOOL_FEES");
+    }
+
+    @Test
+    void aShippedTypeTheBankNoLongerListsDoesNotStopItsOwnTypeOverTheSamePaymentType() {
+        // The shipped line merges in and cannot be removed; it names nothing, so there is no wrong name to prevent
+        MethodsProperties p = bind(schoolFeesOver("SG_FAMILY_ALLOWANCE", Map.of("channel-types.FAMILY_ALLOWANCE", "SG_FAMILY_ALLOWANCE",
+                "names.FAMILY_ALLOWANCE", "Family allowance")));
+        assertThat(p.nameOfPaymentType("SG_FAMILY_ALLOWANCE")).isEqualTo("School fees");
+    }
 }
