@@ -83,7 +83,9 @@ class MaskedPayeesTest {
                 Clock.fixed(NOW, ZoneOffset.UTC), ZoneOffset.UTC, new M4Properties.Activity(20, 50, 12, 5)).activity(T, "C-1001", "acc-1", null, null);
 
         assertThat(page.data().get(0).payment().payeeName()).isEqualTo("Lim M*** L***");
+        assertThat(page.data().get(0).counterpartyNameMasked()).isEqualTo("Lim M*** L***"); // one payee reads one way, not as the core masks it
         assertThat(page.data().get(1).payment().payeeName()).isNull();
+        assertThat(page.data().get(1).counterpartyNameMasked()).isEqualTo("L*** M*** L***"); // no payee on the payment: the core's text stays
         assertThat(page.data().get(2).payment()).isNull();
         assertThat(page.inProgress()).extracting(Brief::payeeName).containsExactly("SP Services");
         verify(orders, times(1)).payeeNames(eq(T), any());
@@ -110,7 +112,7 @@ class MaskedPayeesTest {
 
     private static CoreEntries.Entry debit(String reference) {
         return new CoreEntries.Entry("ENT-" + reference, "acc-1", "DEBIT", AMOUNT, "PAYMENT", LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28),
-                NOW, reference, null, null, null, null);
+                NOW, reference, null, "L*** M*** L***", null, null);
     }
 
     private static Brief brief(String paymentId) {

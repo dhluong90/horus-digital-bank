@@ -117,9 +117,11 @@ public class ActivityService implements ActivityUseCase {
                 recallUseCase.assess(tenantId, partyId, paymentId, deviceId));
     }
 
+    /** An entry of the customer's own payment names the payee as the payment does: the core masks names its own way, and one payee reads one way. */
     private static Item item(Entry e, Brief b) {
-        boolean named = e.counterpartyNameMasked() != null && !e.counterpartyNameMasked().isBlank();
+        String counterparty = b != null && b.payeeName() != null ? b.payeeName() : e.counterpartyNameMasked();
+        boolean named = counterparty != null && !counterparty.isBlank();
         return new Item(e.entryId(), e.direction(), e.amount(), e.entryType(), e.bookingDate(), e.postedAt(), e.reference(),
-                named ? e.counterpartyNameMasked() : null, named ? null : e.description(), b);
+                named ? counterparty : null, named ? null : e.description(), b);
     }
 }
