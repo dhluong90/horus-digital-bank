@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { setClock } from '../clock';
 import { limitText } from '../features/confirm/Waiting';
 import { againOf } from '../features/confirm/again';
-import { forgetSeen, markSeen, seenPayments } from '../features/confirm/seen';
+import { markSeen, seenPayments } from '../features/confirm/seen';
 import type { Receipt } from './activityApi';
 import { toConfirmList } from './toConfirm';
 
@@ -42,7 +42,7 @@ describe('payments that wait for the code (#716)', () => {
 describe('payments that ran out of time and were opened on this device', () => {
   afterEach(() => localStorage.clear());
 
-  it('keeps the payment id only, for a day at most, and drops all of them at sign-out', () => {
+  it('keeps the payment id only, for a day at most', () => {
     const at = Date.parse('2026-12-28T05:00:00Z');
     markSeen('pmt_1', at);
     markSeen('pmt_2', at + 3_600_000);
@@ -50,7 +50,7 @@ describe('payments that ran out of time and were opened on this device', () => {
     expect(localStorage.getItem(localStorage.key(0) ?? '')).toBe(JSON.stringify({ pmt_1: at, pmt_2: at + 3_600_000 }));
     expect([...seenPayments(at + 24 * 3_600_000)]).toEqual(['pmt_2']);
     expect(localStorage.getItem(localStorage.key(0) ?? '')).not.toContain('pmt_1');
-    forgetSeen();
+    expect(seenPayments(at + 48 * 3_600_000).size).toBe(0);
     expect(localStorage.length).toBe(0);
   });
 

@@ -237,7 +237,9 @@ createServer(async (req, res) => {
     return json(res, 204, {});
   }
   if (req.method === 'POST' && path === '/__expire-code') {
-    for (const p of payments.values()) if (p.status === 'PENDING_AUTH') { delete p.authentication; Object.assign(p, { expired: true, confirmBy: new Date().toISOString(), status: 'REJECTED', reasonCode: 'STEP_UP_EXPIRED', reasonMessage: 'The confirmation timed out. No money moved. Start the payment again.' }); push(p); }
+    // `?codes=1`: ended by too many wrong codes. The receipt reads the same; only the payment has the reason, and it is not listed.
+    const codes = new URL(req.url, EDGE).searchParams.has('codes');
+    for (const p of payments.values()) if (p.status === 'PENDING_AUTH') { delete p.authentication; Object.assign(p, { expired: true, confirmBy: new Date().toISOString(), status: 'REJECTED', ...(codes ? { confirmBy: undefined, reasonCode: 'STEP_UP_ATTEMPTS_EXCEEDED', reasonMessage: 'Too many wrong confirmations. No money moved. Start the payment again.' } : { reasonCode: 'STEP_UP_EXPIRED', reasonMessage: 'The confirmation timed out. No money moved. Start the payment again.' }) }); push(p); }
     return json(res, 204, {});
   }
   if (req.method === 'POST' && path === '/v1/sessions') {

@@ -287,7 +287,7 @@ test('abroad: when the rate has ended there is no code step, and the details giv
   await abroad(app).click();
   await expect(app.getByRole('button', { name: 'Confirm it’s you' })).toBeVisible();
   await hook(page, '__end-rate');
-  await expect(app.getByText('The rate has run out. Nothing was sent. Get a new rate and confirm again.')).toBeVisible();
+  await expect(app.getByText('The rate has run out. Nothing was sent. Start again to get a new rate.')).toBeVisible();
   await expect(app.getByRole('button', { name: 'Confirm it’s you' })).toHaveCount(0);
   await snap(app, 'rate-ended');
   // The form for a new one: the amount they were to get is filled in once the same country is chosen.
@@ -352,14 +352,27 @@ test('the news of a payment not sent leaves Home once its details were opened, a
   await expect(over).toHaveCount(0);
   const kept = () => page.evaluate(() => Object.values(localStorage).join());
   expect(await kept()).toMatch(/^\{"pmt_\w+":\d+\}$/);
+  // Read news does not come back at the next sign-in.
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  await page.getByRole('button', { name: /^(Sign|Log) out$/ }).click();
+  await signIn(page);
+  await page.waitForTimeout(800);
+  await expect(over).toHaveCount(0);
   // One that waits is never hidden this way.
   await pay(page, '75');
   await hook(page, '__release-hold');
   await expect(banner(page, '75')).toBeVisible();
-  await page.getByRole('button', { name: 'Profile', exact: true }).click();
-  await page.getByRole('button', { name: /^(Sign|Log) out$/ }).click();
-  await expect(page.getByLabel('Username')).toBeVisible();
-  expect(await kept()).toBe('');
+});
+
+test('too many wrong codes: the details do not say that the time has passed', async ({ page }) => {
+  await pay(page, '50');
+  await hook(page, '__release-hold');
+  await banner(page).click();
+  await expect(page.getByRole('button', { name: 'Confirm it’s you' })).toBeVisible();
+  await hook(page, '__expire-code?codes=1');
+  await expect(page.getByText('It was not confirmed. Nothing was sent.')).toBeVisible();
+  await expect(page.getByText(/The time to confirm has passed/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Start again' })).toBeVisible();
 });
 
 test('a payment from another account is listed under that account', async ({ page }) => {
@@ -370,7 +383,7 @@ test('a payment from another account is listed under that account', async ({ pag
   await expect(banner(page, '50')).toBeVisible();
   await expect(banner(page, '75')).toHaveCount(0);
   await snap(page, 'two-accounts');
-  await page.getByRole('button', { name: /^1 waiting in/ }).click();
+  await page.getByRole('button', { name: '1 payment waiting in Savings' }).click();
   await expect(banner(page, '75')).toBeVisible();
   await expect(banner(page, '50')).toHaveCount(0);
 });

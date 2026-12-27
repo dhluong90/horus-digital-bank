@@ -53,13 +53,15 @@ export function PaymentDetail({
   usePaymentPush(paymentId, !p || !FINAL.has(p.status) || (SETTLED.has(p.status) && routeOfType(p.paymentType) !== null));
   const listed = useHeldPayments().data?.toConfirm.find((x) => x.paymentId === paymentId);
   const abroad = routeOfType(p?.paymentType) !== null;
-  const order = useOverseasPayment(paymentId, abroad).data;
+  const over = p?.status === 'EXPIRED';
+  // The payment itself has the reason it ended, which its receipt does not say.
+  const read = useOverseasPayment(paymentId, abroad || over);
+  const order = read.data;
   const newLike = q.data ? againOf(q.data, { channelType: listed?.channelType, payeeId: listed?.payeeId, creditAmount: order?.creditor?.creditAmount }) : null;
   const startNew = newLike && onAgain ? () => onAgain(newLike) : undefined;
   // Nothing was sent because the time or the rate ran out: the same payment can be made anew.
-  const ended = p?.status === 'EXPIRED' || (p?.status === 'REJECTED' && RATE_GONE.has(order?.reasonCode ?? ''));
+  const ended = over || (p?.status === 'REJECTED' && RATE_GONE.has(order?.reasonCode ?? ''));
   // Opened, so Home need not tell of it any more.
-  const over = p?.status === 'EXPIRED';
   useEffect(() => {
     if (over) markSeen(paymentId);
   }, [over, paymentId]);
@@ -77,10 +79,14 @@ export function PaymentDetail({
   }, [waits]);
   // Before the error below: a failed read must not take the code step away from under the customer.
   if (q.data && waits) return <WaitingDetail receipt={q.data} accounts={accounts} onBack={onBack} onTrack={onTrack} onDone={onDone} onAgain={startNew ?? onDone} />;
+  // The bank gives every such ending the words for a time that passed. After too many wrong codes, or when the reason is not known, say
+  // only what is true in every case.
+  const timePassed = order?.reasonCode !== undefined && order.reasonCode !== 'STEP_UP_ATTEMPTS_EXCEEDED';
+  const receipt = q.data && over && !timePassed ? { ...q.data, payment: { ...q.data.payment, progress: { ...q.data.payment.progress, headline: t('waiting.unconfirmed'), detail: t('waiting.unconfirmed.line') } } } : q.data;
   return (
     <div className="view" ref={view}>
       <AppBar title={t('detail.title')} onBack={onBack} />
-      {q.isPending ? (
+      {q.isPending || (over && read.isPending) ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
           <div className="skelrow" />
@@ -88,7 +94,7 @@ export function PaymentDetail({
       ) : q.isError ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void q.refetch()} />
       ) : (
-        <Loaded receipt={q.data} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} onAgain={ended ? startNew : undefined} />
+        <Loaded receipt={receipt ?? q.data} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} onAgain={ended ? startNew : undefined} />
       )}
     </div>
   );

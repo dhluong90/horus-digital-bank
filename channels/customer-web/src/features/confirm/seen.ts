@@ -1,7 +1,7 @@
 /**
  * The payments that ran out of time and whose details the customer has opened on this device: they leave Home and stay in Activity.
- * Only payment ids are kept, each for a day at most, and all are dropped at sign-out. An id belongs to one payment of one customer, so
- * another customer on the same device never matches one.
+ * Only payment ids are kept, each for a day at most, also after sign-out: news once read must not come back at the next sign-in. An id
+ * belongs to one payment of one customer, so another customer on the same device never matches one.
  */
 const KEY = 'seen-not-confirmed';
 const KEEP_MS = 24 * 3_600_000;
@@ -36,8 +36,4 @@ export function seenPayments(at: number = Date.now()): ReadonlySet<string> {
   const seen = read(at);
   write(seen);
   return new Set(Object.keys(seen));
-}
-
-export function forgetSeen(): void {
-  write({});
 }

@@ -51,7 +51,9 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
   const gets = order.data?.creditor?.creditAmount ?? null;
   const name = order.data?.creditor?.nameMasked ?? p.payeeName;
   // The receipt, the payment and the tracking are three reads: the first to say that it was refused or came back is right.
-  const where = p.status === 'EXPIRED' ? null : whereItIs({ route, tracking: sent ? tracking.data : undefined, payment: order.data, receipt: p, gets, name });
+  // The only refusal that offers a new start is a rate that ran out, and the button for it is on this page.
+  const payment = order.data && p.status === 'REJECTED' && onAgain ? { ...order.data, reasonMessage: t('waiting.rateGone') } : order.data;
+  const where = p.status === 'EXPIRED' ? null : whereItIs({ route, tracking: sent ? tracking.data : undefined, payment, receipt: p, gets, name });
   const returned = where?.state === 'RETURNED';
   const stopped = returned || where?.state === 'NOT_SENT';
   const left = sent && !stopped;

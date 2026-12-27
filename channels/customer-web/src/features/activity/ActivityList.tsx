@@ -62,7 +62,7 @@ export function ActivityList({ accounts, held, heldLoading, toConfirm, onOpen }:
         ) : null}
         {elsewhere.map(({ account, n }) => (
           <button key={account.accountId} type="button" className="link" onClick={() => setAccountId(account.accountId)}>
-            {t('waiting.other', { n: String(n), name: account.name })}
+            {t(n === 1 ? 'waiting.other.one' : 'waiting.other', { n: String(n), name: account.name })}
           </button>
         ))}
         {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} toConfirm={toConfirm.filter((p) => accountOf(p) === selected.accountId)} onOpen={onOpen} /> : null}
