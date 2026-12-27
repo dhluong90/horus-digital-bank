@@ -90,10 +90,12 @@ class PaymentsV2Config {
                 .collect(Collectors.toSet());
         Map<String, Money> floors = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().signatureFloor() != null)
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().signatureFloor()));
+        Map<String, java.util.Set<String>> kinds = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().proxyMethods() != null)
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> java.util.Set.copyOf(e.getValue().proxyMethods())));
         LoggerFactory.getLogger(PaymentsV2Config.class).info("payments.v2 effective signature-required-from floors: {}",
                 new java.util.TreeMap<>(floors));
         return new OrderV2Policy(levels, inactive, p.validUntil(), p.defaultValidUntil(), p.clockSkewGrace(),
-                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors);
+                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors, kinds);
     }
 
     /**

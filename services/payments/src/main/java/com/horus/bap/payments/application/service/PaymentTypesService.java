@@ -25,6 +25,7 @@ public class PaymentTypesService implements PaymentTypesUseCase {
         List<TypeKillSwitch> stored = switches.listSwitches(tenantId);
         Map<String, String> levels = new TreeMap<>(policy.serviceLevels());
         return levels.entrySet().stream().map(e -> new PaymentTypeStatus(e.getKey(), e.getValue(),
-                !policy.inactiveTypes().contains(e.getKey()) && !types.stops(stored, e.getKey()))).toList();
+                !policy.inactiveTypes().contains(e.getKey()) && !types.stops(stored, e.getKey()),
+                policy.proxyMethodsOf(e.getKey()))).toList();
     }
 }

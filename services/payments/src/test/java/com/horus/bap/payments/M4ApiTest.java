@@ -560,6 +560,38 @@ class M4ApiTest {
                 .andExpect(jsonPath("$.code").value("CORE_UNAVAILABLE"));
     }
 
+    /** D-099: the list and the receipt show the payee as the order keeps it, first word in full, the same as the name check, alerts and Upcoming. */
+    @Test
+    void aPayeeNameKeepsTheD099MaskInTheListAndOnTheReceipt() throws Exception {
+        settled();
+        jdbc.sql("UPDATE pay_order SET creditor_display_name = 'Siti Rahman', payment_type = 'SG_FAST_ACCOUNT' WHERE payment_id = ?").param(P1).update();
+        CoreEntries.Entry debit = new CoreEntries.Entry("ENT-000001", "100-200001-1", "DEBIT", Money.ofMinor("SGD", 25000), "PAYMENT",
+                LocalDate.now(), LocalDate.now(), Instant.now(), "HUB-77", E2E, "S*** R***", null, null);
+        when(entries.list(eq(TENANT), eq("C-1001"), eq("100-200001-1"), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(Optional.of(new CoreEntries.Page(List.of(debit), null, false, null)));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].payment.payeeName").value("Siti R***"));
+        mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.payment.payeeName").value("Siti R***"));
+    }
+
+    /** An own transfer has no payee name; the entry names no account either. The order names both accounts, for the app to read as the customer's own. */
+    @Test
+    void anOwnTransferCarriesBothAccountsAndAnotherPaymentCarriesNoCreditorAccount() throws Exception {
+        settled();
+        jdbc.sql("UPDATE pay_order SET payment_type = 'INTERNAL_TRANSFER', creditor_display_name = NULL WHERE payment_id = ?").param(P1).update();
+        CoreEntries.Entry debit = new CoreEntries.Entry("ENT-000001", "100-200001-1", "DEBIT", Money.ofMinor("SGD", 25000), "PAYMENT",
+                LocalDate.now(), LocalDate.now(), Instant.now(), "HUB-77", E2E, null, null, null);
+        when(entries.list(eq(TENANT), eq("C-1001"), eq("100-200001-1"), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(Optional.of(new CoreEntries.Page(List.of(debit), null, false, null)));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].payment.fromAccountId").value("100-200001-1"))
+                .andExpect(jsonPath("$.data[0].payment.toAccountId").value("0123456789"));
+        jdbc.sql("UPDATE pay_order SET payment_type = 'SG_FAST_ACCOUNT' WHERE payment_id = ?").param(P1).update();
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].payment.toAccountId").doesNotExist());
+    }
+
     @Test
     void anotherCustomerCannotReadMyReceiptAndMineCarriesTheCoreEntry() throws Exception {
         settled();

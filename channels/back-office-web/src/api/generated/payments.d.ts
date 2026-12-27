@@ -157,7 +157,8 @@ export interface paths {
          *     `schedule.standingInstructionId`, `payments` also creates the standing instruction and returns its id; this order is its first occurrence.
          *     Emits `payments.order.initiated.v2` or `payments.order.scheduled.v2`. The same key and body returns the stored order with `200` and
          *     `Idempotency-Replayed: true`. A proxy or QR creditor is checked against its confirmed lookup (`422 NAME_CHECK_REQUIRED`,
-         *     `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`); a `qrPayload` that does not decode answers
+         *     `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`), and the kind of that lookup must be one the payment type takes
+         *     (`422 PROXY_KIND_NOT_ALLOWED`, see the creditor schema); a `qrPayload` that does not decode answers
          *     `422 QR_PAYLOAD_INVALID`, and one whose proxy type is not in the method's `resolveWith` map `422 QR_PROXY_TYPE_UNSUPPORTED`.
          *     A new order is refused with `422 PAYMENT_TYPE_SUSPENDED` while an operator has the payment type switched off, `422 DIGITAL_PAYMENTS_FROZEN`
          *     while the customer froze payments, and `422 PAYMENT_BLOCKED` while an operator block applies (#305). The refusal fails closed: when the
@@ -3206,6 +3207,10 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             settledAt?: string;
+            /** @description The account the money left. Present only for a transfer between two accounts of the customer. */
+            fromAccountId?: string;
+            /** @description The account the money went to. Present only for a transfer between two accounts of the customer; a payment to anyone else names no account here. */
+            toAccountId?: string;
         };
         /** @description One core entry, enriched with its payment when there is one. */
         ActivityEntry: {
@@ -3996,6 +4001,11 @@ export interface components {
             serviceLevel: string;
             /** @description False when the profile or an operator kill switch has the type off. */
             available: boolean;
+            /**
+             * @description The kinds of PayNow payee the type takes, set by `payments.v2.payment-types.<type>.proxy-methods`. Left out for a type that
+             *     takes none. A creditor of another kind is refused with `422 PROXY_KIND_NOT_ALLOWED`.
+             */
+            proxyMethods?: ("PAYNOW_MOBILE" | "PAYNOW_NRIC" | "PAYNOW_UEN" | "SGQR")[];
         };
         FastParticipantList: {
             data: components["schemas"]["FastParticipant"][];
@@ -4109,7 +4119,11 @@ export interface components {
          *     through the QR decoder (which may in turn yield a proxy or an account). Send exactly one of `value` or `qrPayload`. `proxyLookupId` points at the
          *     confirmed lookup whose masked name the customer saw; the payment type may require it (profile `nameCheck: REQUIRED`), else
          *     `422 NAME_CHECK_REQUIRED`; a record-mode lookup never counts as a name check. The lookup must belong to the order's `partyId` and,
-         *     for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`.
+         *     for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`. The kind of the lookup (`PAYNOW_MOBILE`,
+         *     `PAYNOW_NRIC`, `PAYNOW_UEN`, and `SGQR` with the method that resolved it) must be one of the PayNow `methods` the bank profile gives the
+         *     payment type, else `422 PROXY_KIND_NOT_ALLOWED` with a fixed text and no number or name. A type with no PayNow list takes no PayNow payee, and a recorded (record-mode) lookup, which stores no kind, is refused for every type. A bank
+         *     that added its own PayNow type must list its kinds before upgrading. The check
+         *     runs when the order is created, before any hold or hub call.
          *     When the QR payload fixes an amount or a reference, they are not editable: the order's `amount` must equal the QR amount and the
          *     reference (`remittance.creditorReference`) the QR reference, else `422 QR_AMOUNT_MISMATCH` or `422 QR_REFERENCE_MISMATCH`.
          */
