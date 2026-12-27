@@ -2262,7 +2262,7 @@ export interface paths {
         };
         /**
          * List my alerts
-         * @description The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked, except a biller.
+         * @description The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference), once per return, once per payment of a repeating plan that was not made, once per raised limit that starts and once per Money Lock that ends. The wording comes from the bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked, except a biller.
          */
         get: operations["listPaymentAlerts"];
         put?: never;
@@ -3252,8 +3252,13 @@ export interface components {
         /** @description One alert. */
         Alert: {
             alertId: string;
-            /** @enum {string} */
+            /**
+             * @description What the alert is about, for a client that does not read `topic`. An alert with a `topic` has the kind `PAYMENT_RETURNED`: the money is with the customer. Its `title` and `body` say what happened, so showing those is enough.
+             * @enum {string}
+             */
             kind: "CREDIT_RECEIVED" | "PAYMENT_RETURNED";
+            /** @description What the alert is about when `kind` has no value for it; absent otherwise. When present it is used instead of `kind` (D-144). More values may come, so a client shows the title and body of one it does not know. `PLAN_PAYMENT_MISSED`: a payment of a repeating plan was never made, so there is no payment to open. `PLAN_PAYMENT_FAILED`: a payment of a repeating plan did not go through on its day; `paymentId` names it. `LIMIT_RAISED`: a higher daily limit has started. `MONEY_LOCK_RELEASED`: locked money is free again. */
+            topic?: string;
             title: string;
             body: string;
             paymentId?: string;

@@ -88,6 +88,9 @@ class PlanAlertsTest {
         assertThat(told).singleElement().satisfies(a -> {
             assertThat(a.tenantId()).isEqualTo(T);
             assertThat(a.kind()).isEqualTo(PaymentAlert.Kind.PLAN_PAYMENT_MISSED);
+            assertThat(a.kind().contractKind()).isEqualTo("PAYMENT_RETURNED");
+            assertThat(a.kind().topic()).isEqualTo("PLAN_PAYMENT_MISSED");
+            assertThat(a.amount()).isNull(); // in the words only: an app that does not know the topic must not show it as money received
             assertThat(a.title()).isEqualTo("We did not make a repeating payment");
             assertThat(a.body()).isEqualTo("S$500.00 to Tan W*** M*** was due on 1 Mar 2027. Nothing was sent. Your money did not move. "
                     + "If you still want to pay it, make the payment yourself.");

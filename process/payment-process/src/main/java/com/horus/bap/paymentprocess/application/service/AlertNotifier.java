@@ -51,7 +51,7 @@ public class AlertNotifier {
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
     private static final String UNKNOWN = "unknown";
 
-    /** What to do with one kind of alert. */
+    /** What to do with one kind (or topic) of alert. */
     public record Route(boolean enabled, String channel, String template) {
     }
 
@@ -98,7 +98,9 @@ public class AlertNotifier {
         JsonNode data = event.path("data");
         String alertId = data.path("alertId").asString("");
         String party = data.path("partyId").asString("");
-        String kind = data.path("kind").asString("");
+        // The topic, when there is one, is the meaning; kind then only names the nearest older one (D-144).
+        String topic = data.path("topic").asString("");
+        String kind = topic.isBlank() ? data.path("kind").asString("") : topic;
         String body = data.path("body").asString("");
         if (eventRaw.isBlank() || alertId.isBlank() || party.isBlank() || kind.isBlank() || body.isBlank()) {
             return park(tenant, eventId, SAFE_ID.matcher(kind).matches() ? kind : null, "MISSING_FIELD");

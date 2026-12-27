@@ -17,7 +17,7 @@ import org.springframework.validation.annotation.Validated;
  * @param groupId the Kafka consumer group of the alert consumer
  * @param retryBackoffs waits between tries of a transient failure (customer or notify down, 5xx, timeout); when they run out the event is parked
  * @param kinds   per kind (CREDIT_RECEIVED, PAYMENT_RETURNED, RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED,
- *                PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED)
+ *                PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED); the topic of an alert that has one
  */
 @Validated
 @ConfigurationProperties("payment-process.alert-notify")

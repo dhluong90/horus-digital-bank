@@ -112,6 +112,19 @@ class AlertNotifierTest {
                 + "\"counterpartyNameMasked\":\"SP S*****\",\"createdAt\":\"2026-12-01T01:00:00Z\"}}";
     }
 
+    @Test
+    void aTopicIsUsedInsteadOfTheKind() {
+        routes = Map.of("PAYMENT_RETURNED", new Route(false, "PUSH", null), "LIMIT_RAISED", new Route(true, "PUSH_AND_EMAIL", null),
+                "PLAN_PAYMENT_FAILED", new Route(false, "PUSH", null));
+        String returned = event("e1", "bank-a", "PAYMENT_RETURNED", "Your higher limit has started", "Your PayNow limit went up");
+        String raised = returned.replace("\"title\"", "\"topic\":\"LIMIT_RAISED\",\"title\"");
+
+        assertThat(notifier().handleMessage(raised)).isEqualTo(Result.SENT);
+        assertThat(sent).singleElement().satisfies(s -> assertThat(s.command().template()).isEqualTo("LIMIT_RAISED"));
+        assertThat(notifier().handleMessage(returned.replace("e1", "e2"))).isEqualTo(Result.NOT_ROUTED);
+        assertThat(notifier().handleMessage(raised.replace("e1", "e3").replace("LIMIT_RAISED", "PLAN_PAYMENT_FAILED"))).isEqualTo(Result.NOT_ROUTED);
+    }
+
     @ParameterizedTest
     @CsvSource({
             "RECALL_REQUESTED,PUSH_AND_EMAIL,PAYMENT_RECALL_REQUESTED",

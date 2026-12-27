@@ -114,7 +114,8 @@ public class AlertService implements AlertUseCase {
 
     /**
      * A payment of a repeating plan was not made: {@code paymentId} is null when it never started, else the payment that did not go through.
-     * Once per plan and occurrence; call inside a transaction. It names no reason: the payment's own screen says what may be said.
+     * Once per plan and occurrence; call inside a transaction. The amount and payee of a payment that never started are in the words only,
+     * so no client shows them as money that moved. It names no reason: the payment's own screen says what may be said.
      */
     public boolean planPaymentNotMade(StandingInstruction plan, int occurrence, LocalDate dueOn, String paymentId, String payeeMasked,
                                       boolean last, Instant at, String correlationId) {
@@ -123,9 +124,10 @@ public class AlertService implements AlertUseCase {
         String body = fill(props.planPaymentText(), Map.of("payment", payment, "date", DAY.format(dueOn)))
                 + (last ? " " + props.planLastText() : "");
         String source = plan.instructionId() + ":" + occurrence;
+        boolean made = paymentId != null;
         return raise(new PaymentAlert(plan.tenantId(), id(plan.tenantId(), kind, source), plan.partyId(), kind, source, paymentId,
-                plan.debtorAccountId(), plan.amount(), payeeMasked, null, null,
-                paymentId == null ? props.planMissedTitle() : props.planFailedTitle(), body, at, null), correlationId);
+                plan.debtorAccountId(), made ? plan.amount() : null, made ? payeeMasked : null, null, null,
+                made ? props.planFailedTitle() : props.planMissedTitle(), body, at, null), correlationId);
     }
 
     /**

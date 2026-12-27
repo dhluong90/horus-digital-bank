@@ -65,7 +65,7 @@ function renderHub() {
 describe('alerts', () => {
   it('opens the screen an alert is about, and never the money-received screen for a plan, a limit or a lock', async () => {
     const user = userEvent.setup();
-    const row = (alertId: string, kind: string, title: string) => ({ alertId, kind, title, body: 'Nothing was sent.', createdAt: '2026-12-15T13:00:00Z' });
+    const row = (alertId: string, topic: string, title: string) => ({ alertId, kind: 'PAYMENT_RETURNED', topic, title, body: 'Nothing was sent.', createdAt: '2026-12-15T13:00:00Z' });
     server.use(
       http.get('*/v1/payments/alerts', () =>
         HttpResponse.json({ data: [row('a1', 'PLAN_PAYMENT_MISSED', 'Missed'), row('a2', 'LIMIT_RAISED', 'Raised'), row('a3', 'MONEY_LOCK_RELEASED', 'Unlocked'), { ...row('a4', 'PLAN_PAYMENT_FAILED', 'Failed'), paymentId: PMT }], hasNext: false }),

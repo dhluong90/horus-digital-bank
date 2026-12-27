@@ -2204,10 +2204,12 @@ components:
           - REPAIR_RESOLVED
           - MANDATE_DEBIT
           - MANDATE_ENDED
-          - PLAN_PAYMENT_MISSED
-          - PLAN_PAYMENT_FAILED
-          - LIMIT_RAISED
-          - MONEY_LOCK_RELEASED
+          description: An alert with a `topic` has the kind `PAYMENT_RETURNED`, for a consumer that does not read `topic`.
+        topic:
+          type: string
+          description: >-
+            What the alert is about when `kind` has no value for it (PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED);
+            absent otherwise. When present it is used instead of `kind` (D-144). More values may come.
         paymentId:
           type: string
         accountId:

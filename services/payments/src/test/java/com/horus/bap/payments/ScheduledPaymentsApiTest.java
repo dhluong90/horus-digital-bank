@@ -261,13 +261,6 @@ class ScheduledPaymentsApiTest {
                 .query(String.class).single();
         assertThat(payload).contains("\"occurrence\": 2").contains("\"executionDate\": \"2027-02-01\"")
                 .contains("\"planDate\": \"2027-01-30\"").doesNotContain("100-300001-1");
-        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_MISSED: S$500.00")
-                .endsWith(" was due on 1 Mar 2027. Nothing was sent. Your money did not move. If you still want to pay it, make the payment yourself. "
-                        + "That was the last payment.").doesNotContain("100-300001-1");
-        mvc.perform(get("/api/v1/payment-alerts").param("partyId", "C-1001").with(service())).andExpect(status().isOk())
-                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].kind").value("PLAN_PAYMENT_MISSED"))
-                .andExpect(jsonPath("$.data[0].title").value("We did not make a repeating payment"))
-                .andExpect(jsonPath("$.data[0].paymentId").doesNotExist());
 
         // Skipping the next one (run 3) leaves the plan with nothing more to pay, so it is complete.
         send("/api/v1/standing-instructions/" + sti + ":skip", "s1", "{\"partyId\":\"C-2002\"}").andExpect(status().isNotFound());
@@ -395,6 +388,14 @@ class ScheduledPaymentsApiTest {
         String missed = jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.standing-instruction.occurrence-missed.v1'")
                 .query(String.class).single();
         assertThat(missed).contains("\"occurrence\": 3").contains("OUTAGE_PAST_CATCH_UP").contains("MANDATORY").doesNotContain("100-300001-1");
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_MISSED: S$500.00")
+                .endsWith(" was due on 1 Mar 2027. Nothing was sent. Your money did not move. If you still want to pay it, make the payment yourself. "
+                        + "That was the last payment.").doesNotContain("100-300001-1");
+        mvc.perform(get("/api/v1/payment-alerts").param("partyId", "C-1001").with(service())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].topic").value("PLAN_PAYMENT_MISSED"))
+                .andExpect(jsonPath("$.data[0].kind").value("PAYMENT_RETURNED")) // for an app that does not read the topic
+                .andExpect(jsonPath("$.data[0].title").value("We did not make a repeating payment"))
+                .andExpect(jsonPath("$.data[0].paymentId").doesNotExist());
         mvc.perform(get("/api/v1/standing-instructions/" + sti).param("partyId", "C-1001").with(service()))
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
     }
@@ -413,6 +414,8 @@ class ScheduledPaymentsApiTest {
         send(miss, "m2", "{\"partyId\":\"C-1001\",\"reason\":\"PLAN_STOPPED\"}").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
         send(miss, "m3", "{\"partyId\":\"C-1001\",\"reason\":\"PLAN_STOPPED\"}").andExpect(status().isOk());
         assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isEqualTo(1);
+        // The process may give up on the same payment later for another reason: the customer still hears of it once.
+        send(miss, "m4", "{\"partyId\":\"C-1001\",\"reason\":\"START_PAST_CATCH_UP\"}").andExpect(status().isOk());
         assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_MISSED: ").contains("1 Feb 2027").doesNotContain("last payment");
     }
 
