@@ -61,7 +61,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Payment Order v2 (#274): the order store, the ACL clients, the hub event inbox and the hold releaser. */
 @Configuration
-@EnableConfigurationProperties({PaymentsV2Properties.class, KillSwitchProperties.class})
+@EnableConfigurationProperties({PaymentsV2Properties.class, KillSwitchProperties.class, BlockProperties.class})
 class PaymentsV2Config {
 
     @Bean

@@ -15,6 +15,9 @@ public interface OrderV2Store {
 
     Optional<PaymentOrderV2> find(String tenantId, String paymentId);
 
+    /** The tenant's orders with these ids, in one query and in no order; an unknown id is left out. */
+    List<PaymentOrderV2> findAll(String tenantId, List<String> paymentIds);
+
     /** True when an order of the tenant already routes by this proxy lookup (#292: one lookup backs one order). */
     boolean proxyLookupUsed(String tenantId, String proxyLookupId);
 

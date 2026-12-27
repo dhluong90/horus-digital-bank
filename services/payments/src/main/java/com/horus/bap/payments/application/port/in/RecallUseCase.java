@@ -65,6 +65,9 @@ public interface RecallUseCase {
     /** The payment behind a case, read by the tenant of the case; empty when there is no such order. */
     Optional<PaymentFacts> paymentOf(Recall recall);
 
+    /** The same for a list of one tenant's cases, by payment id, read in one query. */
+    java.util.Map<String, PaymentFacts> paymentsOf(String tenantId, java.util.List<Recall> recalls);
+
     /** The operator's queue: cases in one status, oldest first. */
     java.util.List<Recall> list(String tenantId, Recall.Status status, int limit);
 

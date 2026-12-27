@@ -261,8 +261,18 @@ public class RecallService implements RecallUseCase {
 
     @Override
     public Optional<PaymentFacts> paymentOf(Recall c) {
-        return orders.find(c.tenantId(), c.paymentId()).map(o -> new PaymentFacts(o.amount(), HolderNameMask.mask(o.creditorDisplayName()),
-                o.paymentType(), o.settledAt() != null ? o.settledAt() : o.createdAt()));
+        return orders.find(c.tenantId(), c.paymentId()).map(RecallService::factsOf);
+    }
+
+    @Override
+    public java.util.Map<String, PaymentFacts> paymentsOf(String tenantId, java.util.List<Recall> recalls) {
+        return orders.findAll(tenantId, recalls.stream().map(Recall::paymentId).distinct().toList()).stream()
+                .collect(java.util.stream.Collectors.toMap(PaymentOrderV2::paymentId, RecallService::factsOf));
+    }
+
+    private static PaymentFacts factsOf(PaymentOrderV2 o) {
+        return new PaymentFacts(o.amount(), HolderNameMask.mask(o.creditorDisplayName()), o.paymentType(),
+                o.settledAt() != null ? o.settledAt() : o.createdAt());
     }
 
     @Override

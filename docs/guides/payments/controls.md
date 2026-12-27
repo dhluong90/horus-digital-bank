@@ -24,6 +24,7 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Whe
 | `PAYMENTS_CUSTOMER_LIMITS_TYPES` | `SG_P2P,SG_FAMILY_ALLOWANCE,SG_FAST,BILL_PAYMENT` | Types a customer may set a limit for |
 | `payments.limit-type-aliases` | `SG_BILL: BILL_PAYMENT` and two more | Other names of a limit. A bill is `SG_BILL` in an order and counts under `BILL_PAYMENT` |
 | `payments.limit-types` | the nine limit types of `pay-limits` | A bank cap on any other name is refused with `422` |
+| `PAYMENTS_BLOCK_LAPSE` | `PT24H` | How long an operator block runs without approval, and the longest one may ask for; at most `PT72H` |
 | `PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT` | `PT24H` | Wait between a confirmed raise and the day it counts |
 | `payments.step-up-rule.cooling-off-enabled` | `false` in code, on in every bank profile (D-140) | Needs the `device_id` claim on the token; with it on and no claim, the rule fails closed |
 | `payments.step-up-rule.cooling-off-hours` | `12` | Length of the cooling-off |
@@ -58,7 +59,7 @@ What a refused customer sees: the limit that refused, and the most they can send
 
 `POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type then answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. In the back office this is "Limits and switches", "Stop or resume", which offers each type a customer can send once. "Pay Anyone to an account" stops payments to an account at another bank; PayNow has its own switch.
 
-An operator block (`POST /api/v1/payment-blocks`) does the same for one customer, for one type or for all. It answers `422 PAYMENT_BLOCKED`. It works at once and lapses unless a checker approves it. To block one customer, a maker checks the number with `GET /api/v1/payment-blocks/customers/{partyId}` and then posts to the same path with `:block`; that route can never stop every customer. Only a checker approves or lifts a block, and a lift needs a reason.
+An operator block (`POST /api/v1/payment-blocks`) does the same for one customer, for one type or for all types. It answers `422 PAYMENT_BLOCKED`. It works at once and ends after 24 hours unless a checker approves it; a bank may set up to 72 (`operatorBlocks.lapseHours`). An approved block runs until it is lifted. A block always names one customer; to stop everyone, use the switch. To block one customer, a maker checks the number with `GET /api/v1/payment-blocks/customers/{partyId}` and then posts to the same path with `:block`. Only a checker approves or lifts a block, and a lift needs a reason. The checker who asked may lift it until it is approved; after that another checker must. Nobody approves or lifts a block on their own account, so the operator's token must carry `linked_customer_id` (`NONE` for a person who is no customer).
 
 **In an incident, know what a stop does not reach.** The switch and the block are asked when an order is made, and not again:
 
@@ -74,6 +75,13 @@ An operator block (`POST /api/v1/payment-blocks`) does the same for one customer
 **Operators cannot stop a scheduled payment yet.** Only the customer can, by cancelling it in the app before its day; the back office has no screen for it. A payment held for a call-back or a review is sent only when it is released, so do not release it. Whether a stop should also hold scheduled payments is an open question ([#653](https://github.com/dhluong90/horus-digital-bank/issues/653)).
 
 **More than one stop.** A type can be stopped for two reasons at once, for example a fraud case and a maintenance window. `stops` on `GET /api/v1/kill-switches` lists each with its reason and approver, and the approval screen shows them all. Resuming lifts every one, and the audit row and the event name each in `replacedSwitches`. A request to resume lifts only the stops it was asked for: if another stop came in since, approval answers `409 KILL_SWITCH_CHANGED`. Send the request back and ask again. A block is lifted by itself; another block of the same customer stays.
+
+**Before you update to the release with #666.**
+
+1. **Two requests that worked before are now refused with `422 VALIDATION_FAILED`.** `POST /api/v1/payment-blocks` without a customer number, and a block for longer than the bank's limit (24 hours, or up to 72 as you set it). Use the switch to stop everyone. Change your own operator tool before you update.
+2. **Blocks you have keep their end time.** You can read, approve and lift them as before, also one without a customer.
+3. **Give every checker the claim `linked_customer_id`** (`NONE` for a person who is no customer). Without it, approving and lifting answer `403 FOUR_EYES_IDENTITY_UNKNOWN`.
+4. **Finish the rollout before you rely on the new rules.** Until the last old replica is gone, it still applies the old ones, and a repeated request that reaches the other version can answer `422`.
 
 **Before you update to the release with #650.** The form saved "Pay Anyone" as `SG_FAST` while the app sends `SG_FAST_ACCOUNT`, so the switch stopped nothing. An operator block on such a name had the same fault. After the update:
 

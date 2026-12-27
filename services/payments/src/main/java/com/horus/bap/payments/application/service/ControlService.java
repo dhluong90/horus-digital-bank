@@ -1,5 +1,6 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.ControlUseCase;
 import com.horus.bap.payments.application.port.out.ControlStore;
 import com.horus.bap.payments.application.port.out.EventPublisher;
@@ -11,6 +12,7 @@ import com.horus.bap.payments.domain.model.ControlKind;
 import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,20 +29,22 @@ public class ControlService implements ControlUseCase {
     private final ControlStore store;
     private final EventPublisher events;
     private final Clock clock;
+    private final Duration blockLapse;
     private final Supplier<String> ids;
     private final SwitchTypes types;
 
-    public ControlService(ControlStore store, EventPublisher events, Clock clock, Supplier<String> ids, SwitchTypes types) {
+    public ControlService(ControlStore store, EventPublisher events, Clock clock, Supplier<String> ids, SwitchTypes types, Duration blockLapse) {
         this.store = store;
         this.events = events;
         this.clock = clock;
+        this.blockLapse = blockLapse;
         this.ids = ids;
         this.types = types;
     }
 
     @Override
     public ControlEvaluation evaluate(String tenantId, String partyId, String paymentType, String correlationId) {
-        Instant now = clock.instant();
+        Instant now = store.now();
         sweepLapsed(tenantId, now, correlationId);
         PaymentControl control = store.findControl(tenantId, partyId)
             .orElseGet(() -> PaymentControl.empty(tenantId, partyId));
@@ -60,7 +64,8 @@ public class ControlService implements ControlUseCase {
                 : "Digital payments are frozen by customer kill switch.";
         } else if (blocked) {
             reasonCode = "PAYMENT_BLOCKED";
-            reasonMessage = active.getFirst().reason();
+            // What the operator wrote stays with the operators.
+            reasonMessage = "This payment cannot be made right now. Nothing was sent.";
         }
         return new ControlEvaluation(
             partyId,
@@ -102,14 +107,16 @@ public class ControlService implements ControlUseCase {
 
     @Override
     public PaymentBlock createBlock(CreateBlock c) {
+        requireCustomer(c);
         boolean everyType = c.paymentType() == null || c.paymentType().isBlank();
         if (!everyType) {
             types.requireSent(c.paymentType());
         }
-        Instant now = clock.instant();
+        Instant now = store.now();
+        Instant expiresAt = endOf(c, now);
         String blockId = "blk_" + ids.get();
         PaymentBlock block = PaymentBlock.create(
-            c.tenantId(), blockId, c.partyId(), everyType ? null : types.canonical(c.paymentType()), c.reason(), c.actor(), now, c.expiresAt())
+            c.tenantId(), blockId, c.partyId(), everyType ? null : types.canonical(c.paymentType()), c.reason(), c.actor(), now, expiresAt)
             .withNames(new BlockNames(c.partyNameMasked(), c.actorName(), null, null));
         store.insertBlock(block);
         audit(c.tenantId(), ControlKind.OPERATOR_BLOCK, blockId, block.partyId(), "BLOCK_CREATED", c.actor(), c.reason(), now);
@@ -119,24 +126,49 @@ public class ControlService implements ControlUseCase {
 
     @Override
     public PaymentBlock blockCustomer(CreateBlock c) {
-        if (c.partyId() == null || c.partyId().isBlank()) {
-            throw new IllegalArgumentException("a customer block needs a customer");
-        }
+        requireCustomer(c);
         String type = c.paymentType() == null || c.paymentType().isBlank() ? null : types.canonical(c.paymentType());
         store.lockBlocksOf(c.tenantId(), c.partyId());
-        Instant now = clock.instant();
+        Instant now = store.now();
+        Instant end = endOf(c, now);
         if (store.findEffectiveCandidateBlocks(c.tenantId(), c.partyId()).stream().map(types::named)
-                .anyMatch(b -> b.alreadyStops(c.partyId(), type, now))) {
+                .anyMatch(b -> b.alreadyStops(c.partyId(), type, end, now))) {
             throw new BlockAlreadyInForce();
         }
         return createBlock(c);
     }
 
+    /** Every customer at once is stopped with the switch of a payment type, which needs two people, never with a block (D-151). */
+    private static void requireCustomer(CreateBlock c) {
+        if (c.partyId() == null || c.partyId().isBlank()) {
+            throw ProblemException.validation("partyId", "a block names one customer");
+        }
+    }
+
+    /** One limit for both ways to give the end time, by the database clock. */
+    private Instant endOf(CreateBlock c, Instant now) {
+        Instant latest = now.plus(blockLapse);
+        if (c.expiresAt() != null) {
+            if (!c.expiresAt().isAfter(now) || c.expiresAt().isAfter(latest)) {
+                throw ProblemException.validation("expiresAt", "must be later than now and at most " + blockLapse.toHours() + " hours away");
+            }
+            return c.expiresAt();
+        }
+        if (c.lapseAfterSeconds() == null) {
+            return latest;
+        }
+        if (c.lapseAfterSeconds() < 1 || c.lapseAfterSeconds() > blockLapse.toSeconds()) {
+            throw ProblemException.validation("lapseAfterSeconds", "must be between 1 and " + blockLapse.toSeconds());
+        }
+        return now.plusSeconds(c.lapseAfterSeconds());
+    }
+
     @Override
     public PaymentBlock approveBlock(ApproveBlock c) {
-        Instant now = clock.instant();
+        Instant now = store.now();
         PaymentBlock block = store.findBlockForUpdate(c.tenantId(), c.blockId()).map(types::named)
             .orElseThrow(() -> new BlockNotFound(c.blockId()));
+        FourEyes.requireNotOwnAccount(block.partyId(), c.linkedCustomerIds());
         if (block.version() != c.expectedVersion()) {
             throw new ControlVersionConflict(
                 "Expected block version " + c.expectedVersion() + " but found " + block.version());
@@ -150,9 +182,7 @@ public class ControlService implements ControlUseCase {
         if (block.paymentType() != null) {
             types.requireSent(block.paymentType());
         }
-        if (block.createdBy().equals(c.actor())) {
-            throw new FourEyesViolation("Block approver must differ from creator");
-        }
+        FourEyes.requireOther(block.createdBy(), c.actor(), "Block approver must differ from creator");
         PaymentBlock approved = block.approve(c.actor(), c.actorName(), now);
         if (!store.updateBlock(approved, block.version())) {
             throw new ControlVersionConflict("Payment block version changed concurrently");
@@ -166,9 +196,10 @@ public class ControlService implements ControlUseCase {
 
     @Override
     public PaymentBlock liftBlock(LiftBlock c) {
-        Instant now = clock.instant();
+        Instant now = store.now();
         PaymentBlock block = store.findBlockForUpdate(c.tenantId(), c.blockId()).map(types::named)
             .orElseThrow(() -> new BlockNotFound(c.blockId()));
+        FourEyes.requireNotOwnAccount(block.partyId(), c.linkedCustomerIds());
         if (block.version() != c.expectedVersion()) {
             throw new ControlVersionConflict(
                 "Expected block version " + c.expectedVersion() + " but found " + block.version());
@@ -178,6 +209,10 @@ public class ControlService implements ControlUseCase {
         }
         if (block.status() != BlockStatus.PENDING_APPROVAL && block.status() != BlockStatus.APPROVED) {
             throw new BlockStateConflict("Payment block " + c.blockId() + " is already " + block.status());
+        }
+        // The checker who asked may take a waiting block back; once a second person approved it, lifting needs a second person too (D-151).
+        if (block.status() == BlockStatus.APPROVED) {
+            FourEyes.requireOther(block.createdBy(), c.actor(), "An approved block is lifted by a checker other than the person who asked for it");
         }
         PaymentBlock lifted = block.lift(c.actor(), c.actorName(), c.reason(), now);
         if (!store.updateBlock(lifted, block.version())) {
@@ -192,13 +227,13 @@ public class ControlService implements ControlUseCase {
 
     @Override
     public PaymentBlock getBlock(String tenantId, String blockId) {
-        sweepLapsed(tenantId, clock.instant(), null);
+        sweepLapsed(tenantId, store.now(), null);
         return store.findBlock(tenantId, blockId).map(types::named).orElseThrow(() -> new BlockNotFound(blockId));
     }
 
     @Override
     public List<PaymentBlock> listBlocks(String tenantId, String partyId) {
-        sweepLapsed(tenantId, clock.instant(), null);
+        sweepLapsed(tenantId, store.now(), null);
         return store.listBlocks(tenantId, partyId).stream().map(types::named).toList();
     }
 

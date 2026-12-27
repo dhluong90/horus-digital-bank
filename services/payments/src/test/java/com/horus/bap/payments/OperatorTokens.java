@@ -42,7 +42,8 @@ final class OperatorTokens {
 
     private static RequestPostProcessor withRole(String tenant, String subject, String role) {
         return jwt().jwt(j -> j.claim("tenant_id", tenant).subject(subject).claim("azp", "payments-operator")
-                .claim("preferred_username", subject).claim("realm_access", Map.of("roles", List.of("payments-operator", role))))
+                .claim("preferred_username", subject).claim("linked_customer_id", List.of("NONE"))
+                .claim("realm_access", Map.of("roles", List.of("payments-operator", role))))
             .authorities(SCOPES);
     }
 

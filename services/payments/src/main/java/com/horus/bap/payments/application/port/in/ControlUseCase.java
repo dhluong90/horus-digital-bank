@@ -30,26 +30,25 @@ public interface ControlUseCase {
         String actor,
         String correlationId,
         String actorName,
-        String partyNameMasked
+        String partyNameMasked,
+        Long lapseAfterSeconds
     ) {
         public CreateBlock(String tenantId, String partyId, String paymentType, String reason, Instant expiresAt, String actor,
                            String correlationId) {
-            this(tenantId, partyId, paymentType, reason, expiresAt, actor, correlationId, null, null);
+            this(tenantId, partyId, paymentType, reason, expiresAt, actor, correlationId, null, null, null);
         }
     }
 
+    /** {@code linkedCustomerIds}: the customer numbers the operator holds; empty for none, {@code null} when the token does not say. */
     record ApproveBlock(
         String tenantId,
         String blockId,
         long expectedVersion,
         String actor,
         String correlationId,
-        String actorName
-    ) {
-        public ApproveBlock(String tenantId, String blockId, long expectedVersion, String actor, String correlationId) {
-            this(tenantId, blockId, expectedVersion, actor, correlationId, null);
-        }
-    }
+        String actorName,
+        Set<String> linkedCustomerIds
+    ) {}
 
     record LiftBlock(
         String tenantId,
@@ -58,14 +57,18 @@ public interface ControlUseCase {
         String reason,
         String actor,
         String correlationId,
-        String actorName
+        String actorName,
+        Set<String> linkedCustomerIds
     ) {}
 
     ControlEvaluation evaluate(String tenantId, String partyId, String paymentType, String correlationId);
 
     PaymentControl setKillSwitch(SetKillSwitch command);
 
-    /** A block with no {@code partyId} is for every customer. */
+    /**
+     * Blocks one customer; {@code partyId} is required (D-151). The block ends at {@code expiresAt}, else {@code lapseAfterSeconds} from now,
+     * else after the bank's own time; always later than now and within that time, by the database clock, unless another person approves it.
+     */
     PaymentBlock createBlock(CreateBlock command);
 
     /**

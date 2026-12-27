@@ -87,6 +87,11 @@ public class JdbcControlStore implements ControlStore {
     }
 
     @Override
+    public Instant now() {
+        return jdbc.sql("SELECT clock_timestamp()").query((rs, n) -> rs.getTimestamp(1).toInstant()).single();
+    }
+
+    @Override
     public void lockBlocksOf(String tenantId, String partyId) {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))").param("customer-block|" + tenantId + "|" + partyId)
             .query().singleRow();

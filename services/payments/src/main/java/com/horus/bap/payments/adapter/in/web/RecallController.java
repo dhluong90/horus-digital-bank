@@ -9,14 +9,9 @@ import com.horus.bap.payments.application.port.in.RecallUseCase;
 import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.Recall;
 import java.time.Instant;
-import java.util.Collection;
-import java.util.LinkedHashSet;
-import java.util.Set;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -162,7 +157,10 @@ class RecallController {
         if (limit < 1 || limit > 200) {
             throw ProblemException.validation("limit", "limit must be 1 to 200");
         }
-        return new OperatorList(recalls.list(Caller.current().tenantId(), status, limit).stream().map(this::operatorDto).toList());
+        String tenantId = Caller.current().tenantId();
+        List<Recall> cases = recalls.list(tenantId, status, limit);
+        var payments = recalls.paymentsOf(tenantId, cases);
+        return new OperatorList(cases.stream().map(r -> OperatorDto.of(r, payments.get(r.paymentId()))).toList());
     }
 
     @GetMapping("/{recallId}/case")
@@ -214,20 +212,7 @@ class RecallController {
      */
     private RecallUseCase.Operator operatorOf(Caller caller) {
         String id = caller.subject() != null && !caller.subject().isBlank() ? caller.subject() : "unknown";
-        Object claim = SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken t
-                ? t.getToken().getClaim(props.linkedCustomerClaim()) : null;
-        Set<String> linked = new LinkedHashSet<>();
-        if (claim instanceof Collection<?> values) {
-            values.forEach(v -> linked.add(String.valueOf(v).strip()));
-        } else if (claim != null) {
-            linked.add(String.valueOf(claim).strip());
-        }
-        linked.removeIf(String::isEmpty);
-        if (linked.isEmpty()) {
-            return new RecallUseCase.Operator(id, null);
-        }
-        linked.remove(props.noLinkMarker()); // the marker alone leaves an empty set: the operator is no customer
-        return new RecallUseCase.Operator(id, Set.copyOf(linked));
+        return new RecallUseCase.Operator(id, LinkedCustomers.of(props));
     }
 
     private static boolean isBlank(String s) {

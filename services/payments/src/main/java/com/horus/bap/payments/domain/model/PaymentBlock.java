@@ -1,5 +1,6 @@
 package com.horus.bap.payments.domain.model;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -25,6 +26,8 @@ public record PaymentBlock(
     long version,
     BlockNames names
 ) {
+
+    private static final Duration SAME_END = Duration.ofMinutes(1);
 
     public PaymentBlock {
         if (tenantId == null || tenantId.isBlank()) {
@@ -90,9 +93,14 @@ public record PaymentBlock(
             liftedBy, liftedAt, liftedReason, version, next);
     }
 
-    /** @return true when this block already stops everything a new block of the customer on this type (null: every type) would stop */
-    public boolean alreadyStops(String targetPartyId, String targetPaymentType, Instant now) {
-        return isEffectiveAt(now) && targetPartyId.equals(partyId) && (paymentType == null || paymentType.equals(targetPaymentType));
+    /**
+     * @return true when this block already stops everything a new block of the customer on this type (null: every type) would stop, for as
+     *     long. A block still waiting for approval counts only if it ends no earlier than the new one, give or take a minute: the same
+     *     request sent twice ends a moment later the second time. An approved block always counts
+     */
+    public boolean alreadyStops(String targetPartyId, String targetPaymentType, Instant targetEnd, Instant now) {
+        return isEffectiveAt(now) && targetPartyId.equals(partyId) && (paymentType == null || paymentType.equals(targetPaymentType))
+            && (status == BlockStatus.APPROVED || !expiresAt.isBefore(targetEnd.minus(SAME_END)));
     }
 
     public boolean appliesTo(String targetPartyId, String targetPaymentType) {

@@ -819,7 +819,7 @@ export interface paths {
         put?: never;
         /**
          * Apply an operator payment block immediately with a lapse time
-         * @description Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator. A block on a payment type stops its orders under any of the type's names. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved. A block without a `partyId` stops every customer; to block one customer, use `POST /api/v1/payment-blocks/customers/{partyId}:block`. For a payments maker or checker.
+         * @description Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator; an approved block runs until it is lifted. A block on a payment type stops its orders under any of the type's names. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved. A block always names one customer: without a well-formed `partyId`, or with a field this request does not take, the answer is `422 VALIDATION_FAILED` and nothing is saved. To stop a payment type for everyone, use the two-person switch (`/api/v1/kill-switches`). For a payments maker or checker.
          */
         post: operations["createPaymentBlock"];
         delete?: never;
@@ -859,7 +859,7 @@ export interface paths {
         put?: never;
         /**
          * Block one customer's payments immediately with a lapse time
-         * @description Starts a block on the customer in the path at once; it lapses at expiresAt unless a checker approves it. For a payments maker only. A block always names one customer here. An unknown number is refused with `422 CUSTOMER_NOT_FOUND`. When the customer service does not answer, the block still starts and has no `partyNameMasked`. `409 BLOCK_ALREADY_IN_FORCE`: a block of this customer already stops this payment type.
+         * @description Starts a block on the customer in the path at once; it lapses at expiresAt unless a checker approves it. For a payments maker only. A block always names one customer. A field this request does not take is refused with `422 VALIDATION_FAILED`. An unknown number is refused with `422 CUSTOMER_NOT_FOUND`. When the customer service does not answer, the block still starts and has no `partyNameMasked`. `409 BLOCK_ALREADY_IN_FORCE`: a block of this customer already stops this payment type for as long. A block still waiting for approval that ends sooner does not count.
          */
         post: operations["blockCustomer"];
         delete?: never;
@@ -899,7 +899,7 @@ export interface paths {
         put?: never;
         /**
          * Second-person approval for an immediate operator payment block
-         * @description Approves a pending block by a second operator so it remains active beyond the initial lapse window. A block on a type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse. For a payments checker only (D-150); any other role is a `403`.
+         * @description Approves a pending block by a second operator so it remains active beyond the initial lapse window. A block on a type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse. For a payments checker only (D-150); any other role is a `403`. Nobody decides on a block of their own account: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer). An operator who is that customer gets `422 FOUR_EYES_REQUIRED`; a token without the claim gets `403 FOUR_EYES_IDENTITY_UNKNOWN`.
          */
         post: operations["approvePaymentBlock"];
         delete?: never;
@@ -919,7 +919,7 @@ export interface paths {
         put?: never;
         /**
          * Lift an active operator payment block
-         * @description Lifts a pending or approved operator block, recording the lift reason and emitting a control event. Another block of the same customer stays in force and in the list until it is lifted itself. For a payments checker only (D-150), in one step. `reason` is needed: without one the answer is `422 VALIDATION_FAILED` and the block stays.
+         * @description Lifts a pending or approved operator block, recording the lift reason and emitting a control event. Another block of the same customer stays in force and in the list until it is lifted itself. For a payments checker only (D-150), in one step. `reason` is needed: without one the answer is `422 VALIDATION_FAILED` and the block stays. The checker who asked for a block may lift it until it is approved; after that it takes another checker, else `422 FOUR_EYES_REQUIRED`. Nobody decides on a block of their own account: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer). An operator who is that customer gets `422 FOUR_EYES_REQUIRED`; a token without the claim gets `403 FOUR_EYES_IDENTITY_UNKNOWN`.
          */
         post: operations["liftPaymentBlock"];
         delete?: never;
@@ -3350,13 +3350,20 @@ export interface components {
             paymentType?: string;
         };
         CreateBlockRequest: {
+            /** @description The customer number. Needed, although the schema does not mark it required; without it the answer is `422 VALIDATION_FAILED`. */
             partyId?: string;
             /** @description A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type. */
             paymentType?: string;
             reason: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description How long the block runs without approval. Left out, it is the bank's own time, which is 24 hours or up to 72 as the bank sets. That time is also the longest one may ask for, whatever `maximum` says; else `422 VALIDATION_FAILED`.
+             */
             lapseAfterSeconds?: number;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description The end time, instead of `lapseAfterSeconds`. Later than now and within the same limit as `lapseAfterSeconds`; else `422 VALIDATION_FAILED`.
+             */
             expiresAt?: string;
         };
         /** @description The customer with this number, for an operator to check before asking for a block. */
@@ -3372,7 +3379,10 @@ export interface components {
             /** @description A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type. */
             paymentType?: string;
             reason: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description How long the block runs without approval. Left out, it is the bank's own time, which is 24 hours or up to 72 as the bank sets. That time is also the longest one may ask for, whatever `maximum` says; else `422 VALIDATION_FAILED`.
+             */
             lapseAfterSeconds?: number;
         };
         LiftBlockRequest: {
@@ -3438,6 +3448,7 @@ export interface components {
             allowed: boolean;
             reasonCode?: string;
             reasonMessage?: string;
+            /** @description What is blocked and until when. `reason` and `createdBy` are always empty here, and no other field about the operators or the customer's name is present. */
             activeBlocks: components["schemas"]["PaymentBlock"][];
             /** Format: int64 */
             version: number;
