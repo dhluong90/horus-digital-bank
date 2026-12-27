@@ -236,7 +236,7 @@ class CustomerLimitsApiTest {
         assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
         assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body || '|' || coalesce(amount_minor::text, '-') FROM pay_alert")
                 .query(String.class).single()).isEqualTo(SATISH + "|LIMIT_RAISED|Your higher limit has started|Your PayNow limit went up to "
-                + "S$1,000.00 a day. No money has moved. If you did not ask for this, lower it in Limits and contact us.|-");
+                + "S$1,000.00 a day. If you did not ask for this, lower it in Limits and contact us.|-");
     }
 
     @Test

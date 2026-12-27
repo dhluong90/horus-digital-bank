@@ -247,7 +247,7 @@ class PaymentProcessConfig {
             com.horus.bap.paymentprocess.application.port.out.AlertDeadLetters deadLetters) {
         var routes = new java.util.HashMap<String, com.horus.bap.paymentprocess.application.service.AlertNotifier.Route>();
         props.kinds().forEach((kind, r) -> routes.put(kind,
-                new com.horus.bap.paymentprocess.application.service.AlertNotifier.Route(r.enabled(), r.channel(), r.template())));
+                new com.horus.bap.paymentprocess.application.service.AlertNotifier.Route(r.enabled(), r.channel(), r.template(), r.text())));
         return new com.horus.bap.paymentprocess.application.service.AlertNotifier(customers, notices, json, routes, deadLetters,
                 props.retryBackoffs(), d -> Thread.sleep(d.toMillis()));
     }

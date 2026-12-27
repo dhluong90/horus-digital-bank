@@ -17,8 +17,8 @@ import java.util.Set;
 public class PlanAlerts {
 
     private static final Set<OrderStateV2> NOT_SENT = Set.of(OrderStateV2.FAILED, OrderStateV2.REJECTED, OrderStateV2.EXPIRED, OrderStateV2.BLOCKED);
-    /** The customer answered "do not send it again" to the repeat warning. */
-    private static final String DECLINED_BY_CUSTOMER = "DUPLICATE_DECLINED";
+    /** The customer ended the payment: cancelled it, or answered "do not send it again" to the repeat warning. */
+    private static final Set<String> ENDED_BY_CUSTOMER = Set.of("CANCELLED_BY_CUSTOMER", "SCHEDULE_CANCELLED", "DUPLICATE_DECLINED");
 
     private final StandingInstructionStore plans;
     private final AlertService alerts;
@@ -46,14 +46,21 @@ public class PlanAlerts {
 
     /** An order changed its state. Call inside the transaction of the change. */
     void orderChanged(PaymentOrderV2 order, OrderStateV2 previous, String correlationId) {
-        if (!NOT_SENT.contains(order.status()) || previous == OrderStateV2.SCHEDULED || DECLINED_BY_CUSTOMER.equals(order.reasonCode())) {
+        if (!NOT_SENT.contains(order.status()) || previous == OrderStateV2.SCHEDULED
+                || order.reasonCode() != null && ENDED_BY_CUSTOMER.contains(order.reasonCode()) || endedBeforeItsDay(order)) {
             return;
         }
         plans.linkOf(order.tenantId(), order.paymentId())
                 // The first payment of a plan that starts today is on the customer's screen as it is made.
                 .filter(link -> link.occurrence() > 1 || madeForALaterDay(order))
                 .ifPresent(link -> plans.find(order.tenantId(), link.standingInstructionId())
-                        .ifPresent(plan -> tell(plan, link.occurrence(), order.paymentId(), correlationId)));
+                        .ifPresent(plan -> tell(plan, link.occurrence(), order, correlationId)));
+    }
+
+    /** It was not due yet: the customer stopped or skipped it, or never confirmed it. */
+    private boolean endedBeforeItsDay(PaymentOrderV2 order) {
+        return order.requestedExecutionDate() != null
+                && order.requestedExecutionDate().isAfter(clock.instant().atZone(businessZone).toLocalDate());
     }
 
     private boolean madeForALaterDay(PaymentOrderV2 order) {
@@ -61,11 +68,11 @@ public class PlanAlerts {
                 && order.requestedExecutionDate().isAfter(order.createdAt().atZone(businessZone).toLocalDate());
     }
 
-    private void tell(StandingInstruction plan, int occurrence, String paymentId, String correlationId) {
+    private void tell(StandingInstruction plan, int occurrence, PaymentOrderV2 failed, String correlationId) {
         LocalDate dueOn = calendar.roll(plan.recurrence().dateOf(plan.firstDate(), occurrence), plan.recurrence().rule());
         // The plan's first payment always exists and names the payee the way every alert does.
         String payee = plans.orderOf(plan.tenantId(), plan.instructionId(), 1).map(first -> payees.of(plan.tenantId(), first)).orElse(null);
         boolean last = plan.status() == StandingInstruction.Status.COMPLETED && occurrence == plan.nextOccurrence() - 1;
-        alerts.planPaymentNotMade(plan, occurrence, dueOn, paymentId, payee, last, clock.instant(), correlationId);
+        alerts.planPaymentNotMade(plan, occurrence, dueOn, failed, payee, last, clock.instant(), correlationId);
     }
 }

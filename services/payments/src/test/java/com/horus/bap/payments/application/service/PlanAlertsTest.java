@@ -72,6 +72,7 @@ class PlanAlertsTest {
         when(o.paymentId()).thenReturn("pmt_" + occurrence);
         when(o.status()).thenReturn(status);
         when(o.reasonCode()).thenReturn(reason);
+        when(o.amount()).thenReturn(Money.ofMinor("SGD", 10_000));
         when(o.createdAt()).thenReturn(Instant.parse("2027-02-28T17:00:00Z")); // 1 March in Singapore
         when(o.requestedExecutionDate()).thenReturn(day);
         when(plans.linkOf(T, "pmt_" + occurrence)).thenReturn(Optional.of(new OrderV2UseCase.Schedule(null, "si_1", occurrence)));
@@ -92,7 +93,7 @@ class PlanAlertsTest {
             assertThat(a.kind().topic()).isEqualTo("PLAN_PAYMENT_MISSED");
             assertThat(a.amount()).isNull(); // in the words only: an app that does not know the topic must not show it as money received
             assertThat(a.title()).isEqualTo("We did not make a repeating payment");
-            assertThat(a.body()).isEqualTo("S$500.00 to Tan W*** M*** was due on 1 Mar 2027. Nothing was sent. Your money did not move. "
+            assertThat(a.body()).isEqualTo("S$500.00 to Tan W*** M*** was due on 1 Mar 2027. Nothing was sent. "
                     + "If you still want to pay it, make the payment yourself.");
         });
     }
@@ -102,17 +103,19 @@ class PlanAlertsTest {
         alerts.missed(plan(Status.STOPPED, 4), 3, "c");
         assertThat(told).isEmpty();
         alerts.missed(plan(Status.COMPLETED, 4), 3, "c");
-        assertThat(told).singleElement().satisfies(a -> assertThat(a.body()).endsWith("That was the last payment."));
+        assertThat(told).singleElement().satisfies(a -> assertThat(a.body()).endsWith("No more payments are left in this plan."));
     }
 
     @Test
     void aPaymentThatDidNotGoThroughLinksToThePaymentAndNeverNamesTheReason() {
-        alerts.orderChanged(order(OrderStateV2.BLOCKED, "SCREENING_HIT", 2, null), OrderStateV2.INITIATED, "c");
+        alerts.orderChanged(order(OrderStateV2.BLOCKED, "PAYMENT_BLOCKED", 2, null), OrderStateV2.INITIATED, "c");
         assertThat(told).singleElement().satisfies(a -> {
             assertThat(a.kind()).isEqualTo(PaymentAlert.Kind.PLAN_PAYMENT_FAILED);
             assertThat(a.paymentId()).isEqualTo("pmt_2");
             assertThat(a.reasonCode()).isNull();
-            assertThat(a.title() + a.body()).doesNotContainIgnoringCase("screen").doesNotContain("SCREENING");
+            assertThat(a.title() + a.body()).doesNotContainIgnoringCase("block");
+            assertThat(a.body()).startsWith("S$100.00 to "); // the payment's own amount, not the S$500.00 the plan has now
+            assertThat(a.amount()).isEqualTo(Money.ofMinor("SGD", 10_000));
         });
     }
 
@@ -122,6 +125,10 @@ class PlanAlertsTest {
         alerts.orderChanged(order(OrderStateV2.REJECTED, "SCHEDULE_CANCELLED", 1, today.plusDays(2)), OrderStateV2.SCHEDULED, "c");
         alerts.orderChanged(order(OrderStateV2.REJECTED, "DUPLICATE_DECLINED", 2, today), OrderStateV2.INITIATED, "c");
         alerts.orderChanged(order(OrderStateV2.FAILED, "HUB", 1, today), OrderStateV2.AUTHORISED, "c"); // started today, on the screen
+        alerts.orderChanged(order(OrderStateV2.REJECTED, "SCHEDULE_CANCELLED", 1, today), OrderStateV2.PENDING_AUTH, "c");
+        alerts.orderChanged(order(OrderStateV2.REJECTED, "CANCELLED_BY_CUSTOMER", 1, today), OrderStateV2.PENDING_AUTH, "c");
+        // Asked before its day and stopped, skipped or never confirmed: the day (12 March) is still to come.
+        alerts.orderChanged(order(OrderStateV2.EXPIRED, null, 1, LocalDate.of(2027, 3, 12)), OrderStateV2.PENDING_AUTH, "c");
         alerts.orderChanged(order(OrderStateV2.SETTLED, null, 2, today), OrderStateV2.ROUTED, "c");
         assertThat(told).isEmpty();
 

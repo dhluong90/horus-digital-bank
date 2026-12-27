@@ -186,16 +186,16 @@ public final class M4Properties {
                          @NotBlank @DefaultValue("Your direct debit has ended and nothing more will be taken under it.") String mandateEndedText,
                          @NotBlank @DefaultValue("We did not make a repeating payment") String planMissedTitle,
                          @NotBlank @DefaultValue("We could not send a repeating payment") String planFailedTitle,
-                         @NotBlank @DefaultValue("{payment} was due on {date}. Nothing was sent. Your money did not move. "
+                         @NotBlank @DefaultValue("{payment} was due on {date}. Nothing was sent. "
                                  + "If you still want to pay it, make the payment yourself.") String planPaymentText,
-                         @NotBlank @DefaultValue("That was the last payment.") String planLastText,
+                         @NotBlank @DefaultValue("No more payments are left in this plan.") String planLastText,
                          @NotBlank @DefaultValue("Your higher limit has started") String limitRaisedTitle,
-                         @NotBlank @DefaultValue("Your {limit} went up to {amount} a day. No money has moved. "
+                         @NotBlank @DefaultValue("Your {limit} went up to {amount} a day. "
                                  + "If you did not ask for this, lower it in Limits and contact us.") String limitRaisedText,
                          Map<String, String> limitNames,
                          @NotBlank @DefaultValue("daily limit") String limitNameOther,
-                         @NotBlank @DefaultValue("Your money is available again") String lockReleasedTitle,
-                         @NotBlank @DefaultValue("The lock on {amount} has ended. The money is still in your account. "
+                         @NotBlank @DefaultValue("Your locked money is available again") String lockReleasedTitle,
+                         @NotBlank @DefaultValue("The lock on {amount} has ended. "
                                  + "If you did not ask for this, lock it again in Money Lock and contact us.") String lockReleasedText,
                          Map<String, String> currencySigns) {
 

@@ -87,3 +87,10 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - A bank's own fraud adapter must accept the payee schemes `MOBILE`, `NRIC`, `UEN`, `BILLER` and `OVERSEAS` before the update, and must not keep a refused request under its idempotency key. The fraud adapter contract is 0.2.0 and the payments contract 0.38.0, both additive.
 - A payment to a PayNow proxy is scored only from a confirmed name check of the same customer; a lookup that is unknown, not confirmed or of another customer keeps the step failing.
 - Migration V57 adds the column `kind` to the read audit (`REGISTERED_NAME` for older rows, `PAYEE` for a read of the proxy).
+
+## Upgrade note: alerts about plans, limits and Money Lock (#741)
+
+- Install `payment-process` before `payments`. An older `payment-process` reads only `kind`, so it does not send these alerts, and it does not come back to them later. They are still in the alerts list.
+- Replace all copies of `payments` without a long pause. An older copy cannot read the new alerts, so the alerts list fails for a customer who has one, during the update and after a rollback. Payments are not affected.
+- Only changes after the upgrade raise an alert.
+- Alerts write Singapore dollars as `S$`. Alerts stored before the upgrade keep `SGD`.

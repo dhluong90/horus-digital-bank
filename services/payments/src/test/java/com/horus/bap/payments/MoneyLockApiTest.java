@@ -256,8 +256,8 @@ class MoneyLockApiTest {
         assertThat(service.releaseDue(10)).isZero();
         assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(Integer.class).single()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body FROM pay_alert").query(String.class).single())
-                .isEqualTo("C-1001|MONEY_LOCK_RELEASED|Your money is available again|The lock on S$5,000.00 has ended. The money is still in your "
-                        + "account. If you did not ask for this, lock it again in Money Lock and contact us.");
+                .isEqualTo("C-1001|MONEY_LOCK_RELEASED|Your locked money is available again|The lock on S$5,000.00 has ended. "
+                        + "If you did not ask for this, lock it again in Money Lock and contact us.");
     }
 
     @Test

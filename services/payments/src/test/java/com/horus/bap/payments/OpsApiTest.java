@@ -273,7 +273,7 @@ class OpsApiTest {
         verify(hub, never()).submit(anyString(), any());
         // The customer is told, through the alert and its outbox event, in the same transaction as the approval.
         assertThat(jdbc.sql("SELECT body FROM pay_alert WHERE kind = 'REPAIR_RESOLVED' AND party_id = 'C-1001' AND payment_id = ?").param(P1)
-                .query(String.class).single()).startsWith("SGD 250.00.").contains("went through");
+                .query(String.class).single()).startsWith("S$250.00.").contains("went through");
         assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(String.class).single())
                 .contains("REPAIR_RESOLVED").contains("C-1001").contains("Lim M*** L***").doesNotContain("Mei Ling");
         // The same key again returns the first result.

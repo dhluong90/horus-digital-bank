@@ -9,6 +9,7 @@ import com.horus.bap.payments.domain.model.HolderNameMask;
 import com.horus.bap.payments.domain.model.MoneyLock;
 import com.horus.bap.payments.domain.model.PaymentAlert;
 import com.horus.bap.payments.domain.model.PaymentAlert.Kind;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -49,7 +50,7 @@ public class AlertService implements AlertUseCase {
     public boolean creditReceived(String tenantId, String partyId, String accountId, Money amount, String hubReference, String entryReference,
                                   String payerMasked, Instant at, String correlationId) {
         String payer = payerMasked == null || payerMasked.isBlank() ? null : HolderNameMask.mask(payerMasked);
-        String body = amount.currency().getCurrencyCode() + " " + format(amount) + (payer == null ? " arrived." : " arrived from " + payer + ".");
+        String body = shown(amount) + (payer == null ? " arrived." : " arrived from " + payer + ".");
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.CREDIT_RECEIVED, hubReference), partyId, Kind.CREDIT_RECEIVED,
                 hubReference, null, accountId, amount, payer, null, entryReference(entryReference), props.creditTitle(), body, at, null), correlationId);
     }
@@ -59,7 +60,7 @@ public class AlertService implements AlertUseCase {
                                    String reasonCode, boolean recalled, String returnReference, Instant at, String correlationId) {
         String why = recalled ? props.recalledText() : props.returnWording().getOrDefault(reasonCode == null ? "" : reasonCode,
                 props.defaultReturnText());
-        String body = amount.currency().getCurrencyCode() + " " + format(amount) + " is back in your account. " + why;
+        String body = shown(amount) + " is back in your account. " + why;
         String code = recalled ? "RECALLED" : reasonCode;
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.PAYMENT_RETURNED, paymentId), partyId, Kind.PAYMENT_RETURNED, paymentId,
                 paymentId, accountId, amount, payees.of(tenantId, paymentId), code, entryReference(returnReference),
@@ -72,7 +73,7 @@ public class AlertService implements AlertUseCase {
      */
     public boolean recallRequested(String tenantId, String partyId, String recallId, String paymentId, String accountId, Money amount,
                                    String entryReference, Instant at, String correlationId) {
-        String body = amount.currency().getCurrencyCode() + " " + format(amount) + ". " + props.recallRequestedText();
+        String body = shown(amount) + ". " + props.recallRequestedText();
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.RECALL_REQUESTED, recallId), partyId, Kind.RECALL_REQUESTED, recallId,
                 paymentId, accountId, amount, payees.of(tenantId, paymentId), "RECALL_REQUESTED",
                 entryReference(entryReference), props.recallRequestedTitle(), body, at, null), correlationId);
@@ -86,7 +87,7 @@ public class AlertService implements AlertUseCase {
             case FAILED -> props.repairFailedText();
             case RELEASED -> props.repairReleasedText();
         };
-        String body = amount.currency().getCurrencyCode() + " " + format(amount) + ". " + why;
+        String body = shown(amount) + ". " + why;
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.REPAIR_RESOLVED, caseId), partyId, Kind.REPAIR_RESOLVED, caseId, paymentId,
                 accountId, amount, payees.of(tenantId, paymentId), outcome.name(), null, props.repairTitle(), body, at,
                 null), correlationId);
@@ -98,7 +99,7 @@ public class AlertService implements AlertUseCase {
      */
     public boolean mandateDebit(String tenantId, String partyId, String debitId, String mandateId, Money amount, boolean accepted,
                                 String reasonCode, Instant at, String correlationId) {
-        String body = amount.currency().getCurrencyCode() + " " + format(amount) + " " + (accepted ? props.debitTakenText() : props.debitRefusedText());
+        String body = shown(amount) + " " + (accepted ? props.debitTakenText() : props.debitRefusedText());
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.MANDATE_DEBIT, debitId), partyId, Kind.MANDATE_DEBIT, debitId, null, null,
                 amount, null, accepted ? "ACCEPTED" : (reasonCode == null ? "REFUSED" : reasonCode), null,
                 accepted ? props.debitTakenTitle() : props.debitRefusedTitle(), body, at, null), correlationId);
@@ -113,20 +114,22 @@ public class AlertService implements AlertUseCase {
     }
 
     /**
-     * A payment of a repeating plan was not made: {@code paymentId} is null when it never started, else the payment that did not go through.
+     * A payment of a repeating plan was not made: {@code failed} is null when it never started, else the payment that did not go
+     * through, told with its own amount: the plan may have another one by now.
      * Once per plan and occurrence; call inside a transaction. The amount and payee of a payment that never started are in the words only,
      * so no client shows them as money that moved. It names no reason: the payment's own screen says what may be said.
      */
-    public boolean planPaymentNotMade(StandingInstruction plan, int occurrence, LocalDate dueOn, String paymentId, String payeeMasked,
+    public boolean planPaymentNotMade(StandingInstruction plan, int occurrence, LocalDate dueOn, PaymentOrderV2 failed, String payeeMasked,
                                       boolean last, Instant at, String correlationId) {
-        Kind kind = paymentId == null ? Kind.PLAN_PAYMENT_MISSED : Kind.PLAN_PAYMENT_FAILED;
-        String payment = shown(plan.amount()) + (payeeMasked == null ? "" : " to " + payeeMasked);
+        boolean made = failed != null;
+        Kind kind = made ? Kind.PLAN_PAYMENT_FAILED : Kind.PLAN_PAYMENT_MISSED;
+        Money amount = made ? failed.amount() : plan.amount();
+        String payment = shown(amount) + (payeeMasked == null ? "" : " to " + payeeMasked);
         String body = fill(props.planPaymentText(), Map.of("payment", payment, "date", DAY.format(dueOn)))
                 + (last ? " " + props.planLastText() : "");
         String source = plan.instructionId() + ":" + occurrence;
-        boolean made = paymentId != null;
-        return raise(new PaymentAlert(plan.tenantId(), id(plan.tenantId(), kind, source), plan.partyId(), kind, source, paymentId,
-                plan.debtorAccountId(), made ? plan.amount() : null, made ? payeeMasked : null, null, null,
+        return raise(new PaymentAlert(plan.tenantId(), id(plan.tenantId(), kind, source), plan.partyId(), kind, source,
+                made ? failed.paymentId() : null, plan.debtorAccountId(), made ? amount : null, made ? payeeMasked : null, null, null,
                 made ? props.planFailedTitle() : props.planMissedTitle(), body, at, null), correlationId);
     }
 

@@ -255,7 +255,7 @@ class MandateApiTest {
         assertThat(events("payments.mandate-debit.advised.v1")).isEqualTo(1);
         // The customer is alerted once: a stored alert and the event the BFF pushes; it stays off the alert list (as the recall alert).
         assertThat(jdbc.sql("SELECT body FROM pay_alert WHERE kind = 'MANDATE_DEBIT' AND party_id = 'C-1001' AND source_key = 'DBT-1'")
-                .query(String.class).list()).singleElement().asString().contains("SGD 120.00").contains("was taken");
+                .query(String.class).list()).singleElement().asString().contains("S$120.00").contains("was taken");
         assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
         mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
         when(hub.get("bank-a", "C-1001", "MND-1")).thenReturn(Optional.of(mandate("MND-1", "C-1001", Status.ACTIVE, 30000L)));

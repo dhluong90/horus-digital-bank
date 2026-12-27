@@ -51,8 +51,18 @@ public class AlertNotifier {
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
     private static final String UNKNOWN = "unknown";
 
-    /** What to do with one kind (or topic) of alert. */
-    public record Route(boolean enabled, String channel, String template) {
+    /**
+     * What to do with one kind (or topic) of alert. With a {@code text}, that general text is all that leaves the bank: the alert's own words,
+     * amount and payee stay in the app. Without one the alert's own title and body are sent.
+     */
+    public record Route(boolean enabled, String channel, String template, String text) {
+        public Route(boolean enabled, String channel, String template) {
+            this(enabled, channel, template, null);
+        }
+
+        boolean general() {
+            return text != null && !text.isBlank();
+        }
     }
 
     private final CustomerGateway customers;
@@ -113,10 +123,10 @@ public class AlertNotifier {
             return Result.DUPLICATE;
         }
         String title = data.path("title").asString("");
-        String message = title.isBlank() ? body : title + ": " + body;
+        String message = route.general() ? route.text() : title.isBlank() ? body : title + ": " + body;
         Money amount = null;
         JsonNode m = data.path("amount");
-        if (m.hasNonNull("currency") && m.hasNonNull("amountMinor")) {
+        if (!route.general() && m.hasNonNull("currency") && m.hasNonNull("amountMinor")) {
             try {
                 amount = Money.ofMinor(m.path("currency").asString(), m.path("amountMinor").asLong());
             } catch (IllegalArgumentException e) {
@@ -125,7 +135,7 @@ public class AlertNotifier {
         }
         String template = route.template() == null || route.template().isBlank() ? kind : route.template();
         var command = new AlertCommand(party, route.channel(), kind, template, message, amount,
-                data.path("counterpartyNameMasked").asString(null), alertId);
+                route.general() ? null : data.path("counterpartyNameMasked").asString(null), alertId);
         for (int attempt = 0;; attempt++) {
             try {
                 customers.sendAlert(tenant, "alert-" + alertId, command);
