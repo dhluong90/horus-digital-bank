@@ -77,14 +77,28 @@ class ScamHoldFlowTest {
         }
     }
 
-    /** The fraud adapter stood in: one score for every payee. */
+    /**
+     * The fraud adapter stood in: one score for every payee, but it refuses a payee the way the real contract does (#717): a scheme in upper
+     * snake case and a non-empty value, and an account needs its number.
+     */
     static final class FakeFraud implements FraudGateway {
         volatile Risk risk = new Risk(5, false, List.of());
         volatile int asked;
+        final List<String> payees = new java.util.concurrent.CopyOnWriteArrayList<>();
 
         @Override
         public Risk assess(String tenantId, String idempotencyKey, String partyId, String accountId, String bankCode, Money amount) {
+            return assessPayee(tenantId, idempotencyKey, partyId, "ACCOUNT", accountId, bankCode, amount);
+        }
+
+        @Override
+        public Risk assessPayee(String tenantId, String idempotencyKey, String partyId, String scheme, String value, String bankCode,
+                                Money amount) {
+            if (scheme == null || !scheme.matches("^[A-Z][A-Z0-9_]*$") || value == null || value.isBlank() || value.length() > 64) {
+                throw new IllegalArgumentException("the fraud adapter refuses the payee (400): scheme=" + scheme);
+            }
             asked++;
+            payees.add(scheme + "|" + value);
             return risk;
         }
     }
@@ -164,8 +178,11 @@ class ScamHoldFlowTest {
     @BeforeEach
     void reset() {
         downstream.reset();
+        downstream.proxyScheme = "MOBILE";
+        downstream.proxyValue = "+6591234567";
         fraud.risk = new FraudGateway.Risk(5, false, List.of());
         fraud.asked = 0;
+        fraud.payees.clear();
         holds.holds.clear();
         holds.scores.clear();
         holds.expireOnNextSettle = false;
@@ -181,7 +198,7 @@ class ScamHoldFlowTest {
     private static RequestPostProcessor meiLing() {
         return ExchangedTokens.jwt("bank-a", "C-1001", j -> j.claim("device_id", PHONE))
                 .authorities(new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
-                        new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
+                        new SimpleGrantedAuthority("SCOPE_svc:payment.step-up"), new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
     }
 
     private static String toSavedPayee(long minor) {
@@ -268,6 +285,77 @@ class ScamHoldFlowTest {
         assertThat(done.get("status").asString()).isEqualTo("REJECTED");
         assertThat(done.get("reasonCode").asString()).isEqualTo("HOLD_CANCELLED");
         assertThat(downstream.calls).doesNotContain("authorise", "submitToHub");
+    }
+
+    private String startBody(String key, String body) throws Exception {
+        MvcResult accepted = processes.track(mvc.perform(post("/process/v1/payments").with(meiLing()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+        assertThat(accepted.getResponse().getStatus()).isEqualTo(202);
+        return json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+    }
+
+    private static String toProxy(String extra) {
+        return "{\"paymentType\":\"SG_P2P\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
+                + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\"" + extra
+                + ",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":2500}}";
+    }
+
+    /** #717: a PayNow payee is scored by its kind and value; a high score holds it for a call, release sends it once. */
+    @Test
+    void SCAM_717_aPayNowPaymentIsHeldForACallThenReleasedAndSentOnce() throws Exception {
+        fraud.risk = new FraudGateway.Risk(95, true, List.of("MULE_LISTED"));
+        String id = startBody("k-paynow-hold", toProxy(""));
+        awaitHeld(id);
+        assertThat(fraud.payees).containsExactly("MOBILE|+6591234567");
+        assertThat(downstream.calls).contains("reserveLimit").doesNotContain("authorise", "submitToHub");
+
+        holds.decide(id, "RELEASED");
+        JsonNode done = finished(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.hubSubmissionsOf(id)).isEqualTo(1);
+        assertThat(done.toString()).doesNotContain("+6591234567");
+    }
+
+    @Test
+    void SCAM_717_aPayNowPaymentWithAnNricAndALowScoreGoesOn() throws Exception {
+        downstream.proxyScheme = "NRIC";
+        downstream.proxyValue = "S1234567D";
+        JsonNode done = finished(startBody("k-paynow-nric", toProxy("")));
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(fraud.payees).containsExactly("NRIC|S1234567D");
+        assertThat(holds.holds).isEmpty();
+    }
+
+    @Test
+    void SCAM_717_aScannedQrPaymentGoesOnScoredByItsPayee() throws Exception {
+        downstream.proxyScheme = "UEN";
+        downstream.proxyValue = "201912345K";
+        JsonNode done = finished(startBody("k-qr", toProxy(",\"qrPayload\":\"00020101021226370009SG.PAYNOW010120210201912345K6304ABCD\"")));
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(fraud.payees).containsExactly("UEN|201912345K");
+    }
+
+    @Test
+    void SCAM_717_aBillPaymentGoesOnScoredByItsBillerCode() throws Exception {
+        String body = "{\"paymentType\":\"SG_BILL\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+                + "\"billerCode\":\"SP-SERVICES\",\"billReference\":\"8812345678\","
+                + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":4500}}";
+        String id = startBody("k-bill", body);
+        // A bill is not in the step-up rules, so it asks the customer to confirm once scoring has let it through.
+        long until = System.currentTimeMillis() + 30_000;
+        int status = 0;
+        while (status != 202 && System.currentTimeMillis() < until) {
+            status = mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(meiLing()).header("Idempotency-Key", "t-" + id)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_faceid\"}")).andReturn().getResponse().getStatus();
+            if (status != 202) {
+                Thread.sleep(200);
+            }
+        }
+        assertThat(status).isEqualTo(202);
+        JsonNode done = finished(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(fraud.payees).containsExactly("BILLER|SP-SERVICES");
+        assertThat(fraud.payees.toString()).doesNotContain("8812345678");
     }
 
     /** Elevated payee risk (60) and nothing else is 20 points: under the warn cut-off, so no hold and no extra step. */

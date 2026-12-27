@@ -10,13 +10,13 @@ info:
       The roles of a back-office person on payments operations, one sign-in and one audit trail (D-093). A role is a Keycloak realm
       role and each scope is a client scope of the operator client; the API checks both the scope and the role. The maker prepares,
       the checker approves what someone else prepared, the viewer reads. Repair, trace and match (#328 to #330) enforce them.
-      Maker and checker also handle limits, switches and blocks, where one asks and a different person approves, and decide held
-      payments and recalls (#665). Every person also holds the realm role payments-operator, and the operator client must have
-      that role in its own scope: the API refuses a token without it.
+      Maker and checker also handle limits, switches and blocks, where one asks and a checker who did not ask decides (D-150),
+      and decide call-back holds and recalls (#665). Every person also holds the realm role payments-operator, and the operator
+      client must have that role in its own scope: the API refuses a token without it.
     roles:
     - name: payments-ops-maker
       scopes: [svc:payments.ops.read, svc:payments.ops.make, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve, svc:payments.held-decisions]
-      can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match. Ask for a block; ask for or approve limits and switches; decide call-back holds and recalls; propose what happens to a payment held for a check.
+      can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match. Ask for a block, a limit or a switch; decide call-back holds and recalls; propose what happens to a payment held for a check.
     - name: payments-ops-checker
       scopes: [svc:payments.ops.read, svc:payments.ops.check, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve, svc:payments.held-decisions]
       can: Approve or reject what another person prepared, release a lease that has run out, export unmasked evidence with a reason. Approve or lift a block; ask for or approve limits and switches; decide call-back holds and recalls; decide what another person proposed for a payment held for a check. Cannot claim.

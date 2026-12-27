@@ -6,8 +6,8 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { ActivityHub } from './ActivityHub';
 import { ReceiptView } from './Receipt';
-import { payerNoteOf } from '../../api/activityApi';
-import { groupByDay, signed } from './format';
+import { parsePayment, parseReceipt, payerNoteOf } from '../../api/activityApi';
+import { groupByDay, methodLabel, signed } from './format';
 
 const PMT = `pmt_${'7'.padStart(26, '0')}`;
 const sgd = (amountMinor: number) => ({ currency: 'SGD', amountMinor });
@@ -213,5 +213,36 @@ describe('a request the team turned down', () => {
     await openCase();
     expect(await screen.findByRole('heading', { name: 'It could not be recalled' })).toBeInTheDocument();
     expect(screen.getByText('Nothing was returned.')).toBeInTheDocument();
+  });
+});
+
+describe('a payment type the bank added by configuration (#682)', () => {
+  const family = { ...payment, paymentType: 'SG_FAMILY_ALLOWANCE', paymentTypeName: 'Family allowance' };
+
+  it('reads under the bank\'s name in Activity and on the receipt', () => {
+    expect(methodLabel(parsePayment(family))).toBe('Family allowance');
+    expect(methodLabel(parseReceipt({ payment: family, fromAccountId: '100-1' })?.payment)).toBe('Family allowance');
+  });
+
+  it('a type with no name from the bank reads as a plain payment, and a known one keeps the app\'s words', () => {
+    expect(methodLabel(parsePayment({ ...payment, paymentType: 'SG_FAMILY_ALLOWANCE' }))).toBe('Payment');
+    expect(methodLabel(parsePayment(payment))).toBe('PayNow');
+  });
+});
+
+describe('a payment without a payee name', () => {
+  it('reads as its type with the time alone, never as the text of the core', async () => {
+    const { payeeName: _none, ...bill } = { ...payment, paymentType: 'SG_BILL' };
+    server.use(
+      http.get('*/v1/payments/accounts/:accountId/activity', () =>
+        HttpResponse.json({ data: [{ entryId: 'e5', direction: 'DEBIT', amount: sgd(9215), postedAt: '2026-12-15T12:44:00Z', description: 'BILLPMT 0042', payment: bill }], hasNext: false }),
+      ),
+    );
+    renderHub();
+    const type = methodLabel(parsePayment(bill));
+    const row = await screen.findByRole('button', { name: new RegExp(`^\\W*${type}`) });
+    expect(row.querySelector('.t')?.textContent).toBe(type);
+    expect(row.querySelector('.s')?.textContent).toMatch(/^\d{1,2}:\d{2}/);
+    expect(screen.queryByText(/BILLPMT/)).not.toBeInTheDocument();
   });
 });

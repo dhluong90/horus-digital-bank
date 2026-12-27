@@ -80,7 +80,7 @@ class BankLimitCapsApiTest {
     }
 
     static final RequestPostProcessor MAKER = operator("bank-a", "op-maker");
-    static final RequestPostProcessor CHECKER = operator("bank-a", "op-checker");
+    static final RequestPostProcessor CHECKER = OperatorTokens.checker("bank-a", "op-checker");
 
     private static String proposal(long dailyMinor, long perPaymentMinor) {
         return """
@@ -121,21 +121,51 @@ class BankLimitCapsApiTest {
         return jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = ?").param(type).query(Integer.class).single();
     }
 
-    @Test
-    void theMakerCannotApproveOrRejectTheirOwnChangeAndNothingChanges() throws Exception {
-        String id = propose("p1", 50_000, 50_000);
+    private ResultActions reject(String changeId, RequestPostProcessor who, String key) throws Exception {
+        return mvc.perform(post("/api/v1/bank-limit-changes/" + changeId + ":reject").with(who).header("Idempotency-Key", key)
+                .header("If-Match", "\"1\"").contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Not needed\"}"))
+                .andExpect(openApi().isValid(SPEC));
+    }
 
-        approve(id, MAKER, "a1", "\"1\"").andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
-        mvc.perform(post("/api/v1/bank-limit-changes/" + id + ":reject").with(MAKER).header("Idempotency-Key", "r1")
-                        .header("If-Match", "\"1\"").contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"changed my mind\"}"))
-                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
-
+    private void nothingWasDecided(String changeId) throws Exception {
         mvc.perform(get("/api/v1/bank-limit-caps").with(CHECKER)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(0));
-        mvc.perform(get("/api/v1/bank-limit-changes/" + id).with(CHECKER)).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/bank-limit-changes/" + changeId).with(CHECKER)).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
+        assertThat(auditRows("BANK_LIMIT_APPROVED") + auditRows("BANK_LIMIT_REJECTED")).isZero();
+    }
+
+    @Test
+    void aCheckerWhoAskedForAChangeCannotDecideItAndAnotherCheckerCan() throws Exception {
+        String body = mvc.perform(post("/api/v1/bank-limit-changes").with(CHECKER).header("Idempotency-Key", "p1")
+                        .contentType(MediaType.APPLICATION_JSON).content(proposal(50_000, 50_000)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String id = com.jayway.jsonpath.JsonPath.read(body, "$.changeId");
+
+        approve(id, CHECKER, "a1", "\"1\"").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        reject(id, CHECKER, "r1").andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        nothingWasDecided(id);
+
+        approve(id, OperatorTokens.checker("bank-a", "op-checker-2"), "a2", "\"1\"").andExpect(status().isOk())
+                .andExpect(jsonPath("$.decidedBy").value("op-checker-2"));
+    }
+
+    /** D-150: another maker is a second person and still not a checker. A service token holds the write scope and is no person. */
+    @Test
+    void onlyACheckerDecidesAChange() throws Exception {
+        String id = propose("p1", 50_000, 50_000);
+        List<RequestPostProcessor> refused = List.of(MAKER, OperatorTokens.maker("bank-a", "op-maker-2"),
+                OperatorTokens.viewer("bank-a", "op-viewer"), OperatorTokens.noRole("bank-a", "op-nobody"), OperatorTokens.service("bank-a"),
+                OperatorTokens.customer("bank-a", SATISH), OperatorTokens.exchanged("bank-a", SATISH));
+        int n = 0;
+        for (RequestPostProcessor who : refused) {
+            approve(id, who, "a-" + n, "\"1\"").andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+            reject(id, who, "r-" + n++).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        nothingWasDecided(id);
+
+        approve(id, CHECKER, "a-ok", "\"1\"").andExpect(status().isOk());
     }
 
     @Test
@@ -247,7 +277,7 @@ class BankLimitCapsApiTest {
 
         mvc.perform(get("/api/v1/bank-limit-changes").with(operator("bank-b", "op-other")))
                 .andExpect(jsonPath("$.data.length()").value(0));
-        approve(id, operator("bank-b", "op-other"), "a1", "\"1\"").andExpect(status().isNotFound());
+        approve(id, OperatorTokens.checker("bank-b", "op-other"), "a1", "\"1\"").andExpect(status().isNotFound());
     }
 
     @Test

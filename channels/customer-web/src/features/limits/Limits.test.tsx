@@ -36,6 +36,12 @@ const renderIt = () => render(<QueryClientProvider client={new QueryClient({ def
 const key = (d: string) => userEvent.click(screen.getByRole('button', { name: d }));
 
 describe('Limits screens', () => {
+  it('names a limit of a type the bank added by configuration with the bank\'s name (#682)', async () => {
+    current = paynow({ limitType: 'SG_FAMILY_ALLOWANCE', displayName: 'Family allowance' });
+    renderIt();
+    expect(await screen.findByRole('button', { name: /Family allowance/ })).toHaveTextContent('S$2,000.00');
+  });
+
   it('lists each limit with what is used, and a waiting raise, as the server gives them', async () => {
     current = paynow({ pendingLimit: sgd(300000), pendingEffectiveAt: '2026-12-16T12:42:00Z' });
     renderIt();
@@ -48,7 +54,7 @@ describe('Limits screens', () => {
   });
 
   it('names the family allowance row for what it is, never "Daily limit"', async () => {
-    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', currency: 'SGD', bankMaximum: sgd(200000), used: sgd(0) }];
+    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', displayName: 'Family allowance', currency: 'SGD', bankMaximum: sgd(200000), used: sgd(0) }];
     renderIt();
     const row = await screen.findByRole('button', { name: /Family allowance/ });
     expect(row).toHaveTextContent('S$2,000.00');
@@ -56,7 +62,7 @@ describe('Limits screens', () => {
   });
 
   it('says the customer has set none, and that the banks own limits still apply, when no figure is known', async () => {
-    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', currency: 'SGD', used: sgd(0) }];
+    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', displayName: 'Family allowance', currency: 'SGD', used: sgd(0) }];
     renderIt();
     const row = await screen.findByRole('button', { name: /Family allowance/ });
     expect(row).toHaveTextContent('Not set by you');

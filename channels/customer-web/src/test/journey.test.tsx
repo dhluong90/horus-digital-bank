@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -234,5 +234,58 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     await signIn(user);
     await screen.findByRole('heading', { name: /Satish/ });
     expect(bank.seen.traceparents.every((h) => /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/.test(h))).toBe(true);
+  });
+});
+
+describe('the Pay page follows what the bank configures (#681, #682)', () => {
+  it('pays a mobile number from the Family allowance row under the bank\'s name, with that payment type', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    await user.click(await screen.findByRole('button', { name: /Family allowance/ }));
+    expect(await screen.findByRole('heading', { name: 'Family allowance' })).toBeVisible();
+    // Mobile numbers only, as the bank profile says: no other kind to choose.
+    expect(screen.queryByRole('button', { name: 'NRIC/FIN' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'UEN' })).toBeNull();
+    await user.type(screen.getByLabelText('Mobile'), '91234567');
+    await user.click(screen.getByRole('button', { name: 'Check the name' }));
+    expect(await screen.findByTestId('lookup-name')).toHaveTextContent('Mei Ling T.');
+    expect(screen.getByRole('heading', { name: 'Family allowance' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await enterAmount(user, '50');
+    await user.click(await screen.findByRole('button', { name: /Send S\$50\.00/ }));
+    await waitFor(() => expect(bank.seen.bodies.at(-1)).toMatchObject({ type: 'FAMILY_ALLOWANCE', lookupId: `plk_${'1'.padStart(26, '0')}`, amount: { currency: 'SGD', amountMinor: 5000 } }));
+  });
+
+  it('still offers every kind on the PayNow row, also after Family allowance was opened', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    await user.click(await screen.findByRole('button', { name: /Family allowance/ }));
+    await user.click(await screen.findByRole('button', { name: 'Back' }));
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    await user.click(await screen.findByRole('button', { name: /^PayNow/ }));
+    for (const name of ['Mobile', 'NRIC/FIN', 'UEN']) expect(await screen.findByRole('button', { name })).toBeEnabled();
+  });
+
+  it('offers direct debits on the Pay page with no hidden setting, because the bank does', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    expect(await screen.findByRole('button', { name: /Direct debits/ })).toBeEnabled();
+  });
+
+  it('does not offer direct debits when the bank has them off', async () => {
+    server.use(http.get('*/v1/payments/methods', () => HttpResponse.json({ ...bank.methods, directDebitsOffered: false })));
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    await screen.findByRole('button', { name: /Family allowance/ });
+    expect(screen.queryByRole('button', { name: /Direct debits/ })).toBeNull();
   });
 });

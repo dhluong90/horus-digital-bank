@@ -116,9 +116,9 @@ class RestPaymentProcessConfiguredProxyTest {
     @Test
     void aProxyTypeMustBeAChannelTypeAndNotBuiltIn() {
         var channels = Map.of("FAMILY_ALLOWANCE", "SG_FAMILY_ALLOWANCE", "PAYNOW_PROXY", "SG_P2P");
-        assertThat(new MethodsProperties(channels, Set.of("FAMILY_ALLOWANCE")).proxyPaymentTypes())
+        assertThat(new MethodsProperties(channels, Set.of("FAMILY_ALLOWANCE"), Map.of("FAMILY_ALLOWANCE", "Family allowance"), false).proxyPaymentTypes())
                 .containsExactly(Map.entry("FAMILY_ALLOWANCE", "SG_FAMILY_ALLOWANCE"));
-        assertThatThrownBy(() -> new MethodsProperties(channels, Set.of("TYPO"))).hasMessageContaining("not a channel type");
-        assertThatThrownBy(() -> new MethodsProperties(channels, Set.of("PAYNOW_PROXY"))).hasMessageContaining("built-in");
+        assertThatThrownBy(() -> new MethodsProperties(channels, Set.of("TYPO"), Map.of(), false)).hasMessageContaining("not a channel type");
+        assertThatThrownBy(() -> new MethodsProperties(channels, Set.of("PAYNOW_PROXY"), Map.of(), false)).hasMessageContaining("built-in");
     }
 }

@@ -9,6 +9,11 @@ final class OpsAuth {
     static final String MAKE_OR_CHECK = "(hasAuthority('SCOPE_svc:payments.ops.make') or hasAuthority('SCOPE_svc:payments.ops.check'))"
             + " and @opsAccess.makerOrChecker(authentication)";
     /**
+     * Added to the scope of a route that decides a limit, a switch or a block: only a checker decides (D-150). The services refuse the
+     * person who asked, whatever their role.
+     */
+    static final String BY_CHECKER = " and @opsAccess.checker(authentication)";
+    /**
      * The commands on a payment held for a check (D-149): the scope and a signed-in operator. The maker or checker role is checked by the
      * service, which records the refusal, so every command must call the service's role check first.
      */

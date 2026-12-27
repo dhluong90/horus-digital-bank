@@ -70,7 +70,7 @@ export function EntryView({ accountId, reference, accounts, onBack, onDone }: { 
               {e.payment ? (
                 <div className="kv">
                   <dt>{t('money.method')}</dt>
-                  <dd>{methodLabel(e.payment.paymentType)}</dd>
+                  <dd>{methodLabel(e.payment)}</dd>
                 </div>
               ) : null}
               {!received && e.entryType ? (

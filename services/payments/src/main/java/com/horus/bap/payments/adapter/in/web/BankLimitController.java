@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Bank caps per payment type: one operator proposes, a second approves or rejects (#299). */
+/** Bank caps per payment type: one operator proposes, a checker approves or rejects (#299, D-150). */
 @RestController
 @RequestMapping("/api/v1")
 class BankLimitController {
@@ -37,6 +37,7 @@ class BankLimitController {
     /** A service token with the scope, or an operator who signed in through the operator client (D-101: caps are scripted with the two operators). */
     private static final String READ_AUTH = "hasAuthority('SCOPE_svc:payments.read') or (hasAuthority('SCOPE_payments:operator') and @operatorSession.allows(authentication))";
     private static final String WRITE_AUTH = "hasAuthority('SCOPE_svc:payments.write') or (hasAuthority('SCOPE_payments:operator') and @operatorSession.allows(authentication))";
+    private static final String DECIDE_AUTH = "hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_payments:operator')" + OpsAuth.BY_CHECKER;
 
     private final BankLimitUseCase caps;
     private final IdempotentExecutor idempotent;
@@ -92,7 +93,7 @@ class BankLimitController {
     }
 
     @PostMapping("/bank-limit-changes/{changeId}:approve")
-    @PreAuthorize(WRITE_AUTH)
+    @PreAuthorize(DECIDE_AUTH)
     ResponseEntity<BankLimitChangeDto> approve(
         @PathVariable String changeId,
         @RequestHeader("Idempotency-Key") String key,
@@ -109,7 +110,7 @@ class BankLimitController {
     }
 
     @PostMapping("/bank-limit-changes/{changeId}:reject")
-    @PreAuthorize(WRITE_AUTH)
+    @PreAuthorize(DECIDE_AUTH)
     ResponseEntity<BankLimitChangeDto> reject(
         @PathVariable String changeId,
         @RequestHeader("Idempotency-Key") String key,

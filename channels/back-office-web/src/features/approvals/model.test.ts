@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { KillSwitchChange, PaymentBlock } from '../../api/queries';
-import { blockDiff, blockItem, isOwn, liftHint, recallAnswerSentence, recallItem, recallPayee, recallPayment, stopsChanged, stopsInForce, stopsPayments } from './model';
-import type { OperatorRecall } from '../../api/queries';
+import type { BankLimitChange, KillSwitchChange, OperatorRecall, PaymentBlock, RepairCase, RepairCaseDetail } from '../../api/queries';
 import { SCOPE } from '../../config';
+import { blockDiff, blockItem, blockOutcome, changeOutcome, isOwn, liftHint, recallAnswerSentence, recallItem, recallPayee, recallPayment, repairOutcome, stopsChanged, stopsInForce, stopsPayments } from './model';
 import { word } from '../../labels';
 
 const block = (over: Partial<PaymentBlock>): PaymentBlock =>
@@ -47,6 +46,9 @@ describe('lifting a block', () => {
       block({ blockId: 'blk_4', partyId: 'party_ravi', status: 'APPROVED' }),
     ];
     expect(liftHint(siti, [siti, ...over], now)).toBe('The customer can pay again at once.');
+    const everyone = { ...siti, partyId: undefined } as unknown as PaymentBlock;
+    expect(liftHint(everyone, [everyone], now)).toBe('Customers can pay again at once.');
+    expect(blockItem(everyone).title).toMatch(/ from every customer$/);
   });
 
   it.each([
@@ -71,6 +73,40 @@ describe('a request to resume a payment type', () => {
     expect(stopsChanged(resume(['b']), both)).toBe(true);
     expect(stopsChanged(resume(undefined), both)).toBe(true);
     expect(stopsChanged({ ...resume(), killSwitch: true }, both)).toBe(false);
+  });
+});
+
+describe('how a request ended', () => {
+  const asked = { status: 'AWAITING_APPROVAL', preparedAt: '2026-12-24T01:00:00Z', rejectCount: 0 } as RepairCase;
+  it('says nothing while a request waits', () => {
+    expect(changeOutcome({ status: 'PENDING_APPROVAL' } as BankLimitChange)).toBeUndefined();
+    expect(blockOutcome(block({}))).toBeUndefined();
+    expect(repairOutcome({ repairCase: asked, audit: [] }, asked)).toBeUndefined();
+  });
+
+  it('names who decided a limit or a switch, when and why', () => {
+    const at = '2026-12-24T02:00:00Z';
+    expect(changeOutcome({ status: 'APPROVED', decidedBy: 'usr_b', decidedAt: at } as BankLimitChange)).toMatchObject({ verb: 'approved', by: 'usr_b', at });
+    expect(changeOutcome({ status: 'REJECTED', decidedBy: 'usr_b', decidedAt: at, decisionReason: 'Too tight' } as KillSwitchChange)).toMatchObject({ verb: 'rejected', reason: 'Too tight' });
+  });
+
+  it('tells a lifted block from one that ran out with nobody deciding', () => {
+    expect(blockOutcome(block({ status: 'APPROVED', approvedBy: 'usr_b' }))).toMatchObject({ verb: 'approved', by: 'usr_b' });
+    expect(blockOutcome(block({ status: 'LIFTED', liftedBy: 'usr_b', liftedByName: 'Omar Lee', liftedReason: 'Phone found' }))).toMatchObject({ verb: 'lifted', by: 'usr_b', byName: 'Omar Lee', reason: 'Phone found' });
+    expect(blockOutcome(block({ status: 'LAPSED' }))).toMatchObject({ verb: 'lapsed', by: undefined, at: '2026-12-24T12:00:00Z' });
+  });
+
+  it('reads a repair back in the queue as sent back', () => {
+    const refused = { action: 'REJECTED', actor: 'usr_b', actorName: 'Daniel Koh', at: '2026-12-24T02:00:00Z', detail: 'Check again' } as RepairCaseDetail['audit'][number];
+    const now = (c: Partial<RepairCase>, audit: RepairCaseDetail['audit'] = []) => ({ repairCase: { ...asked, ...c }, audit });
+    expect(repairOutcome(now({ status: 'OPEN', preparedAt: undefined as never }, [refused]), asked)).toMatchObject({ verb: 'rejected', byName: 'Daniel Koh', reason: 'Check again' });
+    expect(repairOutcome(now({ status: 'DONE', decidedByName: 'Daniel Koh' }), asked)).toMatchObject({ verb: 'approved', byName: 'Daniel Koh' });
+    expect(repairOutcome(now({ status: 'DONE', outcome: 'SUPERSEDED' }), asked)).toMatchObject({ verb: 'endedByHub', by: undefined });
+
+    // A newer proposal was approved, or sent back too: the earlier one keeps its own refusal, whatever the order of the entries.
+    const later = { ...refused, actorName: 'Omar Lee', at: '2026-12-24T04:00:00Z', detail: 'Second reason' };
+    expect(repairOutcome(now({ status: 'DONE', preparedAt: '2026-12-24T03:00:00Z', decidedByName: 'Omar Lee' }, [refused]), asked)).toMatchObject({ verb: 'rejected', byName: 'Daniel Koh' });
+    expect(repairOutcome(now({ status: 'OPEN' }, [later, refused]), asked)).toMatchObject({ verb: 'rejected', byName: 'Daniel Koh', reason: 'Check again' });
   });
 });
 

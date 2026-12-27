@@ -63,7 +63,7 @@ export function Blocked() {
 }
 
 /** A list or page that could not load. A 403 reads "No access": the API refused the role, whatever the navigation showed. */
-export function LoadError({ error }: { error: unknown }) {
+export function LoadError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const words = problemWords(error);
   if (words.forbidden) return <Blocked />;
   return (
@@ -71,6 +71,11 @@ export function LoadError({ error }: { error: unknown }) {
       <Icon name="warn" />
       <b>{t('state.failed')}</b>
       <span>{error instanceof ApiError ? words.text : t('state.failedText')}</span>
+      {onRetry ? (
+        <button type="button" className="btn secondary" onClick={onRetry} data-testid="try-again">
+          {t('action.tryAgain')}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -89,18 +94,21 @@ export interface FourEyesProps {
   preparedBy?: { name: string; when: string } | undefined;
   /** What the second person's step says: waiting, done or rejected. */
   second: { state: 'wait' | 'done' | 'bad'; title: string; sub: string };
+  /** The request is over, so nobody is needed any more. */
+  ended?: boolean;
   firstTitle?: string;
   firstSub?: string;
   /** The title of a first person who has acted, when "prepared" is the wrong verb (a block is asked for). */
   preparedTitle?: string;
 }
 
-export function FourEyes({ preparedBy, second, firstTitle, firstSub, preparedTitle }: FourEyesProps) {
+export function FourEyes({ preparedBy, second, ended, firstTitle, firstSub, preparedTitle }: FourEyesProps) {
+  const title = t(ended ? 'fe.ended' : 'fe.title');
   return (
-    <section aria-label={t('fe.title')}>
+    <section aria-label={title}>
       <div className="fe-h">
         <Icon name="shield" size="sm" />
-        {t('fe.title')}
+        {title}
       </div>
       <ol className="fe" style={{ listStyle: 'none', marginTop: 12 }}>
         <li className={`s ${preparedBy ? 'done' : 'wait'}`}>

@@ -17,6 +17,8 @@ export interface RefusalProps {
   amount: Money | null;
   /** Name of the account or payee the money was going to. */
   toName: string;
+  /** The bank's name of a payment type it added: a limit is then said to be that type's, not every payment's (#682). */
+  typeName?: string | undefined;
   /** The payment, for the time a cooling-off ends. */
   paymentId?: string | null | undefined;
   /** False when the amount cannot change (a QR that fixes it). */
@@ -29,6 +31,8 @@ export interface RefusalProps {
   onChange: () => void;
   /** Start the payment again; defaults to `onChange`. */
   onAgain?: (() => void) | undefined;
+  /** Pay someone else: the refused payee, saved or typed, is not kept; defaults to `onAgain`. */
+  onChoosePayee?: (() => void) | undefined;
   onExit: () => void;
   /** Opens Money Lock from the refusal about locked money. */
   onOpenMoneyLock?: (() => void) | undefined;
@@ -108,10 +112,11 @@ function handlerOf(action: Step, p: RefusalProps): () => void {
       return p.onChange;
     case 'again':
     case 'checkAgain':
-    case 'choosePayee':
     case 'scanAgain':
     case 'payAgain':
       return p.onAgain ?? p.onChange;
+    case 'choosePayee':
+      return p.onChoosePayee ?? p.onAgain ?? p.onChange;
     case 'moneyLock':
       return p.onOpenMoneyLock ?? p.onExit;
     case 'changeLimit':
@@ -168,12 +173,15 @@ function bodyOf(plan: RefusalPlan, rejection: Rejection | null): string | null {
   }
 }
 
-const titleOf = (plan: RefusalPlan, amount: Money | null): string =>
-  plan.namesAmount && amount ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: formatMoneyShort(amount) }) : t(titleKey(plan));
+const titleOf = (plan: RefusalPlan, amount: Money | null, type?: string): string => {
+  if (!plan.namesAmount || !amount) return t(titleKey(plan));
+  const asked = formatMoneyShort(amount);
+  return type ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleNamed', { amount: asked, type }) : t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: asked });
+};
 
 function Refused(props: RefusalProps & { plan: RefusalPlan }) {
   const { plan, rejection, amount, enteredName } = props;
-  const title = titleOf(plan, amount);
+  const title = titleOf(plan, amount, props.typeName);
   const body = bodyOf(plan, rejection);
   return (
     <>
@@ -222,7 +230,7 @@ function OverOnePayment(props: RefusalProps & { plan: RefusalPlan }) {
     <>
       <div role="alert">
         <NothingSent />
-        <h1>{titleOf(plan, amount)}</h1>
+        <h1>{titleOf(plan, amount, props.typeName)}</h1>
         {most ? (
           <p>
             {t('limit.one.before')}
@@ -238,13 +246,14 @@ function OverOnePayment(props: RefusalProps & { plan: RefusalPlan }) {
 
 /** The limit for one payment is zero: no amount would go, so the asked amount is not what to talk about. */
 function LimitZero(props: RefusalProps & { plan: RefusalPlan }) {
+  const { typeName: type } = props;
   const zero = props.rejection?.limit?.sendable;
   return (
     <>
       <div role="alert">
         <NothingSent />
         <h1>{t('limit.zero.title')}</h1>
-        {zero ? <p>{t('limit.zero.body', { limit: formatMoneyShort(zero) })}</p> : null}
+        {zero ? <p>{type ? t('limit.zero.bodyNamed', { type, limit: formatMoneyShort(zero) }) : t('limit.zero.body', { limit: formatMoneyShort(zero) })}</p> : null}
       </div>
       <Actions plan={props.plan} props={props} />
     </>
@@ -252,7 +261,7 @@ function LimitZero(props: RefusalProps & { plan: RefusalPlan }) {
 }
 
 function OverLimit(props: RefusalProps & { plan: RefusalPlan }) {
-  const { rejection, amount, toName, plan } = props;
+  const { rejection, amount, toName, typeName: type, plan } = props;
   const limit = rejection?.limit ?? null;
   const asked = amount ? formatMoneyShort(amount) : null;
   const remaining = limit ? canSend(limit) : null;
@@ -260,7 +269,7 @@ function OverLimit(props: RefusalProps & { plan: RefusalPlan }) {
     <>
       <div role="alert">
         <NothingSent />
-        <h1>{asked ? t('limit.title', { amount: asked }) : t('limit.titleNoAmount')}</h1>
+        <h1>{!asked ? t('limit.titleNoAmount') : type ? t('limit.titleNamed', { amount: asked, type }) : t('limit.title', { amount: asked })}</h1>
         <p>{lead(limit, remaining, toName)}</p>
       </div>
       {limit && asked ? <Gauge limit={limit} asked={asked} /> : null}

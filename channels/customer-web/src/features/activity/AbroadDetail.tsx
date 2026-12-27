@@ -76,8 +76,8 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
         )}
         <div className="amtcard">
           <div>
-            <b>{name ?? methodLabel(p.paymentType)}</b>
-            {name ? <span>{methodLabel(p.paymentType)}</span> : null}
+            <b>{name ?? methodLabel(p)}</b>
+            {name ? <span>{methodLabel(p)}</span> : null}
           </div>
           {p.amount ? (
             <span className="amtbig">
@@ -155,6 +155,6 @@ export function AbroadTracking({ paymentId, onBack, onDone }: { paymentId: strin
     );
   }
   const gets: Money | null = order.data?.creditor?.creditAmount ?? null;
-  const who = order.data?.creditor?.nameMasked ?? p.payeeName ?? methodLabel(p.paymentType);
+  const who = order.data?.creditor?.nameMasked ?? p.payeeName ?? methodLabel(p);
   return <Tracking paymentId={paymentId} who={who} route={route} gets={gets} debit={p.amount ?? null} doneLabel={t('common.done')} onBack={onBack} onDone={onDone} />;
 }

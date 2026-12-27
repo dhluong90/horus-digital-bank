@@ -60,7 +60,7 @@ class ControlController {
     // The scope opens the area; the realm role says who may do what, and a viewer's token is refused whatever scopes it holds (D-150).
     private static final String BLOCK_MAKER = "hasAuthority('SCOPE_payments:operator') and @opsAccess.maker(authentication)";
     private static final String BLOCK_CHECKER =
-        "hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.write') and @opsAccess.checker(authentication)";
+        "hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.write')" + OpsAuth.BY_CHECKER;
 
     private final ControlUseCase controls;
     private final BlockCustomerUseCase blockCustomers;

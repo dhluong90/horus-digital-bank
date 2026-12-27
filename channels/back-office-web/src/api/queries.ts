@@ -47,6 +47,8 @@ interface RepairVars {
   verb: RepairVerb;
   caseId: string;
   key: string;
+  /** The version of the case that was read. A decision counts for that one only. */
+  version?: number | undefined;
   prepare?: PrepareRepair;
   note?: string;
   reason?: string;
@@ -55,6 +57,7 @@ interface RepairVars {
 function runRepair(v: RepairVars): Promise<unknown> {
   const path = { caseId: v.caseId };
   const h = { 'Idempotency-Key': v.key };
+  const read = { ...h, ...(v.version === undefined ? {} : { 'If-Match': `"${v.version}"` }) };
   switch (v.verb) {
     case 'claim':
       return call(api().POST('/api/v1/repair-cases/{caseId}:claim', { params: { path, header: h } }));
@@ -65,9 +68,9 @@ function runRepair(v: RepairVars): Promise<unknown> {
     case 'prepare':
       return call(api().POST('/api/v1/repair-cases/{caseId}:prepare', { params: { path, header: h }, body: v.prepare as PrepareRepair }));
     case 'approve':
-      return call(api().POST('/api/v1/repair-cases/{caseId}:approve', { params: { path, header: h }, body: v.note ? { note: v.note } : {} }));
+      return call(api().POST('/api/v1/repair-cases/{caseId}:approve', { params: { path, header: read }, body: v.note ? { note: v.note } : {} }));
     case 'reject':
-      return call(api().POST('/api/v1/repair-cases/{caseId}:reject', { params: { path, header: h }, body: { reason: v.reason ?? '' } }));
+      return call(api().POST('/api/v1/repair-cases/{caseId}:reject', { params: { path, header: read }, body: { reason: v.reason ?? '' } }));
   }
 }
 
@@ -173,6 +176,27 @@ export function useDecideRecall() {
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ['recalls'] }),
   });
+}
+
+/** One control as the API has it now. The lists above hold only what waits, so this is how a screen reads what was decided. */
+export function useControlNow(kind: ControlKind, id: string, enabled: boolean) {
+  const limit = useQuery({
+    queryKey: ['limits', 'change', id],
+    enabled: enabled && kind === 'limit',
+    queryFn: () => call(api().GET('/api/v1/bank-limit-changes/{changeId}', { params: { path: { changeId: id } } })),
+  });
+  const killSwitch = useQuery({
+    queryKey: ['switches', 'change', id],
+    enabled: enabled && kind === 'killSwitch',
+    queryFn: () => call(api().GET('/api/v1/kill-switch-changes/{changeId}', { params: { path: { changeId: id } } })),
+  });
+  const block = useQuery({
+    queryKey: ['blocks', 'one', id],
+    enabled: enabled && kind === 'block',
+    queryFn: () => call(api().GET('/api/v1/payment-blocks/{blockId}', { params: { path: { blockId: id } } })),
+  });
+  const read = { limit, killSwitch, block }[kind];
+  return { limit: limit.data, killSwitch: killSwitch.data, block: block.data, loading: read.isLoading, error: read.error };
 }
 
 export function useProposeLimit() {

@@ -61,13 +61,19 @@ describe('finding a customer before a block', () => {
 
 describe('a block someone else changed', () => {
   const now = new Date('2026-12-27T02:00:00Z');
+  const me = { subject: 'usr_me', linkedCustomers: ['C-7'] };
+  it('never tells a person they can lift an approved block they asked for, or on their own account', () => {
+    const approved = { status: 'APPROVED', approvedByName: 'Omar Lee' } as const;
+    expect(changedNote(block({ ...approved, createdBy: 'usr_me' }), now, me)).toBe('Omar Lee approved this block. You asked for it. A colleague lifts it.');
+    expect(changedNote(block({ ...approved, partyId: 'C-7' }), now, me)).toBe('Omar Lee approved this block. Your own account. A colleague lifts it.');
+  });
   it('says who lifted it, who approved it, or that it lapsed', () => {
-    expect(changedNote(block({ status: 'LIFTED', liftedByName: 'Daniel Koh' }), now)).toBe('Daniel Koh already lifted this block.');
-    expect(changedNote(block({ status: 'LIFTED' }), now)).toBe('A colleague already lifted this block.');
-    expect(changedNote(block({ status: 'APPROVED', approvedByName: 'Daniel Koh' }), now)).toBe('Daniel Koh approved this block. You can still lift it.');
-    expect(changedNote(block({ status: 'LAPSED' }), now)).toBe('This block has lapsed. The customer can pay.');
-    expect(changedNote(block({ expiresAt: '2026-12-27T01:00:00Z' }), now)).toBe('This block has lapsed. The customer can pay.');
-    expect(changedNote(block({}), now)).toBeNull();
+    expect(changedNote(block({ status: 'LIFTED', liftedByName: 'Daniel Koh' }), now, me)).toBe('Daniel Koh already lifted this block.');
+    expect(changedNote(block({ status: 'LIFTED' }), now, me)).toBe('A colleague already lifted this block.');
+    expect(changedNote(block({ status: 'APPROVED', approvedByName: 'Daniel Koh' }), now, me)).toBe('Daniel Koh approved this block. You can still lift it.');
+    expect(changedNote(block({ status: 'LAPSED' }), now, me)).toBe('This block has lapsed. The customer can pay.');
+    expect(changedNote(block({ expiresAt: '2026-12-27T01:00:00Z' }), now, me)).toBe('This block has lapsed. The customer can pay.');
+    expect(changedNote(block({}), now, me)).toBeNull();
   });
 });
 

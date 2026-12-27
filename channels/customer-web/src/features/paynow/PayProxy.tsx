@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
-import { createLookup, QR_METHOD, type ProxyMethod } from '../../api/proxyApi';
+import { createLookup, PROXY_METHODS, QR_METHOD, type ConfiguredType, type ProxyMethod } from '../../api/proxyApi';
 import { useCreatePayment } from '../../api/queries';
 import type { Account, Payee, ProxyLookup } from '../../api/types';
 import { AppBar, Dock, JourneyView } from '../../components/Chrome';
@@ -24,6 +24,9 @@ export type Mode = 'proxy' | 'qr';
 
 interface Props {
   mode: Mode;
+  /** A type the bank added by configuration that is paid like PayNow: its name titles the screens, its type is sent and only its
+   *  kinds of proxy are offered (#682). */
+  paymentType?: ConfiguredType | null | undefined;
   accounts: ReadonlyArray<Account>;
   /** A saved PayNow payee: the name check runs at once. */
   payee?: Payee | null | undefined;
@@ -38,11 +41,16 @@ const METHOD_OF_TYPE: Record<string, ProxyMethod> = { MOBILE: 'PAYNOW_MOBILE', N
 const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED', 'PROXY_LOOKUP_EXPIRED'];
 
 /** Pay a PayNow proxy or a scanned QR: check the name, then amount, review and pay; the server confirms the lookup. */
-export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+  const configured = mode === 'proxy' ? (paymentType ?? null) : null;
+  const title = configured?.name ?? t(mode === 'qr' ? 'qr.title' : 'pn.title');
+  const methods = configured?.proxyMethods ?? PROXY_METHODS;
   const [from, setFrom] = useSource(accounts);
   const currency = from?.balance.currency ?? 'SGD';
+  /** The saved payee being paid, until the customer chooses another one. */
+  const [payee, setPayee] = useState(savedPayee);
   const [step, setStep] = useState<Step>('to');
-  const [draft, setDraft] = useState<ProxyDraft>({ method: METHOD_OF_TYPE[payee?.proxyType ?? ''] ?? 'PAYNOW_MOBILE', text: '' });
+  const [draft, setDraft] = useState<ProxyDraft>({ method: METHOD_OF_TYPE[payee?.proxyType ?? ''] ?? methods[0] ?? 'PAYNOW_MOBILE', text: '' });
   const [qrText, setQrText] = useState('');
   const [lookup, setLookup] = useState<ProxyLookup | null>(null);
   const [checking, setChecking] = useState(false);
@@ -98,6 +106,20 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
     setStep('to');
     if (payee?.proxyValue) setTimeout(check, 0);
   };
+  /** The bank does not take this payee: an empty entry step, without the saved payee or the scanned code, which would be refused again. */
+  const choosePayee = () => {
+    lookupKey.current = null;
+    intentKey.current = null;
+    setPayee(null);
+    setDraft({ method: methods[0] ?? 'PAYNOW_MOBILE', text: '' });
+    setQrText('');
+    setLookup(null);
+    setPaymentId(null);
+    setRejection(null);
+    attempt.dismiss();
+    setText('');
+    setStep('to');
+  };
   /** Back to the amount for the same payee, as a new intent, after a fresh name check. */
   const changeAmount = (next = '') => {
     lookupKey.current = null;
@@ -112,12 +134,16 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
 
   if (notice) {
     const retry = notice.tone === 'wait';
+    // At the review only the name check has run out, so a saved payee is still good. Anywhere else the payee itself failed the check.
+    const sameSaved = !!payee && step === 'review';
+    const change = t(mode === 'qr' ? 'reject.scanAgain' : sameSaved ? 'reject.checkAgain' : 'acct.changeNumber');
+    const onChange = payee && !sameSaved ? choosePayee : restart;
     return (
       <NoticeView
         title={notice.title}
         body={notice.body}
         tone={notice.tone}
-        primary={{ label: retry ? t('common.retry') : t(mode === 'qr' ? 'reject.scanAgain' : 'acct.changeNumber'), disabled: retry && attempt.waiting, onClick: retry && step === 'to' ? () => check() : restart }}
+        primary={{ label: retry ? t('common.retry') : change, disabled: retry && attempt.waiting, onClick: retry ? (step === 'to' ? () => check() : restart) : onChange }}
         secondary={{ label: t('reject.close'), onClick: onExit }}
       />
     );
@@ -138,6 +164,8 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
         />
       ) : (
         <ProxyEntry
+          title={title}
+          methods={methods}
           draft={draft}
           onDraft={(d) => {
             setDraft(d);
@@ -151,7 +179,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
     case 'name':
       return (
         <div className="view">
-          <AppBar title={t(mode === 'qr' ? 'qr.title' : 'pn.title')} onBack={payee ? onExit : () => setStep('to')} />
+          <AppBar title={title} onBack={payee ? onExit : () => setStep('to')} />
           <div className="content">
             <div className="caps accent fieldlbl">{t(mode === 'qr' ? 'qr.merchant' : 'pn.registeredTo')}</div>
             <div className="namecard">
@@ -172,6 +200,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
     case 'amount':
       return (
         <PayAmount
+          title={configured?.name}
           name={shownName}
           sub={lookup?.proxyValueMasked ?? ''}
           from={from}
@@ -207,6 +236,8 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
           name={shownName}
           masked={lookup.proxyValueMasked}
           mode={mode}
+          typeName={configured?.name}
+          paymentType={configured?.type ?? (mode === 'qr' ? 'SGQR' : 'PAYNOW_PROXY')}
           amount={amount}
           reference={qr?.reference}
           lookup={lookup}
@@ -237,6 +268,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
           amount={amount}
           name={shownName}
           rows={[
+            ...(configured ? [[t('pn.rowType'), configured.name] as const] : []),
             [t(mode === 'qr' ? 'qr.rowFor' : 'pn.rowTo'), lookup?.proxyValueMasked ?? ''],
             [t('acct.rowFrom'), `${from.name} ••• ${from.maskedNumber}`],
           ]}
@@ -257,10 +289,12 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
           rejection={rejection}
           amount={amount}
           toName={shownName}
+          typeName={configured?.name}
           amountEditable={!fixed}
           onSend={changeAmount}
           onChange={() => changeAmount()}
           onAgain={restart}
+          onChoosePayee={choosePayee}
           onExit={onExit}
           onOpenMoneyLock={onOpenMoneyLock}
           onOpenLimits={onOpenLimits}
@@ -275,6 +309,9 @@ function Review(props: {
   name: string;
   masked: string;
   mode: Mode;
+  paymentType: string;
+  /** The bank's name of a type it added; the built-in types show none. */
+  typeName: string | undefined;
   amount: { currency: string; amountMinor: number };
   reference: string | undefined;
   lookup: ProxyLookup;
@@ -302,7 +339,7 @@ function Review(props: {
       {
         idempotencyKey: key,
         body: {
-          type: props.mode === 'qr' ? 'SGQR' : 'PAYNOW_PROXY',
+          type: props.paymentType,
           fromAccountId: from.accountId,
           lookupId: lookup.lookupId,
           amount,
@@ -340,6 +377,7 @@ function Review(props: {
         <MoneyDisplay money={amount} className="big disp" />
         <dl className="jrows">
           <Row k={t('acct.rowTo')} v={props.name} />
+          {props.typeName ? <Row k={t('pn.rowType')} v={props.typeName} /> : null}
           <Row k={t(props.mode === 'qr' ? 'qr.rowFor' : 'pn.rowTo')} v={props.masked} />
           {props.reference ? <Row k={t('receipt.reference')} v={props.reference} /> : null}
           <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
