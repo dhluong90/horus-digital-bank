@@ -6,6 +6,8 @@ const STATE_KEY = 'bo.pkce.state';
 const RETURN_KEY = 'bo.returnTo';
 /** Set after a sign-in so a reload goes back to Keycloak and its session signs the person in again, without a form. */
 export const RETURNING_KEY = 'bo.returning';
+/** Set before the browser goes to the sign-out address and removed when it comes back from it. */
+export const SIGNING_OUT_KEY = 'bo.signingOut';
 
 function randomText(bytes: number): string {
   const buf = new Uint8Array(bytes);
@@ -95,6 +97,6 @@ export async function finishSignIn(cfg: AppConfig, search: string, fetcher: type
 
 export function signOutUrl(cfg: AppConfig, idToken?: string): string {
   const url = new URL(endpoint(cfg, 'logout'));
-  url.search = new URLSearchParams({ client_id: cfg.clientId, post_logout_redirect_uri: redirectUri(), ...(idToken ? { id_token_hint: idToken } : {}) }).toString();
+  url.search = new URLSearchParams({ client_id: cfg.clientId, post_logout_redirect_uri: `${redirectUri()}?signed_out=1`, ...(idToken ? { id_token_hint: idToken } : {}) }).toString();
   return url.toString();
 }

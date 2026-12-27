@@ -1,9 +1,9 @@
 import { Icon } from '../../components/Icon';
-import { useAuth } from '../../auth/AuthContext';
+import { useAuth, type SignInMessage } from '../../auth/AuthContext';
 import { appConfig } from '../../config';
-import { t } from '../../i18n';
+import { t, type MessageKey } from '../../i18n';
 
-export function SignInScreen({ message }: { message?: string | undefined }) {
+export function SignInScreen({ message }: { message?: SignInMessage | undefined }) {
   const { signIn, config } = useAuth();
   const tenant = (config ?? appConfig()).tenantName;
   return (
@@ -27,7 +27,7 @@ export function SignInScreen({ message }: { message?: string | undefined }) {
           {message ? (
             <div className="note stop" role="alert" data-testid="signin-message">
               <Icon name="info" size="sm" />
-              <span>{message === 'expired' ? t('signin.expired') : message === 'expiredPending' ? t('signin.expiredPending') : message === 'ended' ? t('signin.ended') : t('signin.failed')}</span>
+              <span>{t(`signin.${message}` as MessageKey)}</span>
             </div>
           ) : null}
           <button type="button" className="btn primary block" onClick={signIn} data-testid="signin">

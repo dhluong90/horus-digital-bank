@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { MOCK, reset, signInAs, signOut } from './support';
+import { shoot } from './shots';
 
 // Full Chromium with the back/forward cache on, as a person's browser has it (project `bfcache`).
 test.beforeEach(reset);
@@ -73,7 +74,7 @@ test('a 401 ends the session at once: sign-in page, no data, no more calls, no s
   await expect(page.getByTestId('block-row')).toHaveCount(3);
   await page.route('**/api/v1/**', (r) => r.fulfill({ status: 401, contentType: 'application/problem+json', body: '{"status":401}' }));
   await page.getByRole('link', { name: 'Approvals' }).click();
-  await expect(page.getByTestId('signin-message')).toHaveText('Your session ended. What you had not sent is lost. Sign in again.');
+  await expect(page.getByTestId('signin-message')).toHaveText('Your session has ended. Sign in again.');
   await noOperatorData(page);
   await page.unroute('**/api/v1/**');
   const calls = watch(page);
@@ -90,7 +91,7 @@ test('the token end time ends the session on screen without a call', async ({ pa
   await expect(page.getByTestId('block-row')).toHaveCount(3);
   calls.length = 0;
   await page.clock.fastForward('01:01:00');
-  await expect(page.getByTestId('signin-message')).toHaveText('Your session ended. What you had not sent is lost. Sign in again.');
+  await expect(page.getByTestId('signin-message')).toHaveText('Your session has ended. Sign in again.');
   await noOperatorData(page);
   expect(calls).toEqual([]);
 });
@@ -99,7 +100,8 @@ test('other tabs follow: a sign-out ends them', async ({ page, context }) => {
   await signInAs(page, 'aisha', '/blocks');
   const second = await twoTabs(context);
   await signOut(page);
-  await expect(second.getByTestId('signin-message')).toHaveText('You signed out in another tab, or someone else signed in there. Sign in again.');
+  await expect(second.getByTestId('signin-message')).toHaveText('You signed out in another tab. Sign in again.');
+  await shoot(second, 'session-signed-out-in-another-tab');
   await noOperatorData(second);
 });
 
@@ -161,7 +163,7 @@ test('Keycloak refusing a quiet sign-in ends on the sign-in page with a message,
     return r.fulfill({ status: 302, headers: { Location: `${u.searchParams.get('redirect_uri')}?error=temporarily_unavailable&state=${u.searchParams.get('state')}` } });
   });
   await page.reload();
-  await expect(page.getByTestId('signin-message')).toHaveText('Sign-in did not work. Try again.');
+  await expect(page.getByTestId('signin-message')).toHaveText('We could not sign you in. Try again. If it happens again, contact IT support.');
   await page.waitForTimeout(1000);
   expect(tries).toBe(1);
   await signedOutScreen(page);
@@ -215,9 +217,77 @@ test('signing out with text typed does not ask, and nothing of it stays on the p
 
 test('text from the address never reaches the sign-in page', async ({ page }) => {
   await page.goto('/?error=access_denied&error_description=Call%20999%20now%20to%20unlock&state=x');
-  await expect(page.getByTestId('signin-message')).toHaveText('Sign-in did not work. Try again.');
+  await expect(page.getByTestId('signin-message')).toHaveText('We could not sign you in. Try again. If it happens again, contact IT support.');
   await expect(page.locator('body')).not.toContainText('999');
+  await shoot(page, 'session-sign-in-failed');
   await expect(page).toHaveURL(/\/$/);
+});
+
+const TYPED = 'Your session has ended. Text you had not sent is lost. Sign in again.';
+
+test('the end of the token says that typed text is lost only when text was typed', async ({ page }) => {
+  await page.clock.install();
+  await signInAs(page, 'aisha', '/blocks');
+  await page.getByLabel('Customer number').click();
+  await page.keyboard.type('C-2093');
+  await page.clock.fastForward('01:01:00');
+  await expect(page.getByTestId('signin-message')).toHaveText(TYPED);
+  await shoot(page, 'session-ended-typed');
+  await expect(page.locator('body')).not.toContainText('C-2093');
+});
+
+test('a session that ends while a request is on its way says to sign in and check that it arrived', async ({ page }) => {
+  await page.clock.install();
+  await signInAs(page, 'aisha', '/blocks');
+  await page.route('**/payment-blocks/customers/*:block', () => new Promise(() => undefined));
+  await page.getByLabel('Customer number').fill('C-2093');
+  await page.getByLabel('Customer number').press('Enter');
+  await expect(page.getByTestId('found')).toBeVisible();
+  await page.getByLabel('Reason', { exact: true }).fill('Customer called.');
+  await page.getByTestId('block-now').click();
+  await page.clock.fastForward('01:01:00');
+  await expect(page.getByTestId('signin-message')).toHaveText('Your session ended while a request was being sent. Sign in and check whether it arrived before you send it again.');
+  await shoot(page, 'session-ended-request-on-its-way');
+});
+
+test('another person signing in names what happened, and typed text is said to be lost', async ({ page, context }) => {
+  await signInAs(page, 'aisha', '/blocks');
+  await page.getByLabel('Customer number').click();
+  await page.keyboard.type('C-2093');
+  const other = await context.newPage();
+  await signInAs(other, 'daniel', '/blocks');
+  await expect(page.getByTestId('signin-message')).toHaveText('Someone else signed in on this browser, so this tab was signed out. Text you had not sent is lost. Sign in again.');
+  await shoot(page, 'session-other-person-signed-in');
+});
+
+test('a sign-out that did not work says so, shows no data and never looks like a sign-out', async ({ page }) => {
+  await signInAs(page, 'daniel', '/blocks');
+  await page.route('**/protocol/openid-connect/logout*', (r) => r.abort());
+  await page.getByRole('button', { name: 'Sign out' }).click().catch(() => undefined);
+  await page.waitForTimeout(500);
+  await page.unroute('**/protocol/openid-connect/logout*');
+  await page.goto('/');
+  await expect(page.getByTestId('signin-message')).toHaveText('We could not finish signing you out. Close all browser windows before you leave this computer.');
+  await shoot(page, 'session-signout-did-not-work');
+  await expect(page.locator('body')).not.toContainText(/You are signed out|signed out successfully/i);
+  await noOperatorData(page);
+});
+
+test('a sign-out that worked shows no message', async ({ page }) => {
+  await signInAs(page, 'aisha', '/blocks');
+  await signOut(page);
+  await expect(page.getByTestId('signin-message')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test('a computer that slept: only Date moved on, and the session still ends when the page shows again', async ({ page }) => {
+  await signInAs(page, 'aisha', '/blocks');
+  await expect(page.getByTestId('block-row')).toHaveCount(3);
+  await page.clock.setFixedTime(Date.now() + 2 * 3_600_000);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByTestId('signin-message')).toHaveText('Your session has ended. Sign in again.');
+  await shoot(page, 'session-ended');
+  await noOperatorData(page);
 });
 
 test.afterAll(async () => {
