@@ -59,7 +59,7 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 
    Settings a bank keeps outside the shipped file merge with it: `channel-types` and `names` are maps, so leaving a type out does not remove it. `proxy-types` is a list and replaces the shipped one, so name every added type the bank wants in it. To take a shipped added type, such as Family allowance, off the Pay page, leave it out of the bank's `proxy-types`. If it stays there, the row shows as "Not available at your bank" while payments has the type switched off, and there is no row when payments does not list the type.
 
-   Upgrade note: release `payments` before `payments-bff`. A `payments` from before `proxyMethods` keeps PayNow and QR working as before, but an added type has no row until `payments` is upgraded.
+   Upgrade note: release `payments` before `payments-bff` (contract 0.27.0). A `payments` from before `proxyMethods` keeps PayNow and QR working as before, but an added type has no row until `payments` is upgraded.
 
 5. Give it a limit and wording. A row of `pay-limits.yaml`, before the catch-all rows:
 
