@@ -70,6 +70,7 @@ CREATE TRIGGER pay_held_payment_audit_no_truncate BEFORE TRUNCATE ON pay_held_pa
     FOR EACH STATEMENT EXECUTE FUNCTION pay_held_payment_audit_immutable();
 
 -- Set to held_at when the caller of the hold said that it waits for the decision and sends the payment on (waitsForDecision). The payment
--- can be let go only while the two are equal. A yes/no column would keep an old yes when a replica on the previous release holds the same
--- payment again: that replica moves held_at and does not know this column, so the two then differ. Null, the default, means no.
+-- can be let go only while the two are equal. A yes/no column would keep an old yes when a replica that has V54 but not this change holds
+-- the same payment again: it moves held_at and does not know this column, so the two then differ. A replica from before V54 does not write
+-- this table at all, so the row of an earlier hold stays as it was: finish the rollout before relying on it. Null, the default, means no.
 ALTER TABLE pay_held_payment ADD COLUMN waited_from timestamptz;

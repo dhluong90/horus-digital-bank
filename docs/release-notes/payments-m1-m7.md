@@ -57,7 +57,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 
 - **Viewers could approve** limits, switches and blocks, and decide held payments and recalls (#665). A bank with its own realm must change it there itself, in the order given, or every operator is locked out. [Steps](../guides/payments/operations.md).
 
-- **Payments held for a check** (#676). Update `payments` before `payment-process`; otherwise a retried hold can answer `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`. [Details](../../services/payments/README.md).
+- **Payments held for a check** (#676). Update `payments` before `payment-process`; otherwise a retried hold can answer `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`. Finish the rollout on every replica before you rely on the decision by two people: older replicas still use the earlier rule. [Details](../../services/payments/README.md).
 
 ## Known limits
 

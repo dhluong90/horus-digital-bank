@@ -249,7 +249,9 @@ public class HeldPaymentService implements HeldPaymentUseCase {
             store.refused(a.tenantId(), a.paymentId(), a.decisionId(), a.outcome() == null ? null : a.outcome().name(),
                     who == null ? UNKNOWN : personOf(who), who == null ? "NONE" : who.roleName(), a.step(), r.code);
         } catch (RuntimeException e) {
-            LOG.error("payment {}: could not record a refused {} ({})", a.paymentId(), a.step(), r.code, e);
+            // Then this line is the only trace of the attempt.
+            LOG.error("tenant {}, payment {}: could not record a refused {} by {} ({})", a.tenantId(), a.paymentId(), a.step(),
+                    who == null ? UNKNOWN.id() : who.id(), r.code, e);
         }
     }
 
