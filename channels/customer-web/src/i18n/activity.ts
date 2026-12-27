@@ -46,6 +46,7 @@ export const activityEn = {
   'receipt.title': 'Receipt',
   'receipt.header': 'Payment receipt',
   'rcpt.to': 'To',
+  'rcpt.type': 'Type',
   'rcpt.from': 'From',
   'receipt.date': 'Date',
   'receipt.booked': 'Booked',
