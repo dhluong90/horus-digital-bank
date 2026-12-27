@@ -13,6 +13,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /** The two-person decision on a payment held for a check: the store, the events and the service, which is also the order's hold hook. */
 @Configuration
@@ -20,8 +21,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 class HeldPaymentConfig {
 
     @Bean
-    HeldPaymentStore heldPaymentStore(JdbcClient jdbc) {
-        return new JdbcHeldPaymentStore(jdbc);
+    HeldPaymentStore heldPaymentStore(JdbcClient jdbc, PlatformTransactionManager transactions) {
+        return new JdbcHeldPaymentStore(jdbc, transactions);
     }
 
     @Bean

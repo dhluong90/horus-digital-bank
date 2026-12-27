@@ -15,15 +15,24 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.TreeSet;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** The hold, decision and audit tables of V54. Every statement carries the tenant. */
 public class JdbcHeldPaymentStore implements HeldPaymentStore {
 
     private final JdbcClient jdbc;
+    private final TransactionTemplate own;
 
-    public JdbcHeldPaymentStore(JdbcClient jdbc) {
+    public JdbcHeldPaymentStore(JdbcClient jdbc, PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
+        this.own = new TransactionTemplate(transactions);
+        this.own.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Override
@@ -50,12 +59,12 @@ public class JdbcHeldPaymentStore implements HeldPaymentStore {
     public boolean insert(HeldPaymentDecision d) {
         return jdbc.sql("""
                 INSERT INTO pay_held_payment_decision (tenant_id, decision_id, payment_id, outcome, status, reason, proposed_by,
-                    proposed_by_name, proposed_at, held_at, hold_ends_at, version)
-                VALUES (:t, :id, :p, :o, :s, :r, :pb, :pbn, :pa, :h, :e, :v)
+                    proposed_by_name, proposed_by_linked, proposed_at, held_at, hold_ends_at, version)
+                VALUES (:t, :id, :p, :o, :s, :r, :pb, :pbn, :pl, :pa, :h, :e, :v)
                 ON CONFLICT (tenant_id, payment_id) WHERE status = 'PENDING_APPROVAL' DO NOTHING""")
                 .param("t", d.tenantId()).param("id", d.decisionId()).param("p", d.paymentId()).param("o", d.outcome().name())
                 .param("s", d.status().name()).param("r", d.reason()).param("pb", d.proposedBy().id()).param("pbn", d.proposedBy().name())
-                .param("pa", ts(d.proposedAt())).param("h", ts(d.heldAt())).param("e", ts(d.holdEndsAt())).param("v", d.version())
+                .param("pl", String.join(",", new TreeSet<>(d.proposedByLinked()))).param("pa", ts(d.proposedAt())).param("h", ts(d.heldAt())).param("e", ts(d.holdEndsAt())).param("v", d.version())
                 .update() == 1;
     }
 
@@ -115,11 +124,27 @@ public class JdbcHeldPaymentStore implements HeldPaymentStore {
                 .update();
     }
 
+    @Override
+    public void refused(String tenantId, String paymentId, String decisionId, String outcome, Person actor, String actorRole, String step,
+                        String code) {
+        own.executeWithoutResult(status -> jdbc.sql("""
+                INSERT INTO pay_held_payment_audit (tenant_id, audit_id, decision_id, payment_id, action, step, outcome, actor, actor_name,
+                    actor_role, detail, at)
+                VALUES (:t, :id, :d, :p, 'REFUSED', :st, :o, :ac, :an, :ar, :det, clock_timestamp())""")
+                .param("t", tenantId).param("id", Ulid.prefixed("hpa")).param("d", decisionId).param("p", paymentId).param("st", step)
+                .param("o", outcome).param("ac", actor.id()).param("an", actor.name()).param("ar", actorRole).param("det", code).update());
+    }
+
+    private static Set<String> linked(String stored) {
+        return stored == null || stored.isEmpty() ? Set.of() : Set.copyOf(Arrays.asList(stored.split(",")));
+    }
+
     private static HeldPaymentDecision map(ResultSet rs, int row) throws SQLException {
         String decidedBy = rs.getString("decided_by");
         return new HeldPaymentDecision(rs.getString("tenant_id"), rs.getString("decision_id"), rs.getString("payment_id"),
                 Outcome.valueOf(rs.getString("outcome")), Status.valueOf(rs.getString("status")), rs.getString("reason"),
-                new Person(rs.getString("proposed_by"), rs.getString("proposed_by_name")), instant(rs, "proposed_at"),
+                new Person(rs.getString("proposed_by"), rs.getString("proposed_by_name")), linked(rs.getString("proposed_by_linked")),
+                instant(rs, "proposed_at"),
                 decidedBy == null ? null : new Person(decidedBy, rs.getString("decided_by_name")), instant(rs, "decided_at"),
                 rs.getString("decision_reason"), instant(rs, "held_at"), instant(rs, "hold_ends_at"), rs.getLong("version"));
     }

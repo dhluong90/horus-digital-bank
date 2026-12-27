@@ -23,6 +23,8 @@ CREATE TABLE pay_held_payment_decision (
     reason           text        NOT NULL,
     proposed_by      text        NOT NULL,
     proposed_by_name text        NOT NULL,
+    -- The customer ids the proposer also holds, comma-separated ('' for none): a checker who holds one of them may not decide.
+    proposed_by_linked text      NOT NULL,
     proposed_at      timestamptz NOT NULL,
     decided_by       text,
     decided_by_name  text,
@@ -42,24 +44,28 @@ CREATE UNIQUE INDEX pay_held_payment_decision_waiting ON pay_held_payment_decisi
 CREATE INDEX pay_held_payment_decision_list ON pay_held_payment_decision (tenant_id, proposed_at DESC, decision_id DESC);
 CREATE INDEX pay_held_payment_decision_payment ON pay_held_payment_decision (tenant_id, payment_id, proposed_at DESC);
 
--- Append-only: who proposed, who decided, when, why and the outcome, one row per step.
+-- Append-only: who proposed, who decided, when, why and the outcome, one row per step. A refused attempt is a REFUSED row with the step tried
+-- and the refusal code in detail; it is written in its own transaction, so it stays when the attempt rolls back.
 CREATE TABLE pay_held_payment_audit (
     tenant_id        text        NOT NULL,
     audit_id         text        NOT NULL,
-    decision_id      text        NOT NULL,
+    decision_id      text,
     payment_id       text        NOT NULL,
-    action           text        NOT NULL CHECK (action IN ('PROPOSED', 'APPROVED', 'REJECTED', 'LAPSED')),
-    outcome          text        NOT NULL,
+    action           text        NOT NULL CHECK (action IN ('PROPOSED', 'APPROVED', 'REJECTED', 'LAPSED', 'REFUSED')),
+    step             text        CHECK (step IN ('PROPOSE', 'APPROVE', 'REJECT', 'CLEAR_REVIEW')),
+    outcome          text,
     actor            text        NOT NULL,
     actor_name       text        NOT NULL,
     actor_role       text        NOT NULL,
-    proposed_by      text        NOT NULL,
-    proposed_by_name text        NOT NULL,
+    proposed_by      text,
+    proposed_by_name text,
     decided_by       text,
     decided_by_name  text,
     detail           text,
     at               timestamptz NOT NULL,
-    PRIMARY KEY (tenant_id, audit_id)
+    PRIMARY KEY (tenant_id, audit_id),
+    CHECK ((action = 'REFUSED') = (step IS NOT NULL)),
+    CHECK (action = 'REFUSED' OR (decision_id IS NOT NULL AND outcome IS NOT NULL AND proposed_by IS NOT NULL AND proposed_by_name IS NOT NULL))
 );
 CREATE INDEX pay_held_payment_audit_payment ON pay_held_payment_audit (tenant_id, payment_id, at, audit_id);
 

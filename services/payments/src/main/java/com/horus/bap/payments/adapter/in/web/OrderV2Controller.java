@@ -64,8 +64,11 @@ class OrderV2Controller {
     private final IdempotentExecutor idempotent;
     private final Idempotency idempotency;
     private final ObjectMapper json;
+    private final com.horus.bap.payments.application.port.in.HeldPaymentUseCase heldDecisions;
 
-    OrderV2Controller(OrderV2UseCase orders, IdempotentExecutor idempotent, Idempotency idempotency, ObjectMapper json) {
+    OrderV2Controller(OrderV2UseCase orders, IdempotentExecutor idempotent, Idempotency idempotency, ObjectMapper json,
+                      com.horus.bap.payments.application.port.in.HeldPaymentUseCase heldDecisions) {
+        this.heldDecisions = heldDecisions;
         this.orders = orders;
         this.idempotent = idempotent;
         this.idempotency = idempotency;
@@ -156,7 +159,10 @@ class OrderV2Controller {
     ResponseEntity<OrderV2Dto> clearReview(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                            @RequestBody ReviewV2 b) {
         require(b != null && b.reviewCaseId() != null, "reviewCaseId");
-        return step(paymentId, key, "clear|" + b.reviewCaseId(), Transition.of(Step.CLEAR_REVIEW));
+        // A held payment is released only by two people (#676, D-149): this route changes nothing and answers 409, recorded and logged.
+        Caller caller = Caller.current();
+        heldDecisions.refuseOldRelease(caller.tenantId(), paymentId, caller.subject());
+        throw new IllegalStateException("unreachable");
     }
 
     @PostMapping("/{paymentId}:block")

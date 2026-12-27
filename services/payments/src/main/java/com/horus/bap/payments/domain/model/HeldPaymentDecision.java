@@ -2,18 +2,23 @@ package com.horus.bap.payments.domain.model;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
 
 /**
  * One proposed decision on a payment held for a check (D-148, D-149). A maker proposes with a reason, a different person approves or turns
  * it down. It lapses when the payment leaves the held state first. The end of the hold is fixed when the hold begins and never moves.
  */
 public record HeldPaymentDecision(String tenantId, String decisionId, String paymentId, Outcome outcome, Status status, String reason,
-                                  Person proposedBy, Instant proposedAt, Person decidedBy, Instant decidedAt, String decisionReason,
+                                  Person proposedBy, Set<String> proposedByLinked, Instant proposedAt, Person decidedBy, Instant decidedAt, String decisionReason,
                                   Instant heldAt, Instant holdEndsAt, long version) {
 
     public enum Outcome { RELEASE, REFUSE }
 
     public enum Status { PENDING_APPROVAL, APPROVED, REJECTED, LAPSED }
+
+    public HeldPaymentDecision {
+        proposedByLinked = proposedByLinked == null ? Set.of() : Set.copyOf(proposedByLinked);
+    }
 
     /** The operator's token subject and the name colleagues see. */
     public record Person(String id, String name) {
@@ -27,8 +32,8 @@ public record HeldPaymentDecision(String tenantId, String decisionId, String pay
     }
 
     public static HeldPaymentDecision propose(String tenantId, String decisionId, String paymentId, Outcome outcome, String reason,
-                                              Person maker, Hold hold, Instant now) {
-        return new HeldPaymentDecision(tenantId, decisionId, paymentId, outcome, Status.PENDING_APPROVAL, reason, maker, now, null, null, null,
+                                              Person maker, Set<String> makerLinked, Hold hold, Instant now) {
+        return new HeldPaymentDecision(tenantId, decisionId, paymentId, outcome, Status.PENDING_APPROVAL, reason, maker, makerLinked, now, null, null, null,
                 hold.heldAt(), hold.endsAt(), 1);
     }
 
@@ -43,6 +48,11 @@ public record HeldPaymentDecision(String tenantId, String decisionId, String pay
     /** The payment moved before a second person decided. Nobody decided, so no person is named. */
     public HeldPaymentDecision lapsed(Instant now) {
         return ended(Status.LAPSED, null, null, now);
+    }
+
+    /** True when the person holds a customer id the proposer also holds: two logins of one customer are not two people. */
+    public boolean sharesACustomerWith(Set<String> linked) {
+        return linked != null && linked.stream().anyMatch(proposedByLinked::contains);
     }
 
     public boolean isPending() {
@@ -65,7 +75,7 @@ public record HeldPaymentDecision(String tenantId, String decisionId, String pay
         if (by != null && by.id().equals(proposedBy.id())) {
             throw new IllegalStateException("decision " + decisionId + " needs a second person");
         }
-        return new HeldPaymentDecision(tenantId, decisionId, paymentId, outcome, to, reason, proposedBy, proposedAt, by, now, why, heldAt,
+        return new HeldPaymentDecision(tenantId, decisionId, paymentId, outcome, to, reason, proposedBy, proposedByLinked, proposedAt, by, now, why, heldAt,
                 holdEndsAt, version + 1);
     }
 }

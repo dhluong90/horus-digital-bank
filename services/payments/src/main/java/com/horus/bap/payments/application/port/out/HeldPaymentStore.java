@@ -36,4 +36,10 @@ public interface HeldPaymentStore {
 
     /** One row for the step the decision has just taken; {@code actorRole} is the role it was taken in. */
     void audit(HeldPaymentDecision decision, Person actor, String actorRole, String detail, Instant at);
+
+    /**
+     * A refused attempt, in a transaction of its own, so the row stays when the attempt rolls back. {@code decisionId} and {@code outcome}
+     * are null when not known; {@code code} is the refusal code the caller got.
+     */
+    void refused(String tenantId, String paymentId, String decisionId, String outcome, Person actor, String actorRole, String step, String code);
 }

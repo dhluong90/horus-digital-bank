@@ -36,4 +36,10 @@ public interface HeldPaymentUseCase {
     View get(String tenantId, String decisionId);
 
     Paged<View> list(String tenantId, Status status, String paymentId, String cursor, int limit);
+
+    /**
+     * The old service route that released a held payment ({@code :clear-review}). It changes nothing: it records the call and the caller,
+     * logs a warning and always fails with 409 PAYMENT_STATE_CONFLICT (404 for an unknown payment). Runs outside any transaction.
+     */
+    void refuseOldRelease(String tenantId, String paymentId, String subject);
 }

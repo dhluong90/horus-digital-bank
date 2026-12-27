@@ -23,6 +23,9 @@ import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Two people decide a payment held for a check: one proposes, a different one approves, and the payment moves in the transaction of the
@@ -36,6 +39,8 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
     /** What a refused order shows. The operators' reason is never put on the order, because the order is read by the customer channel. */
     private static final String REFUSED = "PAYMENT_BLOCKED";
     private static final Person SYSTEM = new Person("system", "system");
+    private static final Person UNKNOWN = new Person("unknown", "unknown");
+    private static final Logger LOG = LoggerFactory.getLogger(HeldPaymentService.class);
 
     private final HeldPaymentStore store;
     private final HeldPaymentEvents events;
@@ -54,14 +59,15 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
 
     @Override
     public View propose(Propose c) {
-        OpsActor maker = require(c.maker(), OpsRole.MAKER);
+        Attempt attempt = new Attempt(c.tenantId(), c.paymentId(), null, c.outcome(), c.maker(), "PROPOSE");
+        OpsActor maker = require(attempt, OpsRole.MAKER);
         PaymentOrderV2 order = orders.findForUpdate(c.tenantId(), c.paymentId())
                 .orElseThrow(() -> new OrderNotFound(c.paymentId()));
-        requireNotParty(c.maker(), order);
+        requireNotParty(attempt, order);
         Instant now = store.now();
-        Hold hold = requireHeld(order, now);
+        Hold hold = requireHeld(order, now, c.outcome());
         HeldPaymentDecision proposed = HeldPaymentDecision.propose(c.tenantId(), Ulid.prefixed("hpd"), c.paymentId(), c.outcome(), c.reason(),
-                personOf(maker), hold, now);
+                personOf(maker), c.maker().linkedCustomerIds(), hold, now);
         if (!store.insert(proposed)) {
             throw ProblemException.conflict("HELD_PAYMENT_DECISION_WAITING", "A proposal for payment " + c.paymentId()
                     + " already waits for a second person.");
@@ -72,8 +78,11 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
 
     @Override
     public View approve(Decide c) {
-        Locked locked = lock(c);
+        Locked locked = lock(c, "APPROVE");
         Instant now = locked.now();
+        if (locked.decision().outcome() == Outcome.RELEASE && store.findHold(c.tenantId(), locked.decision().paymentId()).isEmpty()) {
+            throw releaseNotAllowed(locked.decision().paymentId());
+        }
         HeldPaymentDecision approved = locked.decision().approved(personOf(c.checker().person()), now);
         save(approved);
         record(approved, approved.decidedBy(), OpsRole.CHECKER.name(), approved.reason(), now, c.correlationId());
@@ -86,7 +95,7 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
 
     @Override
     public View reject(Decide c) {
-        Locked locked = lock(c);
+        Locked locked = lock(c, "REJECT");
         HeldPaymentDecision rejected = locked.decision().rejected(personOf(c.checker().person()), c.reason(), locked.now());
         save(rejected);
         record(rejected, rejected.decidedBy(), OpsRole.CHECKER.name(), c.reason(), locked.now(), c.correlationId());
@@ -108,6 +117,18 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
         Instant now = store.now();
         return new Paged<>(page.stream().map(d -> view(d, now)).toList(),
                 more ? OpsSupport.encode(page.getLast().proposedAt(), page.getLast().decisionId()) : null);
+    }
+
+    @Override
+    public void refuseOldRelease(String tenantId, String paymentId, String subject) {
+        if (orders.find(tenantId, paymentId).isEmpty()) {
+            throw ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment order " + paymentId + " not found.");
+        }
+        LOG.warn("payment {}: :clear-review refused, a held payment is released only by a decision of two people", paymentId);
+        Person caller = subject == null || subject.isBlank() ? UNKNOWN : new Person(subject, subject);
+        store.refused(tenantId, paymentId, null, Outcome.RELEASE.name(), caller, "SERVICE", "CLEAR_REVIEW", "PAYMENT_STATE_CONFLICT");
+        throw ProblemException.conflict("PAYMENT_STATE_CONFLICT",
+                "A held payment is released only through /api/v1/held-payment-decisions; nothing was changed.");
     }
 
     // ---- what the order tells us -------------------------------------------------------------------------------------
@@ -138,10 +159,16 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
     private record Locked(HeldPaymentDecision decision, Instant now) {
     }
 
+    /** One command of one person, for the record of a refusal. {@code decisionId} and {@code outcome} may be null. */
+    private record Attempt(String tenantId, String paymentId, String decisionId, Outcome outcome, Operator operator, String step) {
+    }
+
     /** The waiting decision, locked after its order, once this person may decide it and there is time left. */
-    private Locked lock(Decide c) {
-        OpsActor checker = require(c.checker(), OpsRole.CHECKER);
-        String paymentId = store.find(c.tenantId(), c.decisionId()).orElseThrow(() -> notFound(c.decisionId())).paymentId();
+    private Locked lock(Decide c, String step) {
+        HeldPaymentDecision found = store.find(c.tenantId(), c.decisionId()).orElseThrow(() -> notFound(c.decisionId()));
+        String paymentId = found.paymentId();
+        Attempt attempt = new Attempt(c.tenantId(), paymentId, c.decisionId(), found.outcome(), c.checker(), step);
+        OpsActor checker = require(attempt, OpsRole.CHECKER);
         PaymentOrderV2 order = orders.findForUpdate(c.tenantId(), paymentId).orElseThrow(() -> new OrderNotFound(paymentId));
         HeldPaymentDecision d = store.findForUpdate(c.tenantId(), c.decisionId()).orElseThrow(() -> notFound(c.decisionId()));
         if (d.version() != c.expectedVersion()) {
@@ -152,40 +179,71 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
                     + ".");
         }
         if (d.proposedBy().id().equals(checker.id())) {
-            throw new FourEyesViolation("The operator who proposed a decision on a held payment cannot decide it");
+            throw refused(attempt, "FOUR_EYES_REQUIRED",
+                    new FourEyesViolation("The operator who proposed a decision on a held payment cannot decide it"));
         }
-        requireNotParty(c.checker(), order);
+        if (d.sharesACustomerWith(c.checker().linkedCustomerIds())) {
+            throw refused(attempt, "FOUR_EYES_REQUIRED",
+                    new FourEyesViolation("The operator holds a customer identity the proposer also holds, so they are not a second person"));
+        }
+        requireNotParty(attempt, order);
         requireState(order);
         Instant now = store.now(); // read after both locks, so time spent waiting for them counts
         requireTime(d.hold(), order.paymentId(), now);
         return new Locked(d, now);
     }
 
-    private static OpsActor require(Operator operator, OpsRole role) {
+    private OpsActor require(Attempt a, OpsRole role) {
+        Operator operator = a.operator();
         if (operator == null || operator.person() == null || !operator.person().has(role)) {
-            throw new ProblemException(403, "FORBIDDEN", "Forbidden", "This step needs the " + role.name().toLowerCase(java.util.Locale.ROOT)
-                    + " role.");
+            throw refused(a, "FORBIDDEN", new ProblemException(403, "FORBIDDEN", "Forbidden",
+                    "This step needs the " + role.name().toLowerCase(java.util.Locale.ROOT) + " role."));
         }
         return operator.person();
     }
 
-    private static void requireNotParty(Operator operator, PaymentOrderV2 order) {
+    private void requireNotParty(Attempt a, PaymentOrderV2 order) {
+        Operator operator = a.operator();
         if (operator.linkedCustomerIds() == null) {
-            throw new ProblemException(403, "FOUR_EYES_IDENTITY_UNKNOWN", "Four-eyes identity unknown",
-                    "The operator's token does not say which customer identities the operator holds, so the decision is refused.");
+            throw refused(a, "FOUR_EYES_IDENTITY_UNKNOWN", new ProblemException(403, "FOUR_EYES_IDENTITY_UNKNOWN", "Four-eyes identity unknown",
+                    "The operator's token does not say which customer identities the operator holds, so the decision is refused."));
         }
         if (operator.person().id().equals(order.partyId()) || operator.linkedCustomerIds().contains(order.partyId())) {
-            throw new ProblemException(403, "OPERATOR_IS_PARTY", "Forbidden", "An operator cannot decide their own payment.");
+            throw refused(a, "OPERATOR_IS_PARTY",
+                    new ProblemException(403, "OPERATOR_IS_PARTY", "Forbidden", "An operator cannot decide their own payment."));
         }
     }
 
-    private Hold requireHeld(PaymentOrderV2 order, Instant now) {
+    /** Records the refusal in its own transaction and hands back the exception to throw. A failure to record does not hide the refusal. */
+    private RuntimeException refused(Attempt a, String code, RuntimeException refusal) {
+        Operator operator = a.operator();
+        OpsActor who = operator == null ? null : operator.person();
+        try {
+            store.refused(a.tenantId(), a.paymentId(), a.decisionId(), a.outcome() == null ? null : a.outcome().name(),
+                    who == null ? UNKNOWN : personOf(who), who == null ? "NONE" : who.roleName(), a.step(), code);
+        } catch (RuntimeException e) {
+            LOG.error("payment {}: could not record a refused {} ({})", a.paymentId(), a.step(), code, e);
+        }
+        return refusal;
+    }
+
+    private Hold requireHeld(PaymentOrderV2 order, Instant now, Outcome outcome) {
         requireState(order);
-        // A payment held before this release, or by a replica still on it, has no hold row: its last change was the hold.
-        Hold hold = store.findHold(order.tenantId(), order.paymentId())
-                .orElseGet(() -> new Hold(order.updatedAt(), order.updatedAt().plus(holdTime)));
+        Hold hold = store.findHold(order.tenantId(), order.paymentId()).orElse(null);
+        if (hold == null) {
+            // Held before this release: no hold row and no process waiting to send the payment on. Such a payment can only be refused.
+            if (outcome == Outcome.RELEASE) {
+                throw releaseNotAllowed(order.paymentId());
+            }
+            hold = new Hold(order.updatedAt(), order.updatedAt().plus(holdTime));
+        }
         requireTime(hold, order.paymentId(), now);
         return hold;
+    }
+
+    private static ProblemException releaseNotAllowed(String paymentId) {
+        return ProblemException.conflict("HELD_PAYMENT_RELEASE_NOT_ALLOWED", "Payment " + paymentId
+                + " was held before decisions by two people existed. It can only be refused.");
     }
 
     private static void requireState(PaymentOrderV2 order) {

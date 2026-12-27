@@ -168,7 +168,14 @@ class HeldPaymentDecisionApiTest {
 
     private List<String> audit(String paymentId) {
         return jdbc.sql("SELECT action || ' ' || proposed_by || ' ' || coalesce(decided_by, '-') || ' ' || coalesce(detail, '-') "
-                + "FROM pay_held_payment_audit WHERE payment_id = ? ORDER BY at, audit_id").param(paymentId).query(String.class).list();
+                + "FROM pay_held_payment_audit WHERE payment_id = ? AND action <> 'REFUSED' ORDER BY at, audit_id").param(paymentId)
+                .query(String.class).list();
+    }
+
+    /** The refused attempts on a payment: step, person and the code they got. */
+    private List<String> refused(String paymentId) {
+        return jdbc.sql("SELECT step || ' ' || actor || ' ' || detail FROM pay_held_payment_audit WHERE payment_id = ? AND action = 'REFUSED' "
+                + "ORDER BY at, audit_id").param(paymentId).query(String.class).list();
     }
 
     private List<String> events() {
@@ -262,6 +269,8 @@ class HeldPaymentDecisionApiTest {
         approve(both, "k2", id).andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
         reject(both, "k3", id).andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
         assertThat(state(pmt("05"))).isEqualTo("PENDING_REVIEW");
+        assertThat(refused(pmt("05"))).as("kept although both attempts rolled back")
+                .containsExactly("APPROVE lee FOUR_EYES_REQUIRED", "REJECT lee FOUR_EYES_REQUIRED");
         assertThatThrownBy(() -> jdbc.sql("UPDATE pay_held_payment_decision SET status = 'APPROVED', decided_by = 'lee', decided_at = now()")
                 .update()).hasMessageContaining("check constraint");
     }
@@ -279,6 +288,22 @@ class HeldPaymentDecisionApiTest {
         approve(person("bank-a", "daniel", List.of(CHECKER), null, SCOPE), "k4", id)
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FOUR_EYES_IDENTITY_UNKNOWN"));
         assertThat(state(pmt("06"))).isEqualTo("PENDING_REVIEW");
+        assertThat(refused(pmt("06"))).containsExactly("PROPOSE aisha OPERATOR_IS_PARTY", "PROPOSE aisha FOUR_EYES_IDENTITY_UNKNOWN",
+                "APPROVE daniel OPERATOR_IS_PARTY", "APPROVE daniel FOUR_EYES_IDENTITY_UNKNOWN");
+    }
+
+    /** Two staff logins of one customer are one person: Siti (C-2002) proposes as one login and cannot approve as the other. */
+    @Test
+    void twoLoginsOfOneCustomerAreNotTwoPeople() throws Exception {
+        held(pmt("17"));
+        String body = propose(person("bank-a", "siti-ops", List.of(MAKER), List.of("C-2002"), SCOPE), "k1", pmt("17"), "RELEASE")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String id = JsonPath.read(body, "$.decisionId");
+        approve(person("bank-a", "siti-check", List.of(CHECKER), List.of("C-3003", "C-2002"), SCOPE), "k2", id)
+                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        assertThat(refused(pmt("17"))).containsExactly("APPROVE siti-check FOUR_EYES_REQUIRED");
+        approve(person("bank-a", "daniel", List.of(CHECKER), List.of("C-3003"), SCOPE), "k3", id).andExpect(status().isOk());
+        assertThat(state(pmt("17"))).isEqualTo("VALIDATED");
     }
 
     @Test
@@ -384,14 +409,21 @@ class HeldPaymentDecisionApiTest {
     }
 
     @Test
-    void aPaymentHeldBeforeTheUpgradeCountsFromItsLastChange() throws Exception {
+    void aPaymentHeldBeforeTheUpgradeCanOnlyBeRefusedAndCountsFromItsLastChange() throws Exception {
         held(pmt("13"));
         held(pmt("14"));
+        held(pmt("18"));
+        String release = proposed(pmt("18"), "RELEASE");
         jdbc.sql("DELETE FROM pay_held_payment").update();
-        jdbc.sql("UPDATE pay_order SET updated_at = now() - interval '25 hours' WHERE payment_id = 'pmt_01JD0000000000000000000014'").update();
-        propose(aisha(), "k1", pmt("13"), "RELEASE").andExpect(status().isCreated());
-        propose(aisha(), "k2", pmt("14"), "RELEASE").andExpect(status().isConflict())
+        jdbc.sql("UPDATE pay_order SET updated_at = now() - interval '25 hours' WHERE payment_id = ?").param(pmt("14")).update();
+        propose(aisha(), "k1", pmt("13"), "RELEASE").andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("HELD_PAYMENT_RELEASE_NOT_ALLOWED"));
+        approve(daniel(), "k2", proposed(pmt("13"), "REFUSE")).andExpect(status().isOk());
+        assertThat(state(pmt("13"))).isEqualTo("BLOCKED");
+        propose(aisha(), "k3", pmt("14"), "REFUSE").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("HELD_PAYMENT_TIME_ENDED"));
+        approve(daniel(), "k4", release).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HELD_PAYMENT_RELEASE_NOT_ALLOWED"));
+        assertThat(state(pmt("18"))).isEqualTo("PENDING_REVIEW");
     }
 
     @Test
@@ -431,15 +463,44 @@ class HeldPaymentDecisionApiTest {
         assertThat(audit(pmt("16"))).hasSize(1);
     }
 
-    /** The trace of the payment names both people and the outcome, in order. */
+    /** A viewer's trace and masked export name both people and the outcome, but never the operators' reason. */
     @Test
-    void theTraceShowsBothPeople() throws Exception {
+    void theTraceShowsBothPeopleButNotTheReason() throws Exception {
         held(pmt("TR"));
         approve(daniel(), "a-tr", proposed(pmt("TR"), "RELEASE")).andExpect(status().isOk());
-        String trace = mvc.perform(get("/api/v1/ops/payments/" + pmt("TR") + "/trace")
-                        .with(person("bank-a", "mei", List.of("payments-ops-viewer"), null, "SCOPE_svc:payments.ops.read")))
+        RequestPostProcessor mei = person("bank-a", "mei", List.of("payments-ops-viewer"), null, "SCOPE_svc:payments.ops.read");
+        String trace = mvc.perform(get("/api/v1/ops/payments/" + pmt("TR") + "/trace").with(mei))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString();
-        assertThat(trace).containsSubsequence("PROPOSED RELEASE", "APPROVED RELEASE").contains("aisha", "daniel");
+        assertThat(trace).containsSubsequence("PROPOSED RELEASE", "APPROVED RELEASE").contains("aisha", "daniel").doesNotContain("Papers seen");
+        String export = send("/api/v1/ops/payments/" + pmt("TR") + ":export-evidence", mei, "x-tr", "{\"reason\":\"customer dispute 4471\"}")
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString();
+        assertThat(export).contains("APPROVED RELEASE").doesNotContain("Papers seen");
+    }
+
+    // ---- the old service route ---------------------------------------------------------------------------------------
+
+    static final RequestPostProcessor PROCESS = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("service-account-payment-process-svc"))
+            .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+
+    private ResultActions clearReview(String id, String key) throws Exception {
+        return send("/api/v2/payment-orders/" + id + ":clear-review", PROCESS, key, "{\"reviewCaseId\":\"rc-1\"}");
+    }
+
+    @Test
+    void theOldRouteNeverReleasesAHeldPayment() throws Exception {
+        held(pmt("19"));
+        clearReview(pmt("19"), "c1").andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PAYMENT_STATE_CONFLICT"));
+        assertThat(state(pmt("19"))).isEqualTo("PENDING_REVIEW");
+        assertThat(refused(pmt("19"))).containsExactly("CLEAR_REVIEW service-account-payment-process-svc PAYMENT_STATE_CONFLICT");
+
+        // Released once by two people, then held again: the earlier approval does not open the old route.
+        approve(daniel(), "a1", proposed(pmt("19"), "RELEASE")).andExpect(status().isOk());
+        send("/api/v2/payment-orders/" + pmt("19") + ":hold-for-review", SERVICE, "h2", "{\"reviewCaseId\":\"rc-2\"}").andExpect(status().isOk());
+        clearReview(pmt("19"), "c2").andExpect(status().isConflict());
+        assertThat(state(pmt("19"))).isEqualTo("PENDING_REVIEW");
+        assertThat(refused(pmt("19"))).hasSize(2);
+        clearReview(pmt("NO"), "c3").andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
     }
 
     private static List<Integer> together(Callable<Integer> a, Callable<Integer> b) throws Exception {
