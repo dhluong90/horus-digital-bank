@@ -1,4 +1,5 @@
 import { useSession } from '../../auth/AuthContext';
+import { opensArea } from '../../auth/token';
 import { SCOPE, type AreaId } from '../../config';
 import { useMatchRuns, useRepairCases } from '../../api/queries';
 import { useApprovalItems } from '../approvals/useApprovalItems';
@@ -24,7 +25,7 @@ export function useQueueCounts(): QueueCounts {
   const run = runs.data?.data[0];
   return {
     repair: ops && repair.data ? repair.data.data.length : undefined,
-    approvals: approvals.loading ? undefined : approvals.items.length,
+    approvals: !opensArea(s, 'approvals') || approvals.loading || approvals.error ? undefined : approvals.items.length,
     match: run ? needsWorkOf(run) : undefined,
     latestRunDay: run?.businessDate,
   };
