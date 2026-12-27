@@ -1,0 +1,110 @@
+package com.horus.bap.paymentprocess.application.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.horus.bap.paymentprocess.application.port.in.ReviewSteps.Next;
+import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyRegisteredName;
+import java.lang.reflect.Proxy;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Optional;
+import java.util.function.Function;
+import org.junit.jupiter.api.Test;
+
+/** What the process does next with a payment held for a check (#674). The hold of these orders ends at 10:00. */
+class ReviewStepsServiceTest {
+
+    static final Instant END = Instant.parse("2026-12-27T10:00:00Z");
+    static final String ID = "pmt_1";
+
+    /** A port that answers the calls of one test; any other call fails it. */
+    @SuppressWarnings("unchecked")
+    private static <T> T only(Class<T> port, String method, Function<Object[], Object> answer) {
+        return (T) Proxy.newProxyInstance(port.getClassLoader(), new Class<?>[] {port}, (p, m, args) -> {
+            if (!m.getName().equals(method)) {
+                throw new AssertionError("unexpected call " + m.getName());
+            }
+            return answer.apply(args);
+        });
+    }
+
+    private static Order order(String status, Instant holdEndsAt) {
+        return new Order(ID, status, false, null, null, null, null, null, null, null, holdEndsAt);
+    }
+
+    private static ReviewStepsService at(Instant now, OrdersV2Gateway orders, Optional<String> stop, PaymentsGateway payments) {
+        return new ReviewStepsService(orders, (tenant, party, type) -> stop, payments, Clock.fixed(now, ZoneOffset.UTC));
+    }
+
+    private static Next look(Instant now, Order order) {
+        return at(now, only(OrdersV2Gateway.class, "get", a -> order), Optional.empty(), only(PaymentsGateway.class, "none", a -> null))
+                .look("bank-a", ID);
+    }
+
+    private static Next expire(Function<Object[], Object> answer) {
+        return at(END, only(OrdersV2Gateway.class, "endUndecided", answer), Optional.empty(), only(PaymentsGateway.class, "none", a -> null))
+                .expire("bank-a", "key-1", ID);
+    }
+
+    @Test
+    void theStateOfTheOrderDecides() {
+        assertThat(look(END, order("VALIDATED", null))).isEqualTo(Next.RELEASED);
+        assertThat(look(END, order("BLOCKED", null))).isEqualTo(Next.REFUSED);
+        assertThat(look(END, order("REJECTED", null))).isEqualTo(Next.REPAIR);
+    }
+
+    @Test
+    void aHeldOrderWaitsUpToButNotIncludingTheEndPaymentsGave() {
+        assertThat(look(END.minusMillis(1), order("PENDING_REVIEW", END))).isEqualTo(Next.WAIT);
+        assertThat(look(END, order("PENDING_REVIEW", END))).isEqualTo(Next.EXPIRE);
+    }
+
+    @Test
+    void aHeldOrderWithoutAnEndWaitsForTheDecision() {
+        assertThat(look(END.plusSeconds(1_000_000), order("PENDING_REVIEW", null))).isEqualTo(Next.WAIT);
+    }
+
+    @Test
+    void anOutageOfPaymentsOnlyMeansLookingAgain() {
+        Function<Object[], Object> down = a -> {
+            throw new DownstreamUnavailableException("payments is down", null);
+        };
+        var steps = at(END, only(OrdersV2Gateway.class, "get", down), Optional.empty(), only(PaymentsGateway.class, "none", a -> null));
+        assertThat(steps.look("bank-a", ID)).isEqualTo(Next.WAIT);
+        assertThat(expire(down)).isEqualTo(Next.WAIT);
+    }
+
+    @Test
+    void anUndecidedOrderIsEndedAsRefusedAndAConflictMeansLookingAgain() {
+        assertThat(expire(a -> {
+            assertThat(a).containsExactly("bank-a", "key-1", ID, "NOT_DECIDED_IN_TIME");
+            return new OrdersV2Gateway.Done(order("BLOCKED", null));
+        })).isEqualTo(Next.REFUSED);
+        assertThat(expire(a -> new OrdersV2Gateway.Refused(new OrdersV2Gateway.Refusal("PAYMENT_STATE_CONFLICT", "decided first"))))
+                .isEqualTo(Next.WAIT);
+    }
+
+    private static Optional<String> stop(Optional<String> bankStop, String lookupId, Optional<ProxyRegisteredName> lookup) {
+        return at(END, only(OrdersV2Gateway.class, "none", a -> null), bankStop, only(PaymentsGateway.class, "proxyRegisteredName", a -> lookup))
+                .stop("bank-a", "C-1001", "SG_P2P", lookupId);
+    }
+
+    private static Optional<ProxyRegisteredName> lookupUntil(Instant expiresAt) {
+        return Optional.of(new ProxyRegisteredName("pxl_1", "bank-a", "C-1001", "CONFIRMED", expiresAt, "Tan Wei Ming"));
+    }
+
+    @Test
+    void aStopOfTheBankComesBeforeTheNameCheckAndALapsedOrUnknownNameCheckStopsToo() {
+        assertThat(stop(Optional.of("PAYMENT_TYPE_SUSPENDED"), "pxl_1", Optional.empty())).contains("PAYMENT_TYPE_SUSPENDED");
+        assertThat(stop(Optional.empty(), null, Optional.empty())).isEmpty();
+        assertThat(stop(Optional.empty(), "pxl_1", lookupUntil(END.plusSeconds(1)))).isEmpty();
+        assertThat(stop(Optional.empty(), "pxl_1", lookupUntil(END))).contains("PROXY_LOOKUP_EXPIRED");
+        assertThat(stop(Optional.empty(), "pxl_1", lookupUntil(null))).contains("PROXY_LOOKUP_EXPIRED");
+        assertThat(stop(Optional.empty(), "pxl_1", Optional.empty())).contains("PROXY_LOOKUP_EXPIRED");
+    }
+}

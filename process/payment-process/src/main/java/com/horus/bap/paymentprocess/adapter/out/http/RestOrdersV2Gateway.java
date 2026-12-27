@@ -45,12 +45,12 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     record OrderReply(String paymentId, String status, Boolean hubPending, SubmissionReply submission, String reasonCode,
-                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil) {
+                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil, Instant holdEndsAt) {
         Order toOrder() {
             return new Order(paymentId, status, Boolean.TRUE.equals(hubPending), submission == null ? null : submission.state(),
                     submission == null ? null : submission.submittedAt(), reasonCode, reasonMessage, isoReasonCode,
                     projectedDailyTotal == null ? null : projectedDailyTotal.toMoney(),
-                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil());
+                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil(), holdEndsAt);
         }
     }
 
@@ -213,6 +213,11 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     @Override
     public Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId) {
         return post(BASE + "/" + paymentId + ":block", tenantId, key, Map.of("reasonCode", reasonCode, "reviewCaseId", reviewCaseId));
+    }
+
+    @Override
+    public Outcome endUndecided(String tenantId, String key, String paymentId, String reasonCode) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":block", tenantId, key, Map.of("reasonCode", reasonCode, "onlyIfHeld", true)));
     }
 
     @Override

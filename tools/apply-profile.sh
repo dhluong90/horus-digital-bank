@@ -12,8 +12,9 @@ Usage: tools/apply-profile.sh --check [<profile.yaml>]
 
 --check     validates a bank profile bundle before applying it.
 --emit-env  validates, then prints the service environment the profile drives, one NAME=value per line
-            (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR, and the SCAM_* values of #304). Append it to the
-            payment-process environment file or pass it to the container.
+            (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR, and the SCAM_* values of #304, for
+            payment-process; HELD_PAYMENT_EXPIRY_HOURS of #674, for payments). Append it to the environment file or pass it to
+            the containers.
 --emit-audit validates, then prints one JSON line, the audit event profile.applied.v1 (profile, version, SHA-256 of the file, payment
             types and who ran it, UTC time). The deployment pipeline stores it with the release record; a change of a payment type
             is therefore always an event with the digest of the profile that was applied (#340).
@@ -519,6 +520,16 @@ if scam or scam_hold:
     except Exception:
         config_violations.append(f"scamHold.timezone: TIMEZONE_UNKNOWN '{zone}' is not an IANA zone")
 
+# D-146 (#674): how long a payment held for a check waits for a decision. The same bounds as payments.held-payment.expiry-hours.
+try:
+    held_payment = block_section("heldPayment")
+except Unparsed as err:
+    config_violations.append(f"heldPayment: PROFILE_UNPARSED {err}")
+    held_payment = {}
+held_hours = str(held_payment.get("expiryHours", 24)).strip().strip('"').strip("'")
+if not re.fullmatch(r"[0-9]+", held_hours) or not 1 <= int(held_hours) <= 720:
+    config_violations.append("heldPayment.expiryHours: HOURS_INVALID must be a whole number of hours from 1 to 720")
+
 # #340 (Kien): the daily limit of a payment type in the profile and the pay-limits row of the same type must be the same figure.
 # The profile line documents it, the row is what the process applies; a row whose daily limit is an input (the overseas types) is skipped.
 import os
@@ -584,6 +595,8 @@ if sys.argv[2] == "emit-env":
     closes = int(scam_value(scam_hold, 'callHoursEnd', HOLD_DEFAULTS))
     print(f"SCAM_CALL_CLOSES={'23:59' if closes == 24 else f'{closes:02d}:00'}")
     print(f"SCAM_CALL_ZONE={scam_value(scam_hold, 'timezone', HOLD_DEFAULTS)}")
+    # #674: read by payments only; payment-process gets the end of each hold from the order.
+    print(f"HELD_PAYMENT_EXPIRY_HOURS={int(held_hours)}")
 elif sys.argv[2] == "emit-audit":
     import datetime
     import getpass

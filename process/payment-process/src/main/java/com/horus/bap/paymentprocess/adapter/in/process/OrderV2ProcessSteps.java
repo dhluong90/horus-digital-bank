@@ -208,7 +208,7 @@ public final class OrderV2ProcessSteps {
         });
     }
 
-    /** The screening answered a possible hit: payments parks the order for compliance (#305). */
+    /** Payments holds the order for a check (#305). */
     public static ServiceAdapter holdForReview(OrderV2Steps steps) {
         return new Remote("payments.holdOrderForReview", call -> {
             String paymentId = text(call.inputs(), "paymentId");

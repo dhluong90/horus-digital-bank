@@ -18,11 +18,13 @@ import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ResolveV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ReviewV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.SignV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ValidateV2;
+import com.horus.bap.payments.application.port.in.HeldPaymentTimes;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Step;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Transition;
 import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import com.horus.bap.payments.domain.model.v2.Recurrence;
 import java.time.LocalDate;
 import java.util.Map;
@@ -64,9 +66,12 @@ class OrderV2Controller {
     private final IdempotentExecutor idempotent;
     private final Idempotency idempotency;
     private final ObjectMapper json;
+    private final org.springframework.beans.factory.ObjectProvider<HeldPaymentTimes> holdTimes;
 
-    OrderV2Controller(OrderV2UseCase orders, IdempotentExecutor idempotent, Idempotency idempotency, ObjectMapper json) {
+    OrderV2Controller(OrderV2UseCase orders, IdempotentExecutor idempotent, Idempotency idempotency, ObjectMapper json,
+                      org.springframework.beans.factory.ObjectProvider<HeldPaymentTimes> holdTimes) {
         this.orders = orders;
+        this.holdTimes = holdTimes;
         this.idempotent = idempotent;
         this.idempotency = idempotency;
         this.json = json;
@@ -114,7 +119,14 @@ class OrderV2Controller {
         if (!CustomerAccess.mayRead(view.order().partyId())) {
             throw ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment not found."); // another customer's order looks like no order
         }
-        return OrderV2Dto.of(view);
+        OrderV2Dto dto = OrderV2Dto.of(view);
+        HeldPaymentTimes times = holdTimes.getIfAvailable();
+        PaymentOrderV2 o = view.order();
+        // The end of a hold for a check is for services: payments:read is also held by the customer apps (D-120, D-137).
+        if (times != null && o.status() == OrderStateV2.PENDING_REVIEW && CustomerAccess.serviceReader()) {
+            return dto.withHoldEndsAt(times.holdOf(o.tenantId(), o.paymentId(), o.updatedAt()).endsAt());
+        }
+        return dto;
     }
 
     @PostMapping("/{paymentId}:activate")
@@ -164,7 +176,9 @@ class OrderV2Controller {
     ResponseEntity<OrderV2Dto> block(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                      @RequestBody BlockV2 b) {
         require(b != null && b.reasonCode() != null, "reasonCode");
-        return step(paymentId, key, "block|" + b.reasonCode(), new Transition(Step.BLOCK, b.reasonCode(), null, null));
+        boolean onlyIfHeld = Boolean.TRUE.equals(b.onlyIfHeld());
+        return step(paymentId, key, "block|" + b.reasonCode() + (onlyIfHeld ? "|onlyIfHeld" : ""),
+                new Transition(Step.BLOCK, b.reasonCode(), null, null, onlyIfHeld));
     }
 
     @PostMapping("/{paymentId}:request-authorisation")

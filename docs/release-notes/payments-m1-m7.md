@@ -57,6 +57,10 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 
 - **Viewers could approve** limits, switches and blocks, and decide held payments and recalls (#665). A bank with its own realm must change it there itself, in the order given, or every operator is locked out. [Steps](../guides/payments/operations.md).
 
+- **A payment held for a check now finishes** (#674). Update `payments` before `payment-process`; an older `payments` does not know the step that ends an undecided hold. [Details](../../process/payment-process/README.md).
+  - With no decision, the payment ends as refused after `heldPayment.expiryHours` of the bank profile, 24 hours by default.
+  - Payments started before the update do not get this. If one is held, it can only be refused, never let go.
+
 ## Known limits
 
 - **Account freeze.** It reaches the hub only in the demo, through the simulator control API, until the operations caller is built as an unscheduled follow-up from An's review on #509. (PR #509)
