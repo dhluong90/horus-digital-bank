@@ -2,7 +2,6 @@ package com.horus.bap.paymentsbff.config;
 
 import jakarta.validation.constraints.NotEmpty;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -22,19 +21,16 @@ import org.springframework.validation.annotation.Validated;
  * @param names        the bank's own name of each proxy type, as the customer reads it on the Pay page, in Activity, on the receipt and
  *                     beside the limit (#682). Every proxy type needs one; a name for any other type is
  *                     not used, because the app has its own words for the built-in types
- * @param proxyMethods the kinds of PayNow proxy each proxy type takes: the {@code methods} of its payment type in the bank profile (#682).
- *                     Every proxy type needs at least one. The app offers only these; the order itself is not checked against them
  * @param directDebits whether the bank offers direct debits: {@code features.directDebits} of the bank profile. Off unless set (#681)
  */
 @Validated
 @ConfigurationProperties("payments-bff.methods")
 public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<String> proxyTypes, Map<String, String> names,
-                                Map<String, List<String>> proxyMethods, boolean directDebits) {
+                                boolean directDebits) {
 
     /** The way a proxy type is paid, as the contract names it: like the built-in PayNow payment. */
     public static final String PAID_LIKE_PAYNOW = "PAYNOW_PROXY";
     private static final int MAX_NAME = 40;
-    private static final Set<String> PAYNOW_KINDS = Set.of("PAYNOW_MOBILE", "PAYNOW_NRIC", "PAYNOW_UEN");
 
     private static final Set<String> BUILT_IN = Set.of("OWN_TRANSFER", "SG_FAST_ACCOUNT", "PAYNOW_PROXY", "SGQR", "BILL", "SG_SWIFT_OUT",
             "SG_XB_PAYNOW");
@@ -66,16 +62,6 @@ public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<
                 throw new IllegalArgumentException("payments-bff.methods.names: '" + t + "' needs a name of 1 to " + MAX_NAME + " characters");
             }
         }
-        Map<String, List<String>> kinds = new LinkedHashMap<>();
-        for (String t : proxyTypes) {
-            List<String> methods = proxyMethods == null ? null : proxyMethods.get(t);
-            if (methods == null || methods.isEmpty() || !PAYNOW_KINDS.containsAll(methods)) {
-                throw new IllegalArgumentException("payments-bff.methods.proxy-methods: '" + t + "' needs one or more of PAYNOW_MOBILE, "
-                        + "PAYNOW_NRIC and PAYNOW_UEN, but has " + methods);
-            }
-            kinds.put(t, List.copyOf(methods));
-        }
-        proxyMethods = java.util.Collections.unmodifiableMap(kinds);
     }
 
     /**

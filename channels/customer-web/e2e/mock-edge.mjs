@@ -26,7 +26,8 @@ const STEP_UP_CODE = '246810';
 // The ways to pay come from the shipped payments-bff configuration (#680), so this list cannot offer more than the bank does:
 // the names and the way to pay of the types the bank added (#682), and whether it offers direct debits (#681).
 const SHIPPED = readFileSync(new URL('../../../experience/payments-bff/src/main/resources/application.yml', import.meta.url), 'utf8');
-const METHODS = shippedMethodList(SHIPPED);
+const PROFILE = readFileSync(new URL('../../../profiles/bank-a/profile.yaml', import.meta.url), 'utf8');
+const METHODS = shippedMethodList(SHIPPED, PROFILE);
 const NAMES = paymentTypeNames(SHIPPED);
 /** The channel types paid like PayNow, and the payment type payments runs each as. */
 const PAID_LIKE_PAYNOW = new Map(METHODS.data.filter((m) => m.paidLike === 'PAYNOW_PROXY').map((m) => [m.type, Object.keys(NAMES).find((k) => NAMES[k] === m.displayName)]));

@@ -210,7 +210,7 @@ paths:
 
         A type the bank added by configuration also carries `displayName`, the bank's own name for it, and `paidLike`, the way to pay
         the app already knows (`payments-bff.methods.names` and `proxy-types`). The app shows the type under that name, runs that flow
-        and sends the entry's own `type`. `proxyMethods` lists the kinds of PayNow proxy the app offers for it. It hides a type it does not know when `paidLike` is missing or has a value it does not know.
+        and sends the entry's own `type`. `proxyMethods` lists the kinds of PayNow proxy the app offers for it, as payments gives them. The app hides a type it does not know when `paidLike` or `proxyMethods` is missing or has no value it knows.
         `directDebitsOffered` says whether the bank offers direct debits, so the app shows their row only then.
       security:
       - oidc:
@@ -3869,7 +3869,8 @@ components:
             - PAYNOW_UEN
           description: >-
             The kinds of PayNow proxy a type paid like `PAYNOW_PROXY` takes, as `method` of `createProxyLookup`. The app offers only
-            these and leaves out a kind it does not know. Absent, the app offers every kind.
+            these and leaves out a kind it does not know. The kinds come from payments. Absent for the types the app has its own words
+            for; a type added by configuration without it is not shown.
           example:
           - PAYNOW_MOBILE
     Biller:

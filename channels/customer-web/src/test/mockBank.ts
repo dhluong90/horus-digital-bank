@@ -17,7 +17,10 @@ export interface MockBank {
 }
 
 /** The methods list as payments-bff answers it with the configuration it ships (#680, #681, #682). */
-export const METHODS = shippedMethodList(readFileSync(resolve(process.cwd(), '../../experience/payments-bff/src/main/resources/application.yml'), 'utf8'));
+export const METHODS = shippedMethodList(
+  readFileSync(resolve(process.cwd(), '../../experience/payments-bff/src/main/resources/application.yml'), 'utf8'),
+  readFileSync(resolve(process.cwd(), '../../profiles/bank-a/profile.yaml'), 'utf8'),
+);
 
 interface Money { currency: string; amountMinor: number }
 interface Acct { accountId: string; name: string; maskedNumber: string; balance: Money; availableBalance: Money }

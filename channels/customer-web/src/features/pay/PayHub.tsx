@@ -63,8 +63,8 @@ function rowOf(m: PayMethod): Row | undefined {
   const known = SCREEN_OF_TYPE[m.type];
   if (known) return ROWS[known];
   const like = m.paidLike ? SCREEN_OF_PAID_LIKE[m.paidLike] : undefined;
-  // Only the kinds the bank gives the type and this app knows; with none left there is nothing to pay to, so no row.
-  const kinds = PROXY_METHODS.filter((k) => m.proxyMethods?.includes(k) ?? true);
+  // Only the kinds the bank gives the type and this app knows. With none, or no list from an older server, there is no row.
+  const kinds = PROXY_METHODS.filter((k) => m.proxyMethods?.includes(k));
   if (!like || !m.displayName || kinds.length === 0) return undefined;
   return { ...ROWS[like], key: m.type, sub: paysTo(kinds), added: { type: m.type, name: m.displayName, proxyMethods: kinds } };
 }

@@ -3,6 +3,7 @@ package com.horus.bap.paymentsbff.application.service;
 import com.horus.bap.paymentsbff.application.port.in.MethodsUseCase;
 import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentsbff.domain.model.PayMethod;
+import com.horus.bap.paymentsbff.domain.model.PaymentTypeStatus;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,10 +22,12 @@ public class MethodsService implements MethodsUseCase {
 
     @Override
     public List<PayMethod> methods(String tenantId, String customerId) {
-        Map<String, Boolean> available = payments.listPaymentTypes(tenantId, customerId);
+        Map<String, PaymentTypeStatus> states = payments.listPaymentTypes(tenantId, customerId);
         List<PayMethod> out = new ArrayList<>();
-        paymentTypeByChannelType.forEach((channelType, paymentType) ->
-                out.add(new PayMethod(channelType, available.getOrDefault(paymentType, false))));
+        paymentTypeByChannelType.forEach((channelType, paymentType) -> {
+            PaymentTypeStatus state = states.getOrDefault(paymentType, PaymentTypeStatus.UNKNOWN);
+            out.add(new PayMethod(channelType, state.available(), state.proxyMethods()));
+        });
         return out;
     }
 }

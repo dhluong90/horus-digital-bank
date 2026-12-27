@@ -62,14 +62,12 @@ payments-bff:
       SGQR: SG_P2P
       SG_XB_PAYNOW: SG_XB_PAYNOW
       SG_SWIFT_OUT: SG_SWIFT_OUT
-    # Channel types paid like PAYNOW_PROXY (the lookup of a name check, no account, no QR); built-in types need no entry.
+    # Channel types paid like PAYNOW_PROXY (the lookup of a name check, no account, no QR); built-in types need no entry. The kinds of
+    # proxy each one takes come from payments (proxyMethods of GET /api/v2/payment-types); with none the app does not show the type.
     proxy-types: [FAMILY_ALLOWANCE]
     # The bank's own name of each of those types, as the customer reads it: Pay page, Activity, receipt and limits (#682).
     names:
       FAMILY_ALLOWANCE: Family allowance
-    # The kinds of PayNow proxy each of those types takes: the methods of its payment type in the bank profile (#682).
-    proxy-methods:
-      FAMILY_ALLOWANCE: [PAYNOW_MOBILE]
     # Whether the app offers direct debits. The same value as features.directDebits of the bank profile (#681); off unless set.
     direct-debits: true
   step-up-rate-limit:

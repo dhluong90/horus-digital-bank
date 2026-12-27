@@ -61,7 +61,7 @@ describe('PayHub reads the ways to pay from the bank', () => {
 
   it('shows a type the bank added under its own name and opens PayNow with that type (#682)', async () => {
     const onAction = vi.fn();
-    render(<PayHub onAction={onAction} methods={[{ type: 'PAYNOW_PROXY', available: true }, { type: 'CHILD_BONUS', available: true, displayName: 'Child bonus', paidLike: 'PAYNOW_PROXY' }]} />);
+    render(<PayHub onAction={onAction} methods={[{ type: 'PAYNOW_PROXY', available: true }, { type: 'CHILD_BONUS', available: true, displayName: 'Child bonus', paidLike: 'PAYNOW_PROXY', proxyMethods: ['PAYNOW_MOBILE', 'PAYNOW_NRIC', 'PAYNOW_UEN'] }]} />);
     await userEvent.click(screen.getByRole('button', { name: /child bonus/i }));
     expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: 'CHILD_BONUS', name: 'Child bonus', proxyMethods: ['PAYNOW_MOBILE', 'PAYNOW_NRIC', 'PAYNOW_UEN'] });
   });
@@ -78,13 +78,18 @@ describe('PayHub reads the ways to pay from the bank', () => {
     expect(ids([{ ...added, proxyMethods: ['PAYNOW_FACE'] }])).toEqual(ids([]));
   });
 
+  it('hides an added type with no kinds of proxy and keeps PayNow and QR, as with a payments service from before the field (#682)', () => {
+    const methods = [{ type: 'PAYNOW_PROXY', available: true }, { type: 'CHILD_BONUS', available: true, displayName: 'Child bonus', paidLike: 'PAYNOW_PROXY' }, { type: 'SGQR', available: true }];
+    expect(ids(methods)).toEqual(['paynow', 'qr', ...ids([])]);
+  });
+
   it('hides a type the bank added when the app does not know how it is paid (#682)', () => {
-    expect(ids([{ type: 'CHILD_BONUS', available: true, displayName: 'Child bonus', paidLike: 'CARD_PUSH' }])).toEqual(ids([]));
-    expect(ids([{ type: 'CHILD_BONUS', available: true, paidLike: 'PAYNOW_PROXY' }])).toEqual(ids([]));
+    expect(ids([{ type: 'CHILD_BONUS', available: true, displayName: 'Child bonus', paidLike: 'CARD_PUSH', proxyMethods: ['PAYNOW_UEN'] }])).toEqual(ids([]));
+    expect(ids([{ type: 'CHILD_BONUS', available: true, paidLike: 'PAYNOW_PROXY', proxyMethods: ['PAYNOW_UEN'] }])).toEqual(ids([]));
   });
 
   it('shows a type the bank added and switched off as plain text, under its own name', () => {
-    render(<PayHub onAction={() => {}} methods={[{ type: 'CHILD_BONUS', available: false, displayName: 'Child bonus', paidLike: 'PAYNOW_PROXY' }]} />);
+    render(<PayHub onAction={() => {}} methods={[{ type: 'CHILD_BONUS', available: false, displayName: 'Child bonus', paidLike: 'PAYNOW_PROXY', proxyMethods: ['PAYNOW_UEN'] }]} />);
     const row = screen.getByRole('button', { name: /child bonus/i });
     expect(row).toBeDisabled();
     expect(row).toHaveTextContent('Not available at your bank');
@@ -99,7 +104,8 @@ describe('PayHub reads the ways to pay from the bank', () => {
 describe('PayHub with the ways to pay the bank ships (#680)', () => {
   const yaml = readFileSync(resolve(process.cwd(), '../../experience/payments-bff/src/main/resources/application.yml'), 'utf8');
   const shipped = shippedMethods(yaml);
-  const list = shippedMethodList(yaml);
+  const profile = readFileSync(resolve(process.cwd(), '../../profiles/bank-a/profile.yaml'), 'utf8');
+  const list = shippedMethodList(yaml, profile);
   // Types that are offered but have no screen in this app, each with its reason.
   const NO_SCREEN: Record<string, string> = {};
   const screenRows = (type: string) => ids([{ type, available: true }]).filter((id) => !ids([]).includes(id));
@@ -115,13 +121,12 @@ describe('PayHub with the ways to pay the bank ships (#680)', () => {
   });
 
   it('shows a type added by configuration only, with no change to the app (#682)', () => {
-    // Add a type the way the how-to guide says: a channel type, a proxy type and its name.
+    // Add a type the way the how-to guide says: a channel type, a proxy type and its name, over a type of the bank profile.
     const added = yaml
       .replace(/^( {4}channel-types:[^\n]*\n)/m, '$1      CHILD_BONUS: SG_CHILD_BONUS\n')
       .replace(/^( {4}proxy-types: \[)/m, '$1CHILD_BONUS, ')
-      .replace(/^( {4}names:[^\n]*\n)/m, '$1      CHILD_BONUS: Child bonus\n')
-      .replace(/^( {4}proxy-methods:[^\n]*\n)/m, '$1      CHILD_BONUS: [PAYNOW_UEN]\n');
-    const more = shippedMethodList(added);
+      .replace(/^( {4}names:[^\n]*\n)/m, '$1      CHILD_BONUS: Child bonus\n');
+    const more = shippedMethodList(added, `${profile}\npaymentTypes:\n  SG_CHILD_BONUS: { creditorKinds: [PROXY], methods: [PAYNOW_UEN] }\n`);
     render(<PayHub onAction={() => {}} methods={more.data} />);
     expect(screen.getByRole('button', { name: /child bonus/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /child bonus/i })).toHaveTextContent('Pay a UEN');
