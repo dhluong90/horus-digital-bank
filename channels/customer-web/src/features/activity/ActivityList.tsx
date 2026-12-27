@@ -136,7 +136,6 @@ function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: s
   );
 }
 
-/** A payment still on its way: the server's words for where it stands, plain text under the name. */
 /** "what · time" on one line: a long "what" is cut with an ellipsis, so the dot and the time never part or sit alone. */
 function RowLine({ what, time }: { what: string; time: string }) {
   return (
@@ -146,6 +145,7 @@ function RowLine({ what, time }: { what: string; time: string }) {
   );
 }
 
+/** A payment still on its way: the server's words for where it stands, plain text under the name. */
 function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => void }) {
   const out = payment.amount ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : undefined;
   const abroad = routeOfType(payment.paymentType) !== null;
