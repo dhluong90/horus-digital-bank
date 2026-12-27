@@ -78,6 +78,7 @@ public final class RefusalWording {
             Map.entry("PAYMENT_NOT_WAITING", "This payment is not waiting for your answer. It may already be answered or ended. Open it to see where it stands."),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", "This payment is still being processed. Wait a moment before you try again."),
             Map.entry("SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly."),
+            Map.entry("DEVICE_NOT_ALLOWED_YET", "This device cannot confirm this payment yet. Use the device you started it on."),
             Map.entry("FEATURE_NOT_ENABLED", "Money Lock is not available for you."),
             Map.entry("MONEY_LOCK_ALREADY_ON", "Money Lock is already on for this account."),
             Map.entry("MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE", "That is more than you have available. Nothing was locked. Choose a smaller amount."),

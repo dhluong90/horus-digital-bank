@@ -47,12 +47,12 @@ public class PaymentsService implements PaymentsUseCase {
     }
 
     @Override
-    public void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken) {
+    public void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken, String deviceId) {
         long wait = stepUpLimit.retryAfterSeconds(tenantId, customerId);
         if (wait > 0) {
             throw new PaymentProcess.Refused(429, "STEP_UP_RATE_LIMITED", "Too many confirmations. Wait a moment and try again.", (int) wait);
         }
-        process.sendStepUpToken(tenantId, customerId, idempotencyKey, paymentId, stepUpToken);
+        process.sendStepUpToken(tenantId, customerId, idempotencyKey, paymentId, stepUpToken, deviceId);
         stepUpLimit.record(tenantId, customerId);
     }
 

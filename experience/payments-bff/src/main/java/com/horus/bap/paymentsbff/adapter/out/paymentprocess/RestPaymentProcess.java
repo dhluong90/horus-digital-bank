@@ -396,9 +396,14 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @Override
-    public void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken) {
+    public void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken, String deviceId) {
         try {
-            client.post().uri("/process/v1/payments/{id}/step-up", paymentId).headers(h -> tokens.apply(h, tenantId, customerId))
+            client.post().uri("/process/v1/payments/{id}/step-up", paymentId).headers(h -> {
+                        tokens.apply(h, tenantId, customerId);
+                        if (deviceId != null) {
+                            h.set("X-Device-Id", deviceId); // named like the customer: from the verified token, never from the app
+                        }
+                    })
                     .header("Idempotency-Key", idempotencyKey).body(new StepUpBody(stepUpToken)).retrieve().toBodilessEntity();
         } catch (RestClientResponseException e) {
             // 503 STEP_UP_UNAVAILABLE keeps its code (nothing was handed over, the same key may be repeated); other 5xx is plain unavailable.
