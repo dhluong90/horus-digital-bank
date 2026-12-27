@@ -165,6 +165,7 @@ export class Stage {
     /** @type {Map<string, Actor>} */ this.actors = actors ?? new Map();
     for (const a of this.actors.values()) a.stage = this;
     /** @type {string[]} */ this.refusedByEdge = [];
+    /** @type {string[]} */ this.answers = []; // what the app was told about payments, for a scene that fails
     this.troubleExpected = false; // true for the scene that shows the refusal of the edge
     this.who = '';
     /** @type {Actor | null} */ this.onScreen = null;
@@ -193,6 +194,7 @@ export class Stage {
     if (actor.who.side === 'customer') {
       page.on('request', (r) => { if (new URL(r.url()).origin === new URL(url.customer).origin) count(r.method()); });
       page.on('response', (r) => { if (r.status() === 429 && r.request().method() === 'POST') actor.stage.refusedByEdge.push(new URL(r.url()).pathname); });
+      page.on('response', (r) => { void actor.stage.note(r); });
     }
     if (signIn) await this.#signIn(actor);
     if (path) await actor.open(path);
@@ -247,6 +249,15 @@ export class Stage {
     const left = this.free - this.camera.now;
     if (left <= 0 || this.captions.length === 0) return;
     if (this.camera.page) await sleep(left * 1000); else { this.camera.clock += left; }
+  }
+  /** Keeps the state of each answer about a payment, without names, numbers or amounts. @param {import('playwright-core').Response} r */
+  async note(r) {
+    const path = new URL(r.url()).pathname;
+    if (!path.startsWith('/v1/payments') || path.endsWith('/stream')) return;
+    const at = new Date().toISOString().slice(11, 19);
+    const b = await r.json().catch(() => ({}));
+    const told = ['status', 'code', 'reasonCode'].filter((k) => typeof b[k] === 'string').map((k) => `${k}=${b[k]}`).concat(['hold', 'duplicate', 'authentication'].filter((k) => b[k]));
+    this.answers.push([at, r.request().method(), path.replace(/_[0-9A-Z]{20,}/g, '_…'), r.status(), ...told].join(' '));
   }
   /** Everything between the braces is done with the camera off. @param {() => Promise<void>} work */
   async offCamera(work) {
