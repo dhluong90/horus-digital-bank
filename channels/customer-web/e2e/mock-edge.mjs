@@ -162,7 +162,7 @@ const authed = (req) => /(^|;\s*)hb_session=([^;]+)/.test(req.headers.cookie ?? 
 
 function push(p) {
   // As on the real stream: status and reason only. The limit position is on GET /v1/payments/{id}.
-  const { limit: _limit, opensAt: _opensAt, ...pushed } = p;
+  const { limit: _limit, opensAt: _opensAt, released: _released, ...pushed } = p;
   send('payment.status', pushed);
 }
 
@@ -179,7 +179,7 @@ function finishFast(p) {
   if (p.creditor?.accountNumber === '8888888888') Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' });
   else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
   else if (p.creditor?.accountNumber === DUPLICATE_ACCOUNT && !p.duplicateAnswered) Object.assign(p, { duplicate: { earlier: { payeeNameMasked: 'Rohan N***', amount: p.amount, createdAt: new Date(Date.now() - 4 * 60_000).toISOString() } } });
-  else if (p.creditor?.accountNumber === HOLD_ACCOUNT) Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), contact: { phoneMasked: '+65 •••• 0001', bankName: 'Harbour Bank' } } });
+  else if (p.creditor?.accountNumber === HOLD_ACCOUNT && !p.released) Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), contact: { phoneMasked: '+65 •••• 0001', bankName: 'Harbour Bank' } } });
   else if (p.creditor?.accountNumber === HOLD_CANCELLED_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'HOLD_CANCELLED', reasonMessage: 'The bank could not reach you in time.' });
   else if (p.creditor?.accountNumber === COOLING_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'COOLING_OFF_ACTIVE', reasonMessage: 'A new device was bound recently.', opensAt: new Date(Date.now() + 12 * 3_600_000).toISOString() });
   else if (from && p.amount.amountMinor > from.balance.amountMinor) Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Not enough.' });
@@ -201,6 +201,15 @@ createServer(async (req, res) => {
     for (const l of moneyLocks.filter((x) => x.status === 'UNLOCKING')) accounts.find((a) => a.accountId === l.accountId).availableBalance.amountMinor += l.amount.amountMinor;
     releasedLocks.push(...moneyLocks.filter((x) => x.status === 'UNLOCKING').map((x) => ({ ...x, status: 'RELEASED' })));
     moneyLocks = moneyLocks.filter((x) => x.status !== 'UNLOCKING');
+    return json(res, 204, {});
+  }
+  // Test hooks: the bank reached the customer and let the held payments go, so each waits for the code; and the time for the code ran out.
+  if (req.method === 'POST' && path === '/__release-hold') {
+    for (const p of payments.values()) if (p.hold) { delete p.hold; Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'STEP_UP' }, released: true }); push(p); }
+    return json(res, 204, {});
+  }
+  if (req.method === 'POST' && path === '/__expire-code') {
+    for (const p of payments.values()) if (p.status === 'PENDING_AUTH') { delete p.authentication; Object.assign(p, { status: 'REJECTED', reasonCode: 'STEP_UP_EXPIRED', reasonMessage: 'The confirmation timed out. No money moved. Start the payment again.' }); push(p); }
     return json(res, 204, {});
   }
   if (req.method === 'POST' && path === '/v1/sessions') {
