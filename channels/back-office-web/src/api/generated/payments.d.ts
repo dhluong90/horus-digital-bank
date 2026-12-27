@@ -945,7 +945,7 @@ export interface paths {
         put?: never;
         /**
          * Propose a new bank cap for a payment type
-         * @description The maker proposes a daily and per-payment cap. Nothing changes until a different operator approves it.
+         * @description The maker proposes a daily and per-payment cap. Nothing changes until a checker who is not the proposer approves it.
          */
         post: operations["proposeBankLimitChange"];
         delete?: never;
@@ -985,7 +985,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposed bank cap change
-         * @description A second operator approves the change. The cap applies to the next payment. The proposer cannot approve their own change.
+         * @description A checker approves the change; any other caller gets 403. The cap applies to the next payment. The proposer cannot approve their own change.
          */
         post: operations["approveBankLimitChange"];
         delete?: never;
@@ -1005,7 +1005,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a proposed bank cap change
-         * @description A second operator rejects the change with a reason. The current cap stays in force.
+         * @description A checker who is not the proposer rejects the change with a reason; any other role gets 403. The current cap stays in force.
          */
         post: operations["rejectBankLimitChange"];
         delete?: never;
@@ -1257,7 +1257,7 @@ export interface paths {
         put?: never;
         /**
          * Propose switching a payment type off or on
-         * @description The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a different operator approves it. A payment type known by more than one name has one switch, kept under the name its orders are sent under: the answer names it, whichever name was asked for. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved. Operator session only: a customer, exchanged or service token is refused with 403. Emits `payments.control.type-switch-proposed.v1` and writes an audit entry.
+         * @description The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a checker who is not the proposer approves it. A payment type known by more than one name has one switch, kept under the name its orders are sent under: the answer names it, whichever name was asked for. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved. Operator session only: a customer, exchanged or service token is refused with 403. Emits `payments.control.type-switch-proposed.v1` and writes an audit entry.
          */
         post: operations["proposeKillSwitchChange"];
         delete?: never;
@@ -1297,7 +1297,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposed kill switch change
-         * @description A second operator approves the change; it applies to the next new order of the payment type, under any of its names. A stop joins the stops already in force; resuming lifts them all. The proposer cannot approve their own change. A request to resume is refused with `KILL_SWITCH_CHANGED` when the stops in force are not the ones in its `liftsChangeIds`; reject it and propose a new one. Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
+         * @description A checker approves the change; any other caller gets 403. It applies to the next new order of the payment type, under any of its names. A stop joins the stops already in force; resuming lifts them all. The proposer cannot approve their own change. A request to resume is refused with `KILL_SWITCH_CHANGED` when the stops in force are not the ones in its `liftsChangeIds`; reject it and propose a new one. Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
          */
         post: operations["approveKillSwitchChange"];
         delete?: never;
@@ -1317,7 +1317,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a proposed kill switch change
-         * @description A second operator rejects the change with a reason. The current state stays in force. Operator session only.
+         * @description A checker who is not the proposer rejects the change with a reason; any other role gets 403. The current state stays in force. Operator session only.
          */
         post: operations["rejectKillSwitchChange"];
         delete?: never;
@@ -2515,7 +2515,7 @@ export interface paths {
         put?: never;
         /**
          * Approve what another person prepared
-         * @description A checker who is not the person who prepared (`422 FOUR_EYES_REQUIRED`, enforced in the service and by the table). If the stored hub answer is older than the profile limit (one hour by default), the hub is asked again first; if it no longer supports the action the approval is `409 REPAIR_EVIDENCE_CHANGED` and the checker rejects instead. Applies the action to the order and writes the audit (both people) and the events in one transaction. Nothing is ever resubmitted to the hub. Emits `payments.repair.approved.v1`.
+         * @description A checker who is not the person who prepared (`422 FOUR_EYES_REQUIRED`, enforced in the service and by the table). If the stored hub answer is older than the profile limit (one hour by default), the hub is asked again first; if it no longer supports the action the approval is `409 REPAIR_EVIDENCE_CHANGED` and the checker rejects instead. Applies the action to the order and writes the audit (both people) and the events in one transaction. Nothing is ever resubmitted to the hub. Send `If-Match` with the `version` that was read: when the case changed since, for example because something new was prepared, the answer is `412 VERSION_CONFLICT` and nothing is applied. Emits `payments.repair.approved.v1`.
          */
         post: operations["approveRepairAction"];
         delete?: never;
@@ -2537,7 +2537,7 @@ export interface paths {
         put?: never;
         /**
          * Send a prepared action back
-         * @description A checker. The case returns to the queue unclaimed with the reason kept; after the profile count of rejections (two by default) it is flagged for a supervisor (D-125). A reason is required. Emits `payments.repair.rejected.v1`.
+         * @description A checker. The case returns to the queue unclaimed with the reason kept; after the profile count of rejections (two by default) it is flagged for a supervisor (D-125). A reason is required. Send `If-Match` with the `version` that was read: when the case changed since, for example because something new was prepared, the answer is `412 VERSION_CONFLICT` and nothing is applied. Emits `payments.repair.rejected.v1`.
          */
         post: operations["rejectRepairAction"];
         delete?: never;
@@ -2812,6 +2812,11 @@ export interface components {
             lastRejectedAt?: string;
             flaggedForSupervisor: boolean;
             ageing?: components["schemas"]["Ageing"];
+            /**
+             * Format: int64
+             * @description Changes with every change of the case. Send it as `If-Match` when approving or refusing.
+             */
+            version?: number;
         };
         /** @description How long a case has been open (until it was decided, when it was), when it is due and whether it is late. The queue lists the oldest first; the target of a repair case is set per kind in the bank profile, a money case is due at its `dueAt`. */
         Ageing: {
@@ -5135,6 +5140,8 @@ export interface components {
         KillSwitchChangeId: string;
         /** @description ETag version of the resource being modified (AP-09). */
         IfMatch: string;
+        /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided; an empty one is `428 PRECONDITION_REQUIRED`. */
+        IfMatchRead: string;
         InstructionId: string;
         /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
         IdempotencyKey: string;
@@ -9520,6 +9527,8 @@ export interface operations {
             header: {
                 /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided; an empty one is `428 PRECONDITION_REQUIRED`. */
+                "If-Match"?: components["parameters"]["IfMatchRead"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
             };
@@ -9549,7 +9558,9 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
+            428: components["responses"]["Problem428"];
             503: components["responses"]["Problem503"];
         };
     };
@@ -9559,6 +9570,8 @@ export interface operations {
             header: {
                 /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided; an empty one is `428 PRECONDITION_REQUIRED`. */
+                "If-Match"?: components["parameters"]["IfMatchRead"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
             };
@@ -9588,7 +9601,9 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
+            428: components["responses"]["Problem428"];
             503: components["responses"]["Problem503"];
         };
     };

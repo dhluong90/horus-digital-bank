@@ -221,6 +221,8 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
 
 /** How much: the payee on the sheet, the figure, and the keypad pinned above the dock (the frame of the transfer amount). */
 export function PayAmount(props: {
+  /** The bank's name of a payment type it added; without one the screen asks how much (#682). */
+  title?: string | undefined;
   name: string;
   sub: string;
   from: Account;
@@ -234,7 +236,7 @@ export function PayAmount(props: {
   const { from } = props;
   return (
     <JourneyView
-      title={t('acct.amount')}
+      title={props.title ?? t('acct.amount')}
       onBack={props.onBack}
       sheetClass="amountsheet"
       after={

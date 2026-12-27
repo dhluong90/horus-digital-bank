@@ -40,7 +40,7 @@ test('the family allowance row has its own name and says when no limit is set', 
       json: {
         limits: [
           { limitType: 'SG_P2P', currency: 'SGD', bankMaximum: sgd(500000), limit: sgd(200000), used: sgd(25000) },
-          { limitType: 'SG_FAMILY_ALLOWANCE', currency: 'SGD', used: sgd(0) },
+          { limitType: 'SG_FAMILY_ALLOWANCE', displayName: 'Family allowance', currency: 'SGD', used: sgd(0) },
         ],
       },
     }),

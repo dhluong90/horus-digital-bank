@@ -7,6 +7,7 @@ import com.horus.bap.paymentsbff.adapter.in.web.Dtos.MoneyDto;
 import com.horus.bap.paymentsbff.application.port.in.CustomerLimitsUseCase;
 import com.horus.bap.paymentsbff.application.port.out.CustomerLimitsGateway.Changed;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.config.MethodsProperties;
 import com.horus.bap.paymentsbff.domain.model.CustomerLimit;
 import com.horus.bap.paymentsbff.domain.model.RefusalWording;
 import java.time.Instant;
@@ -35,18 +36,22 @@ class CustomerLimitsController {
 
     private final CustomerLimitsUseCase limits;
 
-    CustomerLimitsController(CustomerLimitsUseCase limits) {
+    private final MethodsProperties methods;
+
+    CustomerLimitsController(CustomerLimitsUseCase limits, MethodsProperties methods) {
         this.limits = limits;
+        this.methods = methods;
     }
 
     record SetRequest(MoneyDto limit, String stepUpToken) {
     }
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-    record LimitDto(String limitType, String currency, MoneyDto bankMaximum, MoneyDto limit, MoneyDto used, MoneyDto pendingLimit,
+    record LimitDto(String limitType, String displayName, String currency, MoneyDto bankMaximum, MoneyDto limit, MoneyDto used, MoneyDto pendingLimit,
                     Instant pendingRequestedAt, Instant pendingEffectiveAt) {
-        static LimitDto of(CustomerLimit l) {
-            return new LimitDto(l.limitType(), l.currency(), money(l.bankMaximum()), money(l.limit()), money(l.used()),
+        /** @param displayName the bank's name of a type it added by configuration; null for a type the app has words for (#682) */
+        static LimitDto of(CustomerLimit l, String displayName) {
+            return new LimitDto(l.limitType(), displayName, l.currency(), money(l.bankMaximum()), money(l.limit()), money(l.used()),
                     money(l.pendingLimit()), l.pendingRequestedAt(), l.pendingEffectiveAt());
         }
 
@@ -63,7 +68,7 @@ class CustomerLimitsController {
     ResponseEntity<LimitList> list() {
         Caller caller = Caller.current();
         return ResponseEntity.ok().header("Cache-Control", "no-store")
-                .body(new LimitList(limits.list(caller.tenantId(), caller.requireCustomer()).stream().map(LimitDto::of).toList()));
+                .body(new LimitList(limits.list(caller.tenantId(), caller.requireCustomer()).stream().map(this::dto).toList()));
     }
 
     @PostMapping("/{limitType}:set")
@@ -92,12 +97,16 @@ class CustomerLimitsController {
         return answer(limits.cancelRaise(caller.tenantId(), caller.requireCustomer(), key, limitType));
     }
 
-    private static ResponseEntity<LimitDto> answer(Changed done) {
+    private LimitDto dto(CustomerLimit l) {
+        return LimitDto.of(l, methods.nameOfPaymentType(l.limitType()));
+    }
+
+    private ResponseEntity<LimitDto> answer(Changed done) {
         ResponseEntity.BodyBuilder out = ResponseEntity.ok().header("Cache-Control", "no-store");
         if (done.replayed()) {
             out.header("Idempotency-Replayed", "true");
         }
-        return out.body(LimitDto.of(done.limit()));
+        return out.body(dto(done.limit()));
     }
 
     /** A malformed type cannot be one we offer: the same 404 as an unknown one. */

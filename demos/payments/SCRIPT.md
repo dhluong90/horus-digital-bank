@@ -212,7 +212,7 @@ To shorten the 330 seconds, start the stack with `STEP_UP_TIMEOUT=PT20S tools/de
 
 ### AT-22 New type by configuration
 Capability: a payment type that exists only as configuration is offered and paid like any other, with its own limits and wording.
-Scene: terminal.
+Scene: terminal, then customer UI.
 Steps:
 1. Sign in and list the methods:
    ```
@@ -220,7 +220,7 @@ Steps:
      -d '{"username":"satish","password":"Satish-demo-1"}' localhost:8080/v1/sessions -o /dev/null -w '%{http_code}\n'
    curl -s -b /tmp/jar localhost:8080/v1/payments/methods | jq -c '.data[] | {type, available}'
    ```
-2. The change itself (the six lines of `docs/how-to/add-a-payment-type.md`) and its checks:
+2. The change itself (the five files of `docs/how-to/add-a-payment-type.md`) and its checks:
    ```
    tools/apply-profile.sh --check profiles/bank-a/profile.yaml
    tools/apply-profile.sh --emit-audit profiles/bank-a/profile.yaml
@@ -247,6 +247,8 @@ Steps:
    ```
    sleep 30; fa 49000; fa 48000; sleep 30; fa 47000
    ```
+7. Customer UI: wait 60 seconds, then sign in as `satish`. Pay, "Family allowance". Enter mobile `91112222`, "Check the name", "Continue", S$600, "Review", "Send S$600.00".
+8. Start again from Pay, "Family allowance", with S$100. Then open the payment in Activity.
 
 Expected:
 - Step 1 prints `201`, then seven lines ending with `{"type":"FAMILY_ALLOWANCE","available":true}`.
@@ -254,6 +256,8 @@ Expected:
 - Step 4: `COMPLETED` with `type: PAYNOW_PROXY` and `channelType: FAMILY_ALLOWANCE`.
 - Step 5: S$600.00 is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED` ("This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount."); S$400.00 is `COMPLETED`.
 - Step 6: S$490.00 and S$480.00 are `COMPLETED`. S$470.00 is `REJECTED LIMIT_EXCEEDED` with "This payment is over your daily limit of SGD 2,000.00 for this type of payment. You have SGD 130.00 left today. No money moved."
+- Step 7: the screens are titled "Family allowance". The payment is refused as above the limit for one payment. Nothing is sent.
+- Step 8: S$100.00 is sent (S$130.00 was left today). Activity names the payment "Family allowance".
 
 The type runs through the same process as every other PayNow payment.
 
@@ -262,7 +266,7 @@ Capability: the customer approves a direct debit with a limit. The debit, the al
 Scene: terminal, then customer UI.
 Steps:
 1. Terminal: `tools/demo-payments.sh scene edda-request`. It leaves one request open. Wait 75 seconds, or the approval can meet the edge limit and answer "That did not go through. Nothing changed."
-2. Customer UI: sign in as `satish`. Direct debits are off in the app by default. Switch them on for this browser: open the browser console, run `localStorage.setItem('horus.feature.giro', 'on')`, reload.
+2. Customer UI: sign in as `satish`.
 3. Pay, "Direct debits", then the request of Harbour Life Insurance. Read "Most each time" S$300.00.
 4. "Approve". Enter `246810`.
 
@@ -283,7 +287,7 @@ Steps:
    | Reason | `Demo: lower the cap` |
 
    The form has no channel choice (#606). The cap applies to all channels.
-2. Still as `op-maker`, open Approvals and the request. There is no "Approve" button, only "Waiting for a checker."
+2. Still as `op-maker`, open Approvals and the request. There is no "Approve" button, only "You asked for this, so another person must approve it."
 3. In a private window, as `op-checker`, open Approvals and the request. "What changes" reads "No bank cap" before, S$5,000.00 and S$200.00 after. "Approve".
 4. As `op-maker` open "Limits and switches". The cap is listed with channel "All channels".
 5. Wait 60 seconds. As `satish` in the customer app: Pay, "To an account number", "DBS Bank Ltd", `0123456789`, Continue, `Lim Mei Ling`, Continue. Type `250`, Review, "Send S$250.00".
@@ -337,13 +341,13 @@ Expected: "Nothing was sent", then "We could not move it", then "The payment cou
 One command runs every control on its own fresh stack and prints one PASS or FAIL line per check. Expected end: `== Result: 55 PASS, 0 FAIL`. The sections print in the order 0, 1, 2, 4, 5, 6, 3, 7. Do not pay by hand on this stack afterwards: Satish's own limit stays at S$30.00 for 24 hours.
 
 ### AT-07 Bank cap by channel
-Capability: the stricter of the channel cap and the cap for all channels wins; self-approval is refused.
+Capability: the stricter of the channel cap and the cap for all channels wins; only a checker approves.
 Scene: terminal, then one back-office screen. The steps by hand are in R1b.
 Steps:
 1. Read section 2.
 2. As `op-maker` open "Limits and switches". Read the "Channel" column of "Bank limits in force".
 
-Expected: the script caps one payment at S$500.00 for all channels, S$200.00 for web and S$100.00 for mobile. The proposer cannot approve his own cap (`422 FOUR_EYES_REQUIRED`), and no new cap holds before approval. After approval S$250.00 on the web is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED`. Step 2 shows three rows: All channels, Web, Mobile.
+Expected: the script caps one payment at S$500.00 for all channels, S$200.00 for web and S$100.00 for mobile. A maker cannot approve a cap (`403 FORBIDDEN`), and no new cap holds before approval. After approval S$250.00 on the web is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED`. Step 2 shows three rows: All channels, Web, Mobile.
 
 ### AT-08 Own lower limit
 Capability: the customer lowers his own limit and is refused above it; a raise waits.
@@ -358,7 +362,7 @@ Steps: read section 7 (new-device cooling-off), section 1 (repeat-payment warnin
 Expected: with cooling-off on, a payment to a new payee is `REJECTED COOLING_OFF_ACTIVE` and `opensAt` is 12 hours away. The same S$43.21 to a saved payee is warned and not sent; "send again" completes it, "don't send" ends it `REJECTED DUPLICATE_DECLINED`. A payment to a mule-listed account is held (`callBackBy`, `holdExpiresAt`); the customer read names no reason or score; an operator releases it, or the system cancels it at expiry.
 
 ### AT-11 Kill switch and screening
-Capability: an operator switches a payment type off with a second person; a screening hit refuses or holds the order.
+Capability: a maker asks to switch a payment type off and a checker approves; a screening hit refuses or holds the order.
 Scene: terminal.
 Steps: read section 6 (kill switch and operator block) and section 5 (screening).
 Expected: the maker proposes `SG_FAST_ACCOUNT` off; nothing changes until `op-checker` approves; then `REJECTED PAYMENT_TYPE_SUSPENDED`. Switching it back on needs both. A true screening hit ends `REJECTED PAYMENT_DECLINED` with no reason shown; a possible hit stays `PENDING`, held for review. The same refusal in the app is in R2.

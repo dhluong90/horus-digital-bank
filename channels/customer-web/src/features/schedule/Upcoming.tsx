@@ -42,7 +42,7 @@ export function Upcoming({ accounts, onPay, onExit }: Props) {
       return (
         <Outcome
           kicker={t('up.stopped.kicker')}
-          icon="clock"
+          icon="info"
           title={t('up.stopped.title')}
           sub={t('up.stopped.sub')}
           rows={[
@@ -56,7 +56,7 @@ export function Upcoming({ accounts, onPay, onExit }: Props) {
       return (
         <Outcome
           kicker={t('up.cancelled.kicker')}
-          icon="clock"
+          icon="info"
           title={t('up.cancelled.title')}
           sub={t('up.cancelled.sub')}
           rows={[
@@ -382,7 +382,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
     return (
       <Outcome
         kicker={t('up.day.kicker')}
-        icon="clock"
+        icon="info"
         title={t('up.day.title')}
         sub={why}
         rows={[

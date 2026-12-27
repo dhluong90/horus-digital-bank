@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { MOCK, reset, signInAs, signOut } from './support';
+import { MOCK, otherCheckerDecides, reset, signInAs, signOut } from './support';
 import { shoot } from './shots';
 
 test.beforeEach(reset);
@@ -170,6 +170,39 @@ test('a block in Approvals names the customer and the maker, and a checker appro
   await expect(page.getByTestId('decided')).toContainText('Approved. Two people agreed.');
 });
 
+for (const [verb, reason, ended] of [
+  ['approve', undefined, 'Omar Lee approved'],
+  ['lift', 'Customer called', 'Omar Lee lifted the block'],
+] as const) {
+  test(`See request on a block another checker just decided (${verb}) shows that block and offers no other request`, async ({ page }) => {
+    await signInAs(page, 'daniel', '/blocks');
+    const see = page.getByRole('link', { name: 'See the request to block Siti B** R***' });
+    await expect(see).toBeVisible();
+    await otherCheckerDecides('payment-blocks/pb_1:' + verb, reason);
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(/\/api\/v1\/payment-blocks(\?|$)/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await see.click();
+    // The list the screen still has says the block waits. Until it is read again, nobody can decide from it.
+    await expect(page.getByTestId('decision-heading')).toHaveText('Your decision');
+    await expect(page.getByTestId('approve')).toBeDisabled();
+    await expect(page.getByTestId('reject')).toBeDisabled();
+    release();
+    await expect(page.getByTestId('decision-heading')).toHaveText('Already decided');
+    await expect(page).toHaveURL(/\/approvals\/block\/pb_1$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Block payments from Siti B** R***');
+    await expect(page.getByText(ended)).toBeVisible();
+    // Others still wait in the list, and none of them opens by itself.
+    await expect(page.getByTestId('approval-row')).not.toHaveCount(0);
+    await expect(page.locator('[data-testid="approval-row"].on')).toHaveCount(0);
+    await expect(page.getByTestId('approve')).toHaveCount(0);
+    await expect(page.getByTestId('reject')).toHaveCount(0);
+  });
+}
+
 test('an old block without a customer number reads "Every customer", and its asker with the checker role may lift it while it waits', async ({ page }) => {
   await signInAs(page, 'daniel', '/blocks');
   await page.request.get(`${MOCK}/__add-old-block`);
@@ -181,8 +214,40 @@ test('an old block without a customer number reads "Every customer", and its ask
   await row.getByRole('button', { name: 'Lift the block on Every customer' }).click();
   await expect(page.getByRole('heading', { name: 'Lift the block' })).toBeFocused();
   await expect(page.getByTestId('lift-send')).toBeVisible();
+  // Blocks on single customers are in force too, so the hint does not promise that everyone can pay again.
+  await expect(page.getByText('Another block still stops payments.')).toBeVisible();
   // The approval screen reads the same.
   await page.goto('/approvals/block/pb_old');
-  await expect(page.getByText('Every customer').first()).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Block payments from every customer');
+  await expect(page.getByText(/asked by .*, (today|yesterday), /)).toBeVisible();
+  await expect(page.getByTestId('block-customer')).toContainText('Every customer');
   await expect(page.getByText('Fraud ring at one merchant.').first()).toBeVisible();
+});
+
+test('a block approved while its asker is about to lift it: the note says a colleague lifts it, and the button goes', async ({ page }) => {
+  await page.request.get(`${MOCK}/__add-old-block`);
+  await signInAs(page, 'daniel', '/blocks');
+  await page.getByRole('button', { name: 'Lift the block on Every customer' }).click();
+  await page.getByLabel('Reason for lifting the block').fill('My reason.');
+  await otherCheckerDecides('payment-blocks/pb_old:approve');
+  await page.getByTestId('lift-send').click();
+  await expect(page.getByTestId('block-changed')).toHaveText('Omar Lee approved this block. You asked for it. A colleague lifts it.');
+  await expect(page.getByTestId('lift-send')).toHaveCount(0);
+  await expect(page.getByLabel('Your reason (not sent)')).toHaveValue('My reason.');
+});
+
+test('the block list cannot be read again: nobody decides from the old one, and Try again reads it', async ({ page }) => {
+  await signInAs(page, 'daniel', '/blocks');
+  const see = page.getByRole('link', { name: 'See the request to block Siti B** R***' });
+  await expect(see).toBeVisible();
+  const list = /\/api\/v1\/payment-blocks(\?|$)/;
+  await page.route(list, (route) => route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{"status":503,"code":"PAYMENT_CONTROLS_UNAVAILABLE"}' }));
+  await see.click();
+  await expect(page.getByTestId('blocks-unread')).toContainText('We could not check if this block still waits.');
+  await expect(page.getByTestId('approve')).toBeDisabled();
+  await expect(page.getByTestId('reject')).toBeDisabled();
+  await page.unroute(list);
+  await page.getByTestId('try-again').click();
+  await expect(page.getByTestId('approve')).toBeEnabled();
+  await expect(page.getByTestId('blocks-unread')).toHaveCount(0);
 });

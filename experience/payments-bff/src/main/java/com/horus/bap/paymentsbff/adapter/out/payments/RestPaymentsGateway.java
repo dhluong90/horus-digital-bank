@@ -8,10 +8,14 @@ import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable
 import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentsbff.domain.model.FastParticipant;
 import com.horus.bap.paymentsbff.domain.model.OwnBankName;
+import com.horus.bap.paymentsbff.domain.model.PaymentTypeStatus;
 import com.horus.bap.paymentsbff.domain.model.ProxyLookup;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
@@ -20,6 +24,9 @@ import tools.jackson.databind.ObjectMapper;
 /** Calls the payments service (proxy-lookups, fast-participants) in resolve mode only. Its codes are mapped by {@link UpstreamErrors}; no retry. */
 public class RestPaymentsGateway implements PaymentsGateway {
 
+    private static final Logger LOG = LoggerFactory.getLogger(RestPaymentsGateway.class);
+
+    private final AtomicBoolean toldNoProxyMethods = new AtomicBoolean();
     private final RestClient client;
     private final ObjectMapper json;
     private final ServiceTokenProvider tokens;
@@ -142,19 +149,24 @@ public class RestPaymentsGateway implements PaymentsGateway {
         }
     }
 
-    private record PaymentTypeRow(String paymentType, boolean available) {
+    private record PaymentTypeRow(String paymentType, boolean available, List<String> proxyMethods) {
     }
 
     private record PaymentTypeList(List<PaymentTypeRow> data) {
     }
 
     @Override
-    public java.util.Map<String, Boolean> listPaymentTypes(String tenantId, String partyId) {
+    public java.util.Map<String, PaymentTypeStatus> listPaymentTypes(String tenantId, String partyId) {
         try {
             PaymentTypeList list = client.get().uri("/api/v2/payment-types")
                     .headers(h -> tokens.apply(h, tenantId, partyId)).retrieve().body(PaymentTypeList.class);
-            java.util.Map<String, Boolean> out = new java.util.HashMap<>();
-            list.data().forEach(t -> out.put(t.paymentType(), t.available()));
+            java.util.Map<String, PaymentTypeStatus> out = new java.util.HashMap<>();
+            list.data().forEach(t -> out.put(t.paymentType(), new PaymentTypeStatus(t.available(), t.proxyMethods())));
+            // One type with no kinds takes none. No type with any means a payments from before the field (#695): PayNow stays offered.
+            if (!out.isEmpty() && out.values().stream().allMatch(s -> s.proxyMethods().isEmpty()) && toldNoProxyMethods.compareAndSet(false, true)) {
+                LOG.warn("payments GET /api/v2/payment-types gives no proxyMethods for any type. PayNow and QR stay offered; PayNow types added by "
+                        + "configuration are not shown until payments is upgraded to a release that gives them.");
+            }
             return out;
         } catch (RestClientResponseException e) {
             throw UpstreamErrors.of(e, json);

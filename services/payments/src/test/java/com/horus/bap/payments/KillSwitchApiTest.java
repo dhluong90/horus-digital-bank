@@ -145,8 +145,7 @@ class KillSwitchApiTest {
         // Proposed only: nothing applies, so a new order is still taken.
         createOrder("pmt_01JD00000000000000000000K2", "C-1001").andExpect(status().isCreated());
 
-        decide(id, "approve", MAKER, "a-self").andExpect(status().isUnprocessableEntity())
-            .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        decide(id, "approve", MAKER, "a-self").andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         createOrder("pmt_01JD00000000000000000000K3", "C-1001").andExpect(status().isCreated());
 
         decide(id, "approve", CHECKER, "a-1").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"))
@@ -170,7 +169,7 @@ class KillSwitchApiTest {
     }
 
     @Test
-    void switchingTheTypeBackOnTakesTheSameTwoOperatorsAndOrdersFlowAgain() throws Exception {
+    void switchingTheTypeBackOnNeedsACheckerWhoDidNotAskAndOrdersFlowAgain() throws Exception {
         String off = propose(MAKER, "k-1", true);
         decide(off, "approve", CHECKER, "a-1").andExpect(status().isOk());
         createOrder("pmt_01JD00000000000000000000K1", "C-1001").andExpect(status().isUnprocessableEntity());
@@ -179,8 +178,29 @@ class KillSwitchApiTest {
         createOrder("pmt_01JD00000000000000000000K2", "C-1001").andExpect(status().isUnprocessableEntity());
         decide(on, "approve", CHECKER, "a-2").andExpect(status().isUnprocessableEntity())
             .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
-        decide(on, "approve", MAKER, "a-3").andExpect(status().isOk());
+        decide(on, "reject", CHECKER, "r-2").andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        decide(on, "approve", MAKER, "a-3").andExpect(status().isForbidden());
+        createOrder("pmt_01JD00000000000000000000K4", "C-1001").andExpect(status().isUnprocessableEntity());
+        decide(on, "approve", OperatorTokens.checker("bank-a", "op-checker-2"), "a-4").andExpect(status().isOk());
         createOrder("pmt_01JD00000000000000000000K3", "C-1001").andExpect(status().isCreated());
+    }
+
+    /** D-150: another maker is a second person and still not a checker. */
+    @Test
+    void onlyACheckerDecidesASwitch() throws Exception {
+        String id = propose(MAKER, "k-1", true);
+        List<RequestPostProcessor> refused = List.of(OperatorTokens.maker("bank-a", "op-maker-2"),
+            OperatorTokens.viewer("bank-a", "op-viewer"));
+        int n = 0;
+        for (RequestPostProcessor who : refused) {
+            decide(id, "approve", who, "a-" + n).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+            decide(id, "reject", who, "r-" + n++).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        assertThat(auditRows("TYPE_SWITCH_APPROVED") + auditRows("TYPE_SWITCH_REJECTED")).isZero();
+        createOrder("pmt_01JD00000000000000000000K1", "C-1001").andExpect(status().isCreated());
+
+        decide(id, "approve", CHECKER, "a-ok").andExpect(status().isOk());
     }
 
     @Test

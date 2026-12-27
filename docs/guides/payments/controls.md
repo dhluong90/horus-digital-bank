@@ -34,7 +34,7 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Whe
 | `PAYMENTS_OPERATOR_ROLE`, `PAYMENTS_OPERATOR_CLIENTS` | `payments-operator` | Who counts as an operator session |
 | `STEP_UP_MAX_REFUSED` | `3` | Refused tokens before the order expires with `STEP_UP_ATTEMPTS_EXCEEDED` |
 
-How to change a bank cap: an operator proposes it with `POST /api/v1/bank-limit-changes`; a different operator approves with `:approve` (`Idempotency-Key` and `If-Match` required). The same person approving gets `422 FOUR_EYES_REQUIRED`. Nothing applies before approval.
+How to change a bank cap: an operator proposes it with `POST /api/v1/bank-limit-changes`; a checker approves with `:approve` (`Idempotency-Key` and `If-Match` required). Anyone without the checker role gets `403`; a checker who asked for the change gets `422 FOUR_EYES_REQUIRED`. The same holds for `:reject`. Nothing applies before approval.
 
 Upgrading a running bank to the release with #641 (bills under their own limit), in this order:
 
@@ -57,7 +57,7 @@ What a refused customer sees: the limit that refused, and the most they can send
 
 ### Stop a payment type, or one customer
 
-`POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type then answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. In the back office this is "Limits and switches", "Stop or resume", which offers each type a customer can send once. "Pay Anyone to an account" stops payments to an account at another bank; PayNow has its own switch.
+`POST /api/v1/kill-switch-changes` by one operator, `:approve` by a checker who did not ask for it. A new order of that type then answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. In the back office this is "Limits and switches", "Stop or resume", which offers each type a customer can send once. "Pay Anyone to an account" stops payments to an account at another bank; PayNow has its own switch.
 
 An operator block (`POST /api/v1/payment-blocks`) does the same for one customer, for one type or for all types. It answers `422 PAYMENT_BLOCKED`. It works at once and ends after 24 hours unless a checker approves it; a bank may set up to 72 (`operatorBlocks.lapseHours`). An approved block runs until it is lifted. A block always names one customer; to stop everyone, use the switch. To block one customer, a maker checks the number with `GET /api/v1/payment-blocks/customers/{partyId}` and then posts to the same path with `:block`. Only a checker approves or lifts a block, and a lift needs a reason. The checker who asked may lift it until it is approved; after that another checker must. Nobody approves or lifts a block on their own account, so the operator's token must carry `linked_customer_id` (`NONE` for a person who is no customer).
 
@@ -73,6 +73,13 @@ An operator block (`POST /api/v1/payment-blocks`) does the same for one customer
 | Direct debit collected by a biller | **Not stopped.** It makes no order here |
 
 **Operators cannot stop a scheduled payment yet.** Only the customer can, by cancelling it in the app before its day; the back office has no screen for it. A payment held for a call-back or a review is sent only when it is released, so do not release it. Whether a stop should also hold scheduled payments is an open question ([#653](https://github.com/dhluong90/horus-digital-bank/issues/653)).
+
+**Before you update to the release with #669.** From then on only a checker approves or refuses a bank cap or a payment type switch:
+
+1. **Give the checker role to the people who approve.** The role name is `payments.ops.roles.checker`, shipped as `payments-ops-checker`. An operator without it gets `403`.
+2. **Have two checkers if a checker also asks for changes.** Nobody decides their own request.
+3. **Requests that still wait stay valid.** A checker decides them.
+4. **Change scripts that approve with a maker's token.** They need the token of a checker.
 
 **More than one stop.** A type can be stopped for two reasons at once, for example a fraud case and a maintenance window. `stops` on `GET /api/v1/kill-switches` lists each with its reason and approver, and the approval screen shows them all. Resuming lifts every one, and the audit row and the event name each in `replacedSwitches`. A request to resume lifts only the stops it was asked for: if another stop came in since, approval answers `409 KILL_SWITCH_CHANGED`. Send the request back and ask again. A block is lifted by itself; another block of the same customer stays.
 

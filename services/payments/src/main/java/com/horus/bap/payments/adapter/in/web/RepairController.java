@@ -160,25 +160,40 @@ class RepairController {
     @PostMapping("/{caseId}:approve")
     @PreAuthorize(OpsAuth.CHECK)
     ResponseEntity<CaseDto> approve(@PathVariable String caseId, @RequestHeader("Idempotency-Key") String key,
+                                    @RequestHeader(value = "If-Match", required = false) String ifMatch,
                                     @RequestBody(required = false) NoteRequest b, Authentication auth) {
         Caller caller = Caller.current();
         OpsActor actor = access.actor(auth);
         String note = b == null ? null : b.note();
-        return outside.outside(caller.tenantId(), "approveRepairCase", key, "approve|" + caseId + "|" + actor.id() + "|" + note, 200,
-                CaseDto.class, () -> CaseDto.of(repair.approve(caller.tenantId(), caseId, actor, note, Correlation.current()), sla));
+        Long read = readVersion(ifMatch);
+        return outside.outside(caller.tenantId(), "approveRepairCase", key, "approve|" + caseId + "|" + actor.id() + "|" + note + asRead(read), 200,
+                CaseDto.class, () -> CaseDto.of(repair.approve(caller.tenantId(), caseId, actor, note, read, Correlation.current()), sla));
     }
 
     @PostMapping("/{caseId}:reject")
     @PreAuthorize(OpsAuth.CHECK)
-    ResponseEntity<CaseDto> reject(@PathVariable String caseId, @RequestHeader("Idempotency-Key") String key, @RequestBody ReasonRequest b,
+    ResponseEntity<CaseDto> reject(@PathVariable String caseId, @RequestHeader("Idempotency-Key") String key,
+                                   @RequestHeader(value = "If-Match", required = false) String ifMatch, @RequestBody ReasonRequest b,
                                    Authentication auth) {
         if (b == null || isBlank(b.reason())) {
             throw ProblemException.validation("reason", "a reason is required");
         }
         Caller caller = Caller.current();
         OpsActor actor = access.actor(auth);
-        return OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "rejectRepairCase", key, "reject|" + caseId + "|" + actor.id() + "|" + b.reason(),
-                200, CaseDto.class, () -> CaseDto.of(repair.reject(caller.tenantId(), caseId, actor, b.reason(), Correlation.current()), sla)));
+        Long read = readVersion(ifMatch);
+        return OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "rejectRepairCase", key,
+                "reject|" + caseId + "|" + actor.id() + "|" + b.reason() + asRead(read),
+                200, CaseDto.class, () -> CaseDto.of(repair.reject(caller.tenantId(), caseId, actor, b.reason(), read, Correlation.current()), sla)));
+    }
+
+    /** The version of the case the checker read. Optional here: a caller that sends none decides the case as it is. */
+    private static Long readVersion(String ifMatch) {
+        return ifMatch == null ? null : (Long) BlockVersion.parse(ifMatch);
+    }
+
+    /** Part of the request a key stands for, and only when sent, so a call without it keeps the fingerprint it always had. */
+    private static String asRead(Long version) {
+        return version == null ? "" : "|v" + version;
     }
 
     private static boolean isBlank(String s) {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: fraud adapter API
-  version: 0.1.0
+  version: 0.2.0
   description: 'The HORUS fraud and mule-list adapter API (`FraudPort` over HTTP, W102b). Implemented by `fraud-mock` for tests and by bank fraud gateways later. Called only by `payment-process` (`pay-scam-signals`, #304) over `/fraud/v1`. Every POST is idempotent on `Idempotency-Key`. **Internal only:** scores, signals and list names are server-side facts. A BFF, the app and every customer-facing path must never relay, log to a customer view or derive text from them; a held payment shows only the neutral call-back wording (D-105, no tipping-off). Score cut-offs are bank-profile values (D-103) and are never carried by this contract. **Tenant:** the tenant comes from the access token; one deployment serves one bank, so no request carries a tenant. **Open codes:** `RiskSignal` and `PayeeScheme` are open strings. A consumer treats an unknown code generically (an unknown signal is one more signal, an unknown scheme is passed through as given) and never fails on it; the score still drives the decision. **Versioning:** changes within 0.x are additive only; a new signal code or payee scheme is a minor version, and a removed or renamed field or code is a new major version. **Logging:** a real adapter must not log request or response bodies; `NRIC` is an allowed payee scheme, so a body can hold a national ID, and one is sent only where the bank''s data-sharing basis allows it.'
 tags:
 - name: health
@@ -164,7 +164,7 @@ components:
             type: string
     PayeeScheme:
       type: string
-      description: How the payee is identified, an open string (upper snake case). A PayNow proxy is sent as given, never resolved here. Known values are listed in `x-extensible-enum`; more (for example `IBAN`) can appear in a minor version, and a consumer must handle an unknown scheme without failing.
+      description: How the payee is identified, an open string (upper snake case). A PayNow proxy is sent as given, never resolved here; a bill is sent as `BILLER` with the biller code, never the customer's reference; an overseas beneficiary as `OVERSEAS` with the name and the `countryCode` of the request. Known values are listed in `x-extensible-enum`; more (for example `IBAN`) can appear in a minor version, and a consumer must handle an unknown scheme without failing.
       pattern: ^[A-Z][A-Z0-9_]*$
       maxLength: 32
       examples:
@@ -174,6 +174,8 @@ components:
       - MOBILE
       - NRIC
       - UEN
+      - BILLER
+      - OVERSEAS
     Payee:
       type: object
       required:

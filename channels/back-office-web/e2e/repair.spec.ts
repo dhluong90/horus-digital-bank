@@ -19,7 +19,7 @@ test('repair with four eyes: the maker prepares, the checker sees the diff and a
   // The maker opens Approvals: the request is hers, she sees one plain line and no Approve button.
   await page.getByRole('link', { name: 'Go to approvals' }).click();
   await page.getByTestId('approval-row').filter({ hasText: 'pay_01JH0042' }).click();
-  await expect(page.getByTestId('own-note')).toHaveText('Waiting for a checker.');
+  await expect(page.getByTestId('own-note')).toHaveText('You asked for this, so another person must approve it.');
   await expect(page.getByTestId('approve')).toHaveCount(0);
   await expect(page.getByText(/usr_|FORBIDDEN/)).toHaveCount(0);
   await signOut(page);
@@ -123,7 +123,7 @@ test('M2: a checker approves a limit change and sees the cap before and after; t
   await signInAs(page, 'aisha', '/approvals/limit/lc_1');
   await expect(page.getByTestId('diff')).toContainText('S$5,000.00');
   await expect(page.getByTestId('diff')).toContainText('S$3,000.00');
-  await expect(page.getByTestId('own-note')).toHaveText('Waiting for a checker.');
+  await expect(page.getByTestId('own-note')).toHaveText('You asked for this, so another person must approve it.');
   await expect(page.getByTestId('approve')).toHaveCount(0);
   await signOut(page);
 

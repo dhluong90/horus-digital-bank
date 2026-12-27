@@ -99,7 +99,7 @@ function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone }
         <div className="amtcard">
           <div>
             {p.payeeName ? <b>{p.payeeName}</b> : null}
-            <span>{methodLabel(p.paymentType)}</span>
+            <span>{methodLabel(p)}</span>
           </div>
           {p.amount ? (
             <span className="amtbig">

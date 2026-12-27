@@ -65,9 +65,14 @@ export function canBlock(lookup: Lookup, reason: string): boolean {
 }
 
 /** What a block read again says about the change another person made. */
-export function changedNote(block: PaymentBlock, now: Date): string | null {
+export function changedNote(block: PaymentBlock, now: Date, me: { subject: string; linkedCustomers: readonly string[] }): string | null {
   if (block.status === 'LIFTED') return t('blocks.changedLifted', { name: block.liftedByName ?? t('blocks.aColleague') });
   if (block.status === 'LAPSED' || (block.status === 'PENDING_APPROVAL' && new Date(block.expiresAt) <= now)) return t('blocks.changedLapsed');
-  if (block.status === 'APPROVED') return t('blocks.changedApproved', { name: block.approvedByName ?? t('blocks.aColleague') });
+  if (block.status === 'APPROVED') {
+    const name = block.approvedByName ?? t('blocks.aColleague');
+    const why = whyNotLift(block, me);
+    if (!why) return t('blocks.changedApproved', { name });
+    return `${t('blocks.changedApprovedNotYou', { name })} ${t(why === 'ownAccount' ? 'blocks.ownAccountShort' : 'blocks.askerCannotLift')}`;
+  }
   return null;
 }

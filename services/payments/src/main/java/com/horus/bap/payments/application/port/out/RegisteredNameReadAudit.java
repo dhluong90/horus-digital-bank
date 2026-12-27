@@ -6,5 +6,10 @@ import java.time.Instant;
 public interface RegisteredNameReadAudit {
 
     /** Records one read, found or not, and commits at once so a refused or failed read is still on the trail. */
-    void record(String tenantId, String lookupId, String caller, boolean found, Instant at);
+    void record(String tenantId, String lookupId, String caller, boolean found, Instant at, String kind);
+
+    /** What was read: the registered name of a lookup. */
+    String REGISTERED_NAME = "REGISTERED_NAME";
+    /** What was read: the proxy kind and value of a lookup (#717). */
+    String PAYEE = "PAYEE";
 }
