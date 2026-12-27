@@ -370,7 +370,7 @@ op "$maker" POST /api/v1/payment-blocks '{"partyId":"C-1001","reason":"M2 demo: 
 blk="$(jq -r '.blockId // empty' <<<"$body")"; expect "op-maker proposes a block of Satish" "$http" 201 "$blk"
 op "$maker" GET "/api/v1/payment-blocks/$blk" '' >/dev/null; et="$(etag "$maker" "/api/v1/payment-blocks/$blk")"
 op "$maker" POST "/api/v1/payment-blocks/$blk:approve" '' -H "If-Match: $et" >/dev/null
-expect "the maker cannot approve their own block" "$http" 422 "$(jq -r .code <<<"$body")"
+expect "a maker cannot approve a block" "$http" 403 "$(jq -r .code <<<"$body")"
 op "$checker" POST "/api/v1/payment-blocks/$blk:approve" '' -H "If-Match: $et" >/dev/null
 [[ "$http" == 200 ]] && blk_open="$blk"
 expect "op-checker approves the block" "$http" 200 "$(jq -r .status <<<"$body")"

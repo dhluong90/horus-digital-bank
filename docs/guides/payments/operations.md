@@ -14,7 +14,7 @@ A back-office user finds any payment, sees every step and the rule versions that
 | `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | approve or reject, clear a lapsed lease, export unmasked evidence with a reason |
 | `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace, export masked evidence |
 
-Maker and checker also handle limits, switches and blocks, where one asks and a different person approves, and they decide held payments and recalls. The scopes for this are `payments:operator`, `svc:payments.callback-ops`, `svc:payments.recall-approve` and `svc:payments.held-decisions`. A viewer has none of them.
+Maker and checker also handle limits, switches and blocks, where one asks and a different person approves. Only a checker approves or lifts a block (D-150). Both decide call-back holds and recalls. A payment held for a check needs a maker and a checker, as below. The scopes for this are `payments:operator`, `svc:payments.callback-ops`, `svc:payments.recall-approve` and `svc:payments.held-decisions`. A viewer has none of them.
 
 ## Decide a payment held for a check
 

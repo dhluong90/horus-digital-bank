@@ -267,7 +267,7 @@ class PaymentsApiTest {
     @Test
     void operatorBlockAppliesUntilLapseOrLiftAndRequiresFourEyesApproval() throws Exception {
         var maker = OperatorTokens.operator("bank-a", "op-maker");
-        var checker = OperatorTokens.operator("bank-a", "op-checker");
+        var checker = OperatorTokens.checker("bank-a", "op-checker");
 
         var created = mvc.perform(post("/api/v1/payment-blocks").with(maker).header("Idempotency-Key", "blk-k1")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -288,11 +288,11 @@ class PaymentsApiTest {
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.allowed").value(true));
 
-        // Self-approval refused; four-eyes checker approval succeeds
+        // A maker approves nothing (D-150); the checker's approval succeeds
         mvc.perform(post("/api/v1/payment-blocks/" + blockId + ":approve").with(maker)
                         .header("Idempotency-Key", "blk-app-self").header("If-Match", "\"1\""))
-                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+                .andExpect(status().isForbidden()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mvc.perform(post("/api/v1/payment-blocks/" + blockId + ":approve").with(checker)
                         .header("Idempotency-Key", "blk-app-1").header("If-Match", "\"1\""))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))

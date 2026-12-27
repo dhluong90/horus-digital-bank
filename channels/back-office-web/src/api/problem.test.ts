@@ -24,7 +24,7 @@ describe('problem words', () => {
   });
 
   it('reads a 403 as blocked and a network failure as a plain failure', () => {
-    expect(problemWords(new ApiError({ status: 403, detail: 'raw' }))).toMatchObject({ title: 'Blocked', forbidden: true });
+    expect(problemWords(new ApiError({ status: 403, detail: 'raw' }))).toMatchObject({ title: 'No access', forbidden: true });
     expect(problemWords(new TypeError('Failed to fetch'))).toEqual({ title: 'Something went wrong', text: 'Try again in a moment.', forbidden: false });
   });
 });

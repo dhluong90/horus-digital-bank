@@ -224,6 +224,17 @@ properties:
         minimum: 1
         default: 48
         description: Hours between a customer's proved unlock request and the release of the lien. Our choice, not a MAS rule; the customer can cancel during the wait with no step-up.
+  operatorBlocks:
+    type: object
+    description: A block an operator puts on one customer (D-151, #666).
+    additionalProperties: false
+    properties:
+      lapseHours:
+        type: integer
+        minimum: 1
+        maximum: 72
+        default: 24
+        description: Hours a block runs without approval, and the longest one may ask for. An approved block runs until it is lifted.
   customerLimits:
     type: object
     description: Customer-set lower limits; the feature itself is features.customerLimits (D-104, #300).

@@ -10,6 +10,7 @@ import com.horus.bap.payments.application.port.out.RecallStore;
 import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.EvidenceText;
+import com.horus.bap.payments.domain.model.HolderNameMask;
 import com.horus.bap.payments.domain.model.Recall;
 import com.horus.bap.payments.domain.model.Recall.Status;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
@@ -256,6 +257,26 @@ public class RecallService implements RecallUseCase {
     @Override
     public Optional<Recall> latestForPayment(String tenantId, String partyId, String paymentId) {
         return store.latestForPayment(tenantId, paymentId).filter(c -> c.partyId().equals(partyId));
+    }
+
+    @Override
+    public Optional<PaymentFacts> paymentOf(Recall c) {
+        return Optional.ofNullable(paymentsOf(c.tenantId(), java.util.List.of(c)).get(c.paymentId()));
+    }
+
+    @Override
+    public java.util.Map<String, PaymentFacts> paymentsOf(String tenantId, java.util.List<Recall> recalls) {
+        java.util.List<String> ids = recalls.stream().map(Recall::paymentId).distinct().toList();
+        java.util.Map<String, String> names = orders.payeeNames(tenantId, ids);
+        return orders.findAll(tenantId, ids).stream()
+                .collect(java.util.stream.Collectors.toMap(PaymentOrderV2::paymentId, o -> factsOf(o, names.get(o.paymentId()))));
+    }
+
+    /** Read when it is shown, so a case stored earlier gets the name too. A name of white space only is no name. */
+    private static PaymentFacts factsOf(PaymentOrderV2 o, String payeeName) {
+        String masked = HolderNameMask.mask(payeeName);
+        return new PaymentFacts(o.amount(), masked == null || masked.isEmpty() ? null : masked, o.paymentType(),
+                o.settledAt() != null ? o.settledAt() : o.createdAt());
     }
 
     @Override

@@ -1,17 +1,19 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useSession } from '../../auth/AuthContext';
 import { opensArea } from '../../auth/token';
 import { Link } from '../../components/Link';
 import { Panes } from '../../components/Shell';
-import { Blocked, Diff, Empty, FourEyes, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
+import { Blocked, Diff, Empty, FocusTitle, FourEyes, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
 import { Icon } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
 import { personName, word } from '../../labels';
 import { navigate } from '../../router';
 import { formatWhen } from '../../time';
-import { useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, usePaymentBlocks, useRepairAction, useRepairCase } from '../../api/queries';
-import { blockDiff, killSwitchDiff, liftHint, limitDiff, repairDiff, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind } from './model';
+import { type ControlKind, useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, usePaymentBlocks, useRepairAction, useRepairCase } from '../../api/queries';
+import { blockDiff, isOwn, killSwitchDiff, liftHint, limitDiff, repairDiff, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind } from './model';
 import { useApprovalItems } from './useApprovalItems';
+import { customerCell } from '../blocks/model';
+import { RecallDetail } from './RecallDetail';
 import { hubSentence } from '../repair/words';
 import { formatMoney } from '../../money';
 
@@ -20,6 +22,7 @@ const AFTER_APPROVE: Record<ApprovalKind, readonly MessageKey[]> = {
   limit: ['after.limit.1', 'after.limit.2', 'after.limit.3'],
   killSwitch: ['after.switch.1', 'after.switch.2'],
   block: ['after.block.1', 'after.block.2'],
+  recall: [],
 };
 
 interface Decided {
@@ -31,16 +34,28 @@ interface Decided {
   result: string | undefined;
   preparer: string;
   preparedAt: string;
+  /** What the API says became of the request, when it says more than approved or turned down. */
+  sentence?: string | undefined;
 }
 
 export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: string | undefined }) {
   const me = useSession();
   const { items, loading, error } = useApprovalItems();
   const [decided, setDecided] = useState<Decided | null>(null);
-  const selected = items.find((i) => i.kind === kind && i.id === id) ?? (decided ? undefined : items[0]);
-  const mine = (i: ApprovalItem) => i.preparedBy !== '' && i.preparedBy === me.subject;
-  const forYou = items.filter((i) => !mine(i));
-  const yours = items.filter(mine);
+  const found = items.find((i) => i.kind === kind && i.id === id);
+  // A request answered by someone else leaves the queue while this person is still reading it: the screen keeps it to explain why.
+  const held = useRef<ApprovalItem | null>(null);
+  if (found?.kind === 'recall') held.current = found;
+  const retained = !found && !decided && held.current && held.current.kind === kind && held.current.id === id ? held.current : undefined;
+  const selected = found ?? (decided || retained ? undefined : items[0]);
+  const mine = (i: ApprovalItem) => isOwn(i, me);
+  const canDecide = (i: ApprovalItem) => me.scopes.has(i.decideScope);
+  const forYou = items.filter((i) => !mine(i) && canDecide(i));
+  const waitingChecker = items.filter((i) => !mine(i) && !canDecide(i));
+  // A block on the caller's own account that someone else asked for is not the caller's request: it has its own heading.
+  const ownAccount = (i: ApprovalItem) => i.kind === 'block' && mine(i) && i.preparedBy !== me.subject;
+  const yours = items.filter((i) => mine(i) && !ownAccount(i));
+  const accountOwn = items.filter(ownAccount);
 
   if (!opensArea(me, 'approvals')) {
     return (
@@ -58,7 +73,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       <span />
       <span className="sub">
         <small>
-          {i.typeLabel} · {personName(i.preparedBy, i.preparedByName, me, i.preparerFallback)}
+          {i.kind === 'recall' ? i.typeLabel : `${i.typeLabel} · ${personName(i.preparedBy, i.preparedByName, me, i.preparerFallback)}`}
         </small>
         <small>{formatWhen(i.preparedAt)}</small>
       </span>
@@ -79,6 +94,18 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
           {forYou.map(row)}
         </>
       ) : null}
+      {waitingChecker.length > 0 ? (
+        <>
+          <div className="group-h caps">{t('approvals.waitingChecker')}</div>
+          {waitingChecker.map(row)}
+        </>
+      ) : null}
+      {accountOwn.length > 0 ? (
+        <>
+          <div className="group-h caps">{t('approvals.ownAccount')}</div>
+          {accountOwn.map(row)}
+        </>
+      ) : null}
       {yours.length > 0 ? (
         <>
           <div className="group-h caps">{t('approvals.yours')}</div>
@@ -93,14 +120,15 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
     return (
       <Panes area="approvals" detail={t('approvals.decidedCrumb')} list={list} side={<div />}>
         <div className="mh">
-          <h1>{decided.title}</h1>
-          <p data-testid="decided">{t(decided.verb === 'approve' ? 'approvals.approved' : lifted ? 'approvals.lifted' : 'approvals.rejected')}</p>
+          <FocusTitle>{decided.title}</FocusTitle>
+          <p data-testid="decided">{decided.sentence ?? t(decided.verb === 'approve' ? 'approvals.approved' : lifted ? 'approvals.lifted' : 'approvals.rejected')}</p>
           {decided.result ? <p data-testid="decided-result">{decided.result}</p> : null}
         </div>
         <div className="card pad">
           <FourEyes
             preparedBy={{ name: decided.preparer, when: formatWhen(decided.preparedAt) }}
-            second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : lifted ? 'fe.liftedBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
+            {...(decided.kind === 'recall' ? { preparedTitle: decided.preparer } : decided.kind === 'block' ? { preparedTitle: t('blocks.asked', { name: decided.preparer }) } : {})}
+            second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : lifted ? 'fe.liftedBy' : decided.kind === 'recall' ? 'fe.turnedDownBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
           />
           <p style={{ marginTop: 16 }}>
             <button type="button" className="btn secondary" onClick={() => { setDecided(null); navigate('/approvals'); }}>
@@ -109,6 +137,21 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
           </p>
         </div>
       </Panes>
+    );
+  }
+
+  const recallShown = selected?.kind === 'recall' ? selected : retained;
+  if (recallShown) {
+    return (
+      <RecallDetail
+        key={recallShown.key}
+        item={recallShown}
+        own={mine(recallShown)}
+        list={list}
+        onDecided={(verb, sentence) =>
+          setDecided({ key: recallShown.key, kind: 'recall', verb, title: recallShown.title, result: undefined, preparer: t('recall.asked'), preparedAt: recallShown.preparedAt, sentence })
+        }
+      />
     );
   }
 
@@ -181,18 +224,19 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
         { onSuccess: done },
       );
     } else {
-      control.mutate({ kind: item.kind, id: item.id, version: item.version ?? 0, key: intent.key(), decision: verb, ...(verb === 'reject' ? { reason: reason.trim() } : {}) }, { onSuccess: done });
+      control.mutate({ kind: item.kind as ControlKind, id: item.id, version: item.version ?? 0, key: intent.key(), decision: verb, ...(verb === 'reject' ? { reason: reason.trim() } : {}) }, { onSuccess: done });
     }
   };
 
   const side = (
     <>
       <div>
-        <h2 className="sh">{t(own ? 'approvals.yourRequest' : 'approvals.yourDecision')}</h2>
+        <h2 className="sh">{t(own ? (item.kind === 'block' && item.preparedBy !== me.subject ? 'approvals.ownAccount' : 'approvals.yourRequest') : 'approvals.yourDecision')}</h2>
         {own ? null : <p className="hint">{t(canDecide ? 'approvals.yourDecisionSub' : 'approvals.readOnlySub')}</p>}
       </div>
       <FourEyes
         preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }}
+        {...(item.kind === 'block' ? { preparedTitle: t('blocks.asked', { name: preparer }) } : {})}
         second={
           own
             ? { state: 'wait', title: t('fe.checkerApproves'), sub: t('fe.waitingChecker') }
@@ -207,7 +251,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
       ) : null}
       {own ? (
         <p className="hint" data-testid="own-note">
-          {t('approvals.ownRequest')}
+          {t(item.partyId && me.linkedCustomers.includes(item.partyId) ? 'blocks.ownAccount' : 'approvals.ownRequest')}
         </p>
       ) : null}
       {outdated && !error ? (
@@ -256,7 +300,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
     <Panes area="approvals" detail={item.typeLabel} list={list} side={side}>
       <div className="mh">
         <h1>{item.title}</h1>
-        <p>{t('approvals.preparedBy', { type: item.typeLabel, name: preparer, when: formatWhen(item.preparedAt) })}</p>
+        <p>{t(item.kind === 'block' ? 'approvals.askedByLine' : 'approvals.preparedBy', { type: item.typeLabel, name: preparer, when: formatWhen(item.preparedAt) })}</p>
       </div>
       <div className="card pad">
         <div className="caps" style={{ marginBottom: 12 }}>
@@ -264,12 +308,21 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
         </div>
         {unread ? <LoadError error={unread} /> : waiting ? <Skeleton rows={3} /> : <Diff rows={rows} />}
         <div style={{ marginTop: 16 }}>
+          {item.block ? (
+            <div className="kv" data-testid="block-customer">
+              <span className="k">{t('blocks.customerLabel')}</span>
+              <span className="v">
+                {customerCell(item.block).main}
+                {customerCell(item.block).small ? <small>{customerCell(item.block).small}</small> : null}
+              </span>
+            </div>
+          ) : null}
           <div className="kv">
             <span className="k">{t('approvals.reason')}</span>
             <span className="v">{reasonText || '—'}</span>
           </div>
           <div className="kv">
-            <span className="k">{t('approvals.preparedByLabel')}</span>
+            <span className="k">{t(item.kind === 'block' ? 'approvals.askedByLabel' : 'approvals.preparedByLabel')}</span>
             <span className="v">
               {preparer}
               <small>{formatWhen(item.preparedAt)}</small>

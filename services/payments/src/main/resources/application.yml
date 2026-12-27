@@ -117,6 +117,10 @@ payments:
     SG_BILL: BILL_PAYMENT
     SG_FAST_ACCOUNT: SG_FAST
     SG_INTERNAL_OWN: INTERNAL_TRANSFER
+  # An operator block on one customer (D-151): how long it runs without approval, and the longest it may ask for. At most PT72H.
+  # operatorBlocks.lapseHours of the bank profile.
+  block:
+    lapse: ${PAYMENTS_BLOCK_LAPSE:PT24H}
   # One kill switch per kind of payment (#650). aliases: <other name of a payment type>: <the name its orders are sent under>. A switch is
   # kept under the second name, and one stored under the first still stops those orders. These differ from limit-type-aliases on purpose:
   # an own transfer has its own limit but is sent as INTERNAL_TRANSFER. A type with no other name needs no line.

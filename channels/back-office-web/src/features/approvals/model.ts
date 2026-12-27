@@ -1,13 +1,13 @@
-import type { BankLimitChange, KillSwitchChange, PaymentBlock, RepairCase } from '../../api/queries';
+import type { BankLimitChange, KillSwitchChange, OperatorRecall, PaymentBlock, RepairCase } from '../../api/queries';
 import type { Schemas } from '../../api/client';
 import { formatMoney } from '../../money';
-import { t } from '../../i18n';
+import { t, type MessageKey } from '../../i18n';
 import { customerLabel, limitTypeWord, word } from '../../labels';
 import { SCOPE } from '../../config';
-import { formatWhen } from '../../time';
+import { formatWhenInline } from '../../time';
 import type { DiffRowData } from '../../components/parts';
 
-export type ApprovalKind = 'repair' | 'limit' | 'killSwitch' | 'block';
+export type ApprovalKind = 'repair' | 'limit' | 'killSwitch' | 'block' | 'recall';
 
 export interface ApprovalItem {
   key: string;
@@ -27,6 +27,9 @@ export interface ApprovalItem {
   limit?: BankLimitChange;
   killSwitch?: KillSwitchChange;
   block?: PaymentBlock;
+  recall?: OperatorRecall;
+  /** The customer the request is about, for the check that an operator does not answer their own payment. */
+  partyId?: string | undefined;
 }
 
 export function repairItem(c: RepairCase): ApprovalItem {
@@ -80,12 +83,14 @@ export function killSwitchItem(c: KillSwitchChange): ApprovalItem {
   };
 }
 
-function blockedCustomer(b: PaymentBlock): string {
-  return b.partyId ? customerLabel(b.partyId) : t('approvals.everyCustomer');
+/** The customer of a block: the masked name when the API sent one, else the last digits of the number; never the whole id. */
+export function blockedCustomer(b: PaymentBlock): string {
+  if (!b.partyId) return t('blocks.everyCustomer');
+  return b.partyNameMasked ?? customerLabel(b.partyId);
 }
 
 /** The blocked payment type, or undefined for a block on every type. `paymentType` alone is not enough: the API has no listed name for some. */
-function blockedType(b: PaymentBlock): string | undefined {
+export function blockedType(b: PaymentBlock): string | undefined {
   const type = b.orderPaymentType ?? b.paymentType;
   return type ? word('paymentType', type) : undefined;
 }
@@ -100,13 +105,62 @@ export function blockItem(b: PaymentBlock): ApprovalItem {
     title: type ? t('approvals.blockTypeTitle', { who, type }) : t('approvals.blockTitle', { who }),
     typeLabel: t('approvals.type.block'),
     preparedBy: b.createdBy,
-    preparedByName: undefined,
+    preparedByName: b.createdByName,
     preparedAt: b.createdAt,
     preparerFallback: t('who.maker'),
-    decideScope: SCOPE.operator,
+    decideScope: SCOPE.check,
     version: b.version,
     block: b,
+    partyId: b.partyId,
   };
+}
+
+/** The payee for a sentence: the masked name, or "the payee" when the payment keeps no name. */
+export function recallPayee(r: OperatorRecall): string {
+  return r.creditorNameMasked || t('recall.thePayee');
+}
+
+/** The amount and who was paid. The amount shows with or without a name, and a missing name is said in words. */
+export function recallPayment(r: OperatorRecall): string {
+  const payee = r.creditorNameMasked;
+  if (!r.amount) return payee || t('recall.noName');
+  const amount = formatMoney(r.amount);
+  return payee ? t('recall.paymentValue', { amount, payee }) : t('recall.paymentNoName', { amount });
+}
+
+function recallTitle(r: OperatorRecall): string {
+  if (!r.amount) return t('approvals.recallTitle');
+  const amount = formatMoney(r.amount);
+  return r.creditorNameMasked ? t('approvals.recallRow', { amount, payee: r.creditorNameMasked }) : t('approvals.recallRowNoName', { amount });
+}
+
+export function recallItem(r: OperatorRecall): ApprovalItem {
+  return {
+    key: `recall:${r.recallId}`,
+    kind: 'recall',
+    id: r.recallId,
+    title: recallTitle(r),
+    typeLabel: t('approvals.type.recall'),
+    preparedBy: '',
+    preparedByName: undefined,
+    preparedAt: r.requestedAt ?? '',
+    preparerFallback: r.partyId ? customerLabel(r.partyId) : t('who.colleague'),
+    decideScope: SCOPE.recall,
+    version: undefined,
+    recall: r,
+    partyId: r.partyId,
+  };
+}
+
+/** The sentence after an answer, by the status the API returns for the case. `payee` is the masked name or a plain word. */
+export function recallAnswerSentence(status: OperatorRecall['status'], payee: string): string {
+  return t(`recall.done.${status}` as MessageKey, { payee });
+}
+
+/** Whether the request is the caller's own: they made it, or the token links them to the customer it is about. */
+export function isOwn(item: ApprovalItem, me: { subject: string; linkedCustomers: readonly string[] }): boolean {
+  if (item.preparedBy !== '' && item.preparedBy === me.subject) return true;
+  return item.partyId !== undefined && me.linkedCustomers.includes(item.partyId);
 }
 
 export function sortOldestFirst(items: readonly ApprovalItem[]): ApprovalItem[] {
@@ -157,7 +211,7 @@ export function blockDiff(block: PaymentBlock): DiffRowData[] {
   const who = blockedCustomer(block);
   const type = blockedType(block) ?? t('approvals.allTypes');
   return [
-    { label: t('diff.block'), before: t('diff.blockLapses', { when: formatWhen(block.expiresAt) }), after: t('diff.blockStays') },
+    { label: t('diff.block'), before: t('diff.blockLapses', { when: formatWhenInline(block.expiresAt) }), after: t('diff.blockStays') },
     { label: t('diff.appliesTo'), before: who, after: who },
     { label: t('limits.colType'), before: type, after: type },
   ];
@@ -170,7 +224,7 @@ export function liftHint(block: PaymentBlock, blocks: readonly PaymentBlock[], n
   const active = (b: PaymentBlock) => b.status === 'APPROVED' || (b.status === 'PENDING_APPROVAL' && new Date(b.expiresAt) > now);
   const other = blocks.some((b) => b.blockId !== block.blockId && active(b) && meets(b.partyId, block.partyId) && meets(type(b), type(block)));
   if (other) return t('approvals.liftHintOther');
-  return t(block.partyId ? 'approvals.liftHint' : 'approvals.liftHintAll');
+  return t('approvals.liftHint');
 }
 
 /** Whether approving stops payments: a switch off or a block. The approver is then told what keeps running. */

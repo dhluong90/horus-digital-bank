@@ -16,7 +16,7 @@ final class LinkedCustomers {
     private LinkedCustomers() {
     }
 
-    static Set<String> ofCaller(M4Properties.Recall props) {
+    static Set<String> of(M4Properties.Recall props) {
         Object claim = SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken t
                 ? t.getToken().getClaim(props.linkedCustomerClaim()) : null;
         Set<String> linked = new LinkedHashSet<>();

@@ -140,7 +140,7 @@ class HeldPaymentController {
 
     /** The caller, whatever the role. {@code requireRole} runs before the request is checked and before a stored answer can be replayed. */
     private Operator operator(Authentication auth) {
-        return new Operator(access.operator(auth), LinkedCustomers.ofCaller(linkProps));
+        return new Operator(access.operator(auth), LinkedCustomers.of(linkProps));
     }
 
     private static String text(String field, String value, int max) {

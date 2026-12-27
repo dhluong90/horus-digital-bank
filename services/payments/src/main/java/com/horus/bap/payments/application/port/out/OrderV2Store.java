@@ -6,6 +6,7 @@ import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** Payment Orders v2. Every query carries the tenant. */
@@ -14,6 +15,16 @@ public interface OrderV2Store {
     void insert(PaymentOrderV2 order, String debtorName);
 
     Optional<PaymentOrderV2> find(String tenantId, String paymentId);
+
+    /** The tenant's orders with these ids, in one query and in no order; an unknown id is left out. */
+    List<PaymentOrderV2> findAll(String tenantId, List<String> paymentIds);
+
+    /**
+     * The payee name each payment keeps, by payment id, in one query; a payment without any name is left out. Where the name is depends on the
+     * kind of payment: the name check, the PayNow or QR lookup, the name typed for an account number, or the overseas beneficiary. It may be the
+     * full name, so mask it before it leaves the service.
+     */
+    Map<String, String> payeeNames(String tenantId, List<String> paymentIds);
 
     /** True when an order of the tenant already routes by this proxy lookup (#292: one lookup backs one order). */
     boolean proxyLookupUsed(String tenantId, String proxyLookupId);

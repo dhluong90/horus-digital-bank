@@ -81,6 +81,7 @@ WHERE (p.restricted, p.status) IS DISTINCT FROM (SELECT o_restricted, o_status F
 |---|---|---|
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local customer database | PostgreSQL |
 | `IAM_URL` | http://localhost:8087 | where step-ups are spent |
+| `HORUS_SERVICE_TOKEN_CONNECT_TIMEOUT`, `HORUS_SERVICE_TOKEN_READ_TIMEOUT` | PT1S, PT3S | how long to wait for the token endpoint. After a failure the service does not ask again for 2 seconds; a token that is still valid stays in use |
 | `SERVICE_TOKEN_URI` | empty | token endpoint of Keycloak |
 | `CUSTOMER_SVC_CLIENT_ID`, `CUSTOMER_SVC_CLIENT_SECRET` | `customer-svc`, empty | this service's own client (scopes `svc:iam.step-up.consume`, `svc:on-behalf`); set the secret from the environment |
 | `OIDC_ALLOWED_CLIENTS` | `customer-bff-svc,payment-process-svc,payments-bff-svc,payments-svc` | service clients that may call |

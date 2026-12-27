@@ -78,7 +78,7 @@ class KillSwitchApiTest {
     static final String SPEC = "api/openapi.yaml";
     static final String TYPE = "INTERNAL_TRANSFER";
     static final RequestPostProcessor MAKER = OperatorTokens.operator("bank-a", "op-maker");
-    static final RequestPostProcessor CHECKER = OperatorTokens.operator("bank-a", "op-checker");
+    static final RequestPostProcessor CHECKER = OperatorTokens.checker("bank-a", "op-checker");
     static final RequestPostProcessor SERVICE = jwt().jwt(j -> j.claim("tenant_id", "bank-a"))
         .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
 
@@ -231,7 +231,7 @@ class KillSwitchApiTest {
 
         mvc.perform(post("/api/v1/payment-blocks/" + blockId + ":approve").with(MAKER).header("Idempotency-Key", "b-a0")
                 .header("If-Match", "\"1\""))
-            .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mvc.perform(post("/api/v1/payment-blocks/" + blockId + ":approve").with(CHECKER).header("Idempotency-Key", "b-a1")
                 .header("If-Match", "\"1\"")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
         createOrder("pmt_01JD00000000000000000000K3", "C-1002").andExpect(status().isUnprocessableEntity());

@@ -1,5 +1,6 @@
 package com.horus.bap.payments.domain.model;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -22,8 +23,11 @@ public record PaymentBlock(
     String liftedBy,
     Instant liftedAt,
     String liftedReason,
-    long version
+    long version,
+    BlockNames names
 ) {
+
+    private static final Duration SAME_END = Duration.ofMinutes(1);
 
     public PaymentBlock {
         if (tenantId == null || tenantId.isBlank()) {
@@ -41,6 +45,7 @@ public record PaymentBlock(
         Objects.requireNonNull(status, "status");
         Objects.requireNonNull(createdAt, "createdAt");
         Objects.requireNonNull(expiresAt, "expiresAt");
+        names = names == null ? BlockNames.NONE : names;
     }
 
     public static PaymentBlock create(
@@ -71,14 +76,31 @@ public record PaymentBlock(
             null,
             null,
             null,
-            1L
+            1L,
+            BlockNames.NONE
         );
     }
 
     /** @return the same block, for the payment type under this name */
     public PaymentBlock named(String type) {
         return new PaymentBlock(tenantId, blockId, partyId, type, status, reason, createdBy, createdAt, expiresAt, approvedBy, approvedAt,
-            liftedBy, liftedAt, liftedReason, version);
+            liftedBy, liftedAt, liftedReason, version, names);
+    }
+
+    /** @return the same block with these names on it */
+    public PaymentBlock withNames(BlockNames next) {
+        return new PaymentBlock(tenantId, blockId, partyId, paymentType, status, reason, createdBy, createdAt, expiresAt, approvedBy, approvedAt,
+            liftedBy, liftedAt, liftedReason, version, next);
+    }
+
+    /**
+     * @return true when this block already stops everything a new block of the customer on this type (null: every type) would stop, for as
+     *     long. A block still waiting for approval counts only if it ends no earlier than the new one, give or take a minute: the same
+     *     request sent twice ends a moment later the second time. An approved block always counts
+     */
+    public boolean alreadyStops(String targetPartyId, String targetPaymentType, Instant targetEnd, Instant now) {
+        return isEffectiveAt(now) && targetPartyId.equals(partyId) && (paymentType == null || paymentType.equals(targetPaymentType))
+            && (status == BlockStatus.APPROVED || !expiresAt.isBefore(targetEnd.minus(SAME_END)));
     }
 
     public boolean appliesTo(String targetPartyId, String targetPaymentType) {
@@ -102,11 +124,11 @@ public record PaymentBlock(
         }
         return new PaymentBlock(
             tenantId, blockId, partyId, paymentType, BlockStatus.LAPSED, reason,
-            createdBy, createdAt, expiresAt, approvedBy, approvedAt, liftedBy, liftedAt, liftedReason, version + 1
+            createdBy, createdAt, expiresAt, approvedBy, approvedAt, liftedBy, liftedAt, liftedReason, version + 1, names
         );
     }
 
-    public PaymentBlock approve(String checker, Instant now) {
+    public PaymentBlock approve(String checker, String checkerName, Instant now) {
         if (status != BlockStatus.PENDING_APPROVAL) {
             throw new IllegalStateException("Block " + blockId + " is " + status + " and cannot be approved");
         }
@@ -115,17 +137,19 @@ public record PaymentBlock(
         }
         return new PaymentBlock(
             tenantId, blockId, partyId, paymentType, BlockStatus.APPROVED, reason,
-            createdBy, createdAt, expiresAt, checker, now, liftedBy, liftedAt, liftedReason, version + 1
+            createdBy, createdAt, expiresAt, checker, now, liftedBy, liftedAt, liftedReason, version + 1,
+            names.approvedBy(checkerName)
         );
     }
 
-    public PaymentBlock lift(String actor, String liftReason, Instant now) {
+    public PaymentBlock lift(String actor, String actorName, String liftReason, Instant now) {
         if (status != BlockStatus.PENDING_APPROVAL && status != BlockStatus.APPROVED) {
             throw new IllegalStateException("Block " + blockId + " is already " + status);
         }
         return new PaymentBlock(
             tenantId, blockId, partyId, paymentType, BlockStatus.LIFTED, reason,
-            createdBy, createdAt, expiresAt, approvedBy, approvedAt, actor, now, blankToNull(liftReason), version + 1
+            createdBy, createdAt, expiresAt, approvedBy, approvedAt, actor, now, blankToNull(liftReason), version + 1,
+            names.liftedBy(actorName)
         );
     }
 
