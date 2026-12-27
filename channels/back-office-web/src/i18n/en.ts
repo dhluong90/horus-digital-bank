@@ -68,6 +68,7 @@ export const en = {
   'signin.note': 'One sign-in. Every action is kept in one audit trail.',
   'signin.expired': 'Your session ended. What you had not sent is lost. Sign in again.',
   'signin.expiredPending': 'Your session ended. What you had not sent is lost. Check whether your last request arrived. Sign in again.',
+  'signin.failed': 'Sign-in did not work. Try again.',
   'signin.ended': 'You signed out in another tab, or someone else signed in there. Sign in again.',
 
   // four eyes

@@ -106,10 +106,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
         setState({ status: 'signedOut' });
-      } catch (e) {
+      } catch {
         forgetSignIn();
         history.replaceState(null, '', '/');
-        if (live) setState({ status: 'signedOut', message: e instanceof Error ? e.message : String(e) });
+        // The reason stays out of the page: it may come from the address. One sentence of ours says it.
+        if (live) setState({ status: 'signedOut', message: 'failed' });
       }
     })();
     return () => {

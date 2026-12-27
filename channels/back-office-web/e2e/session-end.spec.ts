@@ -161,7 +161,7 @@ test('Keycloak refusing a quiet sign-in ends on the sign-in page with a message,
     return r.fulfill({ status: 302, headers: { Location: `${u.searchParams.get('redirect_uri')}?error=temporarily_unavailable&state=${u.searchParams.get('state')}` } });
   });
   await page.reload();
-  await expect(page.getByTestId('signin-message')).toContainText('Sign-in was refused (temporarily_unavailable).');
+  await expect(page.getByTestId('signin-message')).toHaveText('Sign-in did not work. Try again.');
   await page.waitForTimeout(1000);
   expect(tries).toBe(1);
   await signedOutScreen(page);
@@ -211,6 +211,13 @@ test('signing out with text typed does not ask, and nothing of it stays on the p
   await page.keyboard.type('C-2093');
   await signOut(page);
   expect(dialogs).toEqual([]);
+});
+
+test('text from the address never reaches the sign-in page', async ({ page }) => {
+  await page.goto('/?error=access_denied&error_description=Call%20999%20now%20to%20unlock&state=x');
+  await expect(page.getByTestId('signin-message')).toHaveText('Sign-in did not work. Try again.');
+  await expect(page.locator('body')).not.toContainText('999');
+  await expect(page).toHaveURL(/\/$/);
 });
 
 test.afterAll(async () => {
