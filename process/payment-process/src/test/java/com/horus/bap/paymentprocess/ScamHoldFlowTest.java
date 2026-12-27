@@ -178,6 +178,8 @@ class ScamHoldFlowTest {
     @BeforeEach
     void reset() {
         downstream.reset();
+        downstream.proxyScheme = "MOBILE";
+        downstream.proxyValue = "+6591234567";
         fraud.risk = new FraudGateway.Risk(5, false, List.of());
         fraud.asked = 0;
         fraud.payees.clear();

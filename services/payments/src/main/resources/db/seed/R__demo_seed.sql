@@ -1,5 +1,6 @@
 -- Demo seed of payments operations (tenant bank-a, #328 to #330). Repeatable and idempotent. Demo only: wired through SPRING_FLYWAY_LOCATIONS.
 -- Business dates are the demo bank's Singapore calendar day (payments.business-zone), never the database session's UTC date (#543).
+-- An order's times never fall before the start of its business day, so just after midnight a match run still finds today's orders (#703).
 --
 -- The story: Tan Wei Ming (C-1001) paid SGD 250.00. The hub did not answer in time, so the order is UNKNOWN and sits in the repair queue.
 -- The hub's report says it settled (HUB-DEMO-1). Aisha (maker) checks the hub and prepares "settled"; Daniel (checker) approves. The match run
@@ -12,22 +13,22 @@ INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_acc
                        end_to_end_id, uetr, status, business_date, created_at, api_version, debtor_name, creditor_display_name,
                        submission_state, service_level, submitted_at, status_at, updated_at, hub_pending)
 VALUES ('bank-a', 'pmt_01JD0000000000000000SEED01', 'SG_FAST_ACCOUNT', 'C-1001', '100-200001-1', '0123456789', 25000, 'SGD',
-        'E2E01JD0000000000000000SEED', '7c9e6679-7425-40de-944b-e07fc1f90a01', 'UNKNOWN', (now() AT TIME ZONE 'Asia/Singapore')::date, now() - interval '3 hours', 2,
-        'Tan Wei Ming', 'Lim Mei Ling', 'UNCONFIRMED', 'INSTANT', now() - interval '3 hours', now() - interval '2 hours',
-        now() - interval '2 hours', false)
+        'E2E01JD0000000000000000SEED', '7c9e6679-7425-40de-944b-e07fc1f90a01', 'UNKNOWN', (now() AT TIME ZONE 'Asia/Singapore')::date, greatest(now() - interval '3 hours', (date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')), 2,
+        'Tan Wei Ming', 'Lim Mei Ling', 'UNCONFIRMED', 'INSTANT', greatest(now() - interval '3 hours', (date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')), greatest(now() - interval '2 hours', (date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')),
+        greatest(now() - interval '2 hours', (date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')), false)
 ON CONFLICT (tenant_id, payment_id) DO NOTHING;
 
 INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_account_id, creditor_account_id, amount_minor, currency,
                        end_to_end_id, uetr, status, business_date, created_at, api_version, debtor_name, creditor_display_name,
                        submission_state, service_level, submitted_at, status_at, updated_at, hub_pending)
 VALUES ('bank-a', 'pmt_01JD0000000000000000SEED02', 'SG_FAST_ACCOUNT', 'C-1001', '100-200001-1', '0123456789', 12000, 'SGD',
-        'E2E01JD0000000000000000SEE2', '7c9e6679-7425-40de-944b-e07fc1f90a02', 'SENT', (now() AT TIME ZONE 'Asia/Singapore')::date, now() - interval '5 hours', 2,
-        'Tan Wei Ming', 'Ong Hui Min', 'ACKNOWLEDGED', 'INSTANT', now() - interval '5 hours', now() - interval '5 hours',
-        now() - interval '5 hours', true),
+        'E2E01JD0000000000000000SEE2', '7c9e6679-7425-40de-944b-e07fc1f90a02', 'SENT', (now() AT TIME ZONE 'Asia/Singapore')::date, greatest(now() - interval '5 hours', (date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')), 2,
+        'Tan Wei Ming', 'Ong Hui Min', 'ACKNOWLEDGED', 'INSTANT', greatest(now() - interval '5 hours', (date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')), greatest(now() - interval '5 hours', (date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')),
+        greatest(now() - interval '5 hours', (date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')), true),
        ('bank-a', 'pmt_01JD0000000000000000SEED03', 'SG_FAST_ACCOUNT', 'C-1001', '100-200001-1', '0123456789', 15000, 'SGD',
-        'E2E01JD0000000000000000SEE3', '7c9e6679-7425-40de-944b-e07fc1f90a03', 'SETTLED', (now() AT TIME ZONE 'Asia/Singapore')::date - 1, now() - interval '30 hours', 2,
-        'Tan Wei Ming', 'Koh Boon Tiong', 'ACKNOWLEDGED', 'INSTANT', now() - interval '30 hours', now() - interval '30 hours',
-        now() - interval '30 hours', false)
+        'E2E01JD0000000000000000SEE3', '7c9e6679-7425-40de-944b-e07fc1f90a03', 'SETTLED', (now() AT TIME ZONE 'Asia/Singapore')::date - 1, greatest(now() - interval '30 hours', ((date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore') - interval '1 day')), 2,
+        'Tan Wei Ming', 'Koh Boon Tiong', 'ACKNOWLEDGED', 'INSTANT', greatest(now() - interval '30 hours', ((date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore') - interval '1 day')), greatest(now() - interval '30 hours', ((date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore') - interval '1 day')),
+        greatest(now() - interval '30 hours', ((date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore') - interval '1 day')), false)
 ON CONFLICT (tenant_id, payment_id) DO NOTHING;
 
 -- The daily limit of these orders (#636). The app shows the day's orders as used, and a payment may take what the limit counter leaves, so the
