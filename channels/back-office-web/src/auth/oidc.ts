@@ -38,6 +38,8 @@ const redirectUri = () => `${location.origin}/`;
 export async function startSignIn(cfg: AppConfig, quiet = false): Promise<void> {
   const verifier = randomText(48);
   const state = randomText(16);
+  // A sign-out that never finished must not make the next sign-in look like its return.
+  sessionStorage.removeItem(SIGNING_OUT_KEY);
   sessionStorage.setItem(VERIFIER_KEY, verifier);
   sessionStorage.setItem(STATE_KEY, state);
   sessionStorage.setItem(RETURN_KEY, location.pathname + location.search);

@@ -165,11 +165,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (over()) end('expired');
     };
     const timer = window.setTimeout(check, Math.max(0, life.ms - (performance.now() - life.tab)));
+    // A computer that slept can leave the page on screen with no event: look at both clocks every few seconds.
+    const poll = window.setInterval(check, 5_000);
     const onVisible = () => document.visibilityState === 'visible' && check();
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', check);
     return () => {
       window.clearTimeout(timer);
+      window.clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', check);
     };
