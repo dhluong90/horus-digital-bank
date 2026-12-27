@@ -70,9 +70,9 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
             </div>
             <div className="amtcard">
               <div>
-                <b>{p.payeeName ?? methodLabel(p.paymentType)}</b>
+                <b>{p.payeeName ?? methodLabel(p)}</b>
                 <span>
-                  {methodLabel(p.paymentType)} · {when(p.settledAt ?? p.createdAt)}
+                  {methodLabel(p)} · {when(p.settledAt ?? p.createdAt)}
                 </span>
               </div>
               {p.amount ? (
@@ -188,9 +188,9 @@ export function RecallCaseView({ paymentId, known, onBack, onPayment, onDone }: 
             {p ? (
               <div className="amtcard">
                 <div>
-                  <b>{p.payeeName ?? methodLabel(p.paymentType)}</b>
+                  <b>{p.payeeName ?? methodLabel(p)}</b>
                   <span>
-                    {methodLabel(p.paymentType)} · {when(p.settledAt ?? p.createdAt)}
+                    {methodLabel(p)} · {when(p.settledAt ?? p.createdAt)}
                   </span>
                 </div>
                 {p.amount ? (

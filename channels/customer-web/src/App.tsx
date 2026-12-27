@@ -18,7 +18,6 @@ import { PayBill } from './features/bills/PayBill';
 import { Upcoming } from './features/schedule/Upcoming';
 import { DirectDebits } from './features/giro/DirectDebits';
 import { useDirectDebits } from './api/giroApi';
-import { giroEnabled } from './config';
 import { Overseas } from './features/overseas/Overseas';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
@@ -58,11 +57,14 @@ function Signed() {
   const [tab, setTab] = useState<Tab>('home');
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [payTarget, setPayTarget] = useState<Payee | null>(null);
+  // A type the bank added by configuration: PayNow opens under the bank's name and pays with that type (#682).
+  const [payType, setPayType] = useState<{ type: string; name: string } | null>(null);
   const [subview, setSubview] = useState(false);
   const signOut = useSignOut();
   const held = useHeldPayments();
   const methods = usePayMethods();
-  const giro = giroEnabled();
+  // Direct debits follow the bank's methods list (#681): no row and no call when the bank does not offer them.
+  const giro = methods.data?.directDebits === true;
   const directDebits = useDirectDebits(giro);
 
   const accounts = home.data?.accounts ?? [];
@@ -72,6 +74,7 @@ function Signed() {
     void qc.invalidateQueries({ queryKey: heldKey });
     setOverlay(null);
     setPayTarget(null);
+    setPayType(null);
     setTab('home');
   };
 
@@ -82,7 +85,7 @@ function Signed() {
     return <PayAccount accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if ((overlay === 'paynow' || overlay === 'qr') && accounts.length >= 1) {
-    return <PayProxy mode={overlay === 'qr' ? 'qr' : 'proxy'} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <PayProxy mode={overlay === 'qr' ? 'qr' : 'proxy'} paymentType={overlay === 'paynow' ? payType : null} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'moneylock' && accounts.length >= 1) {
     return <MoneyLock accounts={accounts} onExit={close} />;
@@ -117,7 +120,11 @@ function Signed() {
   };
   const onHub = (a: HubAction) => {
     setPayTarget(null);
-    if (a === 'payees') setTab('payees');
+    setPayType(null);
+    if (typeof a === 'object') {
+      setPayType(a);
+      setOverlay('paynow');
+    } else if (a === 'payees') setTab('payees');
     else setOverlay(a);
   };
 
@@ -125,7 +132,7 @@ function Signed() {
     <div className="view">
       {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} onAlerts={() => setOverlay('alerts')} held={held.data ?? []} onOpenHeld={() => setTab('activity')} /> : null}
       {tab === 'pay' ? (
-        <PayHub onAction={onHub} methods={methods.data ?? null} loading={methods.isPending} giro={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
+        <PayHub onAction={onHub} methods={methods.data?.methods ?? null} loading={methods.isPending} directDebits={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
       ) : null}
       {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data ?? []} heldLoading={held.isPending} onSubview={setSubview} /> : null}
       {tab === 'payees' ? (

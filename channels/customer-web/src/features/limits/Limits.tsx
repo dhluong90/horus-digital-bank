@@ -29,7 +29,8 @@ const TYPE_LABELS: Record<string, MessageKey> = {
   BILL_PAYMENT: 'limits.type.BILL_PAYMENT',
 };
 /** The payment type as the customer knows it. A type this app has no word for reads "Daily limit"; the code never shows. */
-const nameOf = (l: CustomerLimit) => t(TYPE_LABELS[l.limitType] ?? 'limits.type.other');
+/** The bank's name of a type it added (#682), else the app's words for the limit. */
+const nameOf = (l: CustomerLimit) => l.displayName ?? t(TYPE_LABELS[l.limitType] ?? 'limits.type.other');
 
 /** The figure that governs today: the limit the customer set, else the bank's own maximum. Both are the server's. */
 const shownLimit = (l: CustomerLimit): Money | undefined => l.limit ?? l.bankMaximum;

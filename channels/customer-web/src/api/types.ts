@@ -1,6 +1,5 @@
 import type { components as C } from './generated/customer-bff';
 import type { components as P } from './generated/payments-bff';
-import type { components as G } from './generated/payments-bff-giro';
 
 export type Account = C['schemas']['Account'];
 export type Home = C['schemas']['Home'];
@@ -149,5 +148,5 @@ export type Biller = P['schemas']['Biller'];
 export type BillerFigures = P['schemas']['BillerFigures'];
 export type StandingInstruction = P['schemas']['StandingInstruction'];
 export type Recurrence = P['schemas']['Recurrence'];
-export type DirectDebit = G['schemas']['DirectDebit'];
-export type DirectDebitDebit = G['schemas']['DirectDebitDebit'];
+export type DirectDebit = P['schemas']['DirectDebit'];
+export type DirectDebitDebit = P['schemas']['DirectDebitDebit'];

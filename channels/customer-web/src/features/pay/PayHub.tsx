@@ -8,8 +8,14 @@ type RowId = 'transfer' | 'account' | 'payees' | 'paynow' | 'qr' | 'receive' | '
 
 interface Row {
   id: RowId;
+  /** Unique on the page: the row id, or the payment type for a type the bank added. */
+  key: string;
   icon: IconName;
   title: MessageKey;
+  /** The bank's own name of a type it added by configuration, shown instead of `title`. */
+  name?: string;
+  /** The payment type the row pays with, for a type the bank added by configuration. */
+  payType?: string;
   sub: MessageKey;
   live: boolean;
   /** A row that starts a group draws the group's heading above it. */
@@ -17,16 +23,16 @@ interface Row {
 }
 
 const ROWS: Record<RowId, Row> = {
-  transfer: { id: 'transfer', icon: 'swap', title: 'pay.transfer', sub: 'pay.transfer.sub', live: true },
-  account: { id: 'account', icon: 'send', title: 'pay.account', sub: 'pay.account.sub', live: true },
-  paynow: { id: 'paynow', icon: 'plane', title: 'pay.paynow', sub: 'pay.paynow.sub', live: true },
-  qr: { id: 'qr', icon: 'scan', title: 'pay.qr', sub: 'pay.qr.sub', live: true },
-  payees: { id: 'payees', icon: 'people', title: 'pay.payees', sub: 'pay.payees.sub', live: true },
-  receive: { id: 'receive', icon: 'wallet', title: 'pay.receive', sub: 'pay.receive.sub', live: true },
-  bills: { id: 'bills', icon: 'bill', title: 'pay.bills', sub: 'pay.bills.sub2', live: true },
-  upcoming: { id: 'upcoming', icon: 'clock', title: 'pay.upcoming', sub: 'pay.upcoming.sub', live: true, heading: 'pay.manage' },
-  overseas: { id: 'overseas', icon: 'plane', title: 'pay.overseas', sub: 'pay.overseas.sub', live: true },
-  giro: { id: 'giro', icon: 'wallet', title: 'pay.giro', sub: 'pay.giro.sub', live: true },
+  transfer: { id: 'transfer', key: 'transfer', icon: 'swap', title: 'pay.transfer', sub: 'pay.transfer.sub', live: true },
+  account: { id: 'account', key: 'account', icon: 'send', title: 'pay.account', sub: 'pay.account.sub', live: true },
+  paynow: { id: 'paynow', key: 'paynow', icon: 'plane', title: 'pay.paynow', sub: 'pay.paynow.sub', live: true },
+  qr: { id: 'qr', key: 'qr', icon: 'scan', title: 'pay.qr', sub: 'pay.qr.sub', live: true },
+  payees: { id: 'payees', key: 'payees', icon: 'people', title: 'pay.payees', sub: 'pay.payees.sub', live: true },
+  receive: { id: 'receive', key: 'receive', icon: 'wallet', title: 'pay.receive', sub: 'pay.receive.sub', live: true },
+  bills: { id: 'bills', key: 'bills', icon: 'bill', title: 'pay.bills', sub: 'pay.bills.sub2', live: true },
+  upcoming: { id: 'upcoming', key: 'upcoming', icon: 'clock', title: 'pay.upcoming', sub: 'pay.upcoming.sub', live: true, heading: 'pay.manage' },
+  overseas: { id: 'overseas', key: 'overseas', icon: 'plane', title: 'pay.overseas', sub: 'pay.overseas.sub', live: true },
+  giro: { id: 'giro', key: 'giro', icon: 'wallet', title: 'pay.giro', sub: 'pay.giro.sub', live: true },
 };
 
 /** Which screen draws each channel type the bank can list. A type with no screen here is not shown. */
@@ -39,28 +45,36 @@ const SCREEN_OF_TYPE: Record<string, RowId> = {
   SG_XB_PAYNOW: 'overseas',
 };
 
+/** The screen of each way to pay a type added by configuration can follow (`paidLike`). A type with another value is not shown. */
+const SCREEN_OF_PAID_LIKE: Record<string, RowId> = { PAYNOW_PROXY: 'paynow' };
+
 /** Screens that are not a way to pay: they follow the bank's list. */
 const ALWAYS: RowId[] = ['payees', 'receive', 'bills', 'upcoming'];
 
-export type HubAction = RowId;
+/** A screen to open, or a type the bank added: its screen opens under the bank's name and pays with that type. */
+export type HubAction = RowId | { type: string; name: string };
 
-/** The rows to draw: the bank's methods in the bank's order, then the other screens.
- *  `methods` is null while the list is unknown or could not be read; then every method is offered and the payment itself decides. */
-export function hubRows(methods: readonly PayMethod[] | null, options: { giro?: boolean } = {}): Row[] {
-  const fromBank: Row[] = (methods ?? Object.keys(SCREEN_OF_TYPE).map((type) => ({ type, available: true })))
-    .flatMap((m) => {
-      const id = SCREEN_OF_TYPE[m.type];
-      const row = id ? ROWS[id] : undefined;
-      return row ? [m.available ? row : { ...row, live: false, sub: 'pay.unavailable' as MessageKey }] : [];
-    });
-  // Direct debits are offered only when the feature is switched on (it follows a contract still in review).
+function rowOf(m: PayMethod): Row | undefined {
+  const known = SCREEN_OF_TYPE[m.type];
+  if (known) return ROWS[known];
+  const like = m.paidLike ? SCREEN_OF_PAID_LIKE[m.paidLike] : undefined;
+  return like && m.displayName ? { ...ROWS[like], key: m.type, name: m.displayName, payType: m.type } : undefined;
+}
+
+/** The rows to draw: the bank's methods in the bank's order, then the other screens, then direct debits when the bank offers them.
+ *  `methods` is null while the list is unknown or could not be read; then every built-in method is offered and the payment itself decides. */
+export function hubRows(methods: readonly PayMethod[] | null, options: { directDebits?: boolean } = {}): Row[] {
+  const fromBank: Row[] = (methods ?? Object.keys(SCREEN_OF_TYPE).map((type) => ({ type, available: true }))).flatMap((m) => {
+    const row = rowOf(m);
+    return row ? [m.available ? row : { ...row, live: false, sub: 'pay.unavailable' as MessageKey }] : [];
+  });
   // Two payment types draw one screen: the row appears once, at the first of them.
-  const once = fromBank.filter((r, i) => fromBank.findIndex((x) => x.id === r.id) === i);
-  return [...once, ...ALWAYS.map((id) => ROWS[id]), ...(options.giro ? [ROWS.giro] : [])];
+  const once = fromBank.filter((r, i) => fromBank.findIndex((x) => x.key === r.key) === i);
+  return [...once, ...ALWAYS.map((id) => ROWS[id]), ...(options.directDebits ? [ROWS.giro] : [])];
 }
 
 /** A row that is not available is plain muted text: no tag, no chevron, nothing to tap. */
-export function PayHub({ onAction, methods, loading = false, giro = false, giroWaiting = 0 }: { onAction: (a: HubAction) => void; methods: readonly PayMethod[] | null; loading?: boolean; giro?: boolean; giroWaiting?: number }) {
+export function PayHub({ onAction, methods, loading = false, directDebits = false, giroWaiting = 0 }: { onAction: (a: HubAction) => void; methods: readonly PayMethod[] | null; loading?: boolean; directDebits?: boolean; giroWaiting?: number }) {
   if (loading) {
     return (
       <JourneyView title={t('pay.title')} root>
@@ -82,15 +96,15 @@ export function PayHub({ onAction, methods, loading = false, giro = false, giroW
   return (
     <JourneyView title={t('pay.title')} root>
       <div className="prows">
-        {hubRows(methods, { giro }).map((r) => (
-          <Fragment key={r.id}>
+        {hubRows(methods, { directDebits }).map((r) => (
+          <Fragment key={r.key}>
             {r.heading ? <h2 className="sec-h">{t(r.heading)}</h2> : null}
-            <button type="button" className="prow" disabled={!r.live} onClick={r.live ? () => onAction(r.id) : undefined}>
+            <button type="button" className="prow" disabled={!r.live} onClick={r.live ? () => onAction(r.payType && r.name ? { type: r.payType, name: r.name } : r.id) : undefined}>
               <span className="ic-arch">
                 <Icon name={r.icon} />
               </span>
               <span className="tx">
-                <b>{t(r.title)}</b>
+                <b>{r.name ?? t(r.title)}</b>
                 <span>{r.id === 'giro' && giroWaiting > 0 ? t('pay.giro.waiting', { count: String(giroWaiting) }) : t(r.sub)}</span>
               </span>
               {r.live ? <Icon name="chev" /> : null}

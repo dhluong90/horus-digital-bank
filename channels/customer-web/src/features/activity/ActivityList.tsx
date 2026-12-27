@@ -144,8 +144,8 @@ function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => v
           <Icon name="clock" />
         </span>
         <span className="m">
-          <span className="t">{payment.payeeName ?? methodLabel(payment.paymentType)}</span>
-          <span className="s">{t('activity.line.progress', { what: payment.progress.headline || methodLabel(payment.paymentType), time: clock(payment.createdAt) })}</span>
+          <span className="t">{payment.payeeName ?? methodLabel(payment)}</span>
+          <span className="s">{t('activity.line.progress', { what: payment.progress.headline || methodLabel(payment), time: clock(payment.createdAt) })}</span>
         </span>
         <span className="v">{out ? formatMoney(out) : ''}</span>
       </button>
@@ -163,7 +163,7 @@ function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: st
   const { icon, tone } = iconOf(entry);
   const p = entry.payment;
   const name = p?.payeeName ?? entry.counterpartyNameMasked ?? entry.description ?? t('activity.bank');
-  const what = p ? methodLabel(p.paymentType) : entry.counterpartyNameMasked && entry.description ? entry.description : t(entry.direction === 'CREDIT' ? 'activity.in' : 'activity.out');
+  const what = p ? methodLabel(p) : entry.counterpartyNameMasked && entry.description ? entry.description : t(entry.direction === 'CREDIT' ? 'activity.in' : 'activity.out');
   const open = () => {
     if (p) onOpen({ kind: 'payment', paymentId: p.paymentId });
     else if (entry.reference) onOpen({ kind: 'entry', accountId, reference: entry.reference });

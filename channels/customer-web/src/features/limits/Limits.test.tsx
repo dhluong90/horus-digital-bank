@@ -34,6 +34,12 @@ const renderIt = () => render(<QueryClientProvider client={new QueryClient({ def
 const key = (d: string) => userEvent.click(screen.getByRole('button', { name: d }));
 
 describe('Limits screens', () => {
+  it('names a limit of a type the bank added by configuration with the bank\'s name (#682)', async () => {
+    current = paynow({ limitType: 'SG_FAMILY_ALLOWANCE', displayName: 'Family allowance' });
+    renderIt();
+    expect(await screen.findByRole('button', { name: /Family allowance/ })).toHaveTextContent('S$2,000.00');
+  });
+
   it('lists each limit with what is used, and a waiting raise, as the server gives them', async () => {
     current = paynow({ pendingLimit: sgd(300000), pendingEffectiveAt: '2026-12-16T12:42:00Z' });
     renderIt();

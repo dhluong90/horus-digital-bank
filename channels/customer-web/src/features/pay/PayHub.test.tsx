@@ -3,10 +3,10 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { shippedMethods } from '../../../e2e/shipped-methods.mjs';
+import { shippedMethodList, shippedMethods } from '../../../e2e/shipped-methods.mjs';
 import { PayHub, hubRows } from './PayHub';
 
-const ids = (m: Parameters<typeof hubRows>[0]) => hubRows(m).map((r) => r.id);
+const ids = (m: Parameters<typeof hubRows>[0], directDebits = false) => hubRows(m, { directDebits }).map((r) => r.key);
 
 afterEach(cleanup);
 
@@ -40,9 +40,30 @@ describe('PayHub reads the ways to pay from the bank', () => {
     expect(rows.filter((id) => id === 'overseas')).toHaveLength(1);
   });
 
-  it('offers direct debits only when the feature is on', () => {
-    expect(hubRows(null).map((r) => r.id)).not.toContain('giro');
-    expect(hubRows(null, { giro: true }).map((r) => r.id).at(-1)).toBe('giro');
+  it('offers direct debits only when the bank says it offers them (#681)', () => {
+    expect(ids([], true).at(-1)).toBe('giro');
+    expect(ids([], false)).not.toContain('giro');
+    // A list that could not be read says nothing about direct debits.
+    expect(ids(null)).not.toContain('giro');
+  });
+
+  it('shows a type the bank added under its own name and opens PayNow with that type (#682)', async () => {
+    const onAction = vi.fn();
+    render(<PayHub onAction={onAction} methods={[{ type: 'PAYNOW_PROXY', available: true }, { type: 'CHILD_BONUS', available: true, displayName: 'Child bonus', paidLike: 'PAYNOW_PROXY' }]} />);
+    await userEvent.click(screen.getByRole('button', { name: /child bonus/i }));
+    expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: 'CHILD_BONUS', name: 'Child bonus' });
+  });
+
+  it('hides a type the bank added when the app does not know how it is paid (#682)', () => {
+    expect(ids([{ type: 'CHILD_BONUS', available: true, displayName: 'Child bonus', paidLike: 'CARD_PUSH' }])).toEqual(ids([]));
+    expect(ids([{ type: 'CHILD_BONUS', available: true, paidLike: 'PAYNOW_PROXY' }])).toEqual(ids([]));
+  });
+
+  it('shows a type the bank added and switched off as plain text, under its own name', () => {
+    render(<PayHub onAction={() => {}} methods={[{ type: 'CHILD_BONUS', available: false, displayName: 'Child bonus', paidLike: 'PAYNOW_PROXY' }]} />);
+    const row = screen.getByRole('button', { name: /child bonus/i });
+    expect(row).toBeDisabled();
+    expect(row).toHaveTextContent('Not available at your bank');
   });
 
   it('shows no method while the list is loading', () => {
@@ -52,16 +73,32 @@ describe('PayHub reads the ways to pay from the bank', () => {
 });
 
 describe('PayHub with the ways to pay the bank ships (#680)', () => {
-  const shipped = shippedMethods(readFileSync(resolve(process.cwd(), '../../experience/payments-bff/src/main/resources/application.yml'), 'utf8'));
+  const yaml = readFileSync(resolve(process.cwd(), '../../experience/payments-bff/src/main/resources/application.yml'), 'utf8');
+  const shipped = shippedMethods(yaml);
+  const list = shippedMethodList(yaml);
   // Types that are offered but have no screen in this app, each with its reason.
-  const NO_SCREEN: Record<string, string> = { FAMILY_ALLOWANCE: 'added by configuration to show a new type (#340); it is paid through the API' };
+  const NO_SCREEN: Record<string, string> = {};
   const screenRows = (type: string) => ids([{ type, available: true }]).filter((id) => !ids([]).includes(id));
 
-  it('draws one Overseas row, after the ways to pay in Singapore', () => {
-    expect(ids(shipped.map((type) => ({ type, available: true })))).toEqual(['transfer', 'account', 'paynow', 'qr', 'overseas', 'payees', 'receive', 'bills', 'upcoming']);
+  it('draws one Overseas row, after the ways to pay in Singapore, then Family allowance and direct debits', () => {
+    expect(ids(list.data, list.directDebits)).toEqual(['transfer', 'account', 'paynow', 'qr', 'overseas', 'FAMILY_ALLOWANCE', 'payees', 'receive', 'bills', 'upcoming', 'giro']);
   });
 
   it('has a screen for every type, or a reason why not', () => {
-    expect(shipped.filter((type) => screenRows(type).length === 0)).toEqual(Object.keys(NO_SCREEN));
+    const screens = (type: string) => ids(list.data.filter((m) => m.type === type)).filter((id) => !ids([]).includes(id));
+    expect(shipped.filter((type) => screens(type).length === 0)).toEqual(Object.keys(NO_SCREEN));
+    expect(screenRows('OWN_TRANSFER')).toEqual(['transfer']);
+  });
+
+  it('shows a type added by configuration only, with no change to the app (#682)', () => {
+    // Add a type the way the how-to guide says: a channel type, a proxy type and its name.
+    const added = yaml
+      .replace(/^( {4}channel-types:[^\n]*\n)/m, '$1      CHILD_BONUS: SG_CHILD_BONUS\n')
+      .replace(/^( {4}proxy-types: \[)/m, '$1CHILD_BONUS, ')
+      .replace(/^( {4}names:[^\n]*\n)/m, '$1      CHILD_BONUS: Child bonus\n');
+    const more = shippedMethodList(added);
+    render(<PayHub onAction={() => {}} methods={more.data} />);
+    expect(screen.getByRole('button', { name: /child bonus/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /family allowance/i })).toBeEnabled();
   });
 });

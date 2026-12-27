@@ -15,6 +15,8 @@ export interface ActPayment {
   status: string;
   pending: boolean;
   paymentType?: string;
+  /** The bank's own name of a type it added by configuration (#682). */
+  paymentTypeName?: string;
   payeeName?: string;
   reference?: string;
   amount?: Money;
@@ -110,6 +112,7 @@ export function parsePayment(v: unknown): ActPayment | undefined {
     status,
     pending: p['pending'] === true,
     paymentType: str(p['paymentType']),
+    paymentTypeName: str(p['paymentTypeName']),
     payeeName: str(p['payeeName']),
     reference: str(p['reference']),
     amount: money(p['amount']),

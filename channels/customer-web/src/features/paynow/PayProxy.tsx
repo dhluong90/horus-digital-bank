@@ -24,6 +24,8 @@ export type Mode = 'proxy' | 'qr';
 
 interface Props {
   mode: Mode;
+  /** A type the bank added by configuration that is paid like PayNow: its name titles the screens and its type is sent (#682). */
+  paymentType?: { type: string; name: string } | null | undefined;
   accounts: ReadonlyArray<Account>;
   /** A saved PayNow payee: the name check runs at once. */
   payee?: Payee | null | undefined;
@@ -38,7 +40,9 @@ const METHOD_OF_TYPE: Record<string, ProxyMethod> = { MOBILE: 'PAYNOW_MOBILE', N
 const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED', 'PROXY_LOOKUP_EXPIRED'];
 
 /** Pay a PayNow proxy or a scanned QR: check the name, then amount, review and pay; the server confirms the lookup. */
-export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+  const configured = mode === 'proxy' ? (paymentType ?? null) : null;
+  const title = configured?.name ?? t(mode === 'qr' ? 'qr.title' : 'pn.title');
   const [from, setFrom] = useSource(accounts);
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>('to');
@@ -138,6 +142,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
         />
       ) : (
         <ProxyEntry
+          title={title}
           draft={draft}
           onDraft={(d) => {
             setDraft(d);
@@ -151,7 +156,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
     case 'name':
       return (
         <div className="view">
-          <AppBar title={t(mode === 'qr' ? 'qr.title' : 'pn.title')} onBack={payee ? onExit : () => setStep('to')} />
+          <AppBar title={title} onBack={payee ? onExit : () => setStep('to')} />
           <div className="content">
             <div className="caps accent fieldlbl">{t(mode === 'qr' ? 'qr.merchant' : 'pn.registeredTo')}</div>
             <div className="namecard">
@@ -207,6 +212,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
           name={shownName}
           masked={lookup.proxyValueMasked}
           mode={mode}
+          paymentType={configured?.type ?? (mode === 'qr' ? 'SGQR' : 'PAYNOW_PROXY')}
           amount={amount}
           reference={qr?.reference}
           lookup={lookup}
@@ -275,6 +281,7 @@ function Review(props: {
   name: string;
   masked: string;
   mode: Mode;
+  paymentType: string;
   amount: { currency: string; amountMinor: number };
   reference: string | undefined;
   lookup: ProxyLookup;
@@ -302,7 +309,7 @@ function Review(props: {
       {
         idempotencyKey: key,
         body: {
-          type: props.mode === 'qr' ? 'SGQR' : 'PAYNOW_PROXY',
+          type: props.paymentType,
           fromAccountId: from.accountId,
           lookupId: lookup.lookupId,
           amount,

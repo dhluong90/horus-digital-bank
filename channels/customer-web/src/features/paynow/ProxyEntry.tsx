@@ -26,14 +26,14 @@ function formatOk(d: ProxyDraft): boolean {
 
 const group = (digits: string) => (digits.length > 4 ? `${digits.slice(0, 4)} ${digits.slice(4)}` : digits);
 
-export function ProxyEntry(props: { draft: ProxyDraft; onDraft: (d: ProxyDraft) => void; checking: boolean; onBack: () => void; onNext: () => void }) {
+export function ProxyEntry(props: { title: string; draft: ProxyDraft; onDraft: (d: ProxyDraft) => void; checking: boolean; onBack: () => void; onNext: () => void }) {
   const { draft } = props;
   const type = TYPES.find((x) => x.method === draft.method) ?? TYPES[0]!;
   const mobile = draft.method === 'PAYNOW_MOBILE';
   const ok = formatOk(draft);
   return (
     <div className="view">
-      <AppBar title={t('pn.title')} onBack={props.onBack} />
+      <AppBar title={props.title} onBack={props.onBack} />
       <form
         className="content"
         onSubmit={(e) => {

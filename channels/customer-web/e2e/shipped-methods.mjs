@@ -6,3 +6,19 @@ export function shippedMethods(yaml) {
   if (types.length === 0) throw new Error('payments-bff.methods.channel-types was not found in application.yml');
   return types;
 }
+
+/**
+ * The answer payments-bff gives to GET /v1/payments/methods with this configuration, every type available: the bank's name and
+ * the way it is paid for each of `proxy-types` (`names`), and whether it offers direct debits (`direct-debits`).
+ * @param {string} yaml the text of the payments-bff application.yml
+ * @returns {{ data: { type: string, available: boolean, displayName?: string, paidLike?: string }[], directDebits: boolean }}
+ */
+export function shippedMethodList(yaml) {
+  const methods = /^ {2}methods:[^\n]*\n((?:(?: {4}[^\n]*)?\n)+)/m.exec(yaml)?.[1] ?? '';
+  const proxy = (/^ {4}proxy-types:\s*\[([^\]]*)\]/m.exec(methods)?.[1] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const namesBlock = /^ {4}names:[^\n]*\n((?: {6}[^\n]*\n)+)/m.exec(methods)?.[1] ?? '';
+  const names = Object.fromEntries([...namesBlock.matchAll(/^ {6}([A-Z0-9_]+):\s*(.+?)\s*$/gm)].map((m) => [m[1], m[2]]));
+  const directDebits = /^ {4}direct-debits:\s*(true|false)\b/m.exec(methods)?.[1] === 'true';
+  const data = shippedMethods(yaml).map((type) => ({ type, available: true, ...(proxy.includes(type) ? { displayName: names[type], paidLike: 'PAYNOW_PROXY' } : {}) }));
+  return { data, directDebits };
+}

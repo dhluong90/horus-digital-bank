@@ -5,8 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { ActivityHub } from './ActivityHub';
-import { payerNoteOf } from '../../api/activityApi';
-import { groupByDay, signed } from './format';
+import { parsePayment, parseReceipt, payerNoteOf } from '../../api/activityApi';
+import { groupByDay, methodLabel, signed } from './format';
 
 const PMT = `pmt_${'7'.padStart(26, '0')}`;
 const sgd = (amountMinor: number) => ({ currency: 'SGD', amountMinor });
@@ -125,5 +125,19 @@ describe('words and money', () => {
       new Date('2026-12-15T13:00:00Z'),
     );
     expect(g.map((x) => x.label)).toEqual(['Today', 'Yesterday']);
+  });
+});
+
+describe('a payment type the bank added by configuration (#682)', () => {
+  const family = { ...payment, paymentType: 'SG_FAMILY_ALLOWANCE', paymentTypeName: 'Family allowance' };
+
+  it('reads under the bank\'s name in Activity and on the receipt', () => {
+    expect(methodLabel(parsePayment(family))).toBe('Family allowance');
+    expect(methodLabel(parseReceipt({ payment: family, fromAccountId: '100-1' })?.payment)).toBe('Family allowance');
+  });
+
+  it('a type with no name from the bank reads as a plain payment, and a known one keeps the app\'s words', () => {
+    expect(methodLabel(parsePayment({ ...payment, paymentType: 'SG_FAMILY_ALLOWANCE' }))).toBe('Payment');
+    expect(methodLabel(parsePayment(payment))).toBe('PayNow');
   });
 });
