@@ -260,6 +260,7 @@ export const en = {
   'err.server.body': 'Try again in a moment.',
   'err.nameFailed.title': 'We could not check the name',
   'err.nameFailed.body': 'Try again in a moment.',
+  'err.nameFailed.notSent': 'Nothing was sent. Try again in a moment.',
   'err.tooMany.title': 'Too many tries',
   'err.tooMany.lead': 'This try did not go through.',
   'err.tooMany.wait': 'Wait a few minutes, then try again.',
