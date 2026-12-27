@@ -282,6 +282,16 @@ class ControlServiceTest {
                 e -> assertThat(e.code()).isEqualTo("VALIDATION_FAILED"));
     }
 
+    @Test
+    void aLimitUnderAnHourIsNamedInSeconds() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-29T01:00:00Z"));
+        ControlService service = new ControlService(new InMemoryControlStore(clock), new RecordingEvents(), clock, () -> "1",
+            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()), Duration.ofMinutes(30));
+        assertThatThrownBy(() -> service.createBlock(new CreateBlock("bank-a", "C-1001", null, "Lost phone", clock.instant().plusSeconds(1801),
+            "op-maker", "c-1"))).isInstanceOfSatisfying(ProblemException.class,
+                e -> assertThat(e.violations().toString()).contains("at most 1800 seconds away"));
+    }
+
     private static CreateBlock asks(Long lapseAfterSeconds) {
         return new CreateBlock("bank-a", "C-1001", null, "Lost phone", null, "op-maker", "c-1", null, null, lapseAfterSeconds);
     }

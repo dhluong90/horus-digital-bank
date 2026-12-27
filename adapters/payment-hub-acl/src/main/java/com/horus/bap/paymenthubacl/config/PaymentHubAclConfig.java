@@ -6,6 +6,7 @@ import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.paymenthubacl.adapter.out.outbox.OutboxHubEvents;
 import com.horus.bap.paymenthubacl.adapter.out.persistence.JdbcAnswerStore;
 import com.horus.bap.paymenthubacl.adapter.out.persistence.JdbcMessageLog;
+import com.horus.bap.commons.web.ServiceTokenLimits;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymenthubacl.adapter.out.simulated.AdvanceableClock;
 import com.horus.bap.paymenthubacl.adapter.out.simulated.RestSimulatedCoreLink;
@@ -24,6 +25,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -51,13 +53,15 @@ class PaymentHubAclConfig {
     @Bean
     @Profile(SimulatorGuard.PROFILE)
     @ConditionalOnProperty(prefix = "acl.payment-hub.simulated.core-link", name = "enabled", havingValue = "true")
-    SimulatedCoreLink restSimulatedCoreLink(SimulatedHubProperties props, ObjectProvider<RestClient.Builder> builders, Clock clock) {
+    SimulatedCoreLink restSimulatedCoreLink(SimulatedHubProperties props, ObjectProvider<RestClient.Builder> builders, Clock clock,
+                                         Environment env) {
         RestClient.Builder builder = builders.getIfAvailable(RestClient::builder);
         SimulatedHubProperties.CoreLink link = props.coreLink();
         if (link.baseUrl() == null || link.baseUrl().isBlank()) {
             throw new IllegalStateException("acl.payment-hub.simulated.core-link.base-url is required when the core link is on");
         }
-        ServiceTokenProvider tokens = new ServiceTokenProvider(link.tokenUri(), link.clientId(), link.clientSecret(), builder.clone(), clock);
+        ServiceTokenProvider tokens = new ServiceTokenProvider(link.tokenUri(), link.clientId(), link.clientSecret(), builder.clone(), clock,
+                ServiceTokenLimits.from(env));
         return new RestSimulatedCoreLink(builder.clone(), link.baseUrl(), link.timeout(), tokens);
     }
 

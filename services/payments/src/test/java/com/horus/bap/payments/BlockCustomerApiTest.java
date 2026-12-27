@@ -381,6 +381,7 @@ class BlockCustomerApiTest {
             }
         }
         assertThat(rows("pay_payment_block")).isZero();
+        assertThat(rows("pay_customer_lookup_audit")).isZero(); // refused before the customer was looked up
 
         // Nothing asked for is the bank's 24 hours. The longest time is allowed both ways, and the customer route has no field for an end time.
         old("ok-1", "{\"partyId\":\"C-1002\",\"reason\":\"Scam alert\",\"lapseAfterSeconds\":" + limit + "}").andExpect(status().isCreated());

@@ -4,6 +4,7 @@ import com.horus.bap.commons.events.Outbox;
 import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.Ulid;
+import com.horus.bap.commons.web.ServiceTokenLimits;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.customer.adapter.out.iam.IamProperties;
 import com.horus.bap.customer.adapter.out.iam.RestPayeeStepUp;
@@ -36,6 +37,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -101,8 +103,9 @@ class CustomerConfig {
 
     /** The token of client customer-svc, used only to spend a customer's step-up at iam. */
     @Bean
-    PayeeStepUp payeeStepUp(IamProperties p, Clock clock, ObjectMapper json) {
-        ServiceTokenProvider tokens = new ServiceTokenProvider(p.tokenUri(), p.clientId(), p.clientSecret(), RestClient.builder(), clock);
+    PayeeStepUp payeeStepUp(IamProperties p, Clock clock, ObjectMapper json, Environment env) {
+        ServiceTokenProvider tokens = new ServiceTokenProvider(p.tokenUri(), p.clientId(), p.clientSecret(), RestClient.builder(), clock,
+                ServiceTokenLimits.from(env));
         return new RestPayeeStepUp(RestClient.builder(), p.url(), p.connectTimeout(), p.readTimeout(), tokens, json);
     }
 
