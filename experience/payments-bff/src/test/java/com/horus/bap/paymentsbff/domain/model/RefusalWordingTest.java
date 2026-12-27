@@ -24,6 +24,13 @@ class RefusalWordingTest {
                 .isEqualTo("The name check timed out. Nothing was sent. Check the name again.");
     }
 
+    /** #716: a payment not confirmed in time is told in the words of the list of payments to confirm. */
+    @Test
+    void aPaymentNotConfirmedInTimeSaysThatTheTimeHasPassed() {
+        assertThat(RefusalWording.forCustomer("STEP_UP_EXPIRED"))
+                .isEqualTo("The time to confirm has passed. No money moved. Start the payment again.");
+    }
+
     @Test
     void anUnknownCodeGetsTheGenericText() {
         assertThat(RefusalWording.forCustomer("SOMETHING_NEW")).isEqualTo(RefusalWording.GENERIC);
