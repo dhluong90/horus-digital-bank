@@ -350,7 +350,7 @@ class OpsApiTest {
         for (String verb : List.of("approve", "reject")) {
             mvc.perform(post("/api/v1/repair-cases/" + caseId() + ":" + verb).with(daniel()).header("Idempotency-Key", "empty-" + verb)
                     .header("If-Match", "").contentType(MediaType.APPLICATION_JSON).content(verb.equals("approve") ? "{}" : "{\"reason\":\"empty version\"}"))
-                    .andExpect(status().isPreconditionRequired()).andExpect(openApi().isValid(SPEC));
+                    .andExpect(status().isPreconditionRequired()).andExpect(jsonPath("$.code").value("PRECONDITION_REQUIRED"));
         }
 
         // Nothing moved: the order, the case, the audit, the events and the customer's alerts.
