@@ -212,7 +212,7 @@ To shorten the 330 seconds, start the stack with `STEP_UP_TIMEOUT=PT20S tools/de
 
 ### AT-22 New type by configuration
 Capability: a payment type that exists only as configuration is offered and paid like any other, with its own limits and wording.
-Scene: terminal.
+Scene: terminal, then customer UI.
 Steps:
 1. Sign in and list the methods:
    ```
@@ -220,7 +220,7 @@ Steps:
      -d '{"username":"satish","password":"Satish-demo-1"}' localhost:8080/v1/sessions -o /dev/null -w '%{http_code}\n'
    curl -s -b /tmp/jar localhost:8080/v1/payments/methods | jq -c '.data[] | {type, available}'
    ```
-2. The change itself (the six lines of `docs/how-to/add-a-payment-type.md`) and its checks:
+2. The change itself (the five files of `docs/how-to/add-a-payment-type.md`) and its checks:
    ```
    tools/apply-profile.sh --check profiles/bank-a/profile.yaml
    tools/apply-profile.sh --emit-audit profiles/bank-a/profile.yaml
@@ -247,6 +247,8 @@ Steps:
    ```
    sleep 30; fa 49000; fa 48000; sleep 30; fa 47000
    ```
+7. Customer UI: wait 60 seconds, then sign in as `satish`. Pay, "Family allowance". Enter mobile `91112222`, "Check the name", "Continue", S$600, "Review", "Send S$600.00".
+8. Start again from Pay, "Family allowance", with S$100. Then open the payment in Activity.
 
 Expected:
 - Step 1 prints `201`, then seven lines ending with `{"type":"FAMILY_ALLOWANCE","available":true}`.
@@ -254,6 +256,8 @@ Expected:
 - Step 4: `COMPLETED` with `type: PAYNOW_PROXY` and `channelType: FAMILY_ALLOWANCE`.
 - Step 5: S$600.00 is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED` ("This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount."); S$400.00 is `COMPLETED`.
 - Step 6: S$490.00 and S$480.00 are `COMPLETED`. S$470.00 is `REJECTED LIMIT_EXCEEDED` with "This payment is over your daily limit of SGD 2,000.00 for this type of payment. You have SGD 130.00 left today. No money moved."
+- Step 7: the screens are titled "Family allowance". The payment is refused as above the limit for one payment. Nothing is sent.
+- Step 8: S$100.00 is sent (S$130.00 was left today). Activity names the payment "Family allowance".
 
 The type runs through the same process as every other PayNow payment.
 
@@ -262,7 +266,7 @@ Capability: the customer approves a direct debit with a limit. The debit, the al
 Scene: terminal, then customer UI.
 Steps:
 1. Terminal: `tools/demo-payments.sh scene edda-request`. It leaves one request open. Wait 75 seconds, or the approval can meet the edge limit and answer "That did not go through. Nothing changed."
-2. Customer UI: sign in as `satish`. Direct debits are off in the app by default. Switch them on for this browser: open the browser console, run `localStorage.setItem('horus.feature.giro', 'on')`, reload.
+2. Customer UI: sign in as `satish`.
 3. Pay, "Direct debits", then the request of Harbour Life Insurance. Read "Most each time" S$300.00.
 4. "Approve". Enter `246810`.
 

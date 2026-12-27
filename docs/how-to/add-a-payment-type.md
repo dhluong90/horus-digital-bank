@@ -2,7 +2,7 @@
 
 For a bank configurator. Result: a new way to pay (the example is a family allowance) shows in the method list, has its own limit and wording, and is paid by the same payment process as every other payment. No Java, BPMN or TypeScript change is needed for a type like this one, once the one-time extension point below is in place. Background: ADR-0009.
 
-**What this guide does not claim.** The first PayNow type added this way needed one Java change, the `payments-bff.methods.proxy-types` setting (a channel type that is paid like `PAYNOW_PROXY`, checked at start-up). That was a one-time extension point, made once and merged with this guide. A new creditor kind (an account at another bank, a biller, a beneficiary abroad) is not covered: it still needs code for its channel validation and its creditor check.
+**What this guide does not claim.** The first PayNow type added this way needed one Java change, the `payments-bff.methods.proxy-types` setting (a channel type that is paid like `PAYNOW_PROXY`, checked at start-up). That was a one-time extension point, made once and merged with this guide. Showing such a type in the app needed one more code change (#682): the setting `payments-bff.methods.names`, and an app that opens its PayNow screens for any type the bank says is paid like PayNow. A new creditor kind (an account at another bank, a biller, a beneficiary abroad) is not covered: it still needs code for its channel validation and its creditor check.
 
 The example adds `SG_FAMILY_ALLOWANCE`, shown to the app as `FAMILY_ALLOWANCE`: a PayNow payment to a mobile number the customer has name-checked, at most S$500 a payment and S$2,000 a day.
 
@@ -10,14 +10,14 @@ This guide covers a type that pays a PayNow proxy (creditor kind `PROXY`). Other
 
 ## What you change
 
-Six lines in six places. Each one is configuration that ships with the service it belongs to.
+Five files. Each change is configuration that ships with the service it belongs to.
 
 | # | File | Change |
 |---|---|---|
 | 1 | `profiles/bank-a/profile.yaml` | Add the type under `paymentTypes` and raise `version` by one. |
 | 2 | `process/payment-process/src/main/resources/application.yml` | Add it under `payment-types` with `method-kind` and `creditor`. |
 | 3 | `services/payments/src/main/resources/application.yml` | Add it under `payment-types` with its service level and `signature-required-from` (the same as `SG_P2P`, S$1,000: never above the threshold of the matching `pay-step-up` row, which `StepUpFloorContractTest` checks). |
-| 4 | `experience/payments-bff/src/main/resources/application.yml` | Add the channel type under `methods.channel-types` and list it under `methods.proxy-types`. |
+| 4 | `experience/payments-bff/src/main/resources/application.yml` | Add the channel type under `methods.channel-types`, list it under `methods.proxy-types` and give it the bank's name under `methods.names`. |
 | 5 | `process/payment-process/src/main/resources/rules/pay-limits.yaml` | Add a row with the limit and the wording of the type. |
 
 Every control rule set lists payment types by name: `pay-eligibility` (KYC overdue, basic-only, junior account), `pay-account-validation` (SGD account), `pay-cooling-off` (new-payee cap and step-up), `pay-step-up`, `pay-screening`, and the customer self-limit list `payments.customer-limits.limit-types`. Add the new type to every list that names `SG_P2P`, or the type skips that control. `PaymentTypeControlParityTest` (`process/payment-process`) fails the build when a proxy type of any profile in `profiles/` is missing from one of them, and when a profile has a type with no classification. The scam rule sets have no type condition and apply to every type.
@@ -44,13 +44,17 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
    SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }
    ```
 
-4. Offer it in the app. The first line is the channel type the app sends and the profile type behind it; the second marks it as paid like a PayNow proxy.
+4. Offer it in the app. The first line is the channel type the app sends and the profile type behind it; `proxy-types` marks it as paid like a PayNow proxy; `names` is the name the customer reads. The service does not start when a type in `proxy-types` has no name of 1 to 40 characters.
 
    ```yaml
    channel-types:
      FAMILY_ALLOWANCE: SG_FAMILY_ALLOWANCE
    proxy-types: [FAMILY_ALLOWANCE]
+   names:
+     FAMILY_ALLOWANCE: Family allowance
    ```
+
+   Settings a bank keeps outside the shipped file merge with it: `channel-types` and `names` are maps, so leaving a type out does not remove it. `proxy-types` is a list and replaces the shipped one, so name every added type the bank wants in it. To take a shipped added type, such as Family allowance, off the Pay page, leave it out of the bank's `proxy-types`. If it stays there and the bank profile does not have it, the row shows as "Not available at your bank".
 
 5. Give it a limit and wording. A row of `pay-limits.yaml`, before the catch-all rows:
 
@@ -83,7 +87,7 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 
 ## What the customer sees
 
-`GET /v1/payments/methods` lists `FAMILY_ALLOWANCE` after the types before it, `available: true` when the profile has the type on and an operator has not switched it off. The app sends `type: FAMILY_ALLOWANCE` with the `lookupId` of the name check to `POST /v1/payments`. A payment read back shows `type: PAYNOW_PROXY`, because the list of read-back values is fixed, and `channelType: FAMILY_ALLOWANCE` beside it, taken from the same configuration. A payment refused for its daily limit says which limit applied and what is left today, from the figures of the pay-limits row of the type.
+`GET /v1/payments/methods` lists `FAMILY_ALLOWANCE` after the types before it, `available: true` when the profile has the type on and an operator has not switched it off. The entry also carries `displayName: Family allowance` and `paidLike: PAYNOW_PROXY`. The Pay page shows a row with that name, which opens the PayNow screens under it. The app hides a type it has no screen for when `paidLike` is missing or not one it knows. Activity, the receipt on screen and Limits show the same name; the receipt saved as text names no payment type. The PayNow screens also offer NRIC/FIN and UEN for the new type: the `methods` of the profile line do not limit them. The app sends `type: FAMILY_ALLOWANCE` with the `lookupId` of the name check to `POST /v1/payments`. A payment read back shows `type: PAYNOW_PROXY`, because the list of read-back values is fixed, and `channelType: FAMILY_ALLOWANCE` beside it, taken from the same configuration. A payment refused for its daily limit says which limit applied and what is left today, from the figures of the pay-limits row of the type.
 
 ## Limits of this guide
 
