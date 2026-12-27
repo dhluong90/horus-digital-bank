@@ -29,6 +29,11 @@ export function formatWhen(iso: string, now: Date = new Date()): string {
   return `${prefix}, ${formatClock(iso)}`;
 }
 
+/** Same as `formatWhen`, for the middle of a sentence: "today, 9:36 am". */
+export function formatWhenInline(iso: string, now: Date = new Date()): string {
+  return formatWhen(iso, now).replace(/^(Today|Yesterday)/, (w) => w.toLowerCase());
+}
+
 /** "10h 32m", "1h 05m", "4m", "2d 3h". Whole seconds in, text out. */
 export function formatDuration(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));

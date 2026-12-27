@@ -130,6 +130,8 @@ export const en = {
   'blocks.liftTitle': 'Lift the block',
   'blocks.liftBlockedFor': 'Blocked for',
   'blocks.liftReason': 'Reason for lifting the block',
+  'blocks.everyCustomer': 'Every customer',
+  'blocks.unsentReason': 'Your reason (not sent)',
   'blocks.liftReasonHint': 'Kept on record.',
   'blocks.liftedLine': 'The block on {who} is lifted.',
   'blocks.changedLifted': '{name} already lifted this block.',

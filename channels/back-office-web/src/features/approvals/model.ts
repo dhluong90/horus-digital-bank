@@ -4,7 +4,7 @@ import { formatMoney } from '../../money';
 import { t, type MessageKey } from '../../i18n';
 import { customerLabel, limitTypeWord, word } from '../../labels';
 import { SCOPE } from '../../config';
-import { formatWhen } from '../../time';
+import { formatWhenInline } from '../../time';
 import type { DiffRowData } from '../../components/parts';
 
 export type ApprovalKind = 'repair' | 'limit' | 'killSwitch' | 'block' | 'recall';
@@ -85,7 +85,7 @@ export function killSwitchItem(c: KillSwitchChange): ApprovalItem {
 
 /** The customer of a block: the masked name when the API sent one, else the last digits of the number; never the whole id. */
 export function blockedCustomer(b: PaymentBlock): string {
-  if (!b.partyId) return '—';
+  if (!b.partyId) return t('blocks.everyCustomer');
   return b.partyNameMasked ?? customerLabel(b.partyId);
 }
 
@@ -197,7 +197,7 @@ export function blockDiff(block: PaymentBlock): DiffRowData[] {
   const who = blockedCustomer(block);
   const type = blockedType(block) ?? t('approvals.allTypes');
   return [
-    { label: t('diff.block'), before: t('diff.blockLapses', { when: formatWhen(block.expiresAt) }), after: t('diff.blockStays') },
+    { label: t('diff.block'), before: t('diff.blockLapses', { when: formatWhenInline(block.expiresAt) }), after: t('diff.blockStays') },
     { label: t('diff.appliesTo'), before: who, after: who },
     { label: t('limits.colType'), before: type, after: type },
   ];

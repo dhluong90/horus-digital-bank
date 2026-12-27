@@ -9,7 +9,7 @@ import { Panes } from '../../components/Shell';
 import { Blocked, Empty, FourEyes, Kv, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
 import { t } from '../../i18n';
 import { personName } from '../../labels';
-import { formatWhen } from '../../time';
+import { formatWhen, formatWhenInline } from '../../time';
 import { useBlockCustomer, useCustomerLookup, useDecideControl, useIntentKey, useKillSwitches, usePaymentBlock, usePaymentBlocks, type PaymentBlock } from '../../api/queries';
 import { liftHint } from '../approvals/model';
 import { blockTypeOptions, canBlock, whyNotLift, changedNote, customerCell, lookupOutcome, sortBlocks, stoppedWord } from './model';
@@ -42,6 +42,20 @@ export function BlocksScreen() {
   const rows = sortBlocks(all);
   const pinned = started ? rows.findIndex((b) => b.blockId === started.blockId) : -1;
   const shown = pinned > 0 ? [rows[pinned] as PaymentBlock, ...rows.filter((_, i) => i !== pinned)] : rows;
+  const liftButton = (b: PaymentBlock, who: string) => (
+    <button
+      type="button"
+      className="btn ghost"
+      aria-label={t('blocks.liftFor', { who })}
+      onClick={(e) => {
+        setLiftedLine(null);
+        setPanel({ kind: 'lift', block: b, opener: e.currentTarget });
+      }}
+      data-testid="lift-open"
+    >
+      {t('blocks.liftShort')}
+    </button>
+  );
   const lifting = panel.kind === 'lift' ? panel.block : undefined;
 
   const closeLift = () => {
@@ -124,7 +138,7 @@ export function BlocksScreen() {
                       {waiting ? (
                         <>
                           <Status tone="wait">{t('blocks.notApproved')}</Status>
-                          <small>{t('blocks.lapses', { when: formatWhen(b.expiresAt) })}</small>
+                          <small>{t('blocks.lapses', { when: formatWhenInline(b.expiresAt) })}</small>
                         </>
                       ) : (
                         <>
@@ -136,24 +150,16 @@ export function BlocksScreen() {
                     {canCheck ? (
                       <td>
                         {waiting ? (
-                          <Link to={`/approvals/block/${encodeURIComponent(b.blockId)}`} className="btn ghost" aria-label={t('blocks.seeRequestFor', { who: who.main })}>
-                            {t('blocks.seeRequest')}
-                          </Link>
+                          <>
+                            <Link to={`/approvals/block/${encodeURIComponent(b.blockId)}`} className="btn ghost" aria-label={t('blocks.seeRequestFor', { who: who.main })}>
+                              {t('blocks.seeRequest')}
+                            </Link>
+                            {b.createdBy === me.subject && !whyNotLift(b, me) ? liftButton(b, who.main) : null}
+                          </>
                         ) : whyNotLift(b, me) ? (
                           <small data-testid="asker-note">{t(whyNotLift(b, me) === 'ownAccount' ? 'blocks.ownAccountShort' : 'blocks.askerCannotLift')}</small>
                         ) : (
-                          <button
-                            type="button"
-                            className="btn ghost"
-                            aria-label={t('blocks.liftFor', { who: who.main })}
-                            onClick={(e) => {
-                              setLiftedLine(null);
-                              setPanel({ kind: 'lift', block: b, opener: e.currentTarget });
-                            }}
-                            data-testid="lift-open"
-                          >
-                            {t('blocks.liftShort')}
-                          </button>
+                          liftButton(b, who.main)
                         )}
                       </td>
                     ) : null}
@@ -318,7 +324,7 @@ function StartedPane({ block, onAnother }: { block: PaymentBlock; onAnother: () 
         <h2 className="sh" ref={heading} tabIndex={-1} data-testid="started">
           {t('blocks.startedTitle', { who })}
         </h2>
-        <p className="hint">{t('blocks.startedText', { when: formatWhen(block.expiresAt) })}</p>
+        <p className="hint">{t('blocks.startedText', { when: formatWhenInline(block.expiresAt) })}</p>
       </div>
       <FourEyes
         preparedBy={{ name: personName(block.createdBy, block.createdByName, me, t('who.maker')), when: formatWhen(block.createdAt) }}
@@ -373,7 +379,7 @@ function LiftPane({ block, blocks, onCancel, onLifted }: { block: PaymentBlock; 
       </div>
       <form onSubmit={send} style={{ display: 'grid', gap: 14 }}>
         <div className="field">
-          <label htmlFor="lift-reason">{t('blocks.liftReason')}</label>
+          <label htmlFor="lift-reason">{t(gone ? 'blocks.unsentReason' : 'blocks.liftReason')}</label>
           <textarea
             id="lift-reason"
             className="input"
