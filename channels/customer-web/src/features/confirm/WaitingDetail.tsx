@@ -27,7 +27,7 @@ type Step = 'details' | 'confirm' | 'confirmed';
  * code step as the sending screens. Everything else it says follows the payment: when that is no longer waiting, because it was
  * confirmed here or on another device or ran out of time, the ordinary details take over.
  */
-export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone }: { receipt: Receipt; accounts: Account[]; onBack: () => void; onTrack: () => void; onDone: () => void }) {
+export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone, onAgain }: { receipt: Receipt; accounts: Account[]; onBack: () => void; onTrack: () => void; onDone: () => void; onAgain: () => void }) {
   const p = receipt.payment;
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>('details');
@@ -59,7 +59,7 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone }: { 
 
   if (step === 'confirm' && route && p.amount) {
     // Abroad the customer first sees the beneficiary as the bank holds it, and signs that.
-    return <Order paymentId={p.paymentId} route={route} debit={p.amount} onNewRate={onDone} onTrack={onTrack} onExit={() => setStep('details')} />;
+    return <Order paymentId={p.paymentId} route={route} debit={p.amount} onNewRate={onAgain} onTrack={onTrack} onExit={() => setStep('details')} />;
   }
   if (step === 'confirm' && auth.data) {
     return (
@@ -128,6 +128,7 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone }: { 
             ) : null}
           </dl>
         ) : null}
+        {confirmed ? null : <p className="act-sub" style={{ marginTop: 14 }}>{t('waiting.safe')}</p>}
       </div>
       <Dock>
         {confirmed ? null : (

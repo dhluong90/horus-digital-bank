@@ -1,3 +1,4 @@
+import { forgetSeen } from '../features/confirm/seen';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, customerApi, paymentsApi, toApiError } from './client';
 import type { Home, PaymentRequest, PaymentStatus } from './types';
@@ -50,7 +51,10 @@ export function useSignOut() {
     mutationFn: async () => {
       await customerApi.DELETE('/v1/sessions/current');
     },
-    onSuccess: () => qc.resetQueries(),
+    onSuccess: () => {
+      forgetSeen();
+      return qc.resetQueries();
+    },
   });
 }
 

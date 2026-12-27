@@ -71,6 +71,8 @@ const SIGNING_FROM = 300000;
 const COOLING_ACCOUNT = '7777777777';
 // Call-back hold (#304): this payee holds the payment for a call (it stays PENDING and carries `hold`); the next one ends it HOLD_CANCELLED.
 const HOLD_ACCOUNT = '6666666666';
+// Held for a check by the bank's staff (#674): it stays PENDING and carries nothing that says so.
+const CHECK_ACCOUNT = '3333333333';
 const HOLD_CANCELLED_ACCOUNT = '5555555555';
 // Repeat warning (#303): this payee's payments wait for the answer, with the customer's own earlier payment (masked payee, amount, time).
 const DUPLICATE_ACCOUNT = '4444444444';
@@ -117,7 +119,7 @@ const CONFIRM_AFTER_RELEASE_MS = 2 * 3_600_000;
 const askForCode = (p, kind, ms = CONFIRM_MS) => { Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind }, confirmBy: new Date(Date.now() + ms).toISOString() }); push(p); };
 /** The payments that wait for the code or ran out of time for it (#716): waiting first, the soonest on top, then the ended, newest first. */
 function toConfirm() {
-  const item = (state) => (p) => { const name = maskName(payeeOf(p)); return { paymentId: p.paymentId, type: p.type, ...(p.channelType ? { channelType: p.channelType } : {}), ...(p.toAccountId ? { toAccountId: p.toAccountId } : {}), ...(name ? { payeeNameMasked: name } : {}), amount: p.amount, createdAt: p.createdAt, confirmBy: p.confirmBy, state }; };
+  const item = (state) => (p) => { const name = maskName(payeeOf(p)); return { paymentId: p.paymentId, type: p.type, fromAccountId: p.fromAccountId, ...(p.payeeId ? { payeeId: p.payeeId } : {}), ...(p.channelType ? { channelType: p.channelType } : {}), ...(p.toAccountId ? { toAccountId: p.toAccountId } : {}), ...(name ? { payeeNameMasked: name } : {}), amount: p.amount, createdAt: p.createdAt, confirmBy: p.confirmBy, state }; };
   const all = [...payments.values()].filter((p) => p.confirmBy);
   const by = (a, b) => Date.parse(a.confirmBy) - Date.parse(b.confirmBy);
   return [...all.filter((p) => p.status === 'PENDING_AUTH').sort(by).map(item('WAITING')), ...all.filter((p) => p.expired).sort((a, b) => by(b, a)).map(item('NOT_CONFIRMED'))];
@@ -200,6 +202,7 @@ function finishFast(p) {
   else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
   else if (p.creditor?.accountNumber === DUPLICATE_ACCOUNT && !p.duplicateAnswered) Object.assign(p, { duplicate: { earlier: { payeeNameMasked: 'Rohan N***', amount: p.amount, createdAt: new Date(Date.now() - 4 * 60_000).toISOString() } } });
   else if (p.creditor?.accountNumber === HOLD_ACCOUNT && !p.released) Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), contact: { phoneMasked: '+65 •••• 0001', bankName: 'Harbour Bank' } } });
+  else if (p.creditor?.accountNumber === CHECK_ACCOUNT && !p.released) { p.inCheck = true; return; }
   else if (p.creditor?.accountNumber === HOLD_CANCELLED_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'HOLD_CANCELLED', reasonMessage: 'The bank could not reach you in time.' });
   else if (p.creditor?.accountNumber === COOLING_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'COOLING_OFF_ACTIVE', reasonMessage: 'A new device was bound recently.', opensAt: new Date(Date.now() + 12 * 3_600_000).toISOString() });
   else if (from && p.amount.amountMinor > from.balance.amountMinor) Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Not enough.' });
@@ -225,7 +228,7 @@ createServer(async (req, res) => {
   }
   // Test hooks: the bank reached the customer and let the held payments go, so each waits for the code; and the time for the code ran out.
   if (req.method === 'POST' && path === '/__release-hold') {
-    for (const p of payments.values()) if (p.hold) { delete p.hold; p.released = true; askForCode(p, 'STEP_UP', CONFIRM_AFTER_RELEASE_MS); }
+    for (const p of payments.values()) if (p.hold || p.inCheck) { delete p.hold; delete p.inCheck; p.released = true; if (p.amount.amountMinor === Number(new URL(req.url, EDGE).searchParams.get('savings')) * 100) p.fromAccountId = accounts[1].accountId; askForCode(p, 'STEP_UP', CONFIRM_AFTER_RELEASE_MS); }
     return json(res, 204, {});
   }
   // Test hook: the exchange rate of a payment that waits for the code has ended, so the bank ends the payment.
@@ -340,7 +343,8 @@ createServer(async (req, res) => {
   if (m && req.method === 'GET') {
     const p = payments.get(m[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
-    return json(res, 200, p, p.status === 'PENDING' ? { 'Retry-After': '1' } : {});
+    const { inCheck: _inCheck, released: _released, expired: _expired, confirmBy: _confirmBy, ...read } = p;
+    return json(res, 200, read, p.status === 'PENDING' ? { 'Retry-After': '1' } : {});
   }
   // Held for a call-back (#304): newest first, with the words the BFF fixes. The payee is not named.
   if (path === '/v1/payments/held' && req.method === 'GET') {

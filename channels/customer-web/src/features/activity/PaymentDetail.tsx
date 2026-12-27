@@ -7,6 +7,8 @@ import { MoneyInline } from '../../components/Money';
 import { t } from '../../i18n';
 import { AbroadDetail } from './AbroadDetail';
 import { useHeldPayments } from '../../api/heldApi';
+import { useOverseasPayment } from '../../api/overseasApi';
+import { markSeen } from '../confirm/seen';
 import { againOf, type Again } from '../confirm/again';
 import { WaitingDetail } from '../confirm/WaitingDetail';
 import { routeOfType } from '../overseas/logic';
@@ -17,6 +19,9 @@ import { usePaymentPush } from './usePaymentPush';
 
 const SETTLED = new Set(['SETTLED', 'COMPLETED']);
 const FINAL = new Set(['SETTLED', 'COMPLETED', 'RETURNED', 'REJECTED', 'FAILED', 'BLOCKED', 'EXPIRED']);
+
+/** Refusals that only a new rate can answer. */
+const RATE_GONE: ReadonlySet<string> = new Set(['FX_QUOTE_EXPIRED', 'FX_QUOTE_USED', 'FX_QUOTE_MISMATCH', 'FX_QUOTE_UNKNOWN']);
 
 /** Screens 04 to 10, 13 and 22: where one payment stands, in the bank's words, with the next step. */
 export function PaymentDetail({
@@ -47,7 +52,17 @@ export function PaymentDetail({
   const p = q.data?.payment;
   usePaymentPush(paymentId, !p || !FINAL.has(p.status) || (SETTLED.has(p.status) && routeOfType(p.paymentType) !== null));
   const listed = useHeldPayments().data?.toConfirm.find((x) => x.paymentId === paymentId);
-  const again = q.data && p?.status === 'EXPIRED' && onAgain ? againOf(q.data, listed?.channelType) : null;
+  const abroad = routeOfType(p?.paymentType) !== null;
+  const order = useOverseasPayment(paymentId, abroad).data;
+  const newLike = q.data ? againOf(q.data, { channelType: listed?.channelType, payeeId: listed?.payeeId, creditAmount: order?.creditor?.creditAmount }) : null;
+  const startNew = newLike && onAgain ? () => onAgain(newLike) : undefined;
+  // Nothing was sent because the time or the rate ran out: the same payment can be made anew.
+  const ended = p?.status === 'EXPIRED' || (p?.status === 'REJECTED' && RATE_GONE.has(order?.reasonCode ?? ''));
+  // Opened, so Home need not tell of it any more.
+  const over = p?.status === 'EXPIRED';
+  useEffect(() => {
+    if (over) markSeen(paymentId);
+  }, [over, paymentId]);
   // It waited for the customer on this screen and now it does not: the news takes the focus, as the button that had it is gone.
   const waits = p?.status === 'PENDING_AUTH';
   const waited = useRef(false);
@@ -61,7 +76,7 @@ export function PaymentDetail({
     waited.current = waits;
   }, [waits]);
   // Before the error below: a failed read must not take the code step away from under the customer.
-  if (q.data && waits) return <WaitingDetail receipt={q.data} accounts={accounts} onBack={onBack} onTrack={onTrack} onDone={onDone} />;
+  if (q.data && waits) return <WaitingDetail receipt={q.data} accounts={accounts} onBack={onBack} onTrack={onTrack} onDone={onDone} onAgain={startNew ?? onDone} />;
   return (
     <div className="view" ref={view}>
       <AppBar title={t('detail.title')} onBack={onBack} />
@@ -73,7 +88,7 @@ export function PaymentDetail({
       ) : q.isError ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void q.refetch()} />
       ) : (
-        <Loaded receipt={q.data} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} onAgain={again && onAgain ? () => onAgain(again) : undefined} />
+        <Loaded receipt={q.data} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} onAgain={ended ? startNew : undefined} />
       )}
     </div>
   );

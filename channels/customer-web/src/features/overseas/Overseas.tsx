@@ -37,7 +37,7 @@ export function Overseas({ accounts, again, onExit }: { accounts: ReadonlyArray<
   const [lookup, setLookup] = useState<ProxyLookup | null>(null);
   const [checking, setChecking] = useState(false);
   const [purpose, setPurpose] = useState<string | null>(null);
-  const [text, setText] = useState(again?.amount ? toAmountInput(again.amount) : '');
+  const [text, setText] = useState('');
   const [quote, setQuote] = useState<FxQuote | null>(null);
   const [bearer, setBearer] = useState<Bearer>('SHA');
   const [moved, setMoved] = useState<string | null>(null);
@@ -61,6 +61,8 @@ export function Overseas({ accounts, again, onExit }: { accounts: ReadonlyArray<
     setCorridor(c);
     setRoute(r);
     setProxyMethod(r.identifierMethods[0] ?? '');
+    // The amount of the payment that was not sent is in one country's currency: it is only filled in for that one.
+    if (again?.amount) setText(again.amount.currency === c.currency ? toAmountInput(again.amount) : '');
     setStep('who');
   };
 

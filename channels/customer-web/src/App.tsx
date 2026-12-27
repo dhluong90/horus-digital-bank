@@ -21,6 +21,7 @@ import { useDirectDebits } from './api/giroApi';
 import { Overseas } from './features/overseas/Overseas';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
+import { usePayees } from './api/payeesApi';
 import type { Again } from './features/confirm/again';
 import type { ConfiguredType } from './api/proxyApi';
 import { ActivityHub } from './features/activity/ActivityHub';
@@ -64,6 +65,8 @@ function Signed() {
   const [subview, setSubview] = useState(false);
   const signOut = useSignOut();
   const held = useHeldPayments();
+  // Read only when a payment to confirm names a saved payee, to fill it in when the customer starts again.
+  const payees = usePayees((held.data?.toConfirm ?? []).some((p) => p.payeeId !== ''));
   // The payment the banner on Home opens, and what is known of one that ran out of time when the customer starts again.
   const [opened, setOpened] = useState<string | null>(null);
   const [again, setAgain] = useState<Again | null>(null);
@@ -96,7 +99,7 @@ function Signed() {
   };
   const startAgain = (a: Again) => {
     setAgain(a);
-    setPayTarget(null);
+    setPayTarget(payees.data?.find((p) => p.payeeId === a.payeeId) ?? null);
     setPayType(addedTypeOf(methods.data?.methods.find((m) => m.type === a.channelType)));
     setOverlay(a.form);
   };

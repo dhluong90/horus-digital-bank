@@ -5,6 +5,7 @@ import { formatMoney } from '../../money';
 import { usePayMethods } from '../../api/methodsApi';
 import type { ToConfirm } from '../../api/toConfirm';
 import { methodLabel } from '../activity/format';
+import { seenPayments } from './seen';
 
 /** "3:40 pm", with the day when it is not today. The time is the bank's; nothing counts down here. */
 export function limitText(confirmBy: string): string {
@@ -16,15 +17,22 @@ const confirmByLine = (confirmBy: string) => t('waiting.by', { time: limitText(c
 
 /**
  * One banner on Home for the payments that wait for the customer's code: a single one opens itself, several open Activity. When none
- * waits, it tells of the last one that ran out of time, for as long as the bank lists it.
+ * waits, it tells of the last one that ran out of time, until the customer has opened that one or the bank drops it.
  */
 export function WaitingBanner({ payments, onOpen, onOpenAll }: { payments: ToConfirm[]; onOpen: (paymentId: string) => void; onOpenAll: () => void }) {
+  const seen = seenPayments();
   const waiting = payments.filter((p) => !p.timedOut);
-  const first = waiting[0] ?? payments[0];
+  const first = waiting[0] ?? payments.find((p) => !seen.has(p.paymentId));
   if (!first) return null;
   const several = waiting.length > 1;
   const amount = formatMoney(first.amount);
-  const title = several ? t('waiting.count', { n: String(waiting.length) }) : t(first.timedOut ? 'waiting.over.title' : 'waiting.title', { amount });
+  const title = several
+    ? t('waiting.count', { n: String(waiting.length) })
+    : first.timedOut
+      ? t('waiting.over.title', { amount })
+      : first.payeeName
+        ? t('waiting.titleTo', { amount, name: first.payeeName })
+        : t('waiting.title', { amount });
   return (
     <button type="button" className="held-banner" onClick={() => (several ? onOpenAll() : onOpen(first.paymentId))}>
       <span className="hb-ic">

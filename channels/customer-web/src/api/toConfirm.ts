@@ -8,6 +8,10 @@ export interface ToConfirm {
   paymentId: string;
   type: string;
   amount: Money;
+  /** The customer's own account it is paid from. */
+  fromAccountId: string;
+  /** The saved payee, when it was made to one; empty otherwise. */
+  payeeId: string;
   /** Masked by the bank; empty when it sends none. */
   payeeName: string;
   /** The bank's own type, for one it added by configuration; its name is in the list of ways to pay. */
@@ -43,6 +47,8 @@ export function toConfirmList(raw: unknown): ToConfirm[] {
         paymentId,
         type: text(i['type']),
         amount: { currency: a.currency, amountMinor: a.amountMinor as number },
+        fromAccountId: text(i['fromAccountId']),
+        payeeId: text(i['payeeId']),
         payeeName: text(i['payeeNameMasked']),
         channelType: text(i['channelType']),
         confirmBy,

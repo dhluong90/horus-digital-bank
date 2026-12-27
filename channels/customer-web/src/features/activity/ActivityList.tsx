@@ -27,9 +27,18 @@ interface Props {
 /** Screens 25 to 29, 31 to 33: one account's activity, 20 entries a page, picked with the selector. */
 export function ActivityList({ accounts, held, heldLoading, toConfirm, onOpen }: Props) {
   const main = accounts[0];
-  const [accountId, setAccountId] = useState<string | undefined>(main?.accountId);
+  const [accountId, setAccountId] = useState<string | undefined>(
+    // Where the soonest payment to confirm is, if any: the banner on Home leads here.
+    () => accounts.find((a) => a.accountId === toConfirm.find((p) => !p.timedOut)?.fromAccountId)?.accountId ?? main?.accountId,
+  );
   const [picking, setPicking] = useState(false);
   const selected = accounts.find((a) => a.accountId === (accountId ?? main?.accountId)) ?? main;
+  /** Under its own account; one from an account that is not listed shows under the main one, so none is lost. */
+  const accountOf = (p: ToConfirm) => (accounts.some((a) => a.accountId === p.fromAccountId) ? p.fromAccountId : main?.accountId);
+  const elsewhere = accounts.flatMap((a) => {
+    const n = a.accountId === selected?.accountId ? 0 : toConfirm.filter((p) => !p.timedOut && accountOf(p) === a.accountId).length;
+    return n > 0 ? [{ account: a, n }] : [];
+  });
   return (
     <>
       <AppBar root title={t('activity.heading')} />
@@ -51,7 +60,12 @@ export function ActivityList({ accounts, held, heldLoading, toConfirm, onOpen }:
             </p>
           )
         ) : null}
-        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} toConfirm={selected.accountId === main?.accountId ? toConfirm : []} onOpen={onOpen} /> : null}
+        {elsewhere.map(({ account, n }) => (
+          <button key={account.accountId} type="button" className="link" onClick={() => setAccountId(account.accountId)}>
+            {t('waiting.other', { n: String(n), name: account.name })}
+          </button>
+        ))}
+        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} toConfirm={toConfirm.filter((p) => accountOf(p) === selected.accountId)} onOpen={onOpen} /> : null}
       </div>
       {picking && selected ? (
         <AccountSheet

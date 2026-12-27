@@ -7,7 +7,8 @@ test.skip(!!process.env['E2E_BASE_URL'], 'uses the hooks of the stand-in');
 const edge = `http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}`;
 const out = resolve(process.env['SHOTS_DIR'] ?? '../../docs/acceptance/m2-screens');
 const hook = (page: Page, path: string) => page.request.post(`${edge}/${path}`);
-const HOLD = '6666666666';
+const CALL = '6666666666';
+const CHECK = '3333333333';
 /** Nothing may say that, or why, the payment waited. */
 const WHY = /held|on hold|call|check|scam|fraud|risk|suspicious|review/i;
 
@@ -38,18 +39,23 @@ async function device(browser: Browser): Promise<Page> {
   return page;
 }
 
-async function pay(page: Page, amount: string) {
+async function send(page: Page, amount: string, account: string) {
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await page.getByRole('button', { name: /To an account number/ }).click();
   await page.getByRole('button', { name: /Choose a bank/ }).click();
   await page.getByRole('button', { name: 'DBS Bank Ltd' }).click();
-  await page.getByLabel('Account number').fill(HOLD);
+  await page.getByLabel('Account number').fill(account);
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('Name on the account').fill('Rohan Nair');
   await page.getByRole('button', { name: 'Continue' }).click();
   for (const d of amount) await page.getByRole('button', { name: d, exact: true }).click();
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: `Send S$${amount}.00` }).click();
+}
+
+/** Pays, and the bank holds the payment for a call. */
+async function pay(page: Page, amount: string) {
+  await send(page, amount, CALL);
   await expect(page.getByRole('heading', { name: 'We will call you before sending this' })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Done' }).click();
 }
@@ -63,7 +69,7 @@ async function enterCode(page: Page) {
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 }
 
-const banner = (page: Page, amount = '50') => page.getByRole('button', { name: `Confirm it’s you to send S$${amount}.00` });
+const banner = (page: Page, amount = '50') => page.getByRole('button', { name: new RegExp(`^Confirm (it’s you to send )?S\\$${amount}\\.00`) });
 
 /** Counts the confirmations this page sends for a payment. */
 function countSent(page: Page): () => number {
@@ -121,7 +127,7 @@ test('too late: nothing was sent, Home says so without a reload, and Start again
   await expect(banner(page)).toBeVisible();
   await hook(page, '__expire-code');
   const over = page.getByRole('button', { name: 'S$50.00 was not sent' });
-  await expect(over).toContainText('Not confirmed in time. Nothing was sent.');
+  await expect(over).toContainText('The time to confirm has passed.');
   await expect(banner(page)).toHaveCount(0);
   await snap(page, 'late-home');
   await page.getByRole('button', { name: 'Activity', exact: true }).click();
@@ -193,6 +199,60 @@ test('confirmed on another device: this one follows by itself and sends nothing'
   await expect(page.getByText('S$4,950.00').first()).toBeVisible();
 });
 
+/** Everything the customer can read or hear on the screens of a waiting payment, from Home to the end, with the times left out. */
+async function readAll(page: Page, browser: Browser, account: string, end: 'confirm' | 'late'): Promise<string[]> {
+  await hook(page, '__reset');
+  await signIn(page);
+  await send(page, '50', account);
+  // Held for a check nothing is said, so the customer closes the app on the sending screen.
+  if (account === CALL) await expect(page.getByRole('heading', { name: 'We will call you before sending this' })).toBeVisible();
+  else await expect(page.getByText('Moving S$50.00')).toBeVisible();
+  await page.waitForTimeout(800); // the stand-in decides after a moment
+  await page.goto('about:blank');
+  await hook(page, '__release-hold');
+  const app = await device(browser);
+  const seen: string[] = [];
+  const read = async () => {
+    await app.waitForTimeout(400);
+    expect(await app.getByText(WHY).count(), 'nothing says that or why it waited').toBe(await app.getByText('Checking your payment').count());
+    seen.push((await app.locator('body').ariaSnapshot()).replace(/\d{1,2}:\d{2} [ap]m/g, 'TIME').replace(/tomorrow TIME/g, 'TIME'));
+  };
+  await expect(banner(app)).toBeVisible();
+  await read();
+  await app.getByRole('button', { name: 'Activity', exact: true }).click();
+  await expect(app.getByRole('heading', { name: 'Waiting for you' })).toBeVisible();
+  await read();
+  await banner(app).click();
+  await expect(app.getByRole('button', { name: 'Confirm it’s you' })).toBeVisible();
+  await read();
+  if (end === 'late') {
+    await hook(page, '__expire-code');
+    await expect(app.getByRole('button', { name: 'Start again' })).toBeVisible();
+    await read();
+    await app.getByRole('button', { name: 'Done' }).click();
+    await expect(app.getByText('The time to confirm has passed.')).toBeVisible();
+    await read();
+  } else {
+    await app.getByRole('button', { name: 'Confirm it’s you' }).click();
+    await expect(app.getByRole('button', { name: 'Use a code instead' }).or(app.getByLabel('Code', { exact: true })).first()).toBeVisible();
+    await read();
+    await enterCode(app);
+    await expect(app.getByRole('heading', { name: 'Sent', exact: true })).toBeVisible();
+    await read();
+  }
+  await app.context().close();
+  return seen;
+}
+
+for (const end of ['confirm', 'late'] as const) {
+  test(`held for a check looks exactly like held for a call once it waits for the code (${end})`, async ({ page, browser }) => {
+    const call = await readAll(page, browser, CALL, end);
+    const check = await readAll(page, browser, CHECK, end);
+    expect(call).toHaveLength(5);
+    expect(check).toEqual(call);
+  });
+}
+
 /** A payment abroad left at the code: the customer goes back instead of confirming. */
 async function leaveAbroad(page: Page) {
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
@@ -207,7 +267,7 @@ async function leaveAbroad(page: Page) {
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('button', { name: 'Confirm and pay' })).toBeVisible();
 }
-const abroad = (page: Page) => page.getByRole('button', { name: /^Confirm it’s you to send S\$/ });
+const abroad = (page: Page) => page.getByRole('button', { name: /^Confirm (it’s you to send )?S\$/ });
 
 test('abroad: the customer sees the masked beneficiary again before the code', async ({ page, browser }) => {
   await leaveAbroad(page);
@@ -230,4 +290,87 @@ test('abroad: when the rate has ended there is no code step, and the details giv
   await expect(app.getByText('The rate has run out. Nothing was sent. Get a new rate and confirm again.')).toBeVisible();
   await expect(app.getByRole('button', { name: 'Confirm it’s you' })).toHaveCount(0);
   await snap(app, 'rate-ended');
+  // The form for a new one: the amount they were to get is filled in once the same country is chosen.
+  await app.getByRole('button', { name: 'Start again' }).click();
+  await app.getByRole('button', { name: /India/ }).click();
+  await app.getByRole('button', { name: /PayNow link/ }).click();
+  await app.getByLabel('Mobile number').fill('+919876543210');
+  await app.getByRole('button', { name: 'Continue' }).click();
+  await app.getByRole('button', { name: 'Continue' }).click();
+  await expect(app.getByText(/9,000/).first()).toBeVisible();
+  await app.getByRole('button', { name: 'Get my rate' }).click();
+  await expect(app.getByRole('button', { name: 'Continue' })).toBeVisible();
+});
+
+/** Pays a saved payee and leaves at the code. */
+async function leaveSaved(page: Page, payee: RegExp, amount: string) {
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await page.getByRole('button', { name: /Saved payees/ }).click();
+  await page.getByRole('button', { name: payee }).first().click();
+  await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
+  const next = page.getByRole('button', { name: 'Continue' });
+  await expect(next.or(page.getByRole('button', { name: 'Review' })).first()).toBeVisible();
+  if (await next.isVisible()) await next.click();
+  for (const d of amount) await page.getByRole('button', { name: d, exact: true }).click();
+  await page.getByRole('button', { name: 'Review' }).click();
+  await page.getByRole('button', { name: /^(Send|Pay) S\$/ }).click();
+  await expect(page.getByRole('heading', { name: 'Approve this payment' })).toBeVisible();
+  await page.goto('about:blank');
+}
+
+test('Start again fills in a saved payee and the amount', async ({ page, browser }) => {
+  await leaveSaved(page, /Landlord/, '3000');
+  const app = await device(browser);
+  await expect(app.getByRole('button', { name: /^Confirm/ })).toBeVisible();
+  await hook(page, '__expire-code');
+  await app.getByRole('button', { name: 'S$3,000.00 was not sent' }).click();
+  await app.getByRole('button', { name: 'Start again' }).click();
+  await expect(app.getByText('Landlord').first()).toBeVisible();
+  const next = app.getByRole('button', { name: 'Continue' });
+  await expect(next.or(app.getByRole('button', { name: 'Review' })).first()).toBeVisible();
+  if (await next.isVisible()) await next.click();
+  await expect(app.getByText(/3,000/).first()).toBeVisible();
+  await expect(app.getByRole('button', { name: 'Review' })).toBeEnabled();
+});
+
+test('the news of a payment not sent leaves Home once its details were opened, and stays in Activity', async ({ page }) => {
+  await pay(page, '50');
+  await hook(page, '__release-hold');
+  await expect(banner(page)).toBeVisible();
+  await hook(page, '__expire-code');
+  const over = page.getByRole('button', { name: 'S$50.00 was not sent' });
+  await over.click();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await expect(over).toBeVisible();
+  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await page.waitForTimeout(800);
+  await expect(over).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('navigation', { name: 'Main' }).waitFor();
+  await page.waitForTimeout(800);
+  await expect(over).toHaveCount(0);
+  const kept = () => page.evaluate(() => Object.values(localStorage).join());
+  expect(await kept()).toMatch(/^\{"pmt_\w+":\d+\}$/);
+  // One that waits is never hidden this way.
+  await pay(page, '75');
+  await hook(page, '__release-hold');
+  await expect(banner(page, '75')).toBeVisible();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  await page.getByRole('button', { name: /^(Sign|Log) out$/ }).click();
+  await expect(page.getByLabel('Username')).toBeVisible();
+  expect(await kept()).toBe('');
+});
+
+test('a payment from another account is listed under that account', async ({ page }) => {
+  await pay(page, '50');
+  await pay(page, '75');
+  await page.request.post(`${edge}/__release-hold?savings=75`);
+  await page.getByRole('button', { name: '2 payments wait for you to confirm' }).click();
+  await expect(banner(page, '50')).toBeVisible();
+  await expect(banner(page, '75')).toHaveCount(0);
+  await snap(page, 'two-accounts');
+  await page.getByRole('button', { name: /^1 waiting in/ }).click();
+  await expect(banner(page, '75')).toBeVisible();
+  await expect(banner(page, '50')).toHaveCount(0);
 });

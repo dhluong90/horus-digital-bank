@@ -3,14 +3,16 @@ import type { Money } from '../../money';
 
 export type AgainForm = 'transfer' | 'account' | 'paynow' | 'qr' | 'bills' | 'overseas';
 
-/** What is known of a payment that was not sent, to fill in the form for a new one. The bank never reads a payee back unmasked, so the customer chooses the payee again. */
+/** What is known of a payment that was not sent, to fill in the form for a new one. The bank reads a payee back masked, so only a saved one can be filled in. */
 export interface Again {
   form: AgainForm;
+  /** What was to be sent; abroad, what they were to get, in their currency. */
   amount?: Money;
   fromAccountId?: string;
   toAccountId?: string;
   /** The bank's own type, for one it added by configuration. */
   channelType?: string;
+  payeeId?: string;
 }
 
 const FORM_OF: Readonly<Record<string, AgainForm>> = {
@@ -29,16 +31,18 @@ const FORM_OF: Readonly<Record<string, AgainForm>> = {
 };
 
 /** The form that makes the same kind of payment, or null for a kind this app has no form for (D-107). */
-export function againOf(receipt: Receipt, channelType?: string): Again | null {
+export function againOf(receipt: Receipt, known: { channelType?: string | undefined; payeeId?: string | undefined; creditAmount?: Money | null | undefined } = {}): Again | null {
   const p = receipt.payment;
   // A type the bank added is paid on the PayNow screen, under its own name.
-  const form = channelType ? 'paynow' : FORM_OF[p.paymentType ?? ''];
+  const form = known.channelType ? 'paynow' : FORM_OF[p.paymentType ?? ''];
   if (!form) return null;
+  const amount = form === 'overseas' ? known.creditAmount : p.amount;
   return {
     form,
-    ...(p.amount ? { amount: p.amount } : {}),
+    ...(amount ? { amount } : {}),
     ...(receipt.fromAccountId ? { fromAccountId: receipt.fromAccountId } : {}),
-    ...(channelType ? { channelType } : {}),
+    ...(known.channelType ? { channelType: known.channelType } : {}),
+    ...(known.payeeId ? { payeeId: known.payeeId } : {}),
     ...(p.toAccountId ? { toAccountId: p.toAccountId } : {}),
   };
 }
