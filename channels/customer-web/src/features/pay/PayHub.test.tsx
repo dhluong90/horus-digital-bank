@@ -40,6 +40,18 @@ describe('PayHub reads the ways to pay from the bank', () => {
     expect(rows.filter((id) => id === 'overseas')).toHaveLength(1);
   });
 
+  it.each([
+    { paynow: true, swift: true, usable: true },
+    { paynow: true, swift: false, usable: true },
+    { paynow: false, swift: true, usable: true },
+    { paynow: false, swift: false, usable: false },
+  ])('Overseas with PayNow abroad $paynow and SWIFT $swift can be tapped: $usable', ({ paynow, swift, usable }) => {
+    render(<PayHub onAction={() => {}} methods={[{ type: 'SG_XB_PAYNOW', available: paynow }, { type: 'SG_SWIFT_OUT', available: swift }]} />);
+    const row = screen.getByRole<HTMLButtonElement>('button', { name: /overseas/i });
+    expect(row.disabled).toBe(!usable);
+    expect(row.textContent?.includes('Not available at your bank')).toBe(!usable);
+  });
+
   it('offers direct debits only when the feature is on', () => {
     expect(hubRows(null).map((r) => r.id)).not.toContain('giro');
     expect(hubRows(null, { giro: true }).map((r) => r.id).at(-1)).toBe('giro');
