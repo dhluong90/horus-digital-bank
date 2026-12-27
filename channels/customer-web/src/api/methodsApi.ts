@@ -17,9 +17,10 @@ export const methodKeys = { list: ['pay-methods'] as const };
 export function usePayMethods() {
   return useQuery<PayMethods, ApiError>({
     queryKey: methodKeys.list,
-    // The answer is not cached by the server; one pass per visit to the Pay tab is enough.
+    // The Pay tab reads it again on every visit (App); between visits nothing else needs to.
     staleTime: 30_000,
-    retry: false,
+    // Once more when the bank could not answer; a refusal would only be repeated.
+    retry: (failures, e) => failures < 1 && !(e instanceof ApiError && e.problem.status < 500),
     queryFn: async () => {
       const { data, error, response } = await paymentsApi.GET('/v1/payments/methods');
       if (!data) throw toApiError(error, response.status);

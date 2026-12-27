@@ -279,6 +279,27 @@ describe('the Pay page follows what the bank configures (#681, #682)', () => {
     expect(await screen.findByRole('button', { name: /Direct debits/ })).toBeEnabled();
   });
 
+  it('says so when the ways to pay cannot be read, after one more try, and reads them again on the next visit', async () => {
+    let asked = 0;
+    let down = true;
+    server.use(http.get('*/v1/payments/methods', () => {
+      asked += 1;
+      return down ? HttpResponse.json({ status: 503, code: 'SERVICE_UNAVAILABLE' }, { status: 503 }) : HttpResponse.json(bank.methods);
+    }));
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    expect(await screen.findByText('We could not load all ways to pay. Some may be missing here.', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(asked).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('button', { name: /To an account number/ })).toBeEnabled();
+    down = false;
+    await user.click(screen.getByRole('button', { name: 'Home' }));
+    await user.click(screen.getByRole('button', { name: 'Pay' }));
+    expect(await screen.findByRole('button', { name: /Direct debits/ })).toBeEnabled();
+    expect(screen.queryByText(/Some may be missing here/)).toBeNull();
+  }, 15_000);
+
   it('does not offer direct debits when the bank has them off', async () => {
     server.use(http.get('*/v1/payments/methods', () => HttpResponse.json({ ...bank.methods, directDebitsOffered: false })));
     const user = userEvent.setup();

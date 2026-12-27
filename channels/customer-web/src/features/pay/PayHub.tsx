@@ -83,8 +83,9 @@ export function hubRows(methods: readonly PayMethod[] | null, options: { directD
   return [...once, ...ALWAYS.map((id) => ROWS[id]), ...(options.directDebits ? [ROWS.giro] : [])];
 }
 
-/** A row that is not available is plain muted text: no tag, no chevron, nothing to tap. */
-export function PayHub({ onAction, methods, loading = false, directDebits = false, giroWaiting = 0 }: { onAction: (a: HubAction) => void; methods: readonly PayMethod[] | null; loading?: boolean; directDebits?: boolean; giroWaiting?: number }) {
+/** `onReadAgain` is given when the bank's list could not be read: the page then says that some ways to pay may be missing.
+ *  A row that is not available is plain muted text: no tag, no chevron, nothing to tap. */
+export function PayHub({ onAction, methods, loading = false, directDebits = false, giroWaiting = 0, onReadAgain }: { onAction: (a: HubAction) => void; methods: readonly PayMethod[] | null; loading?: boolean; directDebits?: boolean; giroWaiting?: number; onReadAgain?: (() => void) | undefined }) {
   if (loading) {
     return (
       <JourneyView title={t('pay.title')} root>
@@ -105,6 +106,17 @@ export function PayHub({ onAction, methods, loading = false, directDebits = fals
   }
   return (
     <JourneyView title={t('pay.title')} root>
+      {onReadAgain ? (
+        <>
+          <p className="banner" role="alert">
+            <Icon name="info" />
+            <span>{t('pay.unread')}</span>
+          </p>
+          <button type="button" className="btn outline small" onClick={onReadAgain}>
+            {t('common.retry')}
+          </button>
+        </>
+      ) : null}
       <div className="prows">
         {hubRows(methods, { directDebits }).map((r) => (
           <Fragment key={r.key}>
