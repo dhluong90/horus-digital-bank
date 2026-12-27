@@ -1,7 +1,8 @@
 package com.horus.bap.paymentprocess.adapter.in.process;
 
-import com.horus.bap.paymentprocess.application.port.in.ReviewSteps;
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.ReviewSteps.Next;
+import com.horus.bap.paymentprocess.application.port.in.ReviewSteps;
 import com.horus.bap.paymentprocess.domain.model.StepKey;
 import io.github.dhluong90.bpm.process.spi.AdapterResult;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
@@ -36,6 +37,20 @@ public final class ReviewProcessSteps {
             Map<String, Object> in = call.inputs();
             String code = steps.stop(TenantGuard.of(call), text(in, "customerId"), text(in, "paymentType"), text(in, "proxyLookupId"))
                     .orElse("");
+            return AdapterResult.completed(Map.of("stopped", !code.isEmpty(), "reasonCode", code));
+        });
+    }
+
+    /** The last check before the customer is asked and before the payment is sent (#716); its answer has the shape of {@link #stops}. */
+    public static ServiceAdapter beforeSending(ReviewSteps steps) {
+        return new OrderV2ProcessSteps.Remote("payments.checkBeforeSending", call -> {
+            Map<String, Object> in = call.inputs();
+            String type = text(in, "paymentType");
+            String limitType = text(in, "limitType");
+            Money amount = Money.ofMinor(text(in, "currency"), Long.parseLong(text(in, "amountMinor")));
+            String code = steps.stopBeforeSending(TenantGuard.of(call), new ReviewSteps.Outgoing(text(in, "paymentId"), text(in, "customerId"),
+                    type, text(in, "proxyLookupId"), limitType == null ? type : limitType, amount, text(in, "limitChannel"),
+                    Boolean.parseBoolean(text(in, "asking")))).orElse("");
             return AdapterResult.completed(Map.of("stopped", !code.isEmpty(), "reasonCode", code));
         });
     }

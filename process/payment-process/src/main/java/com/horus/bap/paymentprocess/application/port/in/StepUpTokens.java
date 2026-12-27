@@ -22,6 +22,13 @@ public interface StepUpTokens {
      */
     boolean awaitingConfirmation(String tenantId, String paymentId);
 
+    /**
+     * The customer's own payments that wait for them to confirm, then those not confirmed in time while the bank still lists them (#716);
+     * at most {@code limit} of each.
+     */
+    java.util.List<com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.ToConfirm> toConfirm(String tenantId, String customerId,
+                                                                                                             int limit);
+
     /** What the waiting customer is asked for: step-up or signing, with the generic reason code. Empty when nothing was recorded. */
     java.util.Optional<com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement> requirement(String tenantId, String paymentId);
 }

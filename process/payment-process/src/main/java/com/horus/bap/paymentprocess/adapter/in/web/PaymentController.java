@@ -345,8 +345,8 @@ class PaymentController {
     private static final int MAX_HELD = 20;
 
     /**
-     * The customer's own payments that are held for a call-back (#304, D-105), newest first, for the Home banner and the Activity row. The
-     * customer and tenant come from the token. Each carries the two times and nothing about why.
+     * The customer's own payments that are held for a call-back (#304, D-105), newest first, for the Home banner and the Activity row, and
+     * those that wait for the customer to confirm, or were not confirmed in time (#716, D-155). The customer and tenant come from the token. Each carries the two times and nothing about why.
      */
     @GetMapping("/held")
     @PreAuthorize("hasAuthority('SCOPE_svc:payment.read')")
@@ -355,7 +355,8 @@ class PaymentController {
         String customer = caller.requireCustomer();
         return new Dtos.HeldPaymentList(holds.findHeld(caller.tenantId(), customer, MAX_HELD).stream()
                 .map(h -> Dtos.HeldPaymentDto.of(payments.get(caller.tenantId(), customer, h.paymentId()), Dtos.HoldDto.of(h.hold())))
-                .toList());
+                .toList(), stepUps.toConfirm(caller.tenantId(), customer, MAX_HELD).stream()
+                .map(w -> Dtos.PaymentToConfirmDto.of(payments.get(caller.tenantId(), customer, w.paymentId()), w)).toList());
     }
 
     @GetMapping("/{paymentId}")

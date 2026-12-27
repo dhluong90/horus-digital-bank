@@ -228,8 +228,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
-    public Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
-        return refusable(() -> post(BASE + "/" + paymentId + ":request-authorisation", tenantId, key, null));
+    public Outcome requestAuthorisation(String tenantId, String key, String paymentId, String limitReservationId) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":request-authorisation", tenantId, key,
+                limitReservationId == null ? null : Map.of("limitReservationId", limitReservationId)));
     }
 
     @Override

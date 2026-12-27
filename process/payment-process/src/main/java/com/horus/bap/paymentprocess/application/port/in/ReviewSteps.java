@@ -1,5 +1,6 @@
 package com.horus.bap.paymentprocess.application.port.in;
 
+import com.horus.bap.commons.money.Money;
 import java.util.Optional;
 
 /**
@@ -38,4 +39,21 @@ public interface ReviewSteps {
      * @return the refusal code, or empty when nothing stops the payment
      */
     Optional<String> stop(String tenantId, String partyId, String paymentType, String proxyLookupId);
+
+    /**
+     * The payment as the last check before it is sent sees it (#716).
+     *
+     * @param limitType    the limit it counts against
+     * @param limitChannel the channel whose limits apply, or null
+     * @param asking       whether the customer is asked to confirm next, so there must be time left for that
+     */
+    record Outgoing(String paymentId, String partyId, String paymentType, String proxyLookupId, String limitType, Money amount,
+                    String limitChannel, boolean asking) {
+    }
+
+    /**
+     * What stops the payment now: a stop of the bank, a name check or a rate that ended, or a limit that was lowered since the payment was
+     * counted. A limit payments cannot tell stops nothing, because the payment was counted against it before.
+     */
+    Optional<String> stopBeforeSending(String tenantId, Outgoing payment);
 }

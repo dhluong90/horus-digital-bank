@@ -8,6 +8,7 @@ import com.horus.bap.paymentprocess.application.port.in.ReviewSteps;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentStops;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.service.NameCheckValidity;
 import com.horus.bap.paymentprocess.application.service.ReviewStepsService;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
 import java.time.Clock;
@@ -25,8 +26,14 @@ class ReviewConfig {
     }
 
     @Bean
-    ReviewSteps reviewSteps(OrdersV2Gateway orders, PaymentStops stops, PaymentsGateway payments, Clock clock) {
-        return new ReviewStepsService(orders, stops, payments, clock);
+    NameCheckValidity nameCheckValidity(PaymentsGateway payments) {
+        return new NameCheckValidity(payments);
+    }
+
+    @Bean
+    ReviewSteps reviewSteps(OrdersV2Gateway orders, PaymentStops stops, NameCheckValidity nameCheck, Clock clock,
+                            StepUpWaitProperties stepUp) {
+        return new ReviewStepsService(orders, stops, nameCheck, clock, stepUp.sendMargin());
     }
 
     @Bean
@@ -42,5 +49,10 @@ class ReviewConfig {
     @Bean
     ServiceAdapter checkStopsStep(ReviewSteps steps) {
         return ReviewProcessSteps.stops(steps);
+    }
+
+    @Bean
+    ServiceAdapter checkBeforeSendingStep(ReviewSteps steps) {
+        return ReviewProcessSteps.beforeSending(steps);
     }
 }

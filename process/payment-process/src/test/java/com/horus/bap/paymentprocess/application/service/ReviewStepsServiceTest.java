@@ -2,14 +2,18 @@ package com.horus.bap.paymentprocess.application.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentprocess.application.port.in.ReviewSteps;
 import com.horus.bap.paymentprocess.application.port.in.ReviewSteps.Next;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyRegisteredName;
+import com.horus.bap.paymentprocess.domain.model.LimitPosition;
 import java.lang.reflect.Proxy;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
@@ -38,7 +42,7 @@ class ReviewStepsServiceTest {
     }
 
     private static ReviewStepsService at(Instant now, OrdersV2Gateway orders, Optional<String> stop, PaymentsGateway payments) {
-        return new ReviewStepsService(orders, (tenant, party, type) -> stop, payments, Clock.fixed(now, ZoneOffset.UTC));
+        return new ReviewStepsService(orders, (tenant, party, type) -> stop, new NameCheckValidity(payments), Clock.fixed(now, ZoneOffset.UTC), Duration.ofSeconds(5));
     }
 
     private static Next look(Instant now, Order order) {
@@ -106,5 +110,47 @@ class ReviewStepsServiceTest {
         assertThat(stop(Optional.empty(), "pxl_1", lookupUntil(END))).contains("PROXY_LOOKUP_EXPIRED");
         assertThat(stop(Optional.empty(), "pxl_1", lookupUntil(null))).contains("PROXY_LOOKUP_EXPIRED");
         assertThat(stop(Optional.empty(), "pxl_1", Optional.empty())).contains("PROXY_LOOKUP_EXPIRED");
+    }
+
+    /** SGD 250.00 of Tan Wei Ming, as the check before sending finds it: the end of its rate and what payments says about its limits. */
+    private static Optional<String> beforeSending(Optional<String> bankStop, Instant rateEnd, LimitPosition limits, boolean asking) {
+        OrdersV2Gateway orders = (OrdersV2Gateway) Proxy.newProxyInstance(OrdersV2Gateway.class.getClassLoader(),
+                new Class<?>[] {OrdersV2Gateway.class}, (p, m, args) -> switch (m.getName()) {
+                    case "get" -> new Order(ID, "VALIDATED", false, null, null, null, null, null, null, rateEnd, null);
+                    case "limitPosition" -> Optional.ofNullable(limits);
+                    default -> throw new AssertionError("unexpected call " + m.getName());
+                });
+        return at(END, orders, bankStop, only(PaymentsGateway.class, "none", a -> null)).stopBeforeSending("bank-a",
+                new ReviewSteps.Outgoing(ID, "C-1001", "SG_P2P", null, "SG_P2P", sgd(25_000), "PWA", asking));
+    }
+
+    private static Money sgd(long cents) {
+        return Money.ofMinor("SGD", cents);
+    }
+
+    @Test
+    void aBlockPlacedDuringTheWaitStopsThePayment() {
+        assertThat(beforeSending(Optional.of("PAYMENT_BLOCKED"), null, null, false)).contains("PAYMENT_BLOCKED");
+        assertThat(beforeSending(Optional.empty(), null, null, false)).isEmpty();
+    }
+
+    @Test
+    void aRateThatEndedStopsThePaymentAndTheCustomerIsOnlyAskedWhileThereIsTimeToSend() {
+        assertThat(beforeSending(Optional.empty(), END, null, false)).contains("FX_QUOTE_EXPIRED");
+        assertThat(beforeSending(Optional.empty(), END.plusSeconds(5), null, false)).isEmpty();
+        assertThat(beforeSending(Optional.empty(), END.plusSeconds(5), null, true)).contains("FX_QUOTE_EXPIRED");
+        assertThat(beforeSending(Optional.empty(), END.plusSeconds(6), null, true)).isEmpty();
+    }
+
+    @Test
+    void aLimitLoweredDuringTheWaitStopsThePayment() {
+        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(80_000), sgd(100_000), null, sgd(80_000)), false)).isEmpty();
+        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(80_000), sgd(100_000), null, sgd(79_999)), false))
+                .contains("LIMIT_EXCEEDED");
+        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(80_000), sgd(79_999), null, null), false))
+                .contains("LIMIT_EXCEEDED");
+        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(0), sgd(20_000), null, null), false)).contains("LIMIT_EXCEEDED");
+        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(25_000), null, sgd(24_999), null), false))
+                .contains("PER_PAYMENT_LIMIT_EXCEEDED");
     }
 }

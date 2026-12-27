@@ -30,9 +30,11 @@ public class StepUpTokenService implements StepUpTokens {
     private final Clock clock;
     private final Duration keep;
     private final StepUpRequirements requirements;
+    private final Duration listedFor;
 
     public StepUpTokenService(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator, String tokenPrefix,
-                              StepUpTokenVault vault, Clock clock, Duration keep, StepUpRequirements requirements) {
+                              StepUpTokenVault vault, Clock clock, Duration keep, StepUpRequirements requirements, Duration listedFor) {
+        this.listedFor = listedFor;
         this.requirements = requirements;
         this.vault = vault;
         this.clock = clock;
@@ -50,6 +52,10 @@ public class StepUpTokenService implements StepUpTokens {
         if (stepUpToken == null || stepUpToken.isBlank() || stepUpToken.length() > MAX_TOKEN_LENGTH
                 || !stepUpToken.startsWith(tokenPrefix)) {
             throw new StepUpRefusal(422, "STEP_UP_INVALID", "That is not a step-up token. Confirm it's you again.");
+        }
+        // The process looks at the time every few seconds; a confirmation that comes later than the time is refused at once (#716).
+        if (requirements.confirmBy(tenantId, paymentId).filter(by -> !clock.instant().isBefore(by)).isPresent()) {
+            throw notPending();
         }
         String status;
         try {
@@ -87,6 +93,12 @@ public class StepUpTokenService implements StepUpTokens {
     @Override
     public java.util.Optional<StepUpRequirements.Requirement> requirement(String tenantId, String paymentId) {
         return requirements.find(tenantId, paymentId);
+    }
+
+    @Override
+    public java.util.List<StepUpRequirements.ToConfirm> toConfirm(String tenantId, String customerId, int limit) {
+        var now = clock.instant();
+        return requirements.findToConfirm(tenantId, customerId, now, now.minus(listedFor), limit);
     }
 
     private static StepUpRefusal notPending() {

@@ -470,7 +470,8 @@ class StepUpWaitFlowTest {
         jdbc.sql("INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at) VALUES ('t-ret', 'old', 'SIGNING', 'CONFIRMATION_REQUIRED', :c)")
                 .param("c", old).update();
         jdbc.sql("INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at) VALUES ('t-ret', 'recent', 'STEP_UP', 'CONFIRMATION_REQUIRED', now())").update();
-        requirements.record("t-ret", "new", new com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement("SIGNING", "CONFIRMATION_REQUIRED"));
+        requirements.open("t-ret", "new", new com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement("SIGNING", "CONFIRMATION_REQUIRED"),
+                java.time.Instant.now().plusSeconds(300));
         assertThat(requirements.find("t-ret", "old")).isEmpty();
         assertThat(requirements.find("t-ret", "recent")).isPresent();
         assertThat(requirements.find("t-ret", "new")).isPresent();

@@ -95,6 +95,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         limitTypes.clear();
         limitCaps.clear();
         limitPositions.clear();
+        pinned.clear();
         limitsUnknown = false;
         reserveRefusal = null;
         hubSubmissions.clear();
@@ -504,8 +505,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     Instant expiredAt;
 
     @Override
-    public synchronized Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
+    public synchronized Outcome requestAuthorisation(String tenantId, String key, String paymentId, String limitReservationId) {
         calls.add("requestAuthorisation");
+        if (limitReservationId != null) {
+            pinned.put(paymentId, limitReservationId);
+        }
         if (!moved(key, order(paymentId), "PENDING_AUTH", "VALIDATED")) {
             return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not validated"));
         }
@@ -669,6 +673,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
      * nothing used. Not in {@code calls}, so the exact call lists stay as they are.
      */
     public final Map<String, com.horus.bap.paymentprocess.domain.model.LimitPosition> limitPositions = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Per payment, the reservation its order keeps while it waits (#716). */
+    public final Map<String, String> pinned = new java.util.concurrent.ConcurrentHashMap<>();
     /** When set, the refusal every reservation gets. */
     volatile Exceeded reserveRefusal;
     /** When set, payments cannot say which limits apply. */

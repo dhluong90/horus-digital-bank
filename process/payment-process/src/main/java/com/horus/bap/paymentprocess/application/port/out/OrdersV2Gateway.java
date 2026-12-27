@@ -156,7 +156,12 @@ public interface OrdersV2Gateway {
     Outcome endUndecided(String tenantId, String key, String paymentId, String reasonCode);
 
     /** VALIDATED to PENDING_AUTH ({@code requestPaymentOrderAuthorisationV2}); a state the order is not in comes back as {@link Refused}. */
-    Outcome requestAuthorisation(String tenantId, String key, String paymentId);
+    default Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
+        return requestAuthorisation(tenantId, key, paymentId, null);
+    }
+
+    /** The same, and the order keeps {@code limitReservationId} (or none, when null) until it ends (#716). */
+    Outcome requestAuthorisation(String tenantId, String key, String paymentId, String limitReservationId);
 
     /**
      * Signs the order with the customer's one-time step-up token ({@code signPaymentOrderV2}). {@code 422 STEP_UP_INVALID} and
