@@ -22,6 +22,9 @@ export const readMs = (text) => 900 + text.split(/\s+/).length * 285;
 /** Where the pointer goes on an element. On a wide one it stays right of the middle, so it does not cover the label. @param {{ width: number, height: number }} b */
 const aim = (b) => (b.width > 2 * b.height ? { x: Math.min(b.width * 0.8, 320), y: b.height * 0.6 } : { x: b.width / 2, y: b.height / 2 });
 
+/** Words of the two apps for something that went wrong. A refusal by a rule has other words. */
+const TROUBLE = /we could not|went wrong|did not go through|cannot reach the bank|not available right now|no internet connection|too many tries|did not answer|cannot be shown/i;
+
 class Camera {
   /** @type {Page | null} */ page = null;
   clock = 0;
@@ -162,6 +165,7 @@ export class Stage {
     /** @type {Map<string, Actor>} */ this.actors = actors ?? new Map();
     for (const a of this.actors.values()) a.stage = this;
     /** @type {string[]} */ this.refusedByEdge = [];
+    this.troubleExpected = false; // true for the scene that shows the refusal of the edge
     this.who = '';
     /** @type {Actor | null} */ this.onScreen = null;
     this.free = 0; // the clip time from which a new caption may replace the last one
@@ -231,8 +235,15 @@ export class Stage {
     this.captions.push({ t: this.camera.now, who: this.who, text });
     this.free = this.camera.now + readMs(text) / 1000;
   }
+  /** A scene can go on and pass over an error message, so what is on screen is read at every caption and at the end. */
+  async #noTrouble() {
+    if (!this.camera.page || this.troubleExpected) return;
+    const line = (await this.camera.page.locator('body').innerText({ timeout: 2000 }).catch(() => '')).split('\n').find((l) => TROUBLE.test(l));
+    if (line) throw new Error(`the screen shows "${line.trim()}"`);
+  }
   /** Keeps the picture until the last caption has been read. */
   async hold() {
+    await this.#noTrouble();
     const left = this.free - this.camera.now;
     if (left <= 0 || this.captions.length === 0) return;
     if (this.camera.page) await sleep(left * 1000); else { this.camera.clock += left; }
@@ -272,7 +283,7 @@ export class Stage {
     await a?.page.context().close();
     this.actors.delete(key);
   }
-  async end() { await this.hold(); if (this.camera.page) await sleep(500); await this.camera.off(); }
+  async end() { await this.hold(); if (this.camera.page) await sleep(500); await this.#noTrouble(); await this.camera.off(); }
 
   /** @param {string} dir @param {object} meta */
   save(dir, meta) {

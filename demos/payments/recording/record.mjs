@@ -48,6 +48,7 @@ for (const scene of picked) {
   const dir = resolve(out, scene.id);
   for (const f of readdirSync(out)) if (f === scene.id || f.startsWith(`${scene.id}-failed`)) rmSync(resolve(out, f), { recursive: true });
   try {
+    stage.troubleExpected = scene.id === 'try-again';
     await scene.play(stage);
     await stage.end();
     if (stage.refusedByEdge.length > 0 && scene.id !== 'try-again') throw new Error(`the edge refused ${stage.refusedByEdge.join(', ')}`);
