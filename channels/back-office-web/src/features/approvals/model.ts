@@ -96,7 +96,7 @@ export function blockedType(b: PaymentBlock): string | undefined {
 }
 
 export function blockItem(b: PaymentBlock): ApprovalItem {
-  const who = blockedCustomer(b);
+  const who = b.partyId ? blockedCustomer(b) : t('blocks.everyCustomerInline');
   const type = blockedType(b);
   return {
     key: `block:${b.blockId}`,
@@ -261,7 +261,7 @@ export function liftHint(block: PaymentBlock, blocks: readonly PaymentBlock[], n
   const active = (b: PaymentBlock) => b.status === 'APPROVED' || (b.status === 'PENDING_APPROVAL' && new Date(b.expiresAt) > now);
   const other = blocks.some((b) => b.blockId !== block.blockId && active(b) && meets(b.partyId, block.partyId) && meets(type(b), type(block)));
   if (other) return t('approvals.liftHintOther');
-  return t('approvals.liftHint');
+  return t(block.partyId ? 'approvals.liftHint' : 'approvals.liftHintEvery');
 }
 
 /** Whether approving stops payments: a switch off or a block. The approver is then told what keeps running. */

@@ -214,9 +214,13 @@ test('an old block without a customer number reads "Every customer", and its ask
   await row.getByRole('button', { name: 'Lift the block on Every customer' }).click();
   await expect(page.getByRole('heading', { name: 'Lift the block' })).toBeFocused();
   await expect(page.getByTestId('lift-send')).toBeVisible();
+  // Blocks on single customers are in force too, so the hint does not promise that everyone can pay again.
+  await expect(page.getByText('Another block still stops payments.')).toBeVisible();
   // The approval screen reads the same.
   await page.goto('/approvals/block/pb_old');
-  await expect(page.getByText('Every customer').first()).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Block payments from every customer');
+  await expect(page.getByText(/asked by .*, (today|yesterday), /)).toBeVisible();
+  await expect(page.getByTestId('block-customer')).toContainText('Every customer');
   await expect(page.getByText('Fraud ring at one merchant.').first()).toBeVisible();
 });
 

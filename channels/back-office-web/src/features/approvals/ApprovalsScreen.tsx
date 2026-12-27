@@ -9,7 +9,7 @@ import { Icon } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
 import { personName, word } from '../../labels';
 import { navigate } from '../../router';
-import { formatWhen } from '../../time';
+import { formatWhen, formatWhenInline } from '../../time';
 import { type ControlKind, useControlNow, useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, usePaymentBlocks, useRepairAction, useRepairCase } from '../../api/queries';
 import { blockDiff, blockOutcome, changeOutcome, isOwn, killSwitchDiff, liftHint, limitDiff, repairDiff, repairOutcome, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind, type Outcome } from './model';
 import { useApprovalItems, useNamedRequest } from './useApprovalItems';
@@ -440,7 +440,7 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
     <Panes area="approvals" detail={item.typeLabel} list={list} side={side}>
       <div className="mh">
         <h1>{item.title}</h1>
-        <p>{t(item.kind === 'block' ? 'approvals.askedByLine' : 'approvals.preparedBy', { type: item.typeLabel, name: preparer, when: formatWhen(item.preparedAt) })}</p>
+        <p>{t(item.kind === 'block' ? 'approvals.askedByLine' : 'approvals.preparedBy', { type: item.typeLabel, name: preparer, when: formatWhenInline(item.preparedAt) })}</p>
       </div>
       <div className="card pad">
         <div className="caps" style={{ marginBottom: 12 }}>

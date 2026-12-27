@@ -175,11 +175,11 @@ function iconOf(e: ActEntry): { icon: IconName; tone: string } {
 function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: string; onOpen: Props['onOpen'] }) {
   const { icon, tone } = iconOf(entry);
   const p = entry.payment;
-  // The order of a payment abroad has no payee name, and the core's text for it is not for a customer.
-  const abroad = p && routeOfType(p.paymentType) ? methodLabel(p) : undefined;
-  const name = p?.payeeName ?? entry.counterpartyNameMasked ?? abroad ?? entry.description ?? t('activity.bank');
+  const abroad = p !== undefined && routeOfType(p.paymentType) !== null;
+  // A payment without a payee name reads as its type: the core's text for it is not for a customer.
+  const name = p?.payeeName ?? entry.counterpartyNameMasked ?? (p ? methodLabel(p) : undefined) ?? entry.description ?? t('activity.bank');
   const what = p ? methodLabel(p) : entry.counterpartyNameMasked && entry.description ? entry.description : t(entry.direction === 'CREDIT' ? 'activity.in' : 'activity.out');
-  // The type is already the name: say how far it got instead, in the bank's words.
+  // The type is already the name: the time alone, and for a payment abroad how far it got, in the bank's words.
   const sub = name !== what ? what : abroad ? p?.progress.headline : undefined;
   const open = () => {
     if (p) onOpen({ kind: 'payment', paymentId: p.paymentId });

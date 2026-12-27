@@ -10,7 +10,7 @@ import { t } from '../../i18n';
 import { customerLabel, word } from '../../labels';
 import { navigate } from '../../router';
 import { formatMoney } from '../../money';
-import { formatWhen } from '../../time';
+import { formatWhen, formatWhenInline } from '../../time';
 import { recallAnswerSentence, recallPayee, type ApprovalItem } from './model';
 import type { OperatorRecall } from '../../api/queries';
 
@@ -202,7 +202,7 @@ export function RecallDetail({ item, own, unlisted, list, onDecided }: { item: A
     <Panes area="approvals" detail={item.typeLabel} list={list} side={side}>
       <div className="mh">
         <h1>{item.title}</h1>
-        <p>{t('approvals.recallSub', { when: formatWhen(item.preparedAt) })}</p>
+        <p>{t('approvals.recallSub', { when: formatWhenInline(item.preparedAt) })}</p>
       </div>
       <Asks r={r} />
       {canDecide && !own ? (

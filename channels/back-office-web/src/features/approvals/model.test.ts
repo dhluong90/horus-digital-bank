@@ -46,6 +46,9 @@ describe('lifting a block', () => {
       block({ blockId: 'blk_4', partyId: 'party_ravi', status: 'APPROVED' }),
     ];
     expect(liftHint(siti, [siti, ...over], now)).toBe('The customer can pay again at once.');
+    const everyone = { ...siti, partyId: undefined } as unknown as PaymentBlock;
+    expect(liftHint(everyone, [everyone], now)).toBe('Customers can pay again at once.');
+    expect(blockItem(everyone).title).toMatch(/ from every customer$/);
   });
 
   it.each([
