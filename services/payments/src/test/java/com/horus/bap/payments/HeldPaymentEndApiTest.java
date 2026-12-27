@@ -8,10 +8,18 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.out.Transactions;
 import com.jayway.jsonpath.JsonPath;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -71,10 +79,12 @@ class HeldPaymentEndApiTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired OrderV2UseCase orders;
+    @Autowired Transactions tx;
 
     @BeforeEach
     void clean() {
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_held_payment, pay_held_payment_decision").update();
+        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_held_payment").update();
     }
 
     private static String pmt(String end) {
@@ -93,6 +103,11 @@ class HeldPaymentEndApiTest {
 
     private ResultActions endUndecided(String id, String key) throws Exception {
         return send(ORDERS + id + ":block", key, "{\"reasonCode\":\"NOT_DECIDED_IN_TIME\",\"onlyIfHeld\":true}");
+    }
+
+    /** What an approved decision does to the order: the order's own transition, in one transaction. No HTTP route is used for it. */
+    private void letGo(String id) {
+        tx.inTransaction(() -> orders.transition("bank-a", id, OrderV2UseCase.Transition.of(OrderV2UseCase.Step.CLEAR_REVIEW), "corr-" + id));
     }
 
     private String state(String id) {
@@ -148,13 +163,8 @@ class HeldPaymentEndApiTest {
     void theEndNeverUndoesADecisionThatCameFirst() throws Exception {
         String id = pmt("D1");
         held(id);
-        String decision = JsonPath.read(mvc.perform(post("/api/v1/held-payment-decisions").with(HeldPaymentDecisionApiTest.aisha())
-                        .header("Idempotency-Key", "p-" + id).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"paymentId\":\"" + id + "\",\"outcome\":\"RELEASE\",\"reason\":\"Papers seen\"}"))
-                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.decisionId");
-        mvc.perform(post("/api/v1/held-payment-decisions/" + decision + ":approve").with(HeldPaymentDecisionApiTest.daniel())
-                .header("Idempotency-Key", "r-" + id).header("If-Match", "\"1\"")).andExpect(status().isOk());
         heldAgo(id, Duration.ofHours(7));
+        letGo(id);
 
         endUndecided(id, "e-after").andExpect(status().isConflict());
 
@@ -169,5 +179,36 @@ class HeldPaymentEndApiTest {
         jdbc.sql("UPDATE pay_order SET updated_at = clock_timestamp() - interval '7 hours' WHERE payment_id = :p").param("p", id).update();
 
         endUndecided(id, "e-old").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("BLOCKED"));
+    }
+
+    /** The end and a release reach payments at the same moment: one of them wins, never both. */
+    @Test
+    void ofAReleaseAndTheEndAtOnceExactlyOneWins() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            String id = pmt("F" + round);
+            held(id);
+            heldAgo(id, Duration.ofHours(7));
+            CountDownLatch start = new CountDownLatch(1);
+            Callable<Integer> release = () -> {
+                start.await();
+                try {
+                    letGo(id);
+                    return 200;
+                } catch (ProblemException e) {
+                    return e.status();
+                }
+            };
+            Callable<Integer> end = () -> {
+                start.await();
+                return endUndecided(id, "e-" + id).andReturn().getResponse().getStatus();
+            };
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                List<Future<Integer>> answers = List.of(pool.submit(release), pool.submit(end));
+                start.countDown();
+                List<Integer> codes = List.of(answers.get(0).get(), answers.get(1).get());
+                assertThat(codes).containsExactlyInAnyOrder(200, 409);
+                assertThat(state(id)).isEqualTo(codes.get(0) == 200 ? "VALIDATED" : "BLOCKED");
+            }
+        }
     }
 }

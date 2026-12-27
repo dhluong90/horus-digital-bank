@@ -29,8 +29,8 @@
      the case REJECTED with SCHEDULE_CANCELLED. Occurrences of a standing instruction are cases of their own, started on their day.
      Held for a check (#674, D-146): after hold-screening the case waits for payments.order.screened.v2 or payments.order.blocked.v2, or for a
      one-minute beat, and then reads the order: its state decides, so a missed event only costs a minute. VALIDATED: the stops of the bank are
-     read again, then eligibility, the accounts and the cooling-off, and the payment goes on at the repeat warning. BLOCKED: the normal refusal. Nobody decided by the end payments fixed when it held the order: payments blocks it, unless
-     a decision came first. The process does not know or care who decided.
+     read again, then eligibility, the accounts and the cooling-off, and the payment goes on at the repeat warning. BLOCKED: the normal refusal. Nobody decided by the end payments fixed when it held the order (holdEndsAt on the order read):
+     the process asks payments to block it with onlyIfHeld, and a decision that came first stands. The process does not know or care who decided.
      Business refusals route via reject-* -> pay-notify-v1 -> finish-rejected -> end-rejected.
      Unexpected call outcomes fall through each gateway default flow to case.repairStub. -->
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -336,7 +336,6 @@
     <bpmn:serviceTask id="read-review" name="What was decided?" horus:mode="remote" horus:handler="payments.readReview" horus:resultVariable="review">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="endsAt" value="${instance.held.endsAt}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="review-gw" name="Let go, refused or still held?" default="review-default-repair"/>

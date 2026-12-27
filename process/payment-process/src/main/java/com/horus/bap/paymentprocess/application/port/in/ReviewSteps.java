@@ -1,6 +1,5 @@
 package com.horus.bap.paymentprocess.application.port.in;
 
-import java.time.Instant;
 import java.util.Optional;
 
 /**
@@ -23,8 +22,8 @@ public interface ReviewSteps {
         REPAIR
     }
 
-    /** @param endsAt when payments ends the wait for a decision; null when payments did not say, and then only a decision ends it */
-    Next look(String tenantId, String paymentId, Instant endsAt);
+    /** Reads the order. A held order whose end payments gave has passed is {@link Next#EXPIRE}; with no end given, only a decision ends it. */
+    Next look(String tenantId, String paymentId);
 
     /**
      * Ends an order nobody decided on. A decision that came first wins: the answer is then {@link Next#WAIT}, and the next look finds the

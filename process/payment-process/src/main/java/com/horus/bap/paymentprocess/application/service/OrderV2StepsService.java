@@ -7,7 +7,6 @@ import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableEx
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Done;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Exceeded;
-import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Held;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Refused;
@@ -129,7 +128,7 @@ public class OrderV2StepsService implements OrderV2Steps {
     }
 
     @Override
-    public Held holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
         return orders.holdForReview(tenantId, key, paymentId, reviewCaseId);
     }
 

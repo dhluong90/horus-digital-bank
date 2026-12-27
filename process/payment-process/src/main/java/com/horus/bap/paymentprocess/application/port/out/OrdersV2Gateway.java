@@ -81,7 +81,15 @@ public interface OrdersV2Gateway {
      * order's own deadline (D-083) when payments states one, else null; the step-up wait never outlives it.
      */
     record Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
-                 String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil) {
+                 String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil,
+                 Instant holdEndsAt) {
+
+        /** {@code holdEndsAt}: when payments ends the hold for a check of a held order (#674); null otherwise or when payments does not say. */
+        public Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
+                     String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil) {
+            this(paymentId, status, hubPending, submissionState, submittedAt, reasonCode, reasonMessage, isoReasonCode,
+                    projectedDailyTotal, validUntil, null);
+        }
 
         public Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
                      String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal) {
@@ -134,23 +142,16 @@ public interface OrdersV2Gateway {
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
-    /**
-     * An order held for a check.
-     *
-     * @param endsAt when the wait for a decision ends, as payments fixed it at the hold; null when payments does not say
-     */
-    record Held(String status, Instant endsAt) {
-    }
-
     /** VALIDATED to PENDING_REVIEW: the screening answered a possible hit, so compliance looks at the order (#305). */
-    Held holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
+    Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
 
     /** VALIDATED to BLOCKED: the screening answered a true hit (#305). The customer is only ever told the generic text. */
     Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId);
 
     /**
-     * PENDING_REVIEW to BLOCKED because nobody decided in time (#674). Payments does it only while the order is still held: an
-     * order somebody decided on first is left as it is and comes back as {@link Refused}.
+     * PENDING_REVIEW to BLOCKED because nobody decided by {@link Order#holdEndsAt} (#674). Sent with {@code onlyIfHeld}, so payments
+     * refuses it with 409 when the order is no longer held or its end has not been reached by payments' clock; that comes back as
+     * {@link Refused} and the order is read again.
      */
     Outcome endUndecided(String tenantId, String key, String paymentId, String reasonCode);
 

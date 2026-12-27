@@ -5,7 +5,6 @@ import com.horus.bap.paymentprocess.application.port.in.ReviewSteps.Next;
 import com.horus.bap.paymentprocess.domain.model.StepKey;
 import io.github.dhluong90.bpm.process.spi.AdapterResult;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
-import java.time.Instant;
 import java.util.Map;
 
 /** The steps of {@code payment-order} between a hold for a check and the rest of the payment (#674). */
@@ -19,11 +18,8 @@ public final class ReviewProcessSteps {
     }
 
     public static ServiceAdapter look(ReviewSteps steps) {
-        return new OrderV2ProcessSteps.Remote("payments.readReview", call -> {
-            String endsAt = text(call.inputs(), "endsAt");
-            return AdapterResult.completed(result(steps.look(TenantGuard.of(call), text(call.inputs(), "paymentId"),
-                    endsAt == null ? null : Instant.parse(endsAt))));
-        });
+        return new OrderV2ProcessSteps.Remote("payments.readReview", call -> AdapterResult.completed(result(
+                steps.look(TenantGuard.of(call), text(call.inputs(), "paymentId")))));
     }
 
     public static ServiceAdapter expire(ReviewSteps steps) {

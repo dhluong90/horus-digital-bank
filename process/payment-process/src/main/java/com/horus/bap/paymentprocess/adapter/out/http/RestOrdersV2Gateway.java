@@ -45,16 +45,13 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     record OrderReply(String paymentId, String status, Boolean hubPending, SubmissionReply submission, String reasonCode,
-                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil) {
+                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil, Instant holdEndsAt) {
         Order toOrder() {
             return new Order(paymentId, status, Boolean.TRUE.equals(hubPending), submission == null ? null : submission.state(),
                     submission == null ? null : submission.submittedAt(), reasonCode, reasonMessage, isoReasonCode,
                     projectedDailyTotal == null ? null : projectedDailyTotal.toMoney(),
-                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil());
+                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil(), holdEndsAt);
         }
-    }
-
-    record HeldReply(String status, Instant holdEndsAt) {
     }
 
     record ReservationReply(String reservationId) {
@@ -209,21 +206,8 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
-    public Held holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
-        HeldReply r;
-        try {
-            r = HttpSupport.call("payments", () -> client.post().uri(BASE + "/" + paymentId + ":hold-for-review")
-                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key)).body(Map.of("reviewCaseId", reviewCaseId))
-                    .retrieve().body(HeldReply.class));
-        } catch (RestClientResponseException e) {
-            throw busyOr(e, problem(e));
-        }
-        require(r);
-        if (r.holdEndsAt() == null) {
-            // The time belongs to payments; none is made up here. The payment still ends when the bank decides.
-            log.warn("payments held order {} without saying when the hold ends, so it will not end on its own", paymentId);
-        }
-        return new Held(r.status(), r.holdEndsAt());
+    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+        return post(BASE + "/" + paymentId + ":hold-for-review", tenantId, key, Map.of("reviewCaseId", reviewCaseId));
     }
 
     @Override
