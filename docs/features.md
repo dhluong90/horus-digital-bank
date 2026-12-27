@@ -5,9 +5,9 @@ This page numbers 55 features. It shows scope, not delivery status. Where it dif
 | Scope today | Features | Count |
 |---|---|---:|
 | POC, accepted on 28 Nov 2026 (D-057) | F-001 to F-008 | 8 |
-| MVP | All others in section 2 | 41 |
+| MVP | All others in section 2 | 40 |
 | After the MVP (moved out on 23 Dec 2026) | F-047 (#207), F-049 (#208, #209), F-054 (#217) | 3 |
-| Not in this product: the bank's payment hub and core do it | F-051 (D-081), F-053 (D-076) | 2 |
+| Not in this product: the bank's payment hub and core do it | F-039 (D-076, D-080), F-051 (D-081), F-053 (D-076) | 3 |
 | Replaced by D-081 | F-031 | 1 |
 
 Titles are working names. The demo customer is Satish (D-067).
@@ -67,7 +67,7 @@ The MVP demo steps are D1 to D5 in the roadmap; every MVP feature below is check
 | DBK-F-032 | Payments: Set Limits per Payment Type | Each payment type has its own bank cap and the customer can only go lower. |
 | DBK-F-033 | Payments: Count the Daily Total Without Gaps | Two payments sent at the same moment cannot both slip under the daily limit. |
 | DBK-F-012 | Payments: Reverse a Failed Payment Automatically | A failed payment returns the money and tells the customer, with no manual work. |
-| DBK-F-039 | Ledger: Post Fees, Payables and Settlement | The bank's hub and core post payments, fees and tax (D-076, D-080). What stays here is an optional hold in the bank's core for payments that wait, off by default (D-080). |
+| DBK-F-039 | Ledger: Post Fees, Payables and Settlement | Not in this product (D-076, D-080). The bank's hub and core post payments, fees and tax. The optional hold is in F-040. |
 
 ### Operate: the ops floor
 
@@ -77,7 +77,7 @@ The MVP demo steps are D1 to D5 in the roadmap; every MVP feature below is check
 | DBK-F-014 | Back Office: Add a Biller by Maker-Checker | Operations adds a biller with maker-checker and no release. |
 | DBK-F-015 | Back Office: Change a Limit by Maker-Checker | Operations changes a limit with maker-checker and the next payment obeys it. |
 | DBK-F-024 | Back Office: See Payment Types and Rules in Force | Operations sees each payment type and the rules in force. |
-| DBK-F-040 | Ops: Release Expired Holds | Funds are never stuck on hold with no end date. |
+| DBK-F-040 | Ops: Release Expired Holds | Funds are never stuck on hold with no end date. A bank can turn on a hold in its core for payments that wait; it is off by default, and `payments` keeps its reference and expiry (D-080). |
 | DBK-F-041 | Ops: Work the Repair Queue with Four Eyes | Payments that need a human land in one queue, and no one can fix their own item. |
 | DBK-F-042 | Ops: Check the Ledger Against Core and FAST | Operations sees every morning whether the sub-ledger agrees with the core and the rail. |
 
@@ -110,11 +110,11 @@ The MVP demo steps are D1 to D5 in the roadmap; every MVP feature below is check
 
 ## 3. In and out
 
-**In the MVP: 41 post-POC features.** 34 come from D-058 to D-069 and 7 from Slice 6 (`F-022`, `F-045`, `F-046`, `F-048`, `F-050`, `F-052`, `F-055`; D-070 to D-075). The plan of 28 Nov 2026 counted 47; the table at the top shows where the other 6 went. "Split it" on the over-limit screen is enabled with `F-022` (D-072).
+**In the MVP: 40 post-POC features.** 33 come from D-058 to D-069 and 7 from Slice 6 (`F-022`, `F-045`, `F-046`, `F-048`, `F-050`, `F-052`, `F-055`; D-070 to D-075). The plan of 28 Nov 2026 counted 47; the table at the top shows where the other 7 went. "Split it" on the over-limit screen is enabled with `F-022` (D-072).
 
 **After the MVP:** the feed for money-laundering checks (`F-047`), scam and dispute reports with a tracked case (`F-049`), and history partitions with archive (`F-054`).
 
-**The bank's, not in this product:** stand-in while the core is closed (`F-051`, D-081), the settlement statement match (`F-053`, D-076), and crediting or returning incoming money (D-063 as amended by D-076).
+**The bank's, not in this product:** posting payments, fees and tax (`F-039`, D-076, D-080), stand-in while the core is closed (`F-051`, D-081), the settlement statement match (`F-053`, D-076), and crediting or returning incoming money (D-063 as amended by D-076).
 
 **Out later:** a machine-learning fraud provider, GIRO payments other than direct debit set-up and cancellation (D-095), full dispute arbitration beyond reporting and recall, real FAST and PayNow certification, a real core and partner bank, and everything after the Singapore production baseline (D-013).
 
@@ -135,16 +135,16 @@ flowchart LR
   F30 --> F12["F-012 Reversal"]:::host
   F30 --> F41["F-041 Repair queue"]:::client
   F23["F-023 Fault injection"]:::obs --> F30
-  F39["F-039 Optional hold; postings are the bank's"]:::host --> F40["F-040 Release expired holds"]:::client
+  F40["F-040 Release expired holds"]:::client
   F16["F-016 Back office sign-in"]:::client --> F41
   F16 --> F14["F-014 Add biller"]:::client
   F16 --> F15["F-015 Change limit"]:::client
   F36["F-036 Cooling-off"]:::engine --> F37["F-037 High-risk alerts"]:::host
   F35["F-035 Kill switch"]:::engine --> F19["F-019 Ops block"]:::client
-  F39 --> F42["F-042 Reconciliation"]:::obs
+  F42["F-042 Reconciliation"]:::obs
   F44 --> F55["F-055 Stage toggles"]:::engine
   F35 --> F49["F-049 Scam/dispute report<br/>after the MVP"]:::client
-  F39 --> F50["F-050 Money Lock"]:::host
+  F50["F-050 Money Lock"]:::host
   F34 --> F48["F-048 Inbound returns"]:::host
   classDef client fill:#E3F2FD,stroke:#1565C0,color:#16231F
   classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
@@ -154,7 +154,7 @@ flowchart LR
 
 ## 5. Coverage of the payment process review
 
-The table maps each gap of the review to its feature. Two gaps wait until after the MVP: `G14` and `G28`. The bank's hub and core cover three: the cut-off part of `G16`, `G16b` (D-081) and `G25b` (D-076).
+The table maps each gap of the review to its feature. Two gaps wait until after the MVP: `G14` and `G28`. The bank's hub and core cover four: the cut-off part of `G16`, `G16b` (D-081), `G19` (D-076, D-080) and `G25b` (D-076).
 
 | Gap | Features |
 |---|---|
@@ -169,7 +169,7 @@ The table maps each gap of the review to its feature. Two gaps wait until after 
 | G12 Scam and velocity scoring | F-046 |
 | G13 Sanctions | F-038 |
 | G14 AML transaction monitoring feed | F-047, after the MVP |
-| G15 Funds hold, G19 Posting | F-039, F-040 |
+| G15 Funds hold, G19 Posting | F-040 (optional hold); posting is the bank's (D-076, D-080) |
 | G16 Cut-off, G16b 24x7 COB Stand-In, G17 Routing, G18 ISO 20022, G18b Outbound recalls | F-029, F-011, F-052; cut-off and stand-in are the bank's (D-076, D-081) |
 | G20 Unknown outcomes, G27 Status model | F-030 |
 | G21 Compensation, G22 Inbound scheme returns (`pacs.004`) | F-012, F-048 |
@@ -223,8 +223,8 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-036 | After a new passkey is registered, a new payee or a payment above the cap is rejected `COOLING_OFF` for 12 hours (the period is configurable); small payments to known payees still work (D-059, G08). |
 | DBK-F-037 | Adding a payee, raising a limit or enrolling a device sends an alert to the old and new contact with a 'not you' action that triggers the kill switch (D-059, G10). |
 | DBK-F-038 | A stub provider returns clear, possible hit and true hit: possible hit waits in review and is cleared by a checker; true hit freezes the funds; a provider outage fails closed (G13). |
-| DBK-F-039 | No postings: they are the bank's (D-076, D-080; G19). Where a bank turns on the optional hold, `payments` keeps its reference and expiry, and the core holds the money (D-080, G15). |
-| DBK-F-040 | A hold past its expiry is released by a sweep and the customer's available balance returns; an operator can release one by four-eyes action (D-060; defect D1). |
+| DBK-F-039 | None: not in this product (D-076, D-080). |
+| DBK-F-040 | The hold is optional and off by default. Where a bank turns it on, the core holds the amount and `payments` keeps the hold's reference and expiry (D-080, G15). A hold past its expiry is released by a sweep and the customer's available balance returns; an operator can release one by four-eyes action (D-060; defect D1). |
 | DBK-F-041 | An unknown outcome and a core sync failure appear in the queue with history; the maker picks retry, release, force-complete or return; a different checker approves from a diff; self-approval is refused (D-060; G23, G24). |
 | DBK-F-042 | A daily run matches sub-ledger to mock core and to the FAST cycle report; a seeded difference is listed as a break with hold and suspense ageing (D-060; G25). |
 | DBK-F-043 | One payment query returns device, authentication result, the confirmed text and amount, rule versions and every operator action; records cannot be changed (G26). |

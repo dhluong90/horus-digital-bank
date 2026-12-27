@@ -4,7 +4,7 @@ _Status: plan v4, 28 Nov 2026 (POC accepted, MVP + Singapore production and plug
 
 _Payments goal (9 Dec 2026, approved): see [roadmap-payments](roadmap-payments.md). Where the two pages differ, that one applies._
 
-_Scope corrected on 28 Dec 2026. After the MVP: F-047 (#207), F-049 (#208, #209) and F-054 (#217). Not in this product, because the bank's hub and core do it: F-051 (D-081) and F-053 (D-076). Replaced by D-081: F-031. That leaves 41 of the 47 post-POC features. The day estimates below are those of 28 Nov 2026._
+_Scope corrected on 28 Dec 2026. After the MVP: F-047 (#207), F-049 (#208, #209) and F-054 (#217). Not in this product, because the bank's hub and core do it: F-039 (D-076, D-080), F-051 (D-081) and F-053 (D-076). Replaced by D-081: F-031. That leaves 40 of the 47 post-POC features. The day estimates below are those of 28 Nov 2026._
 
 ## 1. Outcome and scope
 
@@ -13,7 +13,7 @@ Both stages prove one design: one standard payment process across payment types,
 | | POC: one transfer through four layers | MVP + Singapore production: plug-and-play payments across types |
 |---|---|---|
 | Outcome | A bank architect watches one own-account transfer go from the PWA through Edge, Experience, Process and System to a mock core | A payments product owner adds a biller, toggles stages or changes a limit with maker-checker and no release, while customers use instant, scheduled and protected Singapore payment types |
-| In scope | The 8 POC features (DBK-F-001 to 008) | POC plus 41 post-POC features: same-bank payees, PayNow and FAST, bill payment, alerts for incoming money, eligibility and account checks, anti-scam duties, duplicate warning, scam/mule scoring, Money Lock, inbound returns and recall requests, ops floor, maker-checker back office, scheduled payment (`DBK-F-022`), stage toggles (`DBK-F-055`), reusable subprocesses, Cucumber happy cases |
+| In scope | The 8 POC features (DBK-F-001 to 008) | POC plus 40 post-POC features: same-bank payees, PayNow and FAST, bill payment, alerts for incoming money, eligibility and account checks, anti-scam duties, duplicate warning, scam/mule scoring, Money Lock, inbound returns and recall requests, ops floor, maker-checker back office, scheduled payment (`DBK-F-022`), stage toggles (`DBK-F-055`), reusable subprocesses, Cucumber happy cases |
 | Checked by | Three-step demo: P1 sign in and send SGD 100; P2 balance and push; P3 cockpit shows the instance, the limit decision and the rule version, and the sub-ledger entry synced to the core | Five-step live demo D1 to D5 (D-011) plus Singapore production checks and a Serenity report |
 
 The five MVP demo steps:
@@ -60,7 +60,7 @@ _Updated 28 Nov 2026 after the POC was accepted and the product owner approved t
 
 ```mermaid
 flowchart LR
-  G1{{"G1 passed 28 Nov: scope approved"}}:::gate --> M1["Milestone 1: Payments built from reusable parts<br/>3 days, 9 features"]:::engine
+  G1{{"G1 passed 28 Nov: scope approved"}}:::gate --> M1["Milestone 1: Payments built from reusable parts<br/>3 days, 8 features"]:::engine
   M1 --> M2["Milestone 2: Three payment types customers trust<br/>4 days, 10 features"]:::host
   M2 --> M3["Milestone 3: Anti-scam and controls<br/>4 days, 9 features"]:::client
   M3 --> M4["Milestone 4: Ops floor and proof<br/>3 days, 6 features"]:::obs
@@ -76,11 +76,11 @@ flowchart LR
 
 | Milestone (outcome) | Days | Features | Exit gate |
 |---|---:|---|---|
-| 1. Payments: One Process Built from Reusable Parts. A bank architect sees the payment process assembled from subprocesses and checking eligibility, limits and holds correctly | 3 (days 1 to 3) | F-044, 027, 032, 033, 030, 039, 026, 029, 043 | Same-bank payee payment runs through the subprocesses; two concurrent payments cannot exceed the limit; swapping the mock core adapter changes no process code |
+| 1. Payments: One Process Built from Reusable Parts. A bank architect sees the payment process assembled from subprocesses and checking eligibility, limits and holds correctly | 3 (days 1 to 3) | F-044, 027, 032, 033, 030, 026, 029, 043 | Same-bank payee payment runs through the subprocesses; two concurrent payments cannot exceed the limit; swapping the mock core adapter changes no process code |
 | 2. Payments: Three Payment Types Customers Trust. Satish pays own, same-bank, PayNow and bill payees, sees names confirmed and gets alerts, and a failure recovers | 4 (days 4 to 7) | F-009, 028, 010, 011, 012, 013, 017, 020, 034, 023 | D1 and D4 rehearse green; a silent rail ends `UNKNOWN` then resolves |
 | 3. Protect: Anti-Scam Duties and Bank Controls. Satish can freeze his payments; operators change limits and billers with maker-checker and no release | 4 (days 8 to 11) | F-035, 036, 037, 038, 018, 019, 016, 015, 014 | D2 and D3 green; kill switch rejects in the same second; no code for a new biller |
 | 4. Operate: Ops Floor and Proof. Operations works stuck payments with four eyes and sees the ledger agree with core and rail | 3 (days 12 to 14) | F-040, 041, 042, 024, 021, 025 | D5 green; every MVP feature green in the Cucumber report |
-| 5. Singapore Production & Plug-and-Play Proof. The bank gets Money Lock, scam and mule scoring, a duplicate warning, returns and recall requests, scheduled payment, and stage toggles by profile | 4 (days 15 to 18) | F-022, 045, 046, 048, 050, 052, 055 | All 41 post-POC features green; stage toggle test proves `SKIPPED` works and mandatory stages cannot be disabled |
+| 5. Singapore Production & Plug-and-Play Proof. The bank gets Money Lock, scam and mule scoring, a duplicate warning, returns and recall requests, scheduled payment, and stage toggles by profile | 4 (days 15 to 18) | F-022, 045, 046, 048, 050, 052, 055 | All 40 post-POC features green; stage toggle test proves `SKIPPED` works and mandatory stages cannot be disabled |
 | Hardening and rehearsal | 1 (day 19) | none | D1 to D5 and Singapore production scenarios rehearsed |
 | Acceptance demo | 1 (day 20) | none | Product owner accepts per feature |
 
