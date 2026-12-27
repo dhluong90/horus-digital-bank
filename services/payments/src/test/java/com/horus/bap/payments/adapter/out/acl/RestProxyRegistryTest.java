@@ -144,6 +144,19 @@ class RestProxyRegistryTest {
         }
     }
 
+    /** The token call comes first. When it gets no answer the customer service counts as down, so an urgent block still starts (D-151). */
+    @Test
+    void aSilentTokenEndpointIsAnOutageOfTheCustomerServiceAndNotAWait() throws IOException {
+        try (var silent = new java.net.ServerSocket(0, 10, java.net.InetAddress.getLoopbackAddress())) {
+            var tokens = new ServiceTokenProvider("http://127.0.0.1:" + silent.getLocalPort() + "/token", "payments-svc", "s",
+                    RestClient.builder(), Clock.systemUTC());
+            var directory = new RestCustomerDirectory(RestClient.builder(), "http://127.0.0.1:1", Duration.ofSeconds(1), Duration.ofSeconds(1),
+                    tokens);
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(8),
+                    () -> assertThatThrownBy(() -> directory.findHolderName("bank-a", "C-1001")).isInstanceOf(CustomerDirectory.Unavailable.class));
+        }
+    }
+
     @Test
     void maskingKeepsOnlyTheLastDigits() {
         assertThat(ProxyRegistration.mask("MOBILE", "+6591234567")).isEqualTo("****4567");

@@ -1,11 +1,13 @@
 package com.horus.bap.commons.web;
 
+import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
@@ -22,6 +24,9 @@ public class ServiceTokenProvider {
     public static final String TENANT_HEADER = "X-Tenant-Id";
 
     private static final Duration SKEW = Duration.ofSeconds(20);
+    /** Short, because {@link #bearer()} is synchronized: while one caller waits for the token endpoint, the others wait for it. */
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(1);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(2);
 
     private final String tokenUri;
     private final String clientId;
@@ -48,11 +53,17 @@ public class ServiceTokenProvider {
         this.clientId = clientId;
         this.clientSecret = clientSecret;
         this.scope = scope;
-        this.client = builder.build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(
+                HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build());
+        factory.setReadTimeout(READ_TIMEOUT);
+        this.client = builder.requestFactory(factory).build();
         this.clock = clock;
     }
 
-    /** The bearer token, or empty when service sign-in is off. */
+    /**
+     * The bearer token, or empty when service sign-in is off. A token endpoint that does not answer in time is a
+     * {@link org.springframework.web.client.RestClientException}, like any other failed call.
+     */
     public synchronized Optional<String> bearer() {
         if (tokenUri == null || tokenUri.isBlank()) {
             return Optional.empty();

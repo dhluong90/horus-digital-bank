@@ -37,7 +37,7 @@ public class RestCustomerDirectory implements CustomerDirectory {
                 throw new Unavailable("customer answered an ownership check without an answer", null);
             }
             return r.get("owned").asBoolean();
-        } catch (RestClientException e) {
+        } catch (RestClientException | IllegalStateException e) {
             throw new Unavailable("customer ownership check failed", e);
         }
     }
@@ -51,7 +51,7 @@ public class RestCustomerDirectory implements CustomerDirectory {
                 throw new Unavailable("customer answered facts without a name", null);
             }
             return r.get("fullName").asString();
-        } catch (RestClientException e) {
+        } catch (RestClientException | IllegalStateException e) {
             throw new Unavailable("customer facts read failed", e);
         }
     }
