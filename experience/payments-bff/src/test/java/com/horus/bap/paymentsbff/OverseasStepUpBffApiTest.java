@@ -94,7 +94,8 @@ class OverseasStepUpBffApiTest {
         String body = signing("{\"paymentId\":\"" + PMT + "\",\"caseVersion\":\"" + VERSION + "\"}", "k-409").andExpect(status().isConflict())
                 .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("CASE_CHANGED")).andReturn().getResponse().getContentAsString();
         verifyNoInteractions(iam);
-        assertThat(body).doesNotContain("e681809b").doesNotContain("9999");
+        // The correlation id is a random ULID; it may hold 9999 by chance, so it is left out of the scan.
+        assertThat(body.replaceAll("[0-9A-HJKMNP-TV-Z]{26}", "<ulid>")).doesNotContain("e681809b").doesNotContain("9999");
         assertThat(log.getAll()).doesNotContain("e681809b");
     }
 

@@ -190,6 +190,7 @@ export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenL
           paymentId={paymentId}
           amount={amount}
           name={biller.billerName}
+          biller
           copy={{ sending: t('bill.sending', { amount: formatMoney(amount) }), sent: t('bill.paid') }}
           rows={[
             [t('bill.row.account'), masked],

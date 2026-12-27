@@ -80,3 +80,10 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - Before upgrading, a bank that added its own PayNow type must set `proxy-methods` on it, the same as the `methods` in its profile. Otherwise its PayNow payments are refused with `422 PROXY_KIND_NOT_ALLOWED`.
 - A recorded (record-mode) lookup stores no kind, so it is now refused for every type.
 - Dated payments made before the upgrade are not checked again when they fall due.
+
+## Upgrade note: scoring every payee kind (#717)
+
+- Install `payments` before `payment-process`. The older `payments` has no `GET /api/v1/proxy-lookups/{lookupId}/payee`; until it is there a PayNow or QR payment waits at the scoring step and is retried, and nothing is sent.
+- A bank's own fraud adapter must accept the payee schemes `MOBILE`, `NRIC`, `UEN`, `BILLER` and `OVERSEAS` before the update, and must not keep a refused request under its idempotency key. The fraud adapter contract is 0.2.0 and the payments contract 0.38.0, both additive.
+- A payment to a PayNow proxy is scored only from a confirmed name check of the same customer; a lookup that is unknown, not confirmed or of another customer keeps the step failing.
+- Migration V57 adds the column `kind` to the read audit (`REGISTERED_NAME` for older rows, `PAYEE` for a read of the proxy).

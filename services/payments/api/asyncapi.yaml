@@ -2221,7 +2221,7 @@ components:
               format: int64
         counterpartyNameMasked:
           type: string
-          description: The other party's name, masked; never in full (D-105).
+          description: The other party's name, masked; a person's name is never in full (D-105). A biller of the bank's list is a company and shows in full.
         reasonCode:
           type: string
           description: The hub's canonical return reason code, on PAYMENT_RETURNED.

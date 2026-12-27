@@ -289,7 +289,7 @@ export interface paths {
         };
         /**
          * Does the order repeat an earlier payment
-         * @description Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name masked as D-099 says, the amount and the time. No account number, proxy value or reference.
+         * @description Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name masked as D-099 says (a biller in full), the amount and the time. No account number, proxy value or reference.
          */
         get: operations["checkPaymentOrderDuplicateV2"];
         put?: never;
@@ -531,7 +531,7 @@ export interface paths {
         };
         /**
          * List a customer's one-off scheduled payments
-         * @description The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment (those are listed under `/api/v1/standing-instructions`). `partyId` names the customer the caller acts for; only that customer's payments are returned, so another customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next working day (D-111); the day the customer asked for is on the order. The payee name is masked. Page with `cursor` from `nextCursor`.
+         * @description The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment (those are listed under `/api/v1/standing-instructions`). `partyId` names the customer the caller acts for; only that customer's payments are returned, so another customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next working day (D-111); the day the customer asked for is on the order. The payee name is masked, except a biller and the merchant of a scanned QR. Page with `cursor` from `nextCursor`.
          */
         get: operations["listScheduledPayments"];
         put?: never;
@@ -1526,6 +1526,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/proxy-lookups/{lookupId}/payee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the payee of a proxy lookup as the customer gave it (service use)
+         * @description Returns the PayNow kind (`scheme`, `MOBILE`, `NRIC` or `UEN`) and the value of the lookup in full, so the bank's fraud assessment can score the payee as it is. The customer is only ever shown the masked value; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The value is personal data and is never logged. 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the value), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId` and `status` let the caller check that the lookup is its order's own and confirmed before it uses the value.
+         */
+        get: operations["getProxyLookupPayee"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/proxy-lookups/{lookupId}:confirm": {
         parameters: {
             query?: never;
@@ -2242,7 +2262,7 @@ export interface paths {
         };
         /**
          * List my alerts
-         * @description The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked.
+         * @description The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked, except a biller.
          */
         get: operations["listPaymentAlerts"];
         put?: never;
@@ -2914,7 +2934,7 @@ export interface components {
             /** @description The reason codes a maker may give with `RELEASE` or `RESOLVE_FAILED`, from the bank profile. The screen offers these and nothing else. */
             failedReasons?: string[];
         };
-        /** @description One search hit. Names are masked. */
+        /** @description One search hit. Names are masked, except a biller. */
         OpsPaymentHit: {
             paymentId: string;
             paymentType: string;
@@ -2926,6 +2946,7 @@ export interface components {
             endToEndId?: string;
             hubReference?: string;
             debtorName?: string;
+            /** @description The payee's name for staff. Masked (`Ben L***`), except a biller, which shows in full. Left out when the payment has no payee name. */
             creditorName?: string;
             /** Format: date-time */
             createdAt: string;
@@ -3137,7 +3158,7 @@ export interface components {
             status: string;
             fromAccountId?: string;
             amount: components["schemas"]["Money"];
-            /** @description The payee's name, masked. */
+            /** @description The payee's name for the customer who paid. A person or company is masked (`Ben L***`); a biller shows in full, and a scanned QR shows the merchant's name as the customer confirmed it. Left out when the payment has no payee name. */
             payeeName?: string;
             reference?: string;
             /**
@@ -3212,7 +3233,7 @@ export interface components {
             /** @description The amount of the payment. */
             amount?: components["schemas"]["Money"];
             /**
-             * @description The payee's name, masked for display. Left out when the payment has no payee name.
+             * @description The payee's name, masked for display; a biller of the bank's list is a company and shows in full. For an account number it is the name the customer typed, not a checked name. Left out when the payment has no payee name.
              * @example Tan W*** M***
              */
             creditorNameMasked?: string;
@@ -3238,6 +3259,7 @@ export interface components {
             paymentId?: string;
             accountId?: string;
             amount?: components["schemas"]["Money"];
+            /** @description The other party's name. Masked (`Ben L***`), except a biller, which shows in full. Left out when it is not known. */
             counterpartyNameMasked?: string;
             reasonCode?: string;
             /** @description The core entry the alert is about, so the app can open it from the alert. Absent on alerts raised before 0.20.0. */
@@ -3258,6 +3280,7 @@ export interface components {
             /** @description True while the hub reports the order pending (PDNG); the wording of a routed order differs. */
             pending?: boolean;
             status: string;
+            /** @description The payee's name for the customer who paid. A person or company is masked (`Ben L***`); a biller shows in full, and a scanned QR shows the merchant's name as the customer confirmed it. Left out when the payment has no payee name. */
             payeeName?: string;
             reference?: string;
             endToEndId?: string;
@@ -3283,6 +3306,7 @@ export interface components {
             /** Format: date-time */
             postedAt?: string;
             reference?: string;
+            /** @description The other party's name. For the customer's own payment it is the payment's `payeeName`; otherwise the masked name the core sent. */
             counterpartyNameMasked?: string;
             description?: string;
             payment?: components["schemas"]["ActivityPayment"];
@@ -3396,7 +3420,7 @@ export interface components {
             paymentType: string;
             amount: components["schemas"]["Money"];
             /**
-             * @description The payee name masked as D-099 says, for example `Ben L***`. Absent when no name was stored.
+             * @description The payee name masked as D-099 says, for example `Ben L***`; a biller shows in full. Absent when no name was stored.
              * @example Ben L***
              */
             payeeNameMasked?: string;
@@ -7875,6 +7899,52 @@ export interface operations {
                         /** Format: date-time */
                         expiresAt?: string;
                         registeredName?: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getProxyLookupPayee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Proxy lookup id, pxl_-prefixed ULID. */
+                lookupId: components["parameters"]["LookupId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payee of the lookup. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`; the body is personal data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        lookupId: string;
+                        tenantId: string;
+                        partyId: string | null;
+                        /** @enum {string} */
+                        status: "PENDING" | "CONFIRMED" | "EXPIRED";
+                        /**
+                         * @description The kind of proxy, as the fraud adapter names a payee scheme.
+                         * @example MOBILE
+                         */
+                        scheme: string;
+                        /** @description The proxy as the customer gave it. */
+                        value: string;
+                        bankCode?: string | null;
                     };
                 };
             };
