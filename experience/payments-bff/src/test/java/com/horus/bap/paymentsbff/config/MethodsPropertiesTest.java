@@ -34,9 +34,12 @@ class MethodsPropertiesTest {
     }
 
     @Test
-    void aNameForATypeThatIsNotAddedStopsTheStart() {
-        assertThatThrownBy(() -> bind(Map.of("names.PAYNOW_PROXY", "Pay a friend")))
-                .rootCause().hasMessageContaining("payments-bff.methods.names").hasMessageContaining("PAYNOW_PROXY");
+    void aBankThatLeavesAShippedTypeOutOfProxyTypesStillStartsAndTheTypeHasNoName() {
+        // The bank's settings merge with the shipped maps: only the list of proxy types is replaced.
+        MethodsProperties p = bind(Map.of("channel-types.FAMILY_ALLOWANCE", "SG_FAMILY_ALLOWANCE", "names.FAMILY_ALLOWANCE", "Family allowance",
+                "channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "names.SCHOOL_FEES", "School fees", "proxy-types", "SCHOOL_FEES"));
+        assertThat(p.names()).containsExactly(Map.entry("SCHOOL_FEES", "School fees"));
+        assertThat(p.nameOfPaymentType("SG_FAMILY_ALLOWANCE")).isNull();
     }
 
     @Test

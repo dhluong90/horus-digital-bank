@@ -18,7 +18,8 @@ import org.springframework.validation.annotation.Validated;
  *                     the process type of the bank profile (creditor kind PROXY). This is what lets a new PayNow type be paid by
  *                     configuration only (#340); {@code PAYNOW_PROXY} and {@code SGQR} stay built in and need no entry
  * @param names        the bank's own name of each proxy type, as the customer reads it on the Pay page, in Activity, on the receipt and
- *                     beside the limit (#682). Every proxy type needs one; the app has its own words for the built-in types
+ *                     beside the limit (#682). Every proxy type needs one; a name for any other type is
+ *                     not used, because the app has its own words for the built-in types
  * @param directDebits whether the bank offers direct debits: {@code features.directDebits} of the bank profile. Off unless set (#681)
  */
 @Validated
@@ -44,16 +45,14 @@ public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<
                 throw new IllegalArgumentException("payments-bff.methods.proxy-types: '" + t + "' is a built-in type and needs no entry");
             }
         }
-        names = names == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(names));
+        // A bank's own settings merge with the shipped maps but replace the shipped list, so a shipped name can outlive its proxy type.
+        Map<String, String> named = new LinkedHashMap<>(names == null ? Map.of() : names);
+        named.keySet().retainAll(proxyTypes);
+        names = java.util.Collections.unmodifiableMap(named);
         for (String t : proxyTypes) {
             String name = names.get(t);
             if (name == null || name.isBlank() || name.length() > MAX_NAME) {
                 throw new IllegalArgumentException("payments-bff.methods.names: '" + t + "' needs a name of 1 to " + MAX_NAME + " characters");
-            }
-        }
-        for (String t : names.keySet()) {
-            if (!proxyTypes.contains(t)) {
-                throw new IllegalArgumentException("payments-bff.methods.names: '" + t + "' is not one of payments-bff.methods.proxy-types");
             }
         }
     }
