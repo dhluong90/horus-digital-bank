@@ -5,6 +5,7 @@ import com.horus.bap.payments.application.port.in.DuplicateCheckUseCase;
 import com.horus.bap.payments.application.port.out.DuplicateOrderLookup;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.service.DuplicateCheckService;
+import com.horus.bap.payments.application.service.MaskedPayees;
 import java.time.Clock;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -23,7 +24,7 @@ class DuplicateCheckConfig {
 
     @Bean
     DuplicateCheckUseCase duplicateCheckUseCase(OrderV2Store orders, DuplicateOrderLookup lookup, Clock clock,
-                                                 DuplicateCheckProperties props) {
-        return new DuplicateCheckService(orders, lookup, clock, props.window());
+                                                 DuplicateCheckProperties props, MaskedPayees payees) {
+        return new DuplicateCheckService(orders, lookup, clock, props.window(), payees);
     }
 }

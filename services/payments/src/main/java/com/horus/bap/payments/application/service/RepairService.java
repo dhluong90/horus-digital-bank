@@ -348,8 +348,8 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
     /** The customer is told what became of the payment, in the transaction of the approval, through the alert and its outbox event (#328). */
     private void tellCustomer(RepairCase c, OrderV2UseCase.View view, AlertService.RepairOutcome outcome, String correlationId) {
         var o = view.order();
-        alerts.repairResolved(c.tenantId(), o.partyId(), c.caseId(), c.paymentId(), o.debtorAccountId(), o.amount(), o.creditorDisplayName(), outcome,
-                store.now(), correlationId);
+        alerts.repairResolved(c.tenantId(), o.partyId(), c.caseId(), c.paymentId(), o.debtorAccountId(), o.amount(), outcome, store.now(),
+                correlationId);
     }
 
     private void raiseMoneyCase(RepairCase c, HubCheck evidence, String correlationId) {

@@ -10,7 +10,6 @@ import com.horus.bap.payments.application.port.out.RecallStore;
 import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.EvidenceText;
-import com.horus.bap.payments.domain.model.HolderNameMask;
 import com.horus.bap.payments.domain.model.Recall;
 import com.horus.bap.payments.domain.model.Recall.Status;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
@@ -47,6 +46,7 @@ public class RecallService implements RecallUseCase {
 
     private final RecallStore store;
     private final OrderV2Store orders;
+    private final MaskedPayees payees;
     private final HubRecalls hub;
     private final M4Events events;
     private final Transactions tx;
@@ -60,7 +60,7 @@ public class RecallService implements RecallUseCase {
     /** Counts a step-up token spent by a request that then lost the cap race: counter {@code recall.stepup.burned_on_cap_race}. */
     private final Runnable burnedOnCapRace;
 
-    public RecallService(RecallStore store, OrderV2Store orders, HubRecalls hub, M4Events events, Transactions tx, Clock clock,
+    public RecallService(RecallStore store, OrderV2Store orders, MaskedPayees payees, HubRecalls hub, M4Events events, Transactions tx, Clock clock,
                          M4Properties.Recall props, M4Properties.RecallSend retry, AlertService alerts, StepUpRule stepUpRule,
                          CustomerStepUp stepUp, ZoneId zone, Runnable burnedOnCapRace) {
         this.burnedOnCapRace = burnedOnCapRace;
@@ -70,6 +70,7 @@ public class RecallService implements RecallUseCase {
         this.zone = zone;
         this.store = store;
         this.orders = orders;
+        this.payees = payees;
         this.hub = hub;
         this.events = events;
         this.tx = tx;
@@ -151,7 +152,7 @@ public class RecallService implements RecallUseCase {
             events.recall("requested", row, r.correlationId());
             String hubRef = order.submission() == null ? null : order.submission().hubReference();
             alerts.recallRequested(r.tenantId(), r.partyId(), recallId, r.paymentId(), order.debtorAccountId(), order.amount(),
-                    order.creditorDisplayName(), hubRef, now, r.correlationId());
+                    hubRef, now, r.correlationId());
             return row;
         });
     }
@@ -267,16 +268,14 @@ public class RecallService implements RecallUseCase {
     @Override
     public java.util.Map<String, PaymentFacts> paymentsOf(String tenantId, java.util.List<Recall> recalls) {
         java.util.List<String> ids = recalls.stream().map(Recall::paymentId).distinct().toList();
-        java.util.Map<String, String> names = orders.payeeNames(tenantId, ids);
+        java.util.Map<String, String> names = payees.of(tenantId, ids);
         return orders.findAll(tenantId, ids).stream()
                 .collect(java.util.stream.Collectors.toMap(PaymentOrderV2::paymentId, o -> factsOf(o, names.get(o.paymentId()))));
     }
 
-    /** Read when it is shown, so a case stored earlier gets the name too. A name of white space only is no name. */
+    /** Read when it is shown, so a case stored earlier gets the name too. */
     private static PaymentFacts factsOf(PaymentOrderV2 o, String payeeName) {
-        String masked = HolderNameMask.mask(payeeName);
-        return new PaymentFacts(o.amount(), masked == null || masked.isEmpty() ? null : masked, o.paymentType(),
-                o.settledAt() != null ? o.settledAt() : o.createdAt());
+        return new PaymentFacts(o.amount(), payeeName, o.paymentType(), o.settledAt() != null ? o.settledAt() : o.createdAt());
     }
 
     @Override

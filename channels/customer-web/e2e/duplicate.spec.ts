@@ -18,13 +18,17 @@ async function snap(page: Page, name: string) {
   if (keep) await page.setViewportSize(keep);
 }
 
-async function payRepeat(page: Page) {
+async function signIn(page: Page) {
   if (!process.env['E2E_BASE_URL']) await page.request.post(`http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}/__reset`);
   await page.goto('/?hour=8');
   await page.getByLabel('Username').fill('satish');
   await page.getByLabel('Password').fill('Satish-demo-1');
   await page.getByRole('button', { name: 'Log in' }).click();
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
+}
+
+async function payRepeat(page: Page) {
+  await signIn(page);
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await page.getByRole('button', { name: /To an account number/ }).click();
   await page.getByRole('button', { name: /Choose a bank/ }).click();
@@ -53,13 +57,29 @@ test('the warning shows only the masked payee, amount and time; the safe action 
 test('Send it again asks once more, then the payment goes on', async ({ page }) => {
   await payRepeat(page);
   await page.getByRole('button', { name: 'Send it again', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('This will be a second payment to');
+  await expect(page.getByRole('dialog')).toContainText('This will be a second payment to Rohan N***.');
   await snap(page, '21-p-dup-confirm');
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Send it again', exact: true }).click();
   await page.getByRole('button', { name: 'Yes, send it again' }).click();
   await expect(page.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 15_000 });
+});
+
+test('a repeated bill names the biller in full in both rows and in the question', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await page.getByRole('button', { name: /^Pay a bill/ }).click();
+  await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
+  await page.getByLabel('Account number').fill('4444444444');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  for (const d of '85') await page.getByRole('button', { name: d, exact: true }).click();
+  await page.getByRole('button', { name: 'Review' }).click();
+  await page.getByRole('button', { name: 'Pay S$85.00' }).click();
+  await expect(page.getByRole('heading', { name: 'This looks like a payment you just made' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.dupcard .t')).toHaveText(['Sunrise Utilities', 'Sunrise Utilities']);
+  await page.getByRole('button', { name: 'Send it again', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('This will be a second payment to Sunrise Utilities.');
 });
 
 test("Don't send it again ends the payment with Done only", async ({ page }) => {
