@@ -1,9 +1,9 @@
 name: live-checks
 
-# Browser checks on a full stack, one clean runner per check. Runs only on the throw-away branch ci/live-confirm.
+# Browser checks on a full stack, one clean runner per check. Runs only on the throw-away branch ci/live-activity.
 on:
   push:
-    branches: ['ci/live-confirm']
+    branches: ['ci/live-activity']
 
 permissions:
   contents: read

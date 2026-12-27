@@ -262,6 +262,9 @@ try {
     await nav(phone.page, 'Activity').click();
     const row = phone.page.getByRole('button', { name: new RegExp(esc(text(1003))) });
     same('its row in Activity', await is(row, 30000), 'shown');
+    same('rows for it', await row.count(), 1);
+    same('the row reads "Not sent"', /Not sent/.test(await row.first().innerText()), true);
+    same('the row has a minus', /[−-]\s*S\$/.test(await row.first().innerText()), false);
     await row.first().click();
     await readsNotSent(phone.page);
   });
