@@ -54,12 +54,19 @@ test('trace: a maker and a checker read a colleague\'s note, a viewer and a mask
     await signInAs(page, who, '/trace/pay_01JH0042');
     await readNote();
     await expect(page.getByText('Ask the hub again', { exact: true })).toBeVisible();
+    await page.getByTestId('filter-RULE').click();
+    await expect(page.getByTestId('step').filter({ hasText: 'SCREENING: passed' })).toHaveCount(1);
     await signOut(page);
   }
   await signInAs(page, 'mei', '/trace/pay_01JH0042');
   await readNote();
   await expect(page.getByText('note recorded', { exact: true })).toBeVisible();
   await expect(page.getByText('Ask the hub again')).toHaveCount(0);
+  await page.getByTestId('filter-RULE').click();
+  await page.getByTestId('step').filter({ hasText: 'SCREENING' }).click();
+  await expect(page.getByText('SCREENING: passed')).toHaveCount(0);
+  await expect(page.getByText('Outcome', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/version 9/i).first()).toBeVisible();
   await signOut(page);
 
   // The file decides, not the person: the same checker gets the note only in the unmasked file.
@@ -70,8 +77,12 @@ test('trace: a maker and a checker read a colleague\'s note, a viewer and a mask
     return readFile(await (await download).path(), 'utf8');
   };
   const masked = await file();
+  expect(masked).toContain('Internal to the bank. Do not give to the customer.');
   expect(masked).toContain('note recorded');
   expect(masked).not.toContain('Ask the hub again');
-  await page.getByLabel('Include names unmasked').check();
-  expect(await file()).toContain('Ask the hub again');
+  await page.getByLabel('Include full names and notes').check();
+  const full = await file();
+  expect(full).toContain('Internal to the bank. Do not give to the customer.');
+  expect(full).toContain('Ask the hub again');
+  expect(full).not.toContain('Risk is low');
 });

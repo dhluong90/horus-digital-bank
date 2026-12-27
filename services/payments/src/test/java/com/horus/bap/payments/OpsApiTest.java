@@ -480,9 +480,34 @@ class OpsApiTest {
         assertThat(traceAs(daniel())).contains(stored).contains("score 82; NEW_PAYEE").doesNotContain("note recorded");
         // The file decides, not the person: a checker's masked file has no note, and no file has the assessment.
         for (var who : List.of(mei(), aisha(), daniel())) {
-            assertThat(fileAs(who, false)).doesNotContain(stored).doesNotContain("score 82", "NEW_PAYEE").contains("RESOLVE_SETTLED: note recorded");
+            assertThat(fileAs(who, false)).contains("Internal to the bank.").doesNotContain(stored).doesNotContain("score 82", "NEW_PAYEE").contains("RESOLVE_SETTLED: note recorded");
         }
         assertThat(fileAs(daniel(), true)).contains(stored).doesNotContain("score 82", "NEW_PAYEE");
+    }
+
+    /** The stage, the rule set and the version are for everyone; the outcome, the rule and the summary of these stages are not (D-158). */
+    @Test
+    void theResultOfAnAssessmentStepIsOnTheScreenOfAMakerAndACheckerOnly() throws Exception {
+        unknownOrder();
+        String[] results = {"R-SCREEN", "R-SIGNAL", "R-SCAM", "RESULT_ONE", "RESULT_TWO", "RESULT_THREE", "summary one", "summary two", "summary three",
+            "R-STEP", "summary five"};
+        jdbc.sql("""
+                INSERT INTO pay_rule_decision (tenant_id, decision_id, payment_id, decision_key, stage, rule_set, rule_set_version, rule_id, outcome,
+                                               summary, decided_at)
+                VALUES (:t, 'rdc_1', :p, 'k1', 'SCREENING', 'pay-screening', 3, 'R-SCREEN', 'RESULT_ONE', 'summary one', now() - interval '13 days'),
+                       (:t, 'rdc_2', :p, 'k2', 'SCAM_SIGNALS', 'scam-signals', 4, 'R-SIGNAL', 'RESULT_TWO', 'summary two', now() - interval '13 days'),
+                       (:t, 'rdc_3', :p, 'k3', 'SCAM_OUTCOME', 'scam-outcome', 5, 'R-SCAM', 'RESULT_THREE', 'summary three', now() - interval '13 days'),
+                       (:t, 'rdc_4', :p, 'k4', 'LIMITS', 'pay-limits', 6, 'R-LIMIT', 'WITHIN', 'within the limit', now() - interval '13 days'),
+                       (:t, 'rdc_5', :p, 'k5', 'STEP_UP', 'pay-step-up', 7, 'R-STEP', 'SIGN', 'summary five', now() - interval '13 days')""")
+                .param("t", TENANT).param("p", P1).update();
+        for (var who : List.of(aisha(), daniel())) {
+            assertThat(traceAs(who)).contains(results).contains("\"title\":\"SCAM_OUTCOME: RESULT_THREE\"");
+        }
+        for (String seen : List.of(traceAs(mei()), fileAs(mei(), false), fileAs(daniel(), false), fileAs(daniel(), true))) {
+            assertThat(seen).doesNotContain(results)
+                    .contains("\"title\":\"SCREENING\"", "\"title\":\"SCAM_SIGNALS\"", "\"title\":\"SCAM_OUTCOME\"", "scam-outcome", "\"title\":\"LIMITS: WITHIN\"", "\"title\":\"STEP_UP: SIGN\"", "R-LIMIT", "within the limit");
+        }
+        assertThat(fileAs(daniel(), true)).contains("\"notice\":\"Internal to the bank. Do not give to the customer.\"");
     }
 
     private String traceAs(RequestPostProcessor who) throws Exception {

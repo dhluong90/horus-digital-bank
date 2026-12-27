@@ -240,7 +240,7 @@ async function api(req, res, url) {
     if (!need(res, u, READ)) return;
     const p = S.payments.find((x) => x.paymentId === m[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found', 'No such payment.');
-    return json(res, 200, traceOf(p, u.scopes.has(MAKE) || u.scopes.has(CHECK)));
+    return json(res, 200, traceOf(p, u.scopes.has(MAKE) || u.scopes.has(CHECK), u.scopes.has(MAKE) || u.scopes.has(CHECK)));
   }
   if ((m = /^\/api\/v1\/ops\/payments\/([^/:]+):export-evidence$/.exec(path)) && method === 'POST') {
     if (!need(res, u, READ)) return;
@@ -249,11 +249,11 @@ async function api(req, res, url) {
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found', 'No such payment.');
     if (body.unmasked && !u.scopes.has(CHECK)) return problem(res, 403, 'UNMASKED_EXPORT_FORBIDDEN', 'Forbidden', 'Only a checker may export unmasked names.');
     if (!body.reason || body.reason.length < 3) return problem(res, 400, 'VALIDATION_FAILED', 'A reason is required', 'reason must be 3 to 200 characters');
-    const trace = traceOf(p, Boolean(body.unmasked));
+    const trace = traceOf(p, Boolean(body.unmasked), false);
     const fingerprint = createHash('sha256').update(JSON.stringify(trace)).digest('hex');
     const role = u.roles[0] ?? '';
     S.audit.push({ action: 'EXPORTED_EVIDENCE', paymentId: p.paymentId, actor: u.sub, reason: body.reason, unmasked: Boolean(body.unmasked), actorName: u.name, actorRole: u.scopes.has(MAKE) || u.scopes.has(CHECK) ? roleOf(u) : 'VIEWER', at: iso(Date.now()) });
-    return json(res, 200, { fileName: `${p.paymentId}-evidence.json`, paymentId: p.paymentId, exportedAt: iso(Date.now()), exportedBy: u.name, exportedByRole: role.includes('viewer') ? 'Viewer' : role.includes('checker') ? 'Checker' : 'Maker', reason: body.reason, unmasked: Boolean(body.unmasked), trace, fingerprint });
+    return json(res, 200, { fileName: `${p.paymentId}-evidence.json`, notice: 'Internal to the bank. Do not give to the customer.', paymentId: p.paymentId, exportedAt: iso(Date.now()), exportedBy: u.name, exportedByRole: role.includes('viewer') ? 'Viewer' : role.includes('checker') ? 'Checker' : 'Maker', reason: body.reason, unmasked: Boolean(body.unmasked), trace, fingerprint });
   }
 
   // ---- match
@@ -296,7 +296,7 @@ async function api(req, res, url) {
 
   // ---- M2 controls
   if (path === '/api/v1/bank-limit-caps' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.caps }); }
-  if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.switches, paymentTypes: ['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW'] }); }
+  if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator') || !needRole(res, u, 'maker', 'checker')) return; return json(res, 200, { data: S.switches, paymentTypes: ['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW'] }); }
   if (path === '/api/v1/payment-blocks' && method === 'GET') { if (!need(res, u, 'payments:operator') || !needRole(res, u, 'maker', 'checker')) return; const st = q.get('status')?.split(','); return json(res, 200, { data: S.blocks.filter((b) => (!st || st.includes(b.status)) && (!q.get('partyId') || b.partyId === q.get('partyId'))) }); }
   if ((m = /^\/api\/v1\/payment-blocks\/([^/:]+)$/.exec(path)) && method === 'GET') {
     if (!need(res, u, 'payments:operator') || !needRole(res, u, 'maker', 'checker')) return;
@@ -425,7 +425,7 @@ function stopsOf(type) {
 }
 
 /** `notes`: the reader gets the text a colleague wrote; otherwise "note recorded" stands in its place, as `payments` does (D-158). */
-function traceOf(p, notes) {
+function traceOf(p, notes, assessment) {
   const detailOf = (a) => {
     if (notes || !a.detail) return a.detail;
     if (a.action === 'REJECTED') return 'note recorded';
@@ -433,11 +433,18 @@ function traceOf(p, notes) {
   };
   const t0 = Date.parse(p.createdAt);
   const rule = (n, stage, ruleSet, ver, summary, published) => ({ at: iso(t0 + n * 1000), kind: 'RULE', title: `${stage}: passed`, detail: { stage, ruleSet, ruleSetVersion: ver, outcome: 'PASSED', summary, publishedAt: published } });
+  // The result of the screening step is on the screen of a maker and a checker only, as in `payments`.
+  const screening = rule(2, 'SCREENING', 'payment-risk', 9, 'Risk is low', '2026-11-28T02:00:00Z');
+  if (!assessment) {
+    screening.title = 'SCREENING';
+    delete screening.detail.outcome;
+    delete screening.detail.summary;
+  }
   const steps = [
     { at: iso(t0), kind: 'PROCESS', title: 'Order created', detail: { paymentType: p.paymentType, debtorName: p.debtorName, creditorName: p.creditorName } },
     rule(1, 'Eligibility check', 'payment-eligibility', 7, 'Payment eligibility', '2026-11-20T02:00:00Z'),
     rule(2, 'Limits check', 'pay-anyone-limits', 14, 'Within the daily limit', '2026-12-02T02:00:00Z'),
-    rule(2, 'Risk check', 'payment-risk', 9, 'Risk is low', '2026-11-28T02:00:00Z'),
+    screening,
     { at: iso(t0 + 4000), kind: 'HUB', title: 'Handed to the hub', detail: { submissionState: 'ACCEPTED', endToEndId: p.endToEndId } },
     { at: iso(t0 + 34000), kind: 'PROCESS', title: 'No answer in 30 seconds', detail: { status: 'UNKNOWN', previousStatus: 'SENT' } },
   ];

@@ -15,6 +15,8 @@ final class OpsAuth {
      * person who asked, whatever their role.
      */
     static final String BY_CHECKER = " and @opsAccess.checker(authentication)";
+    /** Added to the scope of a read that a viewer's work does not need: call-back holds, switches and the audit of controls (D-158). */
+    static final String BY_MAKER_OR_CHECKER = " and @opsAccess.makerOrChecker(authentication)";
     /**
      * The commands on a payment held for a check (D-149): the scope and a signed-in operator. The maker or checker role is checked by the
      * service, which records the refusal, so every command must call the service's role check first.

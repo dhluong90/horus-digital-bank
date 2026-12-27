@@ -3,6 +3,7 @@ package com.horus.bap.payments.application.service;
 import com.horus.bap.payments.application.port.out.TraceStore.AuditRow;
 import com.horus.bap.payments.domain.model.ops.OpsActor;
 import com.horus.bap.payments.domain.model.ops.OpsRole;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -13,12 +14,16 @@ import java.util.regex.Pattern;
  *
  * @param names      full customer names instead of masked ones
  * @param notes      the text a colleague wrote; otherwise {@link #RECORDED} stands in its place
- * @param assessment the assessment stored when a call-back hold began; otherwise the step has no detail
+ * @param assessment the assessment: what is stored when a call-back hold began, and the result of a screening or scam step
  */
 record TraceNotes(boolean names, boolean notes, boolean assessment) {
 
     static final String RECORDED = "note recorded";
 
+    /** The stages whose result belongs to the assessment, as the payment process names them. */
+    private static final Set<String> ASSESSMENT_STAGES = Set.of("SCREENING", "SCAM_SIGNALS", "SCAM_OUTCOME");
+    /** The stages whose rule and summary belong to the assessment too, while their outcome is for everyone. */
+    private static final Set<String> ASSESSMENT_RULES = Set.of("STEP_UP");
     /** Details of the repair trail that the service writes itself. */
     private static final Set<String> REPAIR_FACTS = Set.of("OPENED", "SUPERSEDED", "CLAIMED", "LEASE_RELEASED", "LEASE_CLEARED_BY_CHECKER",
             "HUB_CHECKED", "HUB_RECHECKED");
@@ -36,6 +41,20 @@ record TraceNotes(boolean names, boolean notes, boolean assessment) {
     /** In a file the file decides, not the person who exports it; no file carries the assessment. */
     static TraceNotes inFile(boolean unmasked) {
         return new TraceNotes(unmasked, unmasked, false);
+    }
+
+    /** Whether the reader gets the outcome of a rule step; the stage, rule set and version are for everyone. */
+    boolean showsResultOf(String stage) {
+        return assessment || !in(ASSESSMENT_STAGES, stage);
+    }
+
+    /** Whether the reader gets the rule and the summary of a rule step. */
+    boolean showsRuleOf(String stage) {
+        return showsResultOf(stage) && (assessment || !in(ASSESSMENT_RULES, stage));
+    }
+
+    private static boolean in(Set<String> stages, String stage) {
+        return stage != null && stages.contains(stage.strip().toUpperCase(Locale.ROOT));
     }
 
     /** The detail this reader gets; null for none. */

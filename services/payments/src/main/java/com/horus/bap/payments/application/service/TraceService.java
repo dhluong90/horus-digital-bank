@@ -82,7 +82,7 @@ public class TraceService implements TraceUseCase {
             store.opsAudit(tenantId, "EXPORTED_EVIDENCE", paymentId, actor.id(), actor.name(), role(actor), why, unmasked, fingerprint, now);
             return null;
         });
-        return new Evidence(paymentId + e.fileSuffix(), paymentId, now, actor.id(), role(actor), why, unmasked, t, fingerprint);
+        return new Evidence(paymentId + e.fileSuffix(), e.notice(), paymentId, now, actor.id(), role(actor), why, unmasked, t, fingerprint);
     }
 
     @Override
@@ -116,11 +116,16 @@ public class TraceService implements TraceUseCase {
             d.put("stage", r.stage());
             d.put("ruleSet", r.ruleSet());
             d.put("ruleSetVersion", r.ruleSetVersion());
-            put(d, "ruleId", r.ruleId());
-            d.put("outcome", r.outcome());
-            put(d, "summary", r.summary());
+            boolean result = reader.showsResultOf(r.stage());
+            if (result) {
+                d.put("outcome", r.outcome());
+            }
+            if (reader.showsRuleOf(r.stage())) {
+                put(d, "ruleId", r.ruleId());
+                put(d, "summary", r.summary());
+            }
             put(d, "publishedAt", r.publishedAt() == null ? null : r.publishedAt().toString());
-            steps.add(new Step(r.decidedAt(), "RULE", r.stage() + ": " + r.outcome(), null, d));
+            steps.add(new Step(r.decidedAt(), "RULE", result ? r.stage() + ": " + r.outcome() : r.stage(), null, d));
         }
         if (o.submittedAt() != null) {
             Map<String, Object> d = new TreeMap<>();

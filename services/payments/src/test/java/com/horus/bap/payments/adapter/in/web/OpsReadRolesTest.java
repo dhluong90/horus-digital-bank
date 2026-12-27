@@ -13,6 +13,7 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -26,7 +27,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
-/** Who reads what in the back office (D-158): repair cases and money cases are for a maker or a checker, the match is for a viewer too. */
+/** Who reads what in the back office (D-158): cases, holds, switches and their audit are for a maker or a checker, the match is for a viewer too. */
 class OpsReadRolesTest {
 
     @Configuration
@@ -50,6 +51,21 @@ class OpsReadRolesTest {
             return mock(MatchController.class, i -> reached());
         }
 
+        @Bean
+        CallBackHoldController holds() {
+            return mock(CallBackHoldController.class, i -> reached());
+        }
+
+        @Bean
+        KillSwitchController switches() {
+            return mock(KillSwitchController.class, i -> reached());
+        }
+
+        @Bean
+        ControlController controls() {
+            return mock(ControlController.class, i -> reached());
+        }
+
         private static Object reached() {
             throw new Reached();
         }
@@ -62,6 +78,10 @@ class OpsReadRolesTest {
     private final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(Wiring.class);
     private final RepairController repair = context.getBean(RepairController.class);
     private final MatchController match = context.getBean(MatchController.class);
+
+    private final CallBackHoldController holds = context.getBean(CallBackHoldController.class);
+    private final KillSwitchController switches = context.getBean(KillSwitchController.class);
+    private final ControlController controls = context.getBean(ControlController.class);
 
     @AfterEach
     void signOut() {
@@ -92,6 +112,19 @@ class OpsReadRolesTest {
     void aMakerAndACheckerReadThem(String role) {
         signIn("aisha", role, "svc:payments.ops.read");
         caseReads().forEach(read -> assertThatThrownBy(read).isInstanceOf(Reached.class));
+    }
+
+    private List<ThrowingCallable> controlReads() {
+        return List.of(() -> holds.list(null, 50), () -> holds.get("pmt_1"), () -> switches.list(null), () -> switches.get("ksc_1"),
+                () -> switches.inForce(), () -> controls.listAudit(null, 50));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"payments-ops-viewer, false", "payments-ops-maker, true", "payments-ops-checker, true"})
+    void holdsSwitchesAndTheirAuditAreForAMakerAndAChecker(String role, boolean reads) {
+        // The viewer's token holds the scopes here, as a mistaken realm mapping would give them: the role alone refuses.
+        signIn("op", role, "svc:payments.callback-ops", "payments:operator");
+        controlReads().forEach(read -> assertThatThrownBy(read).isInstanceOf(reads ? Reached.class : AccessDeniedException.class));
     }
 
     @Test

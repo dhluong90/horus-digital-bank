@@ -5,7 +5,7 @@ A back-office user finds any payment, sees every step and the rule versions that
 ## What it does
 
 - **Repair queue.** An order that becomes `UNKNOWN` opens a case. A maker claims it (a 15-minute lease), asks the hub for its status and prepares one action. A checker, a different person, approves or rejects. The hub's answer is the evidence: a maker cannot type "settled". Repair never resubmits to the hub.
-- **Trace.** Search by party, reference, amount, date or status. The trace joins process steps, rule decisions (rule set and version), hub steps and audit rows in time order. Names are masked. A viewer and a masked file read "note recorded" where a colleague wrote a note; a maker and a checker read the note on the screen, and an unmasked file carries it (D-158). An evidence export needs a reason and is audited with the person, role and a SHA-256 fingerprint.
+- **Trace.** Search by party, reference, amount, date or status. The trace joins process steps, rule decisions (rule set and version), hub steps and audit rows in time order. Names are masked. A viewer and a masked file read "note recorded" where a colleague wrote a note; a maker and a checker read the note on the screen, and an unmasked file carries it (D-158). Two exceptions: a request for money back reads "note recorded" in every file, and a decision on a held payment has no reason in it. Rule steps show stage, rule set and version. Every file says at its head that it is internal to the bank: do not give it to the customer. An evidence export needs a reason and is audited with the person, role and a SHA-256 fingerprint.
 - **Match.** A run reads the hub's order report for a business date and compares by end-to-end id. It changes no order. A mismatch becomes work only when a maker takes it into repair. An order only the hub holds becomes a money case. A run is idempotent for the day.
 
 | Role | Scopes | May |
@@ -74,6 +74,7 @@ All under `payments.ops.*`, each with a default and a validation:
 | `match.ours-only-grace` | 5 minutes | Grace before "ours only" counts as a mismatch |
 | `sla.repair-by-kind`, `sla.repair-default` | 4 hours for an `UNKNOWN` order | When a case shows as late |
 | `evidence.min-reason`, `evidence.max-reason` | see `application.yml` | Length of the export reason |
+| `evidence.notice` | "Internal to the bank. Do not give to the customer." | The line at the head of every evidence file |
 
 ### A bank with its own realm: take the operator scopes away from viewers
 

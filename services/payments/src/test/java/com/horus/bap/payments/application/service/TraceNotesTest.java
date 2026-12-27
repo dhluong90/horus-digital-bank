@@ -6,6 +6,7 @@ import com.horus.bap.payments.application.port.out.TraceStore.AuditRow;
 import com.horus.bap.payments.domain.model.ops.OpsActor;
 import com.horus.bap.payments.domain.model.ops.OpsRole;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -73,6 +74,27 @@ class TraceNotesTest {
         assertThat(VIEWER.detail(held)).isNull();
         assertThat(MASKED.detail(held)).isNull();
         assertThat(UNMASKED.detail(held)).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SCREENING, false", "SCAM_SIGNALS, false", "SCAM_OUTCOME, false", "scam_outcome, false", "LIMITS, true", "ELIGIBILITY, true"})
+    void theResultOfAnAssessmentStageIsOnTheScreenOfAMakerAndACheckerOnly(String stage, boolean forAll) {
+        assertThat(TraceNotes.onScreen(person(OpsRole.MAKER)).showsResultOf(stage)).isTrue();
+        assertThat(TraceNotes.onScreen(person(OpsRole.CHECKER)).showsResultOf(stage)).isTrue();
+        assertThat(VIEWER.showsResultOf(stage)).isEqualTo(forAll);
+        assertThat(MASKED.showsResultOf(stage)).isEqualTo(forAll);
+        assertThat(UNMASKED.showsResultOf(stage)).isEqualTo(forAll);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SCREENING, false", "SCAM_SIGNALS, false", "SCAM_OUTCOME, false", "STEP_UP, false", "LIMITS, true"})
+    void theRuleOfAStepUpIsReadLikeAnAssessmentAndItsOutcomeByEveryone(String stage, boolean forAll) {
+        assertThat(TraceNotes.onScreen(person(OpsRole.MAKER)).showsRuleOf(stage)).isTrue();
+        assertThat(TraceNotes.onScreen(person(OpsRole.CHECKER)).showsRuleOf(stage)).isTrue();
+        for (TraceNotes reader : List.of(VIEWER, MASKED, UNMASKED)) {
+            assertThat(reader.showsRuleOf(stage)).isEqualTo(forAll);
+            assertThat(reader.showsResultOf("STEP_UP")).isTrue();
+        }
     }
 
     @Test

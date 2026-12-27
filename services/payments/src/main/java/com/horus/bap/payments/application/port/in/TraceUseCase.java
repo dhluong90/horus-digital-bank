@@ -27,9 +27,9 @@ public interface TraceUseCase {
     record Trace(String paymentId, String status, String currency, long amountMinor, String hubReference, List<Step> steps) {
     }
 
-    /** The evidence file of one payment: the trace, who exported it and why, and a fingerprint of the content. */
-    record Evidence(String fileName, String paymentId, Instant exportedAt, String exportedBy, String exportedByRole, String reason,
-                    boolean unmasked, Trace trace, String fingerprint) {
+    /** The evidence file of one payment: the notice that it is internal, the trace, who exported it and why, and a fingerprint of the content. */
+    record Evidence(String fileName, String notice, String paymentId, Instant exportedAt, String exportedBy, String exportedByRole,
+                    String reason, boolean unmasked, Trace trace, String fingerprint) {
     }
 
     /** A rule decision as the process that took it reports it. */
