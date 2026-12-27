@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.38.0
+  version: 0.40.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -51,7 +51,7 @@ tags:
 - name: payment-recalls
   description: A customer's request to get a settled payment back, the operator's decision and the hub's answer (D-113, #319).
 - name: payment-alerts
-  description: What the customer is told when money arrives or a payment comes back (#320, #321).
+  description: What the customer is told when money arrives or comes back, a repeating payment is not made, a raised limit starts or a Money Lock ends.
 - name: activity
   description: Account activity, entry detail and receipts, read from the bank's core through core-acl; nothing is copied (DB-Q-08, #322).
 - name: overseas
@@ -5683,7 +5683,7 @@ paths:
       - payment-alerts
       summary: List my alerts
       description: >-
-        The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the
+        The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference), once per return, once per payment of a repeating plan that was not made, once per raised limit that starts and once per Money Lock that ends. The wording comes from the
         bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked.
       security:
       - oidc:
@@ -8436,6 +8436,11 @@ components:
           enum:
           - CREDIT_RECEIVED
           - PAYMENT_RETURNED
+          - PLAN_PAYMENT_MISSED
+          - PLAN_PAYMENT_FAILED
+          - LIMIT_RAISED
+          - MONEY_LOCK_RELEASED
+          description: What the alert is about. Clients must accept a kind they do not know and show its title and body.
         title:
           type: string
         body:

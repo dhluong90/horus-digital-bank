@@ -119,7 +119,7 @@ class ScheduledPaymentsApiTest {
     @BeforeEach
     void setUp() {
         NOW.set(day("2026-12-16"));
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_standing_instruction, pay_step_up_use CASCADE").update();
+        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_standing_instruction, pay_step_up_use, pay_alert CASCADE").update();
         reset(stepUp);
     }
 
@@ -163,6 +163,13 @@ class ScheduledPaymentsApiTest {
 
     private int events(String type) {
         return jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = ?").param(type).query(Integer.class).single();
+    }
+
+    /** The alerts the customer has, as "KIND: words"; each one also left as one event. */
+    private java.util.List<String> alerts() {
+        var told = jdbc.sql("SELECT kind || ': ' || body FROM pay_alert ORDER BY created_at, alert_id").query(String.class).list();
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(told.size());
+        return told;
     }
 
     private static String pmt() {
@@ -254,6 +261,13 @@ class ScheduledPaymentsApiTest {
                 .query(String.class).single();
         assertThat(payload).contains("\"occurrence\": 2").contains("\"executionDate\": \"2027-02-01\"")
                 .contains("\"planDate\": \"2027-01-30\"").doesNotContain("100-300001-1");
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_MISSED: S$500.00")
+                .endsWith(" was due on 1 Mar 2027. Nothing was sent. Your money did not move. If you still want to pay it, make the payment yourself. "
+                        + "That was the last payment.").doesNotContain("100-300001-1");
+        mvc.perform(get("/api/v1/payment-alerts").param("partyId", "C-1001").with(service())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].kind").value("PLAN_PAYMENT_MISSED"))
+                .andExpect(jsonPath("$.data[0].title").value("We did not make a repeating payment"))
+                .andExpect(jsonPath("$.data[0].paymentId").doesNotExist());
 
         // Skipping the next one (run 3) leaves the plan with nothing more to pay, so it is complete.
         send("/api/v1/standing-instructions/" + sti + ":skip", "s1", "{\"partyId\":\"C-2002\"}").andExpect(status().isNotFound());
@@ -372,6 +386,7 @@ class ScheduledPaymentsApiTest {
                 .query(String.class).single();
         assertThat(payload).contains("\"occurrence\": 2").contains("\"late\": true");
         assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isZero();
+        assertThat(alerts()).isEmpty();
 
         // Run 3 is due on Monday 1 Mar. The outage lasts nine days: past the window, the occurrence is not paid and the customer is told.
         NOW.set(day("2027-03-10"));
@@ -398,6 +413,36 @@ class ScheduledPaymentsApiTest {
         send(miss, "m2", "{\"partyId\":\"C-1001\",\"reason\":\"PLAN_STOPPED\"}").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
         send(miss, "m3", "{\"partyId\":\"C-1001\",\"reason\":\"PLAN_STOPPED\"}").andExpect(status().isOk());
         assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isEqualTo(1);
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_MISSED: ").contains("1 Feb 2027").doesNotContain("last payment");
+    }
+
+    @Test
+    void aPlanPaymentThatDoesNotGoThroughOnItsDayIsToldOnceWithoutTheReason() throws Exception {
+        String sti = planOf(pmt());
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        String second = pmt();
+        create(second, "SG_INTERNAL_OWN", "2027-02-01", "{\"standingInstructionId\":\"" + sti + "\",\"occurrence\":2}")
+                .andExpect(status().isCreated());
+        assertThat(alerts()).isEmpty();
+        String reject = "{\"reasonCode\":\"LIMIT_EXCEEDED\",\"reasonMessage\":\"Daily limit reached\"}";
+        send("/api/v2/payment-orders/" + second + ":reject", "r1", reject).andExpect(status().isOk());
+        send("/api/v2/payment-orders/" + second + ":reject", "r1", reject).andExpect(status().isOk());
+
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: S$500.00")
+                .contains("was due on 1 Feb 2027. Nothing was sent.").doesNotContainIgnoringCase("limit");
+        assertThat(jdbc.sql("SELECT payment_id FROM pay_alert").query(String.class).single()).isEqualTo(second);
+        assertThat(jdbc.sql("SELECT reason_code FROM pay_alert").query(String.class).optional()).isEmpty();
+    }
+
+    @Test
+    void whatTheCustomerDidToAPlanThemselvesRaisesNoAlert() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        send("/api/v2/payment-orders/" + first + ":cancel", "a1", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        send("/api/v1/standing-instructions/" + sti + ":skip", "a2", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        send("/api/v1/standing-instructions/" + sti + ":stop", "a3", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        assertThat(alerts()).isEmpty();
     }
 
     @Test

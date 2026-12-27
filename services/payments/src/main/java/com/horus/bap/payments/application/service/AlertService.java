@@ -6,13 +6,21 @@ import com.horus.bap.payments.application.port.out.AlertStore;
 import com.horus.bap.payments.application.port.out.M4Events;
 import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.HolderNameMask;
+import com.horus.bap.payments.domain.model.MoneyLock;
 import com.horus.bap.payments.domain.model.PaymentAlert;
 import com.horus.bap.payments.domain.model.PaymentAlert.Kind;
+import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The customer's alerts (#320, #321). An alert is raised once per kind and source, in the transaction of the event that caused it,
@@ -21,6 +29,9 @@ import java.util.List;
  * from {@link MaskedPayees}, never from the caller.
  */
 public class AlertService implements AlertUseCase {
+
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\{(\\w+)}");
 
     private final AlertStore store;
     private final M4Events events;
@@ -101,6 +112,42 @@ public class AlertService implements AlertUseCase {
                 accountId, null, null, endedBy, null, props.mandateEndedTitle(), body, at, null), correlationId);
     }
 
+    /**
+     * A payment of a repeating plan was not made: {@code paymentId} is null when it never started, else the payment that did not go through.
+     * Once per plan and occurrence; call inside a transaction. It names no reason: the payment's own screen says what may be said.
+     */
+    public boolean planPaymentNotMade(StandingInstruction plan, int occurrence, LocalDate dueOn, String paymentId, String payeeMasked,
+                                      boolean last, Instant at, String correlationId) {
+        Kind kind = paymentId == null ? Kind.PLAN_PAYMENT_MISSED : Kind.PLAN_PAYMENT_FAILED;
+        String payment = shown(plan.amount()) + (payeeMasked == null ? "" : " to " + payeeMasked);
+        String body = fill(props.planPaymentText(), Map.of("payment", payment, "date", DAY.format(dueOn)))
+                + (last ? " " + props.planLastText() : "");
+        String source = plan.instructionId() + ":" + occurrence;
+        return raise(new PaymentAlert(plan.tenantId(), id(plan.tenantId(), kind, source), plan.partyId(), kind, source, paymentId,
+                plan.debtorAccountId(), plan.amount(), payeeMasked, null, null,
+                paymentId == null ? props.planMissedTitle() : props.planFailedTitle(), body, at, null), correlationId);
+    }
+
+    /**
+     * A higher daily limit the customer asked for has started. Once per raise, told by the time it was due; call inside a transaction. The
+     * figure is in the words only: an alert's amount is money, and none moved.
+     */
+    public boolean limitRaised(String tenantId, String partyId, String limitType, Money daily, Instant dueAt, Instant at, String correlationId) {
+        String name = props.limitNames().getOrDefault(limitType, props.limitNameOther());
+        String body = fill(props.limitRaisedText(), Map.of("limit", name, "amount", shown(daily)));
+        String source = partyId + ":" + limitType + ":" + dueAt;
+        return raise(new PaymentAlert(tenantId, id(tenantId, Kind.LIMIT_RAISED, source), partyId, Kind.LIMIT_RAISED, source, null, null, null,
+                null, null, null, props.limitRaisedTitle(), body, at, null), correlationId);
+    }
+
+    /** Locked money is free again, after the wait or because the core ended the lock (D-102). Once per lock; call inside a transaction. */
+    public boolean moneyLockReleased(MoneyLock lock, Instant at, String correlationId) {
+        String body = fill(props.lockReleasedText(), Map.of("amount", shown(lock.amount())));
+        return raise(new PaymentAlert(lock.tenantId(), id(lock.tenantId(), Kind.MONEY_LOCK_RELEASED, lock.lockId()), lock.partyId(),
+                Kind.MONEY_LOCK_RELEASED, lock.lockId(), null, lock.accountId(), lock.amount(), null, null, null,
+                props.lockReleasedTitle(), body, at, null), correlationId);
+    }
+
     /** How a repair ended for the customer. */
     public enum RepairOutcome { SETTLED, FAILED, RELEASED }
 
@@ -124,6 +171,18 @@ public class AlertService implements AlertUseCase {
         List<PaymentAlert> data = more ? rows.subList(0, n) : rows;
         PaymentAlert last = data.isEmpty() ? null : data.get(data.size() - 1);
         return new Page(data, more && last != null ? last.createdAt() + "|" + last.alertId() : null);
+    }
+
+    /** The amount as the app writes it, such as S$1,250.00. */
+    private String shown(Money m) {
+        String code = m.currency().getCurrencyCode();
+        String sign = props.currencySigns().get(code);
+        return (sign == null ? code + " " : sign) + format(m);
+    }
+
+    /** Each {@code {name}} once, in one pass, so a value that looks like a placeholder stays as it is. */
+    private static String fill(String text, Map<String, String> values) {
+        return PLACEHOLDER.matcher(text).replaceAll(m -> Matcher.quoteReplacement(values.getOrDefault(m.group(1), m.group())));
     }
 
     private static String format(Money m) {

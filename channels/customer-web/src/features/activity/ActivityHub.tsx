@@ -3,7 +3,7 @@ import type { Account, HeldPayment } from '../../api/types';
 import type { Alert } from '../../api/activityApi';
 import { AbroadTracking } from './AbroadDetail';
 import { ActivityList, type Opened } from './ActivityList';
-import { AlertMoney, AlertsView, EntryView } from './EntryAndAlerts';
+import { AlertMoney, AlertsView, EntryView, type AlertScreen } from './EntryAndAlerts';
 import { PaymentDetail } from './PaymentDetail';
 import { AskBack, RecallCaseView, RecallSent } from './Recall';
 import { ReceiptView } from './Receipt';
@@ -28,12 +28,14 @@ interface Props {
   heldLoading?: boolean;
   /** Leaving the root of `alerts` (back or Done) closes it. */
   onExit?: () => void;
+  /** An alert about a plan, a limit or a Money Lock opens that screen. */
+  onOpenScreen?: (screen: AlertScreen) => void;
   /** True while a screen above the root is open, so the app can hide its tab bar. */
   onSubview?: (open: boolean) => void;
 }
 
 /** The M4 customer screens: activity, alerts, one payment, its receipt, and asking for it back. One screen at a time, back goes one step. */
-export function ActivityHub({ root, accounts, held = [], heldLoading = false, onExit, onSubview }: Props) {
+export function ActivityHub({ root, accounts, held = [], heldLoading = false, onExit, onOpenScreen, onSubview }: Props) {
   const [stack, setStack] = useState<Screen[]>([]);
   const top: Screen = stack[stack.length - 1] ?? { k: 'root' };
   useEffect(() => {
@@ -65,7 +67,7 @@ export function ActivityHub({ root, accounts, held = [], heldLoading = false, on
       return <AlertMoney alert={top.alert} accounts={accounts} onBack={pop} onDone={toRoot} />;
     default:
       return root === 'alerts' ? (
-        <AlertsView onBack={() => onExit?.()} onOpenPayment={(paymentId) => push({ k: 'payment', paymentId })} onOpenAlert={(alert) => push({ k: 'alert', alert })} />
+        <AlertsView onBack={() => onExit?.()} onOpenPayment={(paymentId) => push({ k: 'payment', paymentId })} onOpenAlert={(alert) => push({ k: 'alert', alert })} onOpenScreen={(s) => onOpenScreen?.(s)} />
       ) : (
         <ActivityList accounts={accounts} held={held} heldLoading={heldLoading} onOpen={open} />
       );

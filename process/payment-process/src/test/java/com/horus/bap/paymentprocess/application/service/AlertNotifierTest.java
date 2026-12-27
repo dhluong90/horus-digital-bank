@@ -97,6 +97,7 @@ class AlertNotifierTest {
             "REPAIR_RESOLVED", new Route(true, "PUSH", "PAYMENT_REPAIR_RESOLVED"),
             "MANDATE_DEBIT", new Route(true, "PUSH", "MANDATE_DEBIT"),
             "MANDATE_ENDED", new Route(true, "PUSH_AND_EMAIL", null),
+            "PLAN_PAYMENT_FAILED", new Route(false, "PUSH", null),
             "CREDIT_RECEIVED", new Route(false, "PUSH", null));
 
     AlertNotifier notifier() {

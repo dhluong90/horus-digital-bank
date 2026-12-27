@@ -213,7 +213,7 @@ payment-process:
     occurrence-sweep-interval: ${OCCURRENCE_SWEEP_INTERVAL:1m}
     retry-backoffs: [500ms, 1500ms, 3000ms]
   alert-notify:
-    # Tells the customer the alerts payments raises (payments.alert.raised.v1, #313, #314) that GET /v1/payments/alerts does not list. Needs
+    # Tells the customer the alerts payments raises (payments.alert.raised.v1, #313, #314). Needs
     # ORDER_EVENTS_CONSUMER_ENABLED=true. The words are the alert's own title and body; here are the channel and template of each kind.
     # A kind left out, or with enabled: false, is not sent. CREDIT_RECEIVED and PAYMENT_RETURNED are on the alert list and pushed by the BFF.
     group-id: ${ALERT_EVENTS_GROUP_ID:payment-process-alerts}
@@ -225,5 +225,10 @@ payment-process:
       REPAIR_RESOLVED: { channel: PUSH, template: PAYMENT_REPAIR_RESOLVED }
       MANDATE_DEBIT: { channel: PUSH, template: MANDATE_DEBIT }
       MANDATE_ENDED: { channel: PUSH_AND_EMAIL, template: MANDATE_ENDED }
+      PLAN_PAYMENT_MISSED: { channel: PUSH_AND_EMAIL, template: PLAN_PAYMENT_MISSED }
+      LIMIT_RAISED: { channel: PUSH_AND_EMAIL, template: LIMIT_RAISED }
+      MONEY_LOCK_RELEASED: { channel: PUSH_AND_EMAIL, template: MONEY_LOCK_RELEASED }
+      # The process of the payment has told this one already (pay-notify-v1); it is raised for the alert list only.
+      PLAN_PAYMENT_FAILED: { enabled: false, channel: PUSH }
       CREDIT_RECEIVED: { enabled: false, channel: PUSH }
       PAYMENT_RETURNED: { enabled: false, channel: PUSH }

@@ -18,7 +18,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * Tells the customer about an alert payments raised ({@code payments.alert.raised.v1}, #313, #314): a recall requested, a repair resolved,
- * a direct debit taken or refused, a direct debit ended. Those kinds are not on the customer's alert list, so this is the only way they hear.
+ * a direct debit taken or refused, a direct debit ended, a repeating payment missed, a raised limit started, a Money Lock ended.
  * The tenant is the event's, never a request's. The message is the alert's own title and body (masked names, no more); the channel and
  * template of each kind come from configuration. The send carries the alert id as its idempotency key, so a redelivery that raced the
  * marker still sends once.

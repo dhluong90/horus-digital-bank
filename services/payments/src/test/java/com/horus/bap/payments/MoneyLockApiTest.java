@@ -123,7 +123,7 @@ class MoneyLockApiTest {
     @BeforeEach
     void clean() {
         jdbc.sql("ALTER TABLE pay_money_lock_audit DISABLE TRIGGER pay_money_lock_audit_no_truncate").update();
-        jdbc.sql("TRUNCATE pay_money_lock, pay_money_lock_audit, pay_idempotency, pay_outbox, pay_step_up_use").update();
+        jdbc.sql("TRUNCATE pay_money_lock, pay_money_lock_audit, pay_idempotency, pay_outbox, pay_step_up_use, pay_alert").update();
         jdbc.sql("ALTER TABLE pay_money_lock_audit ENABLE TRIGGER pay_money_lock_audit_no_truncate").update();
         reset(iam, liens, core);
         when(core.facts("bank-a", ACC)).thenReturn(Optional.of(new AccountFacts(ACC, "C-1001", "SAVINGS", "SGD", "ACTIVE", List.of())));
@@ -251,6 +251,13 @@ class MoneyLockApiTest {
         assertThat(jdbc.sql("SELECT status FROM pay_money_lock").query(String.class).single()).isEqualTo("RELEASED");
         assertThat(jdbc.sql("SELECT string_agg(action, ',' ORDER BY audit_id) FROM pay_money_lock_audit").query(String.class).single())
                 .isEqualTo("LOCKED,UNLOCK_REQUESTED,RELEASE_AUTHORISED,RELEASED");
+
+        // D-102: the customer is told when the money is free, once.
+        assertThat(service.releaseDue(10)).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body FROM pay_alert").query(String.class).single())
+                .isEqualTo("C-1001|MONEY_LOCK_RELEASED|Your money is available again|The lock on S$5,000.00 has ended. The money is still in your "
+                        + "account. If you did not ask for this, lock it again in Money Lock and contact us.");
     }
 
     @Test

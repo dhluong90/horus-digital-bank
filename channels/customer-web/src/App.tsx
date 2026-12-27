@@ -92,7 +92,7 @@ function Signed() {
     return <MoneyLock accounts={accounts} onExit={close} />;
   }
   if (overlay === 'alerts') {
-    return <ActivityHub root="alerts" accounts={accounts} onExit={close} />;
+    return <ActivityHub root="alerts" accounts={accounts} onExit={close} onOpenScreen={setOverlay} />;
   }
   if (overlay === 'bills' && accounts.length >= 1) {
     return <PayBill accounts={accounts} onExit={close} onUpcoming={() => setOverlay('upcoming')} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
