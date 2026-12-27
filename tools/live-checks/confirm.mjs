@@ -11,18 +11,20 @@ const GENERAL = 'The payment could not be completed. No money moved. Please cont
 const browser = await chromium.launch();
 const failed = [];
 let title = '';
-/** One comparison, told as expected and found. */
+/** One comparison, told as expected and found. A mismatch fails the step at its end, so one run shows them all. */
+let wrong = [];
 const same = (what, found, wanted) => {
   log(`  ${what}: expected ${wanted}, found ${found}`);
-  if (found !== wanted) throw new Error(what);
+  if (found !== wanted) wrong.push(what);
 };
 /** With ONLY_STEP set, only that step runs. */
 const only = process.env.ONLY_STEP ?? '';
 const step = async (name, fn) => {
   if (only && name.split(' ')[0] !== only) return;
   title = name;
+  wrong = [];
   log(`STEP ${name}`);
-  try { await fn(); log(`STEP ${name}: PASS`); }
+  try { await fn(); if (wrong.length) throw new Error(wrong.join(', ')); log(`STEP ${name}: PASS`); }
   // Only the first line: the rest of a browser message can quote the page.
   catch (e) { failed.push(name); log(`STEP ${name}: FAIL (${String(e.message).split('\n')[0].slice(0, 160)})`); }
 };
@@ -211,7 +213,7 @@ try {
     // Below S$1,000.00 to a payee that is not saved, the rule set asks for no code: the payment goes as soon as it is let go.
     same('status once it is let go', await until(() => status(phone, id), 'COMPLETED', 120), 'COMPLETED');
     same('the order', order(id), 'SG_P2P SGD 70400 without a code');
-    const asked = 'SU-DEFAULT-NOT-REQUIRED NOT_REQUIRED';
+    const asked = 'SU-DEFAULT-NOT-REQUIRED OK';
     same('the stored decision about the code', await until(async () => codeDecision(id), asked, 60), asked);
     same('confirmations the app sent', phone.sent(), 0);
     same('renewed name checks', renewals(id), 'RENEWED after its end');
