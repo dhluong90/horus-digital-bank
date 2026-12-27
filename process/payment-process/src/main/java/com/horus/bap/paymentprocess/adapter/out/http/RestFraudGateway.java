@@ -48,7 +48,11 @@ public class RestFraudGateway implements FraudGateway {
     @Override
     public Risk assessPayee(String tenantId, String idempotencyKey, String partyId, String scheme, String value, String bankCode,
                             Money amount) {
-        String v = value.length() > 64 ? value.substring(0, 64) : value;
+        if (value.length() > 64) {
+            throw new com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException(
+                    "the payee is too long for the fraud assessment", null);
+        }
+        String v = value;
         Reply reply = HttpSupport.call("fraud payee risk", () -> http.post().uri("/fraud/v1/payee-risk-assessments")
                 .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, idempotencyKey))
                 .body(new Body(partyId, new PayeeDto(scheme, v, bankCode == null || bankCode.isBlank() ? null : bankCode),
