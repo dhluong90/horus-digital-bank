@@ -106,7 +106,7 @@ for (const size of SIZES) {
     await expect(row).toContainText('−S$1,356.20');
     await snap(again, '30-activity-bank');
     await row.click();
-    await expect(again.getByRole('heading', { name: 'Sent from Harbour Bank' })).toBeVisible();
+    await expect(again.getByRole('heading', { name: 'Sent', exact: true })).toBeVisible();
     await expect(again.getByText('M*** G***')).toBeVisible();
     await expect(again.getByText('US$1,000.00')).toBeVisible();
     await expect(again.getByText(/reached|arrived|credited/i)).toHaveCount(0);
@@ -180,13 +180,13 @@ for (const [name, pay, row, shot] of [
     const again = await signInAgain(browser, SIZES[0]);
     await openInFlight(again, row);
     await again.getByRole('button', { name: 'Track this payment' }).click();
-    await expect(again.getByRole('heading', { name: name === 'PayNow' ? 'On its way' : 'Sent from Harbour Bank' })).toBeVisible();
+    await expect(again.getByRole('heading', { name: name === 'PayNow' ? 'On its way' : 'Sent', exact: true })).toBeVisible();
     await expect(again.getByText('You paid')).toBeVisible();
 
     await page.request.post(`${edge}/__m6/refuse`);
     await expect(again.getByRole('heading', { name: 'It was not sent' })).toBeVisible();
     await expect(again.getByText('The receiving bank could not take this payment. No money moved.')).toBeVisible();
-    await expect(again.getByText(/On its way|Sent from|You paid|Where it is|−/)).toHaveCount(0);
+    await expect(again.getByText(/^Sent$|On its way|You paid|Where it is|−/)).toHaveCount(0);
     await snap(again, `37-tracking-refused-${shot}`);
     await again.getByRole('button', { name: 'Back' }).click();
     await expect(again.getByRole('heading', { name: 'It was not sent' })).toBeVisible();
@@ -216,7 +216,7 @@ test('a bank transfer abroad that came back says so when the customer comes back
   const again = await signInAgain(browser, SIZES[0]);
   await again.getByRole('button', { name: /Overseas bank transfer/ }).click();
   await again.getByRole('button', { name: 'Track this payment' }).click();
-  await expect(again.getByRole('heading', { name: 'Sent from Harbour Bank' })).toBeVisible();
+  await expect(again.getByRole('heading', { name: 'Sent', exact: true })).toBeVisible();
   await page.request.post(`${edge}/__m6/return`);
   // A return is not pushed: the page learns of it when the customer comes back to the app.
   await expect(async () => {

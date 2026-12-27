@@ -3,7 +3,9 @@
 // Like the real BFF it never returns the beneficiary in clear, nor any digest or reference: the stand-in keeps the typed beneficiary
 // only long enough to mask it. Fees are the demo figures of profiles/bank-a (SWIFT OUR 35.00, SHA 15.00, BEN 0.00).
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { progress } from './mock-m4.mjs';
+import { shippedPurposes } from './shipped-purposes.mjs';
 
 const sgd = (amountMinor) => ({ currency: 'SGD', amountMinor });
 const mask = (name) => String(name).split(/\s+/).filter(Boolean).map((w) => `${w[0]}***`).join(' ');
@@ -11,18 +13,19 @@ const last4 = (s) => `***${String(s).slice(-4)}`;
 const DEMO_FEES = { OUR: 3500, SHA: 1500, BEN: 0 };
 const PAYNOW_FEE = 50;
 // Rates in ten-thousandths of an SGD per unit of the foreign currency (USD, GBP) or foreign units per SGD (INR).
-const SWIFT_PURPOSES = { SUPP: 'Supplier payment', GDDS: 'Purchase of goods', SERV: 'Services', RENT: 'Rent', SALA: 'Salary', EDUC: 'Education fees', ALMY: 'Family support', OTHR: 'Other' };
-const pick = (...codes) => codes.map((c) => ({ code: c, label: SWIFT_PURPOSES[c] }));
+// The purposes come from the shipped payments configuration (#691), so the stand-in cannot offer one the bank does not.
+const PAYMENTS_YML = readFileSync(new URL('../../../services/payments/src/main/resources/application.yml', import.meta.url), 'utf8');
+const swiftPurposes = (country) => shippedPurposes(PAYMENTS_YML, country);
 const CORRIDORS = [
   { country: 'IN', name: 'India', currency: 'INR', routes: [
     { route: 'PAYNOW_XB', cap: sgd(100000), purposeRequired: false, purposes: [], beneficiaryFields: [], identifierMethods: ['XB_PROXY', 'XB_VPA'] },
-    { route: 'SWIFT', purposeRequired: true, purposes: pick('EDUC', 'ALMY', 'GDDS', 'OTHR'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_IFSC'], identifierMethods: [] },
+    { route: 'SWIFT', purposeRequired: true, purposes: swiftPurposes('IN'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_IFSC'], identifierMethods: [] },
   ] },
   { country: 'US', name: 'United States', currency: 'USD', routes: [
-    { route: 'SWIFT', purposeRequired: true, purposes: pick('ALMY', 'SUPP', 'GDDS', 'SERV', 'RENT', 'SALA', 'EDUC', 'OTHR'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_ABA'], identifierMethods: [] },
+    { route: 'SWIFT', purposeRequired: true, purposes: swiftPurposes('US'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_ABA'], identifierMethods: [] },
   ] },
   { country: 'GB', name: 'United Kingdom', currency: 'GBP', routes: [
-    { route: 'SWIFT', purposeRequired: true, purposes: pick('SUPP', 'GDDS', 'SERV', 'RENT', 'OTHR'), beneficiaryFields: ['NAME', 'ADDRESS', 'IBAN', 'BANK_BIC'], identifierMethods: [] },
+    { route: 'SWIFT', purposeRequired: true, purposes: swiftPurposes('GB'), beneficiaryFields: ['NAME', 'ADDRESS', 'IBAN', 'BANK_BIC'], identifierMethods: [] },
   ] },
 ];
 
@@ -165,7 +168,7 @@ export function createM6({ push: pushAll, pushTracking, tokens, challenges, ulid
     if (m === 'GET' && tm) {
       const o = orders.get(tm[1]);
       if (!o) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found'), true;
-      const WORDS = { SENT: ['Sent from Harbour Bank', 'It left us and is on its way.'], AT_INTERMEDIARY: ['With the intermediary bank', 'It left us and is on its way.'], CREDITED: ['Credited', 'The receiving bank has the money.'] };
+      const WORDS = { SENT: ['Sent', 'Your bank has sent the payment.'], AT_INTERMEDIARY: ['With another bank', 'The payment is with a bank on the way to the recipient.'], CREDITED: ['Credited', "The recipient's bank has credited the payment."] };
       const steps = o.steps.map((s, i) => ({ step: s, sequence: i + 1, title: WORDS[s][0], line: WORDS[s][1], trackedAt: new Date(Date.parse(payments.get(o.paymentId).completedAt ?? payments.get(o.paymentId).createdAt) + i * 1000).toISOString() }));
       return json(res, 200, { paymentId: o.paymentId, status: o.late ? 'SENT' : (stateOf(o, payments.get(o.paymentId)) ?? 'INITIATED'), steps, late: o.late, ...(o.late ? { lateNotice: { title: 'We are looking into it', line: 'This is taking longer than usual. Your money is safe.' } } : {}) }, { 'Cache-Control': 'no-store' }), true;
     }

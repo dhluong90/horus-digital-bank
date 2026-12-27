@@ -90,11 +90,11 @@ test('bank transfer: quote, masked beneficiary, step-up, on its way, tracking', 
   await expect(page.getByText('It should arrive in 1 to 3 working days')).toBeVisible();
   await snap(page, '21-sw-sent');
   await page.getByRole('button', { name: 'Track this payment' }).click();
-  await expect(page.getByRole('heading', { name: 'Sent from Harbour Bank' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sent', exact: true })).toBeVisible();
   await snap(page, '22-tr-sw1');
   // A new step is pushed (#659): the open page shows it by itself.
   await page.request.post(`${edge}/__m6/advance`);
-  await expect(page.getByRole('heading', { name: 'With the intermediary bank' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'With another bank' })).toBeVisible();
   await expect(page.getByText('M*** G***')).toBeVisible();
   await expect(page.getByText('US$1,000.00').first()).toBeVisible();
   await snap(page, '23-tr-sw2');

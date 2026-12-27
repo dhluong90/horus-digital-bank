@@ -210,7 +210,7 @@ payments:
             purpose-required: true
             beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_IFSC]
             quote-validity: PT120S
-            purposes: { EDUC: Education fees, MDCS: Medical treatment, ALMY: Family support, CHAR: Charity or donation, GDDS: Purchase of goods, OTHR: Other }
+            purposes: { ALMY: Family support, EDUC: Education fees, MDCS: Medical treatment, GDDS: Purchase of goods, CHAR: Charity or donation, OTHR: Other }
             fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
       MY:
         name: Malaysia
@@ -238,7 +238,7 @@ payments:
             purpose-required: true
             beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_ABA]
             quote-validity: PT120S
-            purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, SALA: Salary, EDUC: Education fees, OTHR: Other }
+            purposes: { ALMY: Family support, EDUC: Education fees, GDDS: Purchase of goods, SERV: Services, RENT: Rent, SUPP: Supplier payment, SALA: Salary, OTHR: Other }
             fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
       GB:
         name: United Kingdom
@@ -248,7 +248,7 @@ payments:
             purpose-required: true
             beneficiary-fields: [NAME, ADDRESS, IBAN, BANK_BIC]
             quote-validity: PT120S
-            purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, TAXS: Tax payment, LOAN: Loan repayment, OTHR: Other }
+            purposes: { ALMY: Family support, EDUC: Education fees, GDDS: Purchase of goods, SERV: Services, RENT: Rent, TAXS: Tax payment, LOAN: Loan repayment, SUPP: Supplier payment, OTHR: Other }
             fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
     # What a customer reads for each step (D-137). LATE shows past the resolution deadline; it never names repair.
     wording:
