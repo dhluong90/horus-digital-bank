@@ -15,6 +15,7 @@ import com.horus.bap.payments.application.port.in.ActivityUseCase;
 import com.horus.bap.payments.application.port.in.RecallUseCase;
 import com.horus.bap.payments.application.port.out.AlertStore;
 import com.horus.bap.payments.application.port.out.CoreEntries;
+import com.horus.bap.payments.application.port.out.DuplicateOrderLookup;
 import com.horus.bap.payments.application.port.out.M4Events;
 import com.horus.bap.payments.application.port.out.OrderReferences;
 import com.horus.bap.payments.application.port.out.OrderReferences.Brief;
@@ -23,7 +24,9 @@ import com.horus.bap.payments.application.port.out.OrderV2Store.PayeeName;
 import com.horus.bap.payments.application.port.out.RecallStore;
 import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.PaymentAlert;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -62,6 +65,18 @@ class MaskedPayeesTest {
         assertThat(payees.of(T, List.of("pmt_1", "pmt_2", "pmt_3", "pmt_4"))).isEqualTo(Map.of("pmt_1", "Lim M*** L***", "pmt_2", "SP Services"));
         assertThat(payees.of(T, "pmt_1")).isEqualTo("Lim M*** L***");
         assertThat(payees.of(T, "pmt_4")).isNull();
+    }
+
+    @Test
+    void theDuplicateWarningNamesABillerInFullAndAPersonMasked() {
+        DuplicateOrderLookup lookup = mock(DuplicateOrderLookup.class);
+        when(orders.find(eq(T), any())).thenReturn(Optional.of(mock(PaymentOrderV2.class)));
+        DuplicateCheckService check = new DuplicateCheckService(orders, lookup, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(10), payees);
+        for (var e : Map.of("pmt_1", "Lim M*** L***", "pmt_2", "SP Services").entrySet()) {
+            when(lookup.newestRepeat(eq(T), eq("pmt_new"), any(), any()))
+                    .thenReturn(Optional.of(new DuplicateOrderLookup.Row(e.getKey(), "SG_BILL", AMOUNT, NOW)));
+            assertThat(check.find(T, "pmt_new").orElseThrow().payeeNameMasked()).isEqualTo(e.getValue());
+        }
     }
 
     @Test

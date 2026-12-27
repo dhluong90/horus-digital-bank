@@ -29,11 +29,10 @@ public class JdbcDuplicateOrderLookup implements DuplicateOrderLookup {
                   FROM pay_order o
                   LEFT JOIN pay_proxy_lookup l ON l.tenant_id = o.tenant_id AND l.lookup_id = o.creditor->>'proxyLookupId'
                  WHERE o.tenant_id = :tenant AND o.payment_id = :payment)
-            SELECT e.payment_id, e.payment_type, e.amount_minor, e.currency, e.payee_name, e.created_at
+            SELECT e.payment_id, e.payment_type, e.amount_minor, e.currency, e.created_at
               FROM me
               JOIN (SELECT o.tenant_id, o.payment_id, o.party_id, o.debtor_account_id, o.payment_type, o.amount_minor, o.currency,
-                           o.status, o.created_at, %1$s AS payee_key,
-                           coalesce(o.creditor_display_name, o.creditor->>'name') AS payee_name
+                           o.status, o.created_at, %1$s AS payee_key
                       FROM pay_order o
                       LEFT JOIN pay_proxy_lookup l ON l.tenant_id = o.tenant_id AND l.lookup_id = o.creditor->>'proxyLookupId'
                      WHERE o.tenant_id = :tenant) e
@@ -55,7 +54,7 @@ public class JdbcDuplicateOrderLookup implements DuplicateOrderLookup {
         return jdbc.sql(SQL).param("tenant", tenantId).param("payment", paymentId).param("since", Timestamp.from(since))
                 .param("states", countedStates)
                 .query((rs, n) -> new Row(rs.getString("payment_id"), rs.getString("payment_type"),
-                        Money.ofMinor(rs.getString("currency").trim(), rs.getLong("amount_minor")), rs.getString("payee_name"),
+                        Money.ofMinor(rs.getString("currency").trim(), rs.getLong("amount_minor")),
                         rs.getTimestamp("created_at").toInstant()))
                 .optional();
     }

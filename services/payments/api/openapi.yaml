@@ -8808,7 +8808,7 @@ components:
           $ref: '#/components/schemas/Money'
         payeeNameMasked:
           type: string
-          description: The payee name masked as D-099 says, for example `Ben L***`. Absent when no name was stored.
+          description: The payee name masked as D-099 says, for example `Ben L***`; a biller shows in full. Absent when no name was stored.
           example: Ben L***
         createdAt:
           type: string
