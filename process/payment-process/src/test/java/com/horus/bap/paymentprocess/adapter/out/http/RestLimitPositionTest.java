@@ -83,7 +83,7 @@ class RestLimitPositionTest {
     @Test
     void theCheckBeforeSendingIsStrict() {
         reply = "{\"paymentId\":\"pmt_1\",\"fitsLimits\":true,\"countedToday\":{\"currency\":\"SGD\",\"amountMinor\":100000}}";
-        assertThat(gateway.checkBeforeSending("bank-a", "pmt_1", "lim_1", "MOBILE")).isEqualTo(new SendCheck(true, null, Money.ofMinor("SGD", 100_000), null));
+        assertThat(gateway.checkBeforeSending("bank-a", "pmt_1", "lim_1", "MOBILE")).contains(new SendCheck(true, null, Money.ofMinor("SGD", 100_000), null));
         assertThat(query.get()).isEqualTo("/api/v2/payment-orders/pmt_1/send-check?limitReservationId=lim_1&channel=MOBILE");
         for (String incomplete : new String[] {"{}", "{\"fitsLimits\":true}", "{\"countedToday\":{\"currency\":\"SGD\",\"amountMinor\":1}}"}) {
             reply = incomplete;

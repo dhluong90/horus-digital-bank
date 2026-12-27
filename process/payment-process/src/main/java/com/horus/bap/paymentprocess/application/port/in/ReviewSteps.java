@@ -54,8 +54,13 @@ public interface ReviewSteps {
     /**
      * @param reasonCode   what stops the payment now, or null
      * @param countedToday what was counted on its day up to and including this payment; null when something else stopped it first
+     * @param repair       whether an operator must look at it: the payment no longer holds its part of the limit, so it cannot be sent
      */
-    record LastCheck(String reasonCode, Money countedToday) {
+    record LastCheck(String reasonCode, Money countedToday, boolean repair) {
+
+        public LastCheck(String reasonCode, Money countedToday) {
+            this(reasonCode, countedToday, false);
+        }
     }
 
     /**

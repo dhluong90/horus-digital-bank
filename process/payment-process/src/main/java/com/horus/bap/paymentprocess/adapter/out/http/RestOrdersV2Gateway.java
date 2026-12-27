@@ -312,16 +312,25 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
-    public SendCheck checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel) {
-        SendCheckReply r = HttpSupport.call("payments", () -> client.get().uri(b -> {
-            b.path(BASE + "/{id}/send-check").queryParam("limitReservationId", "{reservation}");
-            return channel == null || channel.isBlank() ? b.build(paymentId, limitReservationId)
-                    : b.queryParam("channel", "{channel}").build(paymentId, limitReservationId, channel);
-        }).headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(SendCheckReply.class));
+    public Optional<SendCheck> checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel) {
+        SendCheckReply r;
+        try {
+            r = HttpSupport.call("payments", () -> client.get().uri(b -> {
+                b.path(BASE + "/{id}/send-check").queryParam("limitReservationId", "{reservation}");
+                return channel == null || channel.isBlank() ? b.build(paymentId, limitReservationId)
+                        : b.queryParam("channel", "{channel}").build(paymentId, limitReservationId, channel);
+            }).headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(SendCheckReply.class));
+        } catch (RestClientResponseException e) {
+            Problem p = problem(e);
+            if (e.getStatusCode().value() == 409 && p != null && "PAYMENT_STATE_CONFLICT".equals(p.code())) {
+                return Optional.empty();
+            }
+            throw e;
+        }
         if (r == null || r.fitsLimits() == null || r.countedToday() == null) {
             throw new DownstreamUnavailableException("payments did not say whether the payment still fits its limits", null);
         }
-        return new SendCheck(r.fitsLimits(), r.reasonCode(), r.countedToday().toMoney(), r.validUntil());
+        return Optional.of(new SendCheck(r.fitsLimits(), r.reasonCode(), r.countedToday().toMoney(), r.validUntil()));
     }
 
     private static Money money(MoneyDto m) {

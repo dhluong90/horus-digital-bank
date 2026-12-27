@@ -21,6 +21,7 @@ public class ReviewStepsService implements ReviewSteps {
     static final String NO_DECISION = "NOT_DECIDED_IN_TIME";
     private static final String LIMIT_EXCEEDED = "LIMIT_EXCEEDED";
     private static final String RATE_EXPIRED = "FX_QUOTE_EXPIRED";
+    private static final String STATE_CONFLICT = "PAYMENT_STATE_CONFLICT";
     private static final Logger LOG = LoggerFactory.getLogger(ReviewStepsService.class);
 
     private final OrdersV2Gateway orders;
@@ -86,7 +87,11 @@ public class ReviewStepsService implements ReviewSteps {
         if (stop.isPresent()) {
             return new LastCheck(stop.get(), null);
         }
-        SendCheck check = orders.checkBeforeSending(tenantId, p.paymentId(), p.limitReservationId(), p.limitChannel());
+        Optional<SendCheck> answer = orders.checkBeforeSending(tenantId, p.paymentId(), p.limitReservationId(), p.limitChannel());
+        if (answer.isEmpty()) {
+            return new LastCheck(STATE_CONFLICT, null, true);
+        }
+        SendCheck check = answer.get();
         if (check.validUntil() != null && !at.isBefore(check.validUntil())) {
             return new LastCheck(RATE_EXPIRED, check.countedToday());
         }

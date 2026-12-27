@@ -208,9 +208,10 @@ public interface OrdersV2Gateway {
      * Whether the payment still fits the limits of payments: the bank's caps on this channel and the customer's own limit, as they are now.
      * Unlike {@link #limitPosition} it never leaves the answer open.
      *
+     * @return empty when the payment no longer holds its part of the limit: it cannot be sent, and asking again gives the same answer
      * @throws DownstreamUnavailableException when payments cannot tell; the step is then tried again
      */
-    SendCheck checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel);
+    Optional<SendCheck> checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel);
 
     /** Releases the reservation of the payment, if any; releasing twice changes nothing. */
     void releaseLimit(String tenantId, String key, String reservationKey);

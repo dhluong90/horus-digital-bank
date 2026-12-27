@@ -743,7 +743,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     volatile SendCheck sendCheck;
     /** How often payments does not answer that check before it does. */
     final java.util.concurrent.atomic.AtomicInteger sendCheckOutages = new java.util.concurrent.atomic.AtomicInteger();
-    /** When set, payments refuses to ask the customer because the reservation ended before. */
+    /** When set, the reservation ended: payments refuses the check before sending and, were it asked, to ask the customer. */
     volatile boolean reservationLapsed;
     /** The limit type each payment was counted under. */
     private final Map<String, String> limitTypeOf = new java.util.concurrent.ConcurrentHashMap<>();
@@ -751,14 +751,17 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     final java.util.List<String> sendChecks = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     @Override
-    public synchronized SendCheck checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel) {
+    public synchronized Optional<SendCheck> checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel) {
         sendChecks.add(paymentId);
         if (sendCheckOutages.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             throw new DownstreamUnavailableException("payments is down", null);
         }
         V2 o = order(paymentId);
+        if (reservationLapsed) { // 409 PAYMENT_STATE_CONFLICT of the real payments, which the real client reads as empty
+            return Optional.empty();
+        }
         if (sendCheck != null) {
-            return sendCheck;
+            return Optional.of(sendCheck);
         }
         Money amount = orderAmount.get(paymentId);
         var p = limitPositions.get(limitTypeOf.get(paymentId));
@@ -766,7 +769,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         String code = p == null ? null : p.bankPerPayment() != null && amount.compareTo(p.bankPerPayment()) > 0 ? "PER_PAYMENT_LIMIT_EXCEEDED"
                 : p.bankDaily() != null && counted.compareTo(p.bankDaily()) > 0 || p.customerDaily() != null && counted.compareTo(p.customerDaily()) > 0
                         ? "LIMIT_EXCEEDED" : null;
-        return new SendCheck(code == null, code, counted, o.validUntil);
+        return Optional.of(new SendCheck(code == null, code, counted, o.validUntil));
     }
 
     @Override

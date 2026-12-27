@@ -125,7 +125,7 @@ class ReviewStepsServiceTest {
     private static Optional<String> beforeSending(Optional<String> bankStop, Instant rateEnd, String limitCode, boolean asking) {
         return Optional.ofNullable(last(bankStop, asking, a -> {
             assertThat(a).containsExactly("bank-a", ID, "lim_1", "PWA");
-            return new SendCheck(limitCode == null, limitCode, sgd(80_000), rateEnd);
+            return Optional.of(new SendCheck(limitCode == null, limitCode, sgd(80_000), rateEnd));
         }).reasonCode());
     }
 
@@ -156,8 +156,8 @@ class ReviewStepsServiceTest {
     void theAnswerOfPaymentsAboutTheLimitsDecidesAndTheCountedAmountGoesOnToTheRule() {
         assertThat(beforeSending(Optional.empty(), null, "LIMIT_EXCEEDED", false)).contains("LIMIT_EXCEEDED");
         assertThat(beforeSending(Optional.empty(), null, "PER_PAYMENT_LIMIT_EXCEEDED", true)).contains("PER_PAYMENT_LIMIT_EXCEEDED");
-        assertThat(last(Optional.empty(), false, a -> new SendCheck(false, null, sgd(80_000), null)).reasonCode()).isEqualTo("LIMIT_EXCEEDED");
-        assertThat(last(Optional.empty(), false, a -> new SendCheck(true, null, sgd(80_000), null)).countedToday()).isEqualTo(sgd(80_000));
+        assertThat(last(Optional.empty(), false, a -> Optional.of(new SendCheck(false, null, sgd(80_000), null))).reasonCode()).isEqualTo("LIMIT_EXCEEDED");
+        assertThat(last(Optional.empty(), false, a -> Optional.of(new SendCheck(true, null, sgd(80_000), null))).countedToday()).isEqualTo(sgd(80_000));
     }
 
     @Test

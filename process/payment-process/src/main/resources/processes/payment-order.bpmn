@@ -551,7 +551,7 @@
         <horus:output name="stops" from="result"/>
       </bpmn:extensionElements>
     </bpmn:callActivity>
-    <bpmn:exclusiveGateway id="ask-gw" name="Ask the customer?" default="ask-now"/>
+    <bpmn:exclusiveGateway id="ask-gw" name="Ask the customer?" default="ask-default-repair"/>
     <!-- The message goes out before the order moves to PENDING_AUTH: requestAuthorisation starts the time to confirm, so tries to deliver the
          message must not use that time up. A customer who opens the app a moment early finds the payment when the next step has run. -->
     <bpmn:serviceTask id="tell-waiting" name="Tell the customer the payment waits" horus:mode="remote" horus:handler="customer.tellConfirmation" horus:resultVariable="told">
@@ -656,7 +656,7 @@
         <horus:output name="stops" from="result"/>
       </bpmn:extensionElements>
     </bpmn:callActivity>
-    <bpmn:exclusiveGateway id="send-gw" name="Stopped before sending?" default="send-now"/>
+    <bpmn:exclusiveGateway id="send-gw" name="Stopped before sending?" default="send-default-repair"/>
     <bpmn:serviceTask id="authorise-order" name="Authorise the order" horus:mode="remote" horus:handler="payments.authoriseOrder" horus:resultVariable="auth">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
@@ -1063,9 +1063,12 @@
     <bpmn:sequenceFlow id="send-never-held" sourceRef="send-held-gw" targetRef="authorise-order"/>
     <bpmn:sequenceFlow id="f-ask-gw" sourceRef="check-before-asking" targetRef="ask-gw"/>
     <bpmn:sequenceFlow id="ask-stopped" sourceRef="ask-gw" targetRef="release-limit">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stops.stopped == true</bpmn:conditionExpression>
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stops.stopped == true and stops.repair == false</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="ask-now" sourceRef="ask-gw" targetRef="tell-waiting"/>
+    <bpmn:sequenceFlow id="ask-now" sourceRef="ask-gw" targetRef="tell-waiting">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stops.stopped == false</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="ask-default-repair" sourceRef="ask-gw" targetRef="repair-stub"/>
     <bpmn:sequenceFlow id="f-tell-waiting" sourceRef="tell-waiting" targetRef="request-auth"/>
     <bpmn:sequenceFlow id="f-request-gw" sourceRef="request-auth" targetRef="request-gw"/>
     <bpmn:sequenceFlow id="request-ok" sourceRef="request-gw" targetRef="step-race">
@@ -1118,9 +1121,12 @@
 
     <bpmn:sequenceFlow id="f-send-gw" sourceRef="check-before-sending" targetRef="send-gw"/>
     <bpmn:sequenceFlow id="send-stopped" sourceRef="send-gw" targetRef="release-limit">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stops.stopped == true</bpmn:conditionExpression>
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stops.stopped == true and stops.repair == false</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="send-now" sourceRef="send-gw" targetRef="authorise-order"/>
+    <bpmn:sequenceFlow id="send-now" sourceRef="send-gw" targetRef="authorise-order">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stops.stopped == false</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="send-default-repair" sourceRef="send-gw" targetRef="repair-stub"/>
     <bpmn:sequenceFlow id="f-auth-gw" sourceRef="authorise-order" targetRef="auth-gw"/>
     <bpmn:sequenceFlow id="auth-ok" sourceRef="auth-gw" targetRef="call-hub-submit">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">auth.outcome == 'AUTHORISED'</bpmn:conditionExpression>

@@ -309,6 +309,7 @@ class StepUpWaitFlowTest {
         String id = startPayment("k-999", 99_900);
 
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.sendChecks).as("a payment that never waited is not checked twice").isEmpty();
         assertThat(downstream.calls).doesNotContain("requestAuthorisation", "sign", "expire");
     }
 

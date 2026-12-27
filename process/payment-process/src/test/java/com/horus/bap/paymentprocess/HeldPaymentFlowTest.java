@@ -592,7 +592,8 @@ class HeldPaymentFlowTest {
         await("repair of " + id).atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).until(() ->
                 "REPAIR".equals(jdbc.sql("select stage from prc_payment_case where payment_id = :i").param("i", id).query(String.class).single()));
         assertThat(downstream.hubSubmissions).doesNotContainKey(id);
-        assertThat(downstream.calls).doesNotContain("authorise", "submitToHub");
+        assertThat(downstream.sendChecks).as("payments answered once, the engine did not try again").containsExactly(id);
+        assertThat(downstream.calls).doesNotContain("requestAuthorisation", "authorise", "submitToHub");
         assertThat(told()).isEmpty();
     }
 

@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- pay-last-check: may this payment be sent now? (#716, D-155) Run before a customer is asked to confirm a payment the bank let go, and again
-     before a payment that waited is sent. The answer {stopped, reasonCode} is in result.
+     before a payment that waited is sent. The answer {stopped, reasonCode, repair} is in result, set at every end.
      1. The customer record is read again and pay-eligibility decides, as at the start.
      2. payments.checkBeforeSending reads the bank's stops, the name check, the rate and the limits of payments (the bank's caps of the
         channel and the customer's own limit), and says how much was counted that day up to and including this payment.
      3. pay-limits decides again on that amount, so a figure lowered in the rule set counts as well.
      A payment that fitted when it was made still fits when nothing was lowered. A step that cannot read an answer fails and is tried again:
-     nothing is sent on an answer that is missing. -->
+     nothing is sent on an answer that is missing. A payment that no longer holds its part of the limit ends with repair = true, and
+     payment-order hands it to an operator.
+     payment-order calls the newest version, so a change reaches payments that already wait: only add to the inputs and to result;
+     anything else needs a new key pay-last-check-v2 (ADR-0007). -->
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                   xmlns:horus="urn:horus-bpm:bpmn:extensions:v1"
@@ -54,6 +57,7 @@
       <bpmn:extensionElements>
         <horus:input name="reasonCode" value="${instance.check.reasonCode}"/>
         <horus:input name="otherwise" value="LIMIT_EXCEEDED"/>
+        <horus:input name="repair" value="${instance.check.repair}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:endEvent id="end-payment" name="Not sent"/>

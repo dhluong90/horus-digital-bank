@@ -60,7 +60,7 @@ public final class ReviewProcessSteps {
             ReviewSteps.LastCheck check = steps.lastCheck(tenant, new ReviewSteps.Outgoing(text(in, "paymentId"), text(in, "customerId"),
                     text(in, "paymentType"), text(in, "proxyLookupId"), text(in, "limitReservationId"), text(in, "limitChannel"),
                     Boolean.parseBoolean(text(in, "asking"))));
-            Map<String, Object> out = stopped(check.reasonCode());
+            Map<String, Object> out = stopped(check.reasonCode(), check.repair());
             if (check.countedToday() != null) {
                 out.put("countedToday", engineMoney(check.countedToday()));
             }
@@ -74,7 +74,8 @@ public final class ReviewProcessSteps {
         return new OrderV2ProcessSteps.Local("payments.lastCheckStopped", call -> {
             TenantGuard.of(call);
             String code = text(call.inputs(), "reasonCode");
-            return HandlerResult.completed(stopped(code == null ? text(call.inputs(), "otherwise") : code));
+            return HandlerResult.completed(stopped(code == null ? text(call.inputs(), "otherwise") : code,
+                    Boolean.parseBoolean(text(call.inputs(), "repair"))));
         });
     }
 
@@ -97,7 +98,7 @@ public final class ReviewProcessSteps {
             } else if (required(in, "countedToday").compareTo(required(in, "dailyLimit")) > 0) {
                 code = LIMIT_EXCEEDED;
             }
-            return HandlerResult.completed(stopped(code));
+            return HandlerResult.completed(stopped(code, false));
         });
     }
 
@@ -109,10 +110,11 @@ public final class ReviewProcessSteps {
         return value;
     }
 
-    private static Map<String, Object> stopped(String code) {
+    private static Map<String, Object> stopped(String code, boolean repair) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("stopped", code != null);
+        out.put("stopped", code != null || repair);
         out.put("reasonCode", code == null ? "" : code);
+        out.put("repair", repair);
         return out;
     }
 
