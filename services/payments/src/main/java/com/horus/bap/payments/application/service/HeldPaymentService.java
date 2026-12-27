@@ -4,13 +4,11 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.payments.application.port.in.HeldPaymentTimes;
 import com.horus.bap.payments.application.port.in.HeldPaymentUseCase;
-import com.horus.bap.payments.application.port.in.OrderHoldHooks;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Step;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Transition;
 import com.horus.bap.payments.application.port.in.Paged;
 import com.horus.bap.payments.application.port.out.HeldPaymentDecisionStore;
-import com.horus.bap.payments.application.port.out.HeldPaymentEvents;
 import com.horus.bap.payments.application.port.out.HeldPaymentStore;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision;
@@ -33,29 +31,28 @@ import org.slf4j.LoggerFactory;
  * approval (D-148, D-149).
  *
  * <p>Every command locks the order row first and the decision second. A move of the order from elsewhere takes the same order row and then
- * lapses the waiting proposal through {@link OrderHoldHooks}, so of an approval and an expiry that arrive together exactly one takes effect.
+ * lapses the waiting proposal through {@link HeldPaymentTimesService}, so of an approval and an expiry that arrive together exactly one takes effect.
  */
-public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
+public class HeldPaymentService implements HeldPaymentUseCase {
 
     /** What a refused order shows. The operators' reason is never put on the order, because the order is read by the customer channel. */
     private static final String REFUSED = "PAYMENT_BLOCKED";
-    private static final Person SYSTEM = new Person("system", "system");
     private static final Person UNKNOWN = new Person("unknown", "unknown");
     private static final Logger LOG = LoggerFactory.getLogger(HeldPaymentService.class);
 
     private final HeldPaymentDecisionStore store;
     private final HeldPaymentStore holds;
     private final HeldPaymentTimes times;
-    private final HeldPaymentEvents events;
+    private final HeldPaymentSteps steps;
     private final OrderV2Store orders;
     private final OrderV2UseCase transitions;
 
-    public HeldPaymentService(HeldPaymentDecisionStore store, HeldPaymentStore holds, HeldPaymentTimes times, HeldPaymentEvents events,
+    public HeldPaymentService(HeldPaymentDecisionStore store, HeldPaymentStore holds, HeldPaymentTimes times, HeldPaymentSteps steps,
                               OrderV2Store orders, OrderV2UseCase transitions) {
         this.store = store;
         this.holds = holds;
         this.times = times;
-        this.events = events;
+        this.steps = steps;
         this.orders = orders;
         this.transitions = transitions;
     }
@@ -75,7 +72,7 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
             throw ProblemException.conflict("HELD_PAYMENT_DECISION_WAITING", "A proposal for payment " + c.paymentId()
                     + " already waits for a second person.");
         }
-        record(proposed, proposed.proposedBy(), OpsRole.MAKER.name(), c.reason(), now, c.correlationId());
+        steps.record(proposed, proposed.proposedBy(), OpsRole.MAKER.name(), c.reason(), now, c.correlationId());
         return view(proposed, now);
     }
 
@@ -87,8 +84,8 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
             throw releaseNotAllowed(locked.decision().paymentId());
         }
         HeldPaymentDecision approved = locked.decision().approved(personOf(c.checker().person()), now);
-        save(approved);
-        record(approved, approved.decidedBy(), OpsRole.CHECKER.name(), approved.reason(), now, c.correlationId());
+        steps.save(approved);
+        steps.record(approved, approved.decidedBy(), OpsRole.CHECKER.name(), approved.reason(), now, c.correlationId());
         // The decision is stored as APPROVED before the order moves, so the hook below finds no waiting proposal to lapse.
         Transition move = approved.outcome() == Outcome.RELEASE ? Transition.of(Step.CLEAR_REVIEW)
                 : new Transition(Step.BLOCK, REFUSED, null, null);
@@ -100,8 +97,8 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
     public View reject(Decide c) {
         Locked locked = lock(c, "REJECT");
         HeldPaymentDecision rejected = locked.decision().rejected(personOf(c.checker().person()), c.reason(), locked.now());
-        save(rejected);
-        record(rejected, rejected.decidedBy(), OpsRole.CHECKER.name(), c.reason(), locked.now(), c.correlationId());
+        steps.save(rejected);
+        steps.record(rejected, rejected.decidedBy(), OpsRole.CHECKER.name(), c.reason(), locked.now(), c.correlationId());
         return view(rejected, locked.now());
     }
 
@@ -132,27 +129,6 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
         store.refused(tenantId, paymentId, null, Outcome.RELEASE.name(), caller, "SERVICE", "CLEAR_REVIEW", "PAYMENT_STATE_CONFLICT");
         throw ProblemException.conflict("PAYMENT_STATE_CONFLICT",
                 "A held payment is released only through /api/v1/held-payment-decisions; nothing was changed.");
-    }
-
-    // ---- what the order tells us -------------------------------------------------------------------------------------
-
-    @Override
-    public void orderHeld(String tenantId, String paymentId, String correlationId) {
-        lapseWaiting(tenantId, paymentId, correlationId); // left by a replica that did not know the decisions yet
-    }
-
-    @Override
-    public void orderLeftHold(String tenantId, String paymentId, String correlationId) {
-        lapseWaiting(tenantId, paymentId, correlationId);
-    }
-
-    private void lapseWaiting(String tenantId, String paymentId, String correlationId) {
-        store.findWaitingForUpdate(tenantId, paymentId).ifPresent(d -> {
-            Instant now = holds.now();
-            HeldPaymentDecision lapsed = d.lapsed(now);
-            save(lapsed);
-            record(lapsed, SYSTEM, "SYSTEM", null, now, correlationId);
-        });
     }
 
     // ---- checks ------------------------------------------------------------------------------------------------------
@@ -256,17 +232,6 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
             throw ProblemException.conflict("HELD_PAYMENT_TIME_ENDED", "The time to decide payment " + paymentId + " ended at " + hold.endsAt()
                     + ".");
         }
-    }
-
-    private void save(HeldPaymentDecision d) {
-        if (!store.update(d)) {
-            throw new ControlVersionConflict("Decision " + d.decisionId() + " changed concurrently");
-        }
-    }
-
-    private void record(HeldPaymentDecision d, Person actor, String role, String detail, Instant now, String correlationId) {
-        store.audit(d, actor, role, detail, now);
-        events.changed(d, correlationId);
     }
 
     private static Person personOf(OpsActor a) {

@@ -251,7 +251,7 @@ class PaymentsV2Config {
                 v2.stepUp().orderSignAction(), lookups, payees, gate, billers, references, scheduling);
         returnHooks.ifAvailable(service::useReturnHooks);
         service.useRepairHooks(repairHooks::getIfAvailable);
-        service.useHoldHooks(() -> new AllHoldHooks(holdHooks.orderedStream().toList()), holdTimes::getIfAvailable);
+        service.useHoldHooks(holdHooks::getIfAvailable, holdTimes::getIfAvailable);
         overseas.ifAvailable(service::useOverseas);
         return service;
     }
@@ -298,20 +298,6 @@ class PaymentsV2Config {
         @Bean
         HoldReleaseJob holdReleaseJob(OrderV2UseCase orders, PaymentsV2Properties p) {
             return new HoldReleaseJob(orders, p.holds().releaseBatch());
-        }
-    }
-
-    /** Tells every listener about a hold: the one that stores its times (#674) and the one that keeps the decisions on it (#676). */
-    private record AllHoldHooks(java.util.List<com.horus.bap.payments.application.port.in.OrderHoldHooks> all)
-            implements com.horus.bap.payments.application.port.in.OrderHoldHooks {
-        @Override
-        public void orderHeld(String tenantId, String paymentId, String correlationId) {
-            all.forEach(h -> h.orderHeld(tenantId, paymentId, correlationId));
-        }
-
-        @Override
-        public void orderLeftHold(String tenantId, String paymentId, String correlationId) {
-            all.forEach(h -> h.orderLeftHold(tenantId, paymentId, correlationId));
         }
     }
 }
