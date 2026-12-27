@@ -229,20 +229,22 @@ class CustomerRoutesApiTest {
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].bankName").value("DBS Bank"));
     }
 
-    /** #191: Satish's bank has SG_P2P switched off by an operator; the app gets the five types in the configured order, the family allowance (#340) among them. */
+    /** #191: Satish's bank has SG_P2P switched off by an operator; the app gets the seven types in the configured order, the two overseas (#680) and the family allowance (#340) among them. */
     @Test
     void theWaysToPayFollowTheBanksProfileInTheConfiguredOrder() throws Exception {
         when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("OWN_TRANSFER", true, "SG_FAST_ACCOUNT", true,
-                "SG_P2P", false, "SG_FAMILY_ALLOWANCE", true));
+                "SG_P2P", false, "SG_XB_PAYNOW", false, "SG_SWIFT_OUT", true, "SG_FAMILY_ALLOWANCE", true));
         mvc.perform(get("/v1/payments/methods").with(satish()))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(jsonPath("$.data.length()").value(5))
+                .andExpect(jsonPath("$.data.length()").value(7))
                 .andExpect(jsonPath("$.data[0].type").value("OWN_TRANSFER")).andExpect(jsonPath("$.data[0].available").value(true))
                 .andExpect(jsonPath("$.data[1].type").value("SG_FAST_ACCOUNT")).andExpect(jsonPath("$.data[1].available").value(true))
                 .andExpect(jsonPath("$.data[2].type").value("PAYNOW_PROXY")).andExpect(jsonPath("$.data[2].available").value(false))
                 .andExpect(jsonPath("$.data[3].type").value("SGQR")).andExpect(jsonPath("$.data[3].available").value(false))
-                .andExpect(jsonPath("$.data[4].type").value("FAMILY_ALLOWANCE")).andExpect(jsonPath("$.data[4].available").value(true));
+                .andExpect(jsonPath("$.data[4].type").value("SG_XB_PAYNOW")).andExpect(jsonPath("$.data[4].available").value(false))
+                .andExpect(jsonPath("$.data[5].type").value("SG_SWIFT_OUT")).andExpect(jsonPath("$.data[5].available").value(true))
+                .andExpect(jsonPath("$.data[6].type").value("FAMILY_ALLOWANCE")).andExpect(jsonPath("$.data[6].available").value(true));
     }
 
     /** #191: a type the profile does not list is not available; payments down is a 503, never an empty list the app would trust. */
