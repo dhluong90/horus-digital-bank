@@ -98,3 +98,27 @@ test('match: a failed read of the missed days says so and never looks like every
   await expect(page.getByTestId('missed-day')).toHaveCount(0);
   await shoot(page, 'match-missed-days-could-not-be-read');
 });
+
+test('match: the request key belongs to the day, so a lost answer for one day never blocks another', async ({ page }) => {
+  await miss('2026-12-27');
+  await miss('2026-12-26');
+  await signInAs(page, 'aisha', '/match');
+  const keys: Record<string, string> = {};
+  let first = true;
+  await page.route('**/api/v1/ops/match-runs', async (route) => {
+    const req = route.request();
+    if (req.method() !== 'POST') return route.fallback();
+    const day = (req.postDataJSON() as { businessDate: string }).businessDate;
+    keys[`${day}#${Object.keys(keys).length}`] = req.headers()['idempotency-key'] ?? '';
+    if (first) { first = false; return route.abort(); } // the answer for the first day is lost
+    return route.fallback();
+  });
+  const days = page.getByTestId('missed-day');
+  await days.filter({ hasText: 'Sun 27 Dec' }).getByTestId('match-this-day').click();
+  await expect.poll(() => Object.keys(keys).length).toBe(1);
+  await days.filter({ hasText: 'Sat 26 Dec' }).getByTestId('match-this-day').click();
+  await expect(page).toHaveURL(/\/match\/mr_/); // not refused: the other day has a key of its own
+  const [k27, k26] = Object.values(keys);
+  expect(k27).toBeTruthy();
+  expect(k26).not.toEqual(k27);
+});

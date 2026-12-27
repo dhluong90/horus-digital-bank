@@ -44,6 +44,24 @@ public class DailyMatchService {
 
     /** One look at the clock: makes the due days known, then matches the ones this copy can take. Returns the runs it stored or confirmed. */
     private static final int MAX_RUNS_LOOKED_AT = 50;
+
+    /** The newest run of the day made on a closed report; asks for one run at a time, so a small page limit of the search cannot refuse it. */
+    private Optional<com.horus.bap.payments.domain.model.ops.MatchRun> closedRun(String tenant, LocalDate day) {
+        String cursor = null;
+        for (int i = 0; i < MAX_RUNS_LOOKED_AT; i++) {
+            var page = match.runs(tenant, day, cursor, 1);
+            for (var r : page.data()) {
+                if (!"OPEN".equals(r.dayStatus())) {
+                    return Optional.of(r);
+                }
+            }
+            cursor = page.nextCursor();
+            if (cursor == null) {
+                break;
+            }
+        }
+        return Optional.empty();
+    }
     /** The most days the timer looks back; the setting for catching up is at most this (see {@code MatchScheduleProperties}). */
     private static final int LOOK_BACK_DAYS = 7;
 
@@ -74,7 +92,7 @@ public class DailyMatchService {
             }
             if (store.ensure(tenant, day, dueAt, now)) {
                 // An operator matched it already, against a closed report; a run made while the day was open is not the day's result.
-                var closed = match.runs(tenant, day, null, MAX_RUNS_LOOKED_AT).data().stream().filter(r -> !"OPEN".equals(r.dayStatus())).findFirst();
+                var closed = closedRun(tenant, day);
                 if (closed.isPresent()) {
                     store.markDone(tenant, day, closed.get().runId(), now);
                 } else if (k > props.catchUpDays()) {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useSession } from '../../auth/AuthContext';
 import { SCOPE } from '../../config';
 import { Icon } from '../../components/Icon';
@@ -7,6 +7,7 @@ import { Empty, Kv, LoadError, ProblemNote, Skeleton, Status } from '../../compo
 import { t } from '../../i18n';
 import { word } from '../../labels';
 import { formatMoney } from '../../money';
+import { newKey } from '../../api/client';
 import { navigate } from '../../router';
 import { formatBusinessDate, formatClock } from '../../time';
 import { useIntentKey, useMatchItems, useMatchRuns, useMissedMatchDays, useOpenMoneyCaseFromMatch, useOpenRepairFromMatch, useRunMatch, type MatchItem, type MatchRun } from '../../api/queries';
@@ -25,7 +26,14 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
   const [everyLine, setEveryLine] = useState(false);
   const [day, setDay] = useState('');
   const runMatch = useRunMatch();
-  const intent = useIntentKey();
+  // One request key for each day: a retry of the same day repeats its key, another day gets its own.
+  const dayKeys = useRef(new Map<string, string>());
+  const keyOf = (d: string) => {
+    let k = dayKeys.current.get(d);
+    if (!k) { k = newKey(); dayKeys.current.set(d, k); }
+    return k;
+  };
+  const matched = (d: string) => dayKeys.current.delete(d);
 
   const list = (
     <>
@@ -39,7 +47,7 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
           onSubmit={(e) => {
             e.preventDefault();
             if (!day) return;
-            runMatch.mutate({ businessDate: day, key: intent.key() }, { onSuccess: (r) => { intent.done(); navigate(`/match/${r.runId}`); } });
+            runMatch.mutate({ businessDate: day, key: keyOf(day) }, { onSuccess: (r) => { matched(day); navigate(`/match/${r.runId}`); } });
           }}
         >
           <div className="field" style={{ flex: 1, minWidth: 0 }}>
@@ -68,7 +76,7 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
                 type="button"
                 className="btn ghost"
                 disabled={runMatch.isPending}
-                onClick={() => runMatch.mutate({ businessDate: m.businessDate, key: intent.key() }, { onSuccess: (r) => { intent.done(); navigate(`/match/${r.runId}`); } })}
+                onClick={() => runMatch.mutate({ businessDate: m.businessDate, key: keyOf(m.businessDate) }, { onSuccess: (r) => { matched(m.businessDate); navigate(`/match/${r.runId}`); } })}
                 data-testid="match-this-day"
               >
                 {t('match.matchThisDay')}
