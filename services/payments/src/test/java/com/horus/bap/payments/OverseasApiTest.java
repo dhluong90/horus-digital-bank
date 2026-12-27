@@ -643,7 +643,7 @@ class OverseasApiTest {
         assertThat(jdbc.sql("SELECT count(*) FROM pay_fx_quote").query(Long.class).single()).isZero();
     }
 
-    /** D-150 (#691): the purposes of each country, in the order the bank configures them; the countries come by name, as the contract says. */
+    /** D-154 (#691): the purposes of each country, in the order the bank configures them; the countries come by name, as the contract says. */
     @Test
     void eachCorridorOffersItsOwnPurposesInTheConfiguredOrderAndAPurposeOfAnotherCorridorIsRefused() throws Exception {
         String swift = "$.data[?(@.country=='%s')].routes[?(@.route=='SWIFT')].purposes[*].label";

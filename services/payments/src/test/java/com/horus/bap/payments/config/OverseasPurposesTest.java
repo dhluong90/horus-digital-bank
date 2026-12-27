@@ -16,7 +16,7 @@ import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.FileSystemResource;
 import org.yaml.snakeyaml.Yaml;
 
-/** D-150 (#691): the countries and purposes a customer picks from keep the order of the bank's configuration, and the bank profile says the same. */
+/** D-154 (#691): the countries and purposes a customer picks from keep the order of the bank's configuration, and the bank profile says the same. */
 class OverseasPurposesTest {
 
     private static final Path PROFILE = Path.of("../../profiles/bank-a/profile.yaml");

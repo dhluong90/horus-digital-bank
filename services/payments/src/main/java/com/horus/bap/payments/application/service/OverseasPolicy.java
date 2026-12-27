@@ -55,7 +55,7 @@ public record OverseasPolicy(Map<String, String> routeLevels, Map<String, Corrid
     /**
      * @param cap                 most one payment may convert to, in the debit currency, read on the quote's converted amount; null for none
      * @param purposeRequired     whether the customer is asked for a purpose (D-131)
-     * @param purposes            purpose code to the label the customer reads, in the order the customer sees them (D-150); empty means any
+     * @param purposes            purpose code to the label the customer reads, in the order the customer sees them (D-154); empty means any
      *                            well-formed code is passed on
      * @param beneficiaryFields   what the order must carry about the beneficiary
      * @param identifierMethods   proxy methods a PayNow route resolves the beneficiary with (D-136)
