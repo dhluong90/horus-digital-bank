@@ -57,7 +57,19 @@ After the limit is reserved, `payment-order` asks the `pay-step-up` rule set whe
 
 - The time starts when the customer is asked, right after the release, and is kept in `prc_step_up_requirement.confirm_by`. Asking again never moves it, and a token that comes later is refused with `409 PAYMENT_NOT_PENDING`.
 - The wait always ends `STEP_UP_SEND_MARGIN` before the accepted rate does. If the rate already ended, the customer is not asked and the payment ends unsent.
-- Before asking and again before sending, the process reads the bank's stops, the rate and the bank's and the customer's limits. A stop gives the limit back and rejects the order. A change to the `pay-limits` rule set during the wait is not read again.
+- Before asking and again before sending, `pay-last-check-v1` reads the customer record, the bank's stops, the name check, the rate and the limits again, and runs `pay-limits` with its present figures. A stop gives the limit back and rejects the order. An answer that cannot be read is asked for again; nothing is sent without it.
+- The limits count what was reserved up to and including this payment, on the day of its reservation. So a payment that fitted when it was made is stopped only when a limit was lowered, and one confirmed after midnight still counts on the day it was reserved.
+- With the new-device cooling-off on, the device that started the payment may confirm it; another one only when its cooling-off is over (`409 DEVICE_NOT_ALLOWED_YET`). The device comes from the token, or from `X-Device-Id` of a service that acts for the customer.
+- A payment parked in repair keeps its reservation until an operator ends it.
+- The process looks at the time every 5 seconds: 60 beats in five minutes, 1,440 in two hours, 17,280 in the longest wait of 24 hours. The beat is part of the process definition and is not a setting.
+
+**Installing #716.** In this order:
+
+1. `payments`, every replica. It answers the check before sending.
+2. `payment-process`: stop the old replicas before the new ones start, so that no old replica runs a step of the new definition.
+3. `payments-bff`, at once after it. With the cooling-off on, an old `payments-bff` names no device and every confirmation is refused until it is updated.
+
+A payment that was held or waiting before the update finishes on its earlier definition: five minutes to confirm, and no message that it waits.
 - `payments` keeps the limit reservation on the order while it waits, however long that is, and gives it back at every end.
 - `GET /process/v1/payments/held` lists every payment that waits, in `toConfirm`, and one not confirmed in time for `STEP_UP_NOT_CONFIRMED_LISTED_FOR` more.
 - A message that cannot be sent is logged and never stops the payment.
