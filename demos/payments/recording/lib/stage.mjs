@@ -165,7 +165,7 @@ export class Stage {
     /** @type {Map<string, Actor>} */ this.actors = actors ?? new Map();
     for (const a of this.actors.values()) a.stage = this;
     /** @type {string[]} */ this.refusedByEdge = [];
-    /** @type {string[]} */ this.answers = []; // what the app was told about payments, for a scene that fails
+    /** @type {{ at: string, to: string, line: string, times: number }[]} */ this.answers = []; // the HTTP status of every call of the app
     this.troubleExpected = false; // true for the scene that shows the refusal of the edge
     this.who = '';
     /** @type {Actor | null} */ this.onScreen = null;
@@ -250,14 +250,16 @@ export class Stage {
     if (left <= 0 || this.captions.length === 0) return;
     if (this.camera.page) await sleep(left * 1000); else { this.camera.clock += left; }
   }
-  /** Keeps the state of each answer about a payment, without names, numbers or amounts. @param {import('playwright-core').Response} r */
+  /** Keeps the status of each answer, without names, numbers or amounts. The same answer again only counts. @param {import('playwright-core').Response} r */
   async note(r) {
     const path = new URL(r.url()).pathname;
-    if (!path.startsWith('/v1/payments') || path.endsWith('/stream')) return;
+    if (!path.startsWith('/v1/') || path.endsWith('/stream')) return;
     const at = new Date().toISOString().slice(11, 19);
     const b = await r.json().catch(() => ({}));
     const told = ['status', 'code', 'reasonCode'].filter((k) => typeof b[k] === 'string').map((k) => `${k}=${b[k]}`).concat(['hold', 'duplicate', 'authentication'].filter((k) => b[k]));
-    this.answers.push([at, r.request().method(), path.replace(/_[0-9A-Z]{20,}/g, '_…'), r.status(), ...told].join(' '));
+    const line = [r.request().method(), path.replace(/_[0-9A-Z]{20,}/g, '_…').replace(/\d{4,}[-\d]*/g, '…'), r.status(), ...told].join(' ');
+    const last = this.answers[this.answers.length - 1];
+    if (last?.line === line) { last.times += 1; last.to = at; } else this.answers.push({ at, to: at, line, times: 1 });
   }
   /** Everything between the braces is done with the camera off. @param {() => Promise<void>} work */
   async offCamera(work) {
