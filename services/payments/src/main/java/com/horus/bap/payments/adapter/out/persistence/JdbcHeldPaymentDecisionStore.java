@@ -94,19 +94,21 @@ public class JdbcHeldPaymentDecisionStore implements HeldPaymentDecisionStore {
 
     /** The creditors that are paid by a lookup are the ones the submission checks: PROXY, and OVERSEAS when it names a lookup. */
     @Override
-    public Map<String, Instant> nameCheckEnds(String tenantId, Collection<String> paymentIds) {
-        Map<String, Instant> ends = new HashMap<>();
+    public Map<String, NameCheck> nameChecks(String tenantId, Collection<String> paymentIds) {
+        Map<String, NameCheck> checks = new HashMap<>();
         if (!paymentIds.isEmpty()) {
             jdbc.sql("""
-                    SELECT o.payment_id, l.expires_at FROM pay_order o
+                    SELECT o.payment_id, o.payment_type, o.party_id AS order_party, o.creditor->>'kind' AS creditor_kind, l.*
+                      FROM pay_order o
                     JOIN pay_proxy_lookup l ON l.tenant_id = o.tenant_id AND l.lookup_id = o.creditor->>'proxyLookupId'
                     WHERE o.tenant_id = :t AND o.payment_id IN (:ids) AND o.creditor->>'kind' IN ('PROXY', 'OVERSEAS')""")
                     .param("t", tenantId).param("ids", paymentIds)
                     .query(rs -> {
-                        ends.put(rs.getString("payment_id"), instant(rs, "expires_at"));
+                        checks.put(rs.getString("payment_id"), new NameCheck(rs.getString("payment_type"), rs.getString("creditor_kind"),
+                                rs.getString("order_party"), JdbcProxyLookupStore.map(rs, 0)));
                     });
         }
-        return ends;
+        return checks;
     }
 
     @Override

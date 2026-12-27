@@ -693,7 +693,7 @@ export interface paths {
         put?: never;
         /**
          * Hand the order to the bank's payment hub
-         * @description Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. For a `PROXY` order of a payment type with `nameCheck: REQUIRED`, the service first asks the hub for the proxy again (outside any transaction, not counted in the party's lookup budget); when the masked name differs from the one the customer confirmed, or the proxy no longer resolves, it answers `409 PROXY_LOOKUP_MISMATCH` with one fixed detail that names neither name, and sends nothing (#384). Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
+         * @description Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. For a `PROXY` order of a payment type with `nameCheck: REQUIRED`, the service first asks the hub for the proxy again (outside any transaction, not counted in the party's lookup budget); when the masked name differs from the one the customer confirmed, or the proxy no longer resolves, it answers `409 PROXY_LOOKUP_MISMATCH` with one fixed detail that names neither name, and sends nothing (#384). For a payment that was let go after it was held, the name check is renewed here instead (#701): the hub must give the same registered name, bank and masked name, and the order is then sent to exactly that lookup. When it does not, or gives no answer, the order becomes FAILED with `PROXY_LOOKUP_EXPIRED` and nothing is sent. Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
          */
         post: operations["submitPaymentOrderToHubV2"];
         delete?: never;
@@ -3745,7 +3745,7 @@ export interface components {
              * @description Whole seconds until `holdEndsAt`, by the server's clock. Present while the proposal waits; 0 after the end.
              */
             secondsLeft?: number;
-            /** @description True when the payment's name check has already ended: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. False while the name check is still valid at the time of the answer. Present while the proposal waits, and absent for a payment that needs no name check. */
+            /** @description True when the payment's name check has already ended: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. False while the name check is still valid at the time of the answer, or when it is renewed before the payment is sent. Present while the proposal waits, and absent for a payment that needs no name check. */
             nameCheckEnded?: boolean;
             /** Format: int64 */
             version: number;
@@ -3995,6 +3995,8 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             confirmedAt?: string;
+            /** @description For the bank's own services only (contract scope `payments:read`); a customer token never receives it. Present when the payment that uses this lookup was let go after it was held. True: `:submit-to-hub` checks the payee again before it sends, so `expiresAt` does not end the payment. False: the check cannot be renewed and the payment would be refused. Absent: `expiresAt` applies. */
+            renewable?: boolean;
         };
         /**
          * @description What `payments` decoded from an SGQR payload, shown to the customer before they confirm. Present only for a lookup made from a
