@@ -156,7 +156,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
             <h2 className="pagetitle">{t('giro.line1')}</h2>
             <p className="pagesub">{t('giro.line2')}</p>
             {waiting.map((d) => (
-              <button key={d.mandateId} type="button" className="vst" onClick={() => { setChosen(null); setScreen({ name: 'request', id: d.mandateId }); }}>
+              <button key={d.mandateId} type="button" className="vst" style={{ padding: '14px 16px' }} onClick={() => { setChosen(null); setScreen({ name: 'request', id: d.mandateId }); }}>
                 <span className="tile">
                   <Icon name="wallet" />
                 </span>

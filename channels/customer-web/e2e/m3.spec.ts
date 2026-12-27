@@ -19,7 +19,7 @@ async function snap(page: Page, name: string) {
   if (keep) await page.setViewportSize(keep);
 }
 
-/** SHOTS681=<folder> writes the direct-debit screens at phone width for the design review. */
+/** SHOTS681=<folder> writes the direct-debit and cancelled-payment screens at phone width for the design review. */
 async function phone(page: Page, name: string) {
   const folder = process.env['SHOTS681'];
   if (!folder) return;
@@ -136,6 +136,7 @@ test('schedule a bill for a later day, see it upcoming, then cancel it', async (
   await expect(page.getByRole('heading', { name: 'This payment is cancelled' })).toBeVisible();
   await expect(page.getByText('Nothing was sent.')).toBeVisible();
   await snap(page, 's-06-cancelled');
+  await phone(page, 'scheduled-payment-cancelled');
   await page.getByRole('button', { name: 'See upcoming payments' }).click();
   await expect(page.getByRole('button', { name: /Sunrise Utilities/ })).toHaveCount(0);
 });
@@ -169,6 +170,7 @@ test('repeat a payment every month, then skip one and stop the plan', async ({ p
   await page.getByRole('button', { name: 'Stop all payments' }).last().click();
   await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible();
   await snap(page, 's-11-stopped');
+  await phone(page, 'repeat-payment-stopped');
 });
 
 test('a scheduled payment refused on the day says nothing was sent', async ({ page }) => {
