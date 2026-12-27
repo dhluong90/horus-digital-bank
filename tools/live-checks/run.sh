@@ -27,9 +27,10 @@ part() { # NAME: runs NAME.mjs, sets rc
 bad=0
 case "${1:-}" in
   overseas)
-    part overseas; (( rc == 0 )) || bad=1
+    # The overseas check moves the hub clock for good, and domestic payments are refused after that: the allowance goes first.
+    part family; (( rc == 0 )) || bad=1
     sleep 75   # the edge allows 10 commands a minute per customer
-    part family; (( rc == 0 )) || bad=1 ;;
+    part overseas; (( rc == 0 )) || bad=1 ;;
   reopen) part reopen; (( rc == 0 )) || bad=1 ;;
   *) sed -n '2,4p' "$0"; exit 2 ;;
 esac
