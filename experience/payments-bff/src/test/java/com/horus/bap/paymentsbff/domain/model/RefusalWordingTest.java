@@ -9,6 +9,13 @@ import org.junit.jupiter.api.Test;
 
 class RefusalWordingTest {
 
+    /** #695: a payee kind the payment type does not take ends the case with its own words and its own code, nothing sent. */
+    @Test
+    void aPayeeKindTheTypeDoesNotTakeHasItsOwnWording() {
+        assertThat(RefusalWording.publicCode("PROXY_KIND_NOT_ALLOWED")).isEqualTo("PROXY_KIND_NOT_ALLOWED");
+        assertThat(RefusalWording.forCustomer("PROXY_KIND_NOT_ALLOWED")).contains("Nothing was sent").doesNotContain("NRIC", "UEN");
+    }
+
     @Test
     void anUnknownCodeGetsTheGenericText() {
         assertThat(RefusalWording.forCustomer("SOMETHING_NEW")).isEqualTo(RefusalWording.GENERIC);

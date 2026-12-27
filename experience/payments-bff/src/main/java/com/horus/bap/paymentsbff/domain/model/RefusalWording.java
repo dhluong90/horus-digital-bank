@@ -21,6 +21,7 @@ public final class RefusalWording {
             Map.entry("PROXY_LOOKUP_MISMATCH", "The name no longer matches. Nothing was sent. Check the name again."),
             Map.entry("PROXY_LOOKUP_EXPIRED", "The name check timed out. Nothing was sent. Check the name again."),
             Map.entry("NAME_CHECK_REQUIRED", "Check the name before you pay."),
+            Map.entry("PROXY_KIND_NOT_ALLOWED", "This kind of payment does not take that PayNow payee. Nothing was sent. Choose another way to pay."),
             Map.entry("NAME_MISMATCH", "The name does not match the account. No money moved. Check the name and try again."),
             Map.entry("LIMIT_EXCEEDED", "This payment is over your limit. No money moved. Lower the amount or change your limit in Settings."),
             Map.entry("PER_PAYMENT_LIMIT_EXCEEDED", "This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount."),
