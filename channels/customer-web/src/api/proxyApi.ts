@@ -5,7 +5,15 @@ import type { ProxyLookup, ProxyRegistration, ProxyRegistrationRequest } from '.
 export const proxyKeys = { registrations: ['proxy-registrations'] as const };
 
 /** Payment method codes of the bank profile for the three kinds of PayNow proxy, and the QR. */
-export type ProxyMethod = 'PAYNOW_MOBILE' | 'PAYNOW_NRIC' | 'PAYNOW_UEN';
+export const PROXY_METHODS = ['PAYNOW_MOBILE', 'PAYNOW_NRIC', 'PAYNOW_UEN'] as const;
+export type ProxyMethod = (typeof PROXY_METHODS)[number];
+
+/** A payment type the bank added by configuration that is paid like PayNow: its name, and the kinds of proxy it takes (#682). */
+export interface ConfiguredType {
+  type: string;
+  name: string;
+  proxyMethods: readonly ProxyMethod[];
+}
 export const QR_METHOD = 'SGQR';
 
 /** Checks the name behind a proxy or a QR. Exactly one of `value` and `qrPayload`; the same key repeats the same answer. */

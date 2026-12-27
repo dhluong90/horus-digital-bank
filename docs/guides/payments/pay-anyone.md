@@ -51,6 +51,8 @@ sequenceDiagram
 |---|---|---|---|
 | `paymentTypes` | `profiles/bank-a/profile.yaml` | per bank | Which types exist, their creditor kinds, name check and limits |
 | `payments-bff.methods.channel-types` | payments-bff `application.yml` | profile types | The ways to pay the app lists (`GET /v1/payments/methods`) |
+| `payments-bff.methods.names` | payments-bff `application.yml` | none | The bank's name of each type in `proxy-types`; each one needs a name |
+| `payments-bff.methods.direct-debits` | payments-bff `application.yml` | `true` as shipped, off if not set | Whether the app shows Direct debits; keep it equal to `features.directDebits` of the profile |
 | `PAYMENTS_PROXY_LOOKUP_VALIDITY` | payments | `PT15M` | How long a confirmed name check can be used |
 | `PAYMENTS_PROXY_LOOKUP_MAX`, `_WINDOW` | payments | `10`, `PT1M` | Name checks one customer may make per window; the next gets `429 PROXY_LOOKUP_RATE_LIMITED` |
 | `PAYMENTS_PROXY_LOOKUP_TENANT_MAX` | payments | `1000` | Name checks all customers of a tenant may make together |
@@ -76,6 +78,8 @@ curl -s -b /tmp/jar localhost:8080/v1/payments/methods | jq -c '.data[] | {type,
 {"type":"SG_FAST_ACCOUNT","available":true}
 {"type":"PAYNOW_PROXY","available":true}
 {"type":"SGQR","available":true}
+{"type":"SG_XB_PAYNOW","available":true}
+{"type":"SG_SWIFT_OUT","available":true}
 {"type":"FAMILY_ALLOWANCE","available":true}
 ```
 

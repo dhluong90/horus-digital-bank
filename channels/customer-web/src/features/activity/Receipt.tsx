@@ -79,8 +79,8 @@ export function ReceiptView({ paymentId, accounts, onBack, onDone }: { paymentId
                 <div className="kv">
                   <dt>{t('rcpt.to')}</dt>
                   <dd>
-                    {payee ?? methodLabel(r.payment.paymentType)}
-                    {payee ? <span className="sub">{methodLabel(r.payment.paymentType)}</span> : null}
+                    {payee ?? methodLabel(r.payment)}
+                    {payee ? <span className="sub">{methodLabel(r.payment)}</span> : null}
                   </dd>
                 </div>
                 {from ? (

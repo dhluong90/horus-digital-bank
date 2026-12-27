@@ -156,8 +156,8 @@ function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => v
           <Icon name={abroad ? 'plane' : 'clock'} />
         </span>
         <span className="m">
-          <span className="t">{payment.payeeName ?? methodLabel(payment.paymentType)}</span>
-          <RowLine what={payment.progress.headline || methodLabel(payment.paymentType)} time={rowClock(payment.createdAt)} />
+          <span className="t">{payment.payeeName ?? methodLabel(payment)}</span>
+          <RowLine what={payment.progress.headline || methodLabel(payment)} time={rowClock(payment.createdAt)} />
         </span>
         <span className="v">{out ? formatMoney(out) : ''}</span>
       </button>
@@ -176,9 +176,9 @@ function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: st
   const { icon, tone } = iconOf(entry);
   const p = entry.payment;
   // The order of a payment abroad has no payee name, and the core's text for it is not for a customer.
-  const abroad = p && routeOfType(p.paymentType) ? methodLabel(p.paymentType) : undefined;
+  const abroad = p && routeOfType(p.paymentType) ? methodLabel(p) : undefined;
   const name = p?.payeeName ?? entry.counterpartyNameMasked ?? abroad ?? entry.description ?? t('activity.bank');
-  const what = p ? methodLabel(p.paymentType) : entry.counterpartyNameMasked && entry.description ? entry.description : t(entry.direction === 'CREDIT' ? 'activity.in' : 'activity.out');
+  const what = p ? methodLabel(p) : entry.counterpartyNameMasked && entry.description ? entry.description : t(entry.direction === 'CREDIT' ? 'activity.in' : 'activity.out');
   // The type is already the name: say how far it got instead, in the bank's words.
   const sub = name !== what ? what : abroad ? p?.progress.headline : undefined;
   const open = () => {

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, giroApi, toApiError } from './client';
+import { ApiError, paymentsApi, toApiError } from './client';
 import type { DirectDebit, Money } from './types';
 
 export const giroKeys = { list: ['direct-debits'] as const };
@@ -10,7 +10,7 @@ export function useDirectDebits(enabled = true) {
     queryKey: giroKeys.list,
     enabled,
     queryFn: async () => {
-      const { data, error, response } = await giroApi.GET('/v1/payments/direct-debits');
+      const { data, error, response } = await paymentsApi.GET('/v1/payments/direct-debits');
       if (!data) throw toApiError(error, response.status);
       return data.directDebits;
     },
@@ -33,16 +33,16 @@ export function useGiroAction() {
       const result = await (async () => {
         switch (action.kind) {
           case 'approve':
-            return giroApi.POST('/v1/payments/direct-debits/{mandateId}:approve', { params, body: { perDebitLimit: action.limit, stepUpToken: action.stepUpToken } });
+            return paymentsApi.POST('/v1/payments/direct-debits/{mandateId}:approve', { params, body: { perDebitLimit: action.limit, stepUpToken: action.stepUpToken } });
           case 'reject':
-            return giroApi.POST('/v1/payments/direct-debits/{mandateId}:reject', { params });
+            return paymentsApi.POST('/v1/payments/direct-debits/{mandateId}:reject', { params });
           case 'set-limit':
-            return giroApi.POST('/v1/payments/direct-debits/{mandateId}:set-limit', {
+            return paymentsApi.POST('/v1/payments/direct-debits/{mandateId}:set-limit', {
               params,
               body: { perDebitLimit: action.limit, ...(action.stepUpToken ? { stepUpToken: action.stepUpToken } : {}) },
             });
           case 'cancel':
-            return giroApi.POST('/v1/payments/direct-debits/{mandateId}:cancel', { params, body: { stepUpToken: action.stepUpToken } });
+            return paymentsApi.POST('/v1/payments/direct-debits/{mandateId}:cancel', { params, body: { stepUpToken: action.stepUpToken } });
         }
       })();
       if (!result.data) throw toApiError(result.error, result.response.status);
