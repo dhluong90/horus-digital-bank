@@ -17,10 +17,18 @@ import org.springframework.validation.annotation.Validated;
  *                     sends the {@code lookupId} of a confirmed name check, no account and no QR. The payment type behind each one is
  *                     the process type of the bank profile (creditor kind PROXY). This is what lets a new PayNow type be paid by
  *                     configuration only (#340); {@code PAYNOW_PROXY} and {@code SGQR} stay built in and need no entry
+ * @param names        the bank's own name of each proxy type, as the customer reads it on the Pay page, in Activity, on the receipt and
+ *                     beside the limit (#682). Every proxy type needs one; the app has its own words for the built-in types
+ * @param directDebits whether the bank offers direct debits: {@code features.directDebits} of the bank profile. Off unless set (#681)
  */
 @Validated
 @ConfigurationProperties("payments-bff.methods")
-public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<String> proxyTypes) {
+public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<String> proxyTypes, Map<String, String> names,
+                                boolean directDebits) {
+
+    /** The way a proxy type is paid, as the contract names it: like the built-in PayNow payment. */
+    public static final String PAID_LIKE_PAYNOW = "PAYNOW_PROXY";
+    private static final int MAX_NAME = 40;
 
     private static final Set<String> BUILT_IN = Set.of("OWN_TRANSFER", "SG_FAST_ACCOUNT", "PAYNOW_PROXY", "SGQR", "BILL", "SG_SWIFT_OUT",
             "SG_XB_PAYNOW");
@@ -36,6 +44,18 @@ public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<
                 throw new IllegalArgumentException("payments-bff.methods.proxy-types: '" + t + "' is a built-in type and needs no entry");
             }
         }
+        names = names == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(names));
+        for (String t : proxyTypes) {
+            String name = names.get(t);
+            if (name == null || name.isBlank() || name.length() > MAX_NAME) {
+                throw new IllegalArgumentException("payments-bff.methods.names: '" + t + "' needs a name of 1 to " + MAX_NAME + " characters");
+            }
+        }
+        for (String t : names.keySet()) {
+            if (!proxyTypes.contains(t)) {
+                throw new IllegalArgumentException("payments-bff.methods.names: '" + t + "' is not one of payments-bff.methods.proxy-types");
+            }
+        }
     }
 
     /** True when the app may send this channel type: a built-in type or a configured channel type. Anything else is refused at the edge. */
@@ -48,5 +68,11 @@ public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<
         Map<String, String> out = new LinkedHashMap<>();
         proxyTypes.forEach(t -> out.put(t, channelTypes.get(t)));
         return java.util.Collections.unmodifiableMap(out);
+    }
+
+    /** The bank's name of a profile payment type it added, or null: the app then uses its own words. Limits use the same codes. */
+    public String nameOfPaymentType(String paymentType) {
+        return channelTypes.entrySet().stream().filter(e -> proxyTypes.contains(e.getKey()) && e.getValue().equals(paymentType))
+                .map(e -> names.get(e.getKey())).findFirst().orElse(null);
     }
 }

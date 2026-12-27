@@ -145,13 +145,12 @@ final class Dtos {
     record ParticipantList(List<ParticipantDto> data) {
     }
 
-    record MethodDto(String type, boolean available) {
-        static MethodDto of(com.horus.bap.paymentsbff.domain.model.PayMethod m) {
-            return new MethodDto(m.type(), m.available());
-        }
+    /** {@code displayName} and {@code paidLike} are set only for a type the bank added by configuration (#682). */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record MethodDto(String type, boolean available, String displayName, String paidLike) {
     }
 
-    record MethodList(List<MethodDto> data) {
+    record MethodList(List<MethodDto> data, boolean directDebits) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

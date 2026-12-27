@@ -92,4 +92,12 @@ class ShippedMethodsTest {
     void everyListedTypeIsOnePaymentsAnswersForElseItWouldNeverBeAvailable() throws IOException {
         assertThat(knownToPayments()).containsAll(listed());
     }
+
+    /** #681: the app shows direct debits when this service says so, and this service must say what the bank profile says. */
+    @Test
+    void directDebitsAreOfferedExactlyWhenTheBankProfileHasThem() throws IOException {
+        Object shipped = at(Path.of("src/main/resources/application.yml"), "payments-bff", "methods").get("direct-debits");
+        Object profile = at(PROFILES.resolve("bank-a/profile.yaml"), "features").get("directDebits");
+        assertThat(shipped).as("payments-bff.methods.direct-debits").isInstanceOf(Boolean.class).isEqualTo(profile);
+    }
 }

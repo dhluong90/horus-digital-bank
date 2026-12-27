@@ -64,6 +64,11 @@ payments-bff:
       FAMILY_ALLOWANCE: SG_FAMILY_ALLOWANCE   # #340: a PayNow type added by configuration only
     # Channel types paid like PAYNOW_PROXY (the lookup of a name check, no account, no QR); built-in types need no entry.
     proxy-types: [FAMILY_ALLOWANCE]
+    # The bank's own name of each of those types, as the customer reads it: Pay page, Activity, receipt and limits (#682).
+    names:
+      FAMILY_ALLOWANCE: Family allowance
+    # Whether the app offers direct debits. The same value as features.directDebits of the bank profile (#681); off unless set.
+    direct-debits: true
   step-up-rate-limit:
     # Token submissions one customer may make; a refused token leaves the order waiting, so this bounds guessing.
     max-requests: ${STEP_UP_RATE_MAX:5}

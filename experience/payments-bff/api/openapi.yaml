@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.25.0
+  version: 0.26.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -207,6 +207,11 @@ paths:
         to be shown. The list says nothing about one customer: a freeze or an operator block still refuses a payment. The tenant is
         the token's. The answer is not cached. If payments cannot be reached the answer is `503`; the app then hides no method and
         lets `createPayment` decide.
+
+        A type the bank added by configuration also carries `displayName`, the bank's own name for it, and `paidLike`, the way to pay
+        the app already knows (`payments-bff.methods.names` and `proxy-types`). The app shows the type under that name, runs that flow
+        and sends the entry's own `type`. It hides a type it does not know that has no `paidLike`, or one it does not know.
+        `directDebits` says whether the bank offers direct debits, so the app shows their row only then.
       security:
       - oidc:
         - payments:read
@@ -237,6 +242,17 @@ paths:
                       available: true
                     - type: SGQR
                       available: false
+                familyAllowance:
+                  summary: A bank that added a PayNow type of its own and offers direct debits
+                  value:
+                    data:
+                    - type: PAYNOW_PROXY
+                      available: true
+                    - type: FAMILY_ALLOWANCE
+                      available: true
+                      displayName: Family allowance
+                      paidLike: PAYNOW_PROXY
+                    directDebits: true
         '401':
           $ref: '#/components/responses/Problem401'
         '403':
@@ -3810,6 +3826,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Method'
+        directDebits:
+          type: boolean
+          description: True when the bank offers direct debits. Absent or false, the app does not show them.
     Method:
       type: object
       required:
@@ -3823,6 +3842,20 @@ components:
         available:
           type: boolean
           description: False when the bank's profile or an operator has the type off. The app hides the method or shows it as not available.
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: The bank's own name for a type it added by configuration. Absent for the types the app has its own words for.
+          example: Family allowance
+        paidLike:
+          type: string
+          x-extensible-enum:
+          - PAYNOW_PROXY
+          description: >-
+            The known way to pay that a type added by configuration follows. `PAYNOW_PROXY` is the `lookupId` of a confirmed name check,
+            with no account and no QR. The app hides a type whose value it does not know.
+          example: PAYNOW_PROXY
     Biller:
       type: object
       required:
@@ -4302,6 +4335,11 @@ components:
         limitType:
           type: string
           example: SG_P2P
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: The bank's own name for a payment type it added by configuration. Absent for the types the app has its own words for.
         currency:
           type: string
           pattern: ^[A-Z]{3}$
@@ -4493,7 +4531,7 @@ components:
           example: 48
     ActivityResult:
       type: object
-      description: A payments answer passed through. Each payment in it carries progress with headline and detail. Fields are those of payments openapi 0.20.0.
+      description: A payments answer passed through. Each payment in it carries progress with headline and detail, and paymentTypeName, the bank's own name, when the bank added its payment type by configuration. Fields are those of payments openapi 0.20.0.
       additionalProperties: true
     StandingInstructionAmountChange:
       type: object

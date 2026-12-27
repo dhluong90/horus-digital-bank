@@ -4,6 +4,7 @@ import com.horus.bap.commons.web.Caller;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.MethodDto;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.MethodList;
 import com.horus.bap.paymentsbff.application.port.in.MethodsUseCase;
+import com.horus.bap.paymentsbff.config.MethodsProperties;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -17,16 +18,19 @@ import org.springframework.web.bind.annotation.RestController;
 class MethodsController {
 
     private final MethodsUseCase methods;
+    private final MethodsProperties settings;
 
-    MethodsController(MethodsUseCase methods) {
+    MethodsController(MethodsUseCase methods, MethodsProperties settings) {
         this.methods = methods;
+        this.settings = settings;
     }
 
     @GetMapping
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
     ResponseEntity<MethodList> list() {
         Caller caller = Caller.current();
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new MethodList(methods.methods(caller.tenantId(), caller.requireCustomer()).stream().map(MethodDto::of).toList()));
+        var data = methods.methods(caller.tenantId(), caller.requireCustomer()).stream().map(m -> new MethodDto(m.type(), m.available(),
+                settings.names().get(m.type()), settings.proxyTypes().contains(m.type()) ? MethodsProperties.PAID_LIKE_PAYNOW : null)).toList();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new MethodList(data, settings.directDebits()));
     }
 }

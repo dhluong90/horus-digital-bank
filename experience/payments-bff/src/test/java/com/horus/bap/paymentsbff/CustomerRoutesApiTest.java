@@ -247,6 +247,25 @@ class CustomerRoutesApiTest {
                 .andExpect(jsonPath("$.data[6].type").value("FAMILY_ALLOWANCE")).andExpect(jsonPath("$.data[6].available").value(true));
     }
 
+    /** #682: a type the bank added carries its own name and the known way it is paid; the app has its own words for the built-in ones. */
+    @Test
+    void aTypeAddedByConfigurationCarriesTheBanksNameAndTheWayItIsPaid() throws Exception {
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("SG_FAMILY_ALLOWANCE", true));
+        mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[6].displayName").value("Family allowance"))
+                .andExpect(jsonPath("$.data[6].paidLike").value("PAYNOW_PROXY"))
+                .andExpect(jsonPath("$.data[2].displayName").doesNotExist())
+                .andExpect(jsonPath("$.data[2].paidLike").doesNotExist());
+    }
+
+    /** #681: the app shows direct debits only when the bank says it offers them. */
+    @Test
+    void theListSaysThatTheBankOffersDirectDebits() throws Exception {
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of());
+        mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.directDebits").value(true));
+    }
+
     /** #191: a type the profile does not list is not available; payments down is a 503, never an empty list the app would trust. */
     @Test
     void aTypeTheProfileDoesNotKnowIsOffAndAnOutageIs503() throws Exception {

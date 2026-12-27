@@ -1,7 +1,7 @@
 # Bank profile for bank-a (Singapore). Schema: profiles/schema/profile.schema.yaml (ADR-0009).
 # One Payment Order for every payment method: a type is configuration, every method is a plug-in.
 profile: bank-a
-version: 6
+version: 7
 market: SG
 currency: SGD
 timeZone: Asia/Singapore
@@ -25,6 +25,7 @@ features:
   amlMonitoringFeed: true
   inboundReturns: true
   recalls: true
+  directDebits: true                # the app offers direct debits; payments-bff.methods.direct-debits says the same (#681)
 ruleSets:
   eligibility: pay-eligibility
   accountValidation: pay-account-validation

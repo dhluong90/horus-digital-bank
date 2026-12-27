@@ -1,0 +1,47 @@
+package com.horus.bap.paymentsbff.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+
+/** The ways to pay as a bank configures them (#681, #682). */
+class MethodsPropertiesTest {
+
+    private static MethodsProperties bind(Map<String, String> settings) {
+        Map<String, String> all = new LinkedHashMap<>(Map.of("payments-bff.methods.channel-types.PAYNOW_PROXY", "SG_P2P"));
+        settings.forEach((k, v) -> all.put("payments-bff.methods." + k, v));
+        return new Binder(new MapConfigurationPropertySource(all)).bind("payments-bff.methods", MethodsProperties.class).get();
+    }
+
+    @Test
+    void anyTypeABankAddsIsNamedByItsSettingsAlone() {
+        MethodsProperties p = bind(Map.of("channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "proxy-types", "SCHOOL_FEES", "names.SCHOOL_FEES", "School fees"));
+        assertThat(p.names()).containsExactly(Map.entry("SCHOOL_FEES", "School fees"));
+        assertThat(p.nameOfPaymentType("SG_SCHOOL_FEES")).isEqualTo("School fees");
+        assertThat(p.nameOfPaymentType("SG_P2P")).isNull();
+        assertThat(p.nameOfPaymentType(null)).isNull();
+    }
+
+    @Test
+    void anAddedTypeWithoutANameStopsTheStart() {
+        assertThatThrownBy(() -> bind(Map.of("channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "proxy-types", "SCHOOL_FEES")))
+                .rootCause().hasMessageContaining("payments-bff.methods.names").hasMessageContaining("SCHOOL_FEES");
+    }
+
+    @Test
+    void aNameForATypeThatIsNotAddedStopsTheStart() {
+        assertThatThrownBy(() -> bind(Map.of("names.PAYNOW_PROXY", "Pay a friend")))
+                .rootCause().hasMessageContaining("payments-bff.methods.names").hasMessageContaining("PAYNOW_PROXY");
+    }
+
+    @Test
+    void directDebitsAreNotOfferedUnlessTheBankSaysSo() {
+        assertThat(bind(Map.of()).directDebits()).isFalse();
+        assertThat(bind(Map.of("direct-debits", "true")).directDebits()).isTrue();
+    }
+}

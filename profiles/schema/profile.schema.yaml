@@ -46,6 +46,7 @@ properties:
       amlMonitoringFeed: { type: boolean, default: false }
       inboundReturns: { type: boolean, default: false }
       recalls: { type: boolean, default: false }
+      directDebits: { type: boolean, default: false, description: The app offers direct debits. payments-bff.methods.direct-debits carries the same value. }
   ruleSets:
     type: object
     description: Default rule set per variation point. A payment type may override any entry in its own ruleSets.

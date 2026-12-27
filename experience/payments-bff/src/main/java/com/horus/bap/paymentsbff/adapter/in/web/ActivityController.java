@@ -4,6 +4,7 @@ import com.horus.bap.commons.web.Caller;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentsbff.application.port.out.ActivityGateway;
 import com.horus.bap.paymentsbff.config.DeviceProperties;
+import com.horus.bap.paymentsbff.config.MethodsProperties;
 import com.horus.bap.paymentsbff.config.WordingProperties;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
@@ -38,11 +39,13 @@ class ActivityController {
     private final ActivityGateway payments;
     private final WordingProperties wording;
     private final DeviceProperties device;
+    private final MethodsProperties methods;
 
-    ActivityController(ActivityGateway payments, WordingProperties wording, DeviceProperties device) {
+    ActivityController(ActivityGateway payments, WordingProperties wording, DeviceProperties device, MethodsProperties methods) {
         this.payments = payments;
         this.wording = wording;
         this.device = device;
+        this.methods = methods;
     }
 
     /** @param stepUpToken one-time token, sent only when the answer to the receipt said {@code recallOptions.stepUpRequired} */
@@ -115,10 +118,10 @@ class ActivityController {
         Caller c = Caller.current();
         JsonNode page = payments.activity(c.tenantId(), c.requireCustomer(), accountId, cursor, limit);
         for (JsonNode item : page.path("data")) {
-            addProgress(item.path("payment"));
+            addWords(item.path("payment"));
         }
         for (JsonNode inProgress : page.path("inProgress")) {
-            addProgress(inProgress);
+            addWords(inProgress);
         }
         return noStore(page);
     }
@@ -132,7 +135,7 @@ class ActivityController {
         }
         Caller c = Caller.current();
         JsonNode entry = payments.entry(c.tenantId(), c.requireCustomer(), accountId, reference);
-        addProgress(entry.path("entry").path("payment"));
+        addWords(entry.path("entry").path("payment"));
         return noStore(entry);
     }
 
@@ -142,7 +145,7 @@ class ActivityController {
         paymentId(paymentId);
         Caller c = Caller.current();
         JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, deviceOfSession());
-        addProgress(receipt.path("payment"));
+        addWords(receipt.path("payment"));
         return noStore(receipt);
     }
 
@@ -178,13 +181,20 @@ class ActivityController {
         }
     }
 
-    /** Adds {@code progress}: the bank's words for where the payment stands, by its state and whether the hub reports it pending. */
-    private void addProgress(JsonNode payment) {
+    /**
+     * Adds the bank's words to a payment: {@code progress} for where it stands, by its state and whether the hub reports it pending, and
+     * {@code paymentTypeName} for a type the bank added by configuration (#682).
+     */
+    private void addWords(JsonNode payment) {
         if (payment instanceof ObjectNode o && o.hasNonNull("status")) {
             WordingProperties.Line line = wording.lineFor(o.get("status").asString(), o.path("pending").asBoolean(false));
             ObjectNode progress = o.putObject("progress");
             progress.put("headline", line.headline());
             progress.put("detail", line.detail());
+            String name = methods.nameOfPaymentType(o.path("paymentType").asString(null));
+            if (name != null) {
+                o.put("paymentTypeName", name);
+            }
         }
     }
 
