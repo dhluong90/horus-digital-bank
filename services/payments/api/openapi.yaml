@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.38.0
+  version: 0.41.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -6803,6 +6803,63 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
+  /api/v1/ops/match-days/missed:
+    get:
+      operationId: listMissedMatchDays
+      tags:
+      - reconciliation
+      summary: Days the daily match did not run
+      description: >-
+        The daily timer matches the day before at a time the bank sets and tries again while the hub's report is missing or not complete. A day it gave up on, with no run since (an operator may still match it by hand), is listed here, newest first, at most 10. The operations page shows each as "The match for 27 Dec did not run". Reads only.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The days that did not run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - businessDate
+                      - dueAt
+                      - attempts
+                      - reason
+                      - gaveUpAt
+                      properties:
+                        businessDate:
+                          type: string
+                          format: date
+                        dueAt:
+                          type: string
+                          format: date-time
+                        attempts:
+                          type: integer
+                          format: int32
+                        reason:
+                          type: string
+                          description: A short code or fixed text, such as `HUB_REPORT_INCOMPLETE`; never a customer's data.
+                        gaveUpAt:
+                          type: string
+                          format: date-time
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
       - IDENTITY_UNAVAILABLE
   /api/v1/ops/match-runs/{runId}:
     parameters:

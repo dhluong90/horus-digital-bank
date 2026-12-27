@@ -93,6 +93,7 @@ class OpsApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired javax.sql.DataSource dataSource;
+    @Autowired com.horus.bap.payments.application.port.out.MatchScheduleStore schedule;
     @MockitoBean PaymentHub hub;
     @MockitoBean HubOrderReports reports;
     @MockitoBean CoreHolds holds;
@@ -108,7 +109,7 @@ class OpsApiTest {
         jdbc.sql("ALTER TABLE pay_recon_audit DISABLE TRIGGER ALL").update();
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_repair_case, pay_repair_hub_check, pay_repair_audit, "
                 + "pay_rule_decision, pay_ops_audit, pay_match_run, pay_match_item, pay_money_case, pay_recon_audit, pay_alert, "
-                + "pay_limit_counter, pay_limit_reservation").update();
+                + "pay_limit_counter, pay_limit_reservation, pay_match_schedule, pay_match_timer").update();
         jdbc.sql("ALTER TABLE pay_repair_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_ops_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_recon_audit ENABLE TRIGGER ALL").update();
@@ -463,6 +464,32 @@ class OpsApiTest {
                 .param(P1).update();
         mvc.perform(get("/api/v1/ops/payments?reference=" + E2E).with(mei())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].creditorName").doesNotExist());
+    }
+
+    /** #734: a day is owned by one copy at a time; a day given up shows on the page until somebody matches it. */
+    @Test
+    void theDailyMatchDayIsClaimedOnceAndADayGivenUpIsListedUntilItIsMatched() throws Exception {
+        Instant now = Instant.parse("2026-12-28T00:00:00Z");
+        LocalDate day = LocalDate.of(2026, 12, 27);
+        assertThat(schedule.ensure(TENANT, day, now, now)).isTrue();
+        assertThat(schedule.ensure(TENANT, day, now, now)).isFalse();
+        assertThat(schedule.claim(TENANT, now, java.time.Duration.ofMinutes(10))).isPresent();
+        assertThat(schedule.claim(TENANT, now, java.time.Duration.ofMinutes(10))).as("the other copy finds the day owned").isEmpty();
+        assertThat(schedule.claim(TENANT, now.plus(java.time.Duration.ofMinutes(11)), java.time.Duration.ofMinutes(10)))
+                .as("a copy that died is taken over after its lease").isPresent();
+        schedule.giveUp(TENANT, day, "HUB_REPORT_INCOMPLETE", now.plusSeconds(7200));
+        assertThat(schedule.claim(TENANT, now.plus(java.time.Duration.ofHours(3)), java.time.Duration.ofMinutes(10))).isEmpty();
+
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].businessDate").value("2026-12-27")).andExpect(jsonPath("$.data[0].attempts").value(2))
+                .andExpect(jsonPath("$.data[0].reason").value("HUB_REPORT_INCOMPLETE"));
+
+        // An operator matches that day by hand: the notice goes.
+        when(reports.read(eq(TENANT), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(report(Instant.parse("2026-12-28T00:00:00Z")));
+        mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "m-dm")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2026-12-27\"}")).andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
     }
 
     @Test

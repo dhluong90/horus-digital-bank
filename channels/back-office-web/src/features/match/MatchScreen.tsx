@@ -9,7 +9,7 @@ import { word } from '../../labels';
 import { formatMoney } from '../../money';
 import { navigate } from '../../router';
 import { formatBusinessDate, formatClock } from '../../time';
-import { useIntentKey, useMatchItems, useMatchRuns, useOpenMoneyCaseFromMatch, useOpenRepairFromMatch, useRunMatch, type MatchItem, type MatchRun } from '../../api/queries';
+import { useIntentKey, useMatchItems, useMatchRuns, useMissedMatchDays, useOpenMoneyCaseFromMatch, useOpenRepairFromMatch, useRunMatch, type MatchItem, type MatchRun } from '../../api/queries';
 import { needsWorkOf } from '../home/useCounts';
 
 function itemRef(i: MatchItem): string {
@@ -20,6 +20,7 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
   const me = useSession();
   const canRun = me.scopes.has(SCOPE.make) || me.scopes.has(SCOPE.check);
   const runs = useMatchRuns();
+  const missed = useMissedMatchDays();
   const run = runs.data?.data.find((r) => r.runId === runId) ?? (runId ? undefined : runs.data?.data[0]);
   const [everyLine, setEveryLine] = useState(false);
   const [day, setDay] = useState('');
@@ -51,6 +52,14 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
         </form>
       ) : null}
       <ProblemNote error={runMatch.error} />
+      {missed.data?.data.map((m) => (
+        <div key={m.businessDate} className="row" role="status" data-testid="missed-day">
+          <b>{t('match.missed', { day: formatBusinessDate(m.businessDate) })}</b>
+          <span className="sub">
+            <small>{t('match.missedText')}</small>
+          </span>
+        </div>
+      ))}
       {runs.isLoading ? <Skeleton rows={3} /> : null}
       {runs.error ? <LoadError error={runs.error} /> : null}
       {runs.data?.data.map((r) => {

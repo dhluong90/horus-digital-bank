@@ -257,6 +257,10 @@ async function api(req, res, url) {
   }
 
   // ---- match
+  if (path === '/api/v1/ops/match-days/missed' && method === 'GET') {
+    if (!need(res, u, READ)) return;
+    return json(res, 200, { data: [] });
+  }
   if (path === '/api/v1/ops/match-runs' && method === 'GET') {
     if (!need(res, u, READ)) return;
     return json(res, 200, { data: S.runs });

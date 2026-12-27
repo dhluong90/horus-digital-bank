@@ -588,6 +588,8 @@ export const en = {
   'match.title': 'Hub status report',
   'match.sub': 'One run each business day.',
   'match.runDay': 'Match a day',
+  'match.missed': 'The match for {day} did not run',
+  'match.missedText': 'The hub\'s report was not ready. Match the day by hand when it is.',
   'match.run': 'Match',
   'match.allMatch': 'All match',
   'match.toCheck': '{n} to check',

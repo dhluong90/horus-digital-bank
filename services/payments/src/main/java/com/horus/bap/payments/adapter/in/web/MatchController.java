@@ -37,9 +37,11 @@ class MatchController {
     private final com.horus.bap.commons.web.IdempotentExecutor idempotent;
     private final OpsAccess access;
     private final OpsSla sla;
+    private final com.horus.bap.payments.application.service.DailyMatchService daily;
 
     MatchController(MatchUseCase match, OpsIdempotency outside, com.horus.bap.commons.web.IdempotentExecutor idempotent, OpsAccess access,
-                    OpsSla sla) {
+                    OpsSla sla, com.horus.bap.payments.application.service.DailyMatchService daily) {
+        this.daily = daily;
         this.sla = sla;
         this.match = match;
         this.outside = outside;
@@ -69,6 +71,15 @@ class MatchController {
     Page<RunDto> runs(@RequestParam(required = false) String businessDate, @RequestParam(required = false) String cursor,
                       @RequestParam(defaultValue = "0") int limit) {
         return Page.of(match.runs(Caller.current().tenantId(), businessDate == null ? null : date(businessDate), cursor, limit), RunDto::of);
+    }
+
+    /** The days the daily timer gave up on and nobody has matched since: the page shows them as "did not run" (#734). */
+    @GetMapping("/api/v1/ops/match-days/missed")
+    @PreAuthorize(OpsAuth.READ)
+    Map<String, Object> missed() {
+        return Map.of("data", daily.missed(Caller.current().tenantId()).stream()
+                .map(m -> Map.of("businessDate", m.businessDate().toString(), "dueAt", m.dueAt().toString(), "attempts", m.attempts(),
+                        "reason", m.reason() == null ? "" : m.reason(), "gaveUpAt", m.at().toString())).toList());
     }
 
     @GetMapping("/api/v1/ops/match-runs/{runId}")
