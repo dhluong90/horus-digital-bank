@@ -8,6 +8,11 @@ final class OpsAuth {
     static final String CHECK = "hasAuthority('SCOPE_svc:payments.ops.check') and @opsAccess.checker(authentication)";
     static final String MAKE_OR_CHECK = "(hasAuthority('SCOPE_svc:payments.ops.make') or hasAuthority('SCOPE_svc:payments.ops.check'))"
             + " and @opsAccess.makerOrChecker(authentication)";
+    /**
+     * Added to the scope of a route that decides a limit, a switch or a block: only a checker decides (D-150). The services refuse the
+     * person who asked, whatever their role.
+     */
+    static final String BY_CHECKER = " and @opsAccess.checker(authentication)";
     /** The process that drives payments: the service scope alone, never an on-behalf token. */
     /** Rule decisions reported by the payment process (#332): a narrow trace-write scope, held by payment-process-svc only, no ops or order scope. */
     static final String TRACE_WRITE = "hasAuthority('SCOPE_svc:payments.trace-write')";
