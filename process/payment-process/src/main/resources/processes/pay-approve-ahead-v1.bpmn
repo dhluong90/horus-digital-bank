@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- pay-approve-ahead-v1: asks the customer to confirm a payment for a later date when it is made, not on its day (D-122).
-     It runs the pay-step-up rule once. Where a confirmation is needed, payments moves the order SCHEDULED to PENDING_AUTH and the process
+     It runs the pay-cooling-off and pay-step-up rules once, with the customer and the device present; a payment the cooling-off refuses is
+     rejected at once and never waits for its day. Where a confirmation is needed, payments moves the order SCHEDULED to PENDING_AUTH and the process
      waits for the customer's token or the window, exactly as payment-order does for a payment made now. Signed, the order goes back to
      SCHEDULED and keeps the signature, so payments accepts it on the day. The beat is literal because engine timers are.
-     Result: outcome APPROVED (confirmed, or nothing to confirm), EXPIRED with reasonCode, ASK_ON_THE_DAY when the day came before the
+     Result: outcome APPROVED (confirmed, or nothing to confirm), EXPIRED or REJECTED with reasonCode, ASK_ON_THE_DAY when the day came before the
      customer could be asked, or REPAIR. -->
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -18,6 +19,52 @@
       <bpmn:extensionElements>
         <horus:input name="count" value="0"/>
         <horus:input name="exhausted" value="false"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="cooling-facts" name="Read the device and the total since it was bound" horus:handler="case.coolingOffFacts" horus:resultVariable="coolingFacts">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="customerId" value="${instance.customerId}"/>
+        <horus:input name="deviceId" value="${instance.deviceId}"/>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="payeeId" value="${instance.payeeId}"/>
+        <horus:input name="payeeNew" value="${instance.payeeNew}"/>
+        <horus:input name="currency" value="${instance.currency}"/>
+        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:businessRuleTask id="check-cooling-off" name="Is the new-device cooling-off in force?" horus:ruleSet="pay-cooling-off" horus:resultVariable="coolingOff">
+      <bpmn:extensionElements>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="deviceAgeHours" value="${instance.coolingFacts.deviceAgeHours}"/>
+        <horus:input name="coolingOffHours" value="${instance.coolingFacts.coolingOffHours}"/>
+        <horus:input name="payeeAgeHours" value="${instance.payeeAgeHours}"/>
+        <horus:input name="amount" value="${instance.amount}"/>
+        <horus:input name="ownAccount" value="${instance.coolingFacts.ownAccount}"/>
+        <horus:input name="newPayee" value="${instance.coolingFacts.newPayee}"/>
+        <horus:input name="totalDuring" value="${instance.coolingFacts.totalDuring}"/>
+        <horus:input name="maxTotal" value="${instance.coolingFacts.maxTotal}"/>
+      </bpmn:extensionElements>
+    </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-check-cooling-off" name="Record the cooling off decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="COOLING_OFF"/>
+        <horus:input name="decisionId" value="${instance.coolingOff.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="cooling-gw" name="Cooling-off allows it?" default="cooling-default-repair"/>
+    <bpmn:serviceTask id="record-cooling" name="Keep when payments open again" horus:handler="case.recordOpensAt">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="opensAt" value="${instance.coolingFacts.opensAt}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="reject-cooling" name="Reject order (new-device cooling-off)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="refused">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reasonCode" value="${instance.coolingOff.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.coolingOff.reasonMessage}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:businessRuleTask id="check-step-up" name="Does this payment need step-up?" horus:ruleSet="pay-step-up" horus:resultVariable="stepUpRule">
@@ -121,6 +168,14 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:endEvent id="end-expired" name="Not confirmed in time"/>
+    <bpmn:serviceTask id="result-rejected" name="Refused when it was made" horus:handler="case.echo" horus:resultVariable="result">
+      <bpmn:extensionElements>
+        <horus:input name="outcome" value="REJECTED"/>
+        <horus:input name="reasonCode" value="${instance.refused.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.refused.reasonMessage}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end-rejected" name="Refused"/>
     <bpmn:serviceTask id="result-repair" name="Repair" horus:handler="case.echo" horus:resultVariable="result">
       <bpmn:extensionElements>
         <horus:input name="outcome" value="REPAIR"/>
@@ -131,7 +186,20 @@
     <bpmn:endEvent id="end-repair" name="For repair"/>
 
     <bpmn:sequenceFlow id="f-start" sourceRef="start" targetRef="init"/>
-    <bpmn:sequenceFlow id="f-init" sourceRef="init" targetRef="check-step-up"/>
+    <bpmn:sequenceFlow id="f-init" sourceRef="init" targetRef="cooling-facts"/>
+    <bpmn:sequenceFlow id="f-cooling-facts" sourceRef="cooling-facts" targetRef="check-cooling-off"/>
+    <bpmn:sequenceFlow id="f-cooling-report" sourceRef="check-cooling-off" targetRef="report-check-cooling-off"/>
+    <bpmn:sequenceFlow id="f-cooling-gw" sourceRef="report-check-cooling-off" targetRef="cooling-gw"/>
+    <bpmn:sequenceFlow id="cooling-allow" sourceRef="cooling-gw" targetRef="check-step-up">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">coolingOff.outcome in ['ALLOW', 'STEP_UP']</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="cooling-block" sourceRef="cooling-gw" targetRef="record-cooling">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">coolingOff.outcome == 'BLOCK'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="cooling-default-repair" sourceRef="cooling-gw" targetRef="result-repair"/>
+    <bpmn:sequenceFlow id="f-record-cooling" sourceRef="record-cooling" targetRef="reject-cooling"/>
+    <bpmn:sequenceFlow id="f-reject-cooling" sourceRef="reject-cooling" targetRef="result-rejected"/>
+    <bpmn:sequenceFlow id="f-rejected" sourceRef="result-rejected" targetRef="end-rejected"/>
     <bpmn:sequenceFlow id="f-check" sourceRef="check-step-up" targetRef="report-check-step-up"/>
     <bpmn:sequenceFlow id="f-report" sourceRef="report-check-step-up" targetRef="stepup-gw"/>
     <bpmn:sequenceFlow id="stepup-not-needed" sourceRef="stepup-gw" targetRef="not-needed">

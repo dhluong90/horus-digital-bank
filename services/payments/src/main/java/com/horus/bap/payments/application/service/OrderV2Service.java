@@ -340,7 +340,7 @@ public class OrderV2Service implements OrderV2UseCase {
     private PlanApproval approvalOf(StandingInstruction plan) {
         PaymentOrderV2 first = scheduling.instructions().orderOf(plan.tenantId(), plan.instructionId(), 1)
                 .flatMap(id -> store.find(plan.tenantId(), id)).orElse(null);
-        if (first == null || first.status() == OrderStateV2.PENDING_AUTH || first.status() == OrderStateV2.EXPIRED) {
+        if (first == null || first.status() == OrderStateV2.PENDING_AUTH || neverApproved(first)) {
             return PlanApproval.MISSING;
         }
         if (first.authorisationRef() != null && plan.amount().minorUnits() <= first.amount().minorUnits()) {
@@ -354,6 +354,12 @@ public class OrderV2Service implements OrderV2UseCase {
             return PlanApproval.MISSING;
         }
         return PlanApproval.NOT_NEEDED;
+    }
+
+    /** The first payment ended before the customer could approve it: not confirmed in time, or refused because the device was too new. */
+    private static boolean neverApproved(PaymentOrderV2 first) {
+        return first.status() == OrderStateV2.EXPIRED
+                || first.status() == OrderStateV2.REJECTED && DEVICE_TOO_NEW.equals(first.reasonCode()) && first.authorisationRef() == null;
     }
 
     /** Whether the payee still needs a confirmed first payment. When customer cannot be asked the caller repeats, it is not a refusal. */
@@ -718,19 +724,19 @@ public class OrderV2Service implements OrderV2UseCase {
         }
         // No channel transition settles or returns an order, so the return hooks of commit() have nothing to do here.
         PaymentOrderV2 moved = commitOne(apply(order, step), correlationId, t.waitsForDecision());
-        if (t.step() == Step.EXPIRE) {
+        if (neverApproved(moved)) {
             stopUnconfirmedPlan(moved, now, correlationId);
         }
         return view(moved);
     }
 
-    /** Nobody confirmed the first payment of a plan, so nobody approved the plan: it stops with the payment (D-122). */
-    private void stopUnconfirmedPlan(PaymentOrderV2 expired, Instant now, String correlationId) {
+    /** Nobody could approve the first payment of a plan, so nobody approved the plan: it stops with the payment (D-122). */
+    private void stopUnconfirmedPlan(PaymentOrderV2 ended, Instant now, String correlationId) {
         if (!scheduling.on()) {
             return;
         }
-        String tenantId = expired.tenantId();
-        scheduling.instructions().linkOf(tenantId, expired.paymentId()).filter(l -> l.occurrence() == 1)
+        String tenantId = ended.tenantId();
+        scheduling.instructions().linkOf(tenantId, ended.paymentId()).filter(l -> l.occurrence() == 1)
                 .flatMap(l -> scheduling.instructions().findForUpdate(tenantId, l.standingInstructionId()))
                 .filter(StandingInstruction::active).ifPresent(plan -> {
                     StandingInstruction stopped = plan.stopped(now);
@@ -743,6 +749,8 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     private static final String PLAN_NOT_CONFIRMED = "NOT_CONFIRMED";
+    /** The code the payment process rejects with while a new device is in its cooling-off. */
+    private static final String DEVICE_TOO_NEW = "COOLING_OFF_ACTIVE";
 
     // ---- signing with the customer's step-up (#381) -----------------------------------------------------------------
 

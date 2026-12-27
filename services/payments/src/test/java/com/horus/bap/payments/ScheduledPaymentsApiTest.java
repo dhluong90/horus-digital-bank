@@ -592,6 +592,20 @@ class ScheduledPaymentsApiTest {
         assertThat(instructions.announceDue(10)).isZero();
     }
 
+    @Test
+    void aFirstPaymentRefusedForANewDeviceStopsThePlan() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        order(first, "reject", "{\"reasonCode\":\"COOLING_OFF_ACTIVE\",\"reasonMessage\":\"Not open yet.\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+
+        assertThat(audits(sti, "STOPPED")).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.standing-instruction.stopped.v1'")
+                .query(String.class).single()).contains("NOT_CONFIRMED").contains("\"customerAlert\": \"MANDATORY\"");
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isZero();
+    }
+
     // ---- D-122: change the amount of a plan ---------------------------------------------------------------------------
 
     private String planOf(String first) throws Exception {

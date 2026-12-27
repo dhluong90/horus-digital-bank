@@ -46,10 +46,11 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * #312: Satish Kumar (C-1001) pays Tan Mei Ling S$500.00 rent on the first of each month. The first payment is the one he made; the second
  * is started on its day with nobody signed in, by the event of payments or by the sweep. These tests run the real process engine and
- * PostgreSQL, and a payments that checks the date of a later payment as the real one does.
+ * PostgreSQL, and a payments that checks the date of a later payment as the real one does. The new-device rule is on, as in every bank
+ * profile (D-140): it was applied when the plan was made, and no device is present here (D-122).
  */
 @SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
-        "horus.bpm.processes.jobs.poll-interval=100ms"})
+        "horus.bpm.processes.jobs.poll-interval=100ms", "payment-process.new-device.enabled=true"})
 @ActiveProfiles("dev")
 class RepeatingPaymentFlowTest {
 
