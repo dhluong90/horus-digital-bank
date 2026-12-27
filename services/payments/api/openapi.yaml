@@ -742,7 +742,7 @@ paths:
         customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than
         the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the
         order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name
-        masked as D-099 says, the amount and the time. No account number, proxy value or reference.
+        masked as D-099 says (a biller in full), the amount and the time. No account number, proxy value or reference.
       security:
       - oidc:
         - payments:read
@@ -1266,7 +1266,7 @@ paths:
         The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment (those are
         listed under `/api/v1/standing-instructions`). `partyId` names the customer the caller acts for; only that customer's payments are returned, so another
         customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next
-        working day (D-111); the day the customer asked for is on the order. The payee name is masked. Page with `cursor` from `nextCursor`.
+        working day (D-111); the day the customer asked for is on the order. The payee name is masked, except a biller and the merchant of a scanned QR. Page with `cursor` from `nextCursor`.
       security:
       - oidc:
         - payments:read
@@ -5684,7 +5684,7 @@ paths:
       summary: List my alerts
       description: >-
         The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the
-        bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked.
+        bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked, except a biller.
       security:
       - oidc:
         - payments:read
@@ -7733,7 +7733,7 @@ components:
             type: string
     OpsPaymentHit:
       type: object
-      description: One search hit. Names are masked.
+      description: One search hit. Names are masked, except a biller.
       required:
       - paymentId
       - paymentType
@@ -7764,6 +7764,7 @@ components:
           type: string
         creditorName:
           type: string
+          description: The payee's name for staff. Masked (`Ben L***`), except a biller, which shows in full. Left out when the payment has no payee name.
         createdAt:
           type: string
           format: date-time
@@ -8247,7 +8248,7 @@ components:
           $ref: '#/components/schemas/Money'
         payeeName:
           type: string
-          description: The payee's name, masked.
+          description: The payee's name for the customer who paid. A person or company is masked (`Ben L***`); a biller shows in full, and a scanned QR shows the merchant's name as the customer confirmed it. Left out when the payment has no payee name.
         reference:
           type: string
         runsOn:
@@ -8448,6 +8449,7 @@ components:
           $ref: '#/components/schemas/Money'
         counterpartyNameMasked:
           type: string
+          description: The other party's name. Masked (`Ben L***`), except a biller, which shows in full. Left out when it is not known.
         reasonCode:
           type: string
         entryReference:
@@ -8489,6 +8491,7 @@ components:
           type: string
         payeeName:
           type: string
+          description: The payee's name for the customer who paid. A person or company is masked (`Ben L***`); a biller shows in full, and a scanned QR shows the merchant's name as the customer confirmed it. Left out when the payment has no payee name.
         reference:
           type: string
         endToEndId:
@@ -8536,6 +8539,7 @@ components:
           type: string
         counterpartyNameMasked:
           type: string
+          description: The other party's name. For the customer's own payment it is the payment's `payeeName`; otherwise the masked name the core sent.
         description:
           type: string
         payment:
