@@ -186,7 +186,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description A downstream service is not available. */
+        /** @description A downstream service is not available. When the identity provider cannot be reached to check the token, the answer is 503 IDENTITY_UNAVAILABLE with Retry-After; a bad token stays 401. */
         Problem503: {
             headers: {
                 [name: string]: unknown;
@@ -231,6 +231,7 @@ export interface operations {
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];
             429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
         };
     };
     deleteSession: {
@@ -250,6 +251,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Problem401"];
+            503: components["responses"]["Problem503"];
         };
     };
     getHome: {
