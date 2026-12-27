@@ -391,7 +391,7 @@ class ScheduledPaymentsApiTest {
         assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_MISSED: S$500.00")
                 .endsWith(" was due on 1 Mar 2027. Nothing was sent. Your money did not move. If you still want to pay it, make the payment yourself. "
                         + "That was the last payment.").doesNotContain("100-300001-1");
-        mvc.perform(get("/api/v1/payment-alerts").param("partyId", "C-1001").with(service())).andExpect(status().isOk())
+        mvc.perform(get("/api/v1/payment-alerts").with(bff()).header("X-Customer-Id", "C-1001")).andExpect(status().isOk())
                 .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].topic").value("PLAN_PAYMENT_MISSED"))
                 .andExpect(jsonPath("$.data[0].kind").value("PAYMENT_RETURNED")) // for an app that does not read the topic
                 .andExpect(jsonPath("$.data[0].title").value("We did not make a repeating payment"))
