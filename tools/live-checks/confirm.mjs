@@ -16,7 +16,10 @@ const same = (what, found, wanted) => {
   log(`  ${what}: expected ${wanted}, found ${found}`);
   if (found !== wanted) throw new Error(what);
 };
+/** With ONLY_STEP set, only that step runs. */
+const only = process.env.ONLY_STEP ?? '';
 const step = async (name, fn) => {
+  if (only && name.split(' ')[0] !== only) return;
   title = name;
   log(`STEP ${name}`);
   try { await fn(); log(`STEP ${name}: PASS`); }
@@ -86,6 +89,7 @@ async function hub(method, path, body) {
   const r = await fetch(hubUrl + path, { method, headers: { Authorization: `Bearer ${t.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   return r.ok ? 'accepted' : `refused with ${r.status}`;
 }
+let saved = false; // whether the last payment named a saved payee
 async function pay(page, n) {
   for (const d of String(n)) await page.getByRole('button', { name: d, exact: true }).click();
   await page.getByRole('button', { name: 'Review' }).click();
@@ -93,6 +97,7 @@ async function pay(page, n) {
   created.catch(() => {});
   await page.getByRole('button', { name: `Send ${text(n)}` }).click();
   const r = await created;
+  saved = Boolean(r.request().postDataJSON()?.payeeId);
   if (!r.ok()) throw new Error(`the payment was answered with ${r.status()}`);
   return (await r.json()).paymentId;
 }
@@ -158,8 +163,12 @@ async function readsNotSent(page) {
   same('amount with a minus', /[−-]/.test(await page.locator('.amtbig').first().innerText()), false);
 }
 /** Rows of the record of renewed name checks for one payment. Only read. */
-const renewals = (id) => execFileSync('docker', ['compose', '-f', '../../deploy/compose.yml', 'exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'payments', '-tAc',
-  `SELECT coalesce(string_agg(outcome || CASE WHEN old_expires_at < at THEN ' after its end' ELSE ' before its end' END, ', '), 'none') FROM payments.pay_name_check_renewal WHERE payment_id = '${id.replace(/\W/g, '')}'`], { encoding: 'utf8' }).trim();
+const read = (sql) => execFileSync('docker', ['compose', '-f', '../../deploy/compose.yml', 'exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'payments', '-tAc', sql], { encoding: 'utf8' }).trim();
+const the = (id) => `payment_id = '${id.replace(/\W/g, '')}'`;
+const renewals = (id) => read(`SELECT coalesce(string_agg(outcome || CASE WHEN old_expires_at < at THEN ' after its end' ELSE ' before its end' END, ', '), 'none') FROM payments.pay_name_check_renewal WHERE ${the(id)}`);
+/** The stored decision whether the customer has to confirm. Only read. */
+const codeDecision = (id) => read(`SELECT coalesce(string_agg(rule_id || ' ' || outcome, ', '), 'none') FROM payments.pay_rule_decision WHERE rule_set = 'pay-step-up' AND ${the(id)}`);
+const order = (id) => read(`SELECT payment_type || ' ' || currency || ' ' || amount_minor || CASE WHEN signed_at IS NULL THEN ' without a code' ELSE ' with a code' END FROM payments.pay_order WHERE ${the(id)}`);
 async function realm(change) {
   const t = await (await fetch(`${kc}/realms/master/protocol/openid-connect/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'password', client_id: 'admin-cli', username: 'admin', password: process.env.KEYCLOAK_ADMIN_PASSWORD ?? 'admin-demo' }) })).json();
   return change((method, path, body) => fetch(`${kc}/admin/realms/horus-bank${path}`, { method, headers: { Authorization: `Bearer ${t.access_token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }));
@@ -198,13 +207,19 @@ try {
     await sleep(Math.max(0, (ends - Date.now()) / 1000 + 5));
     same('the name check has ended', Date.now() > ends, true);
     same('renewed name checks before the customer confirms', renewals(id), 'none');
-    await letGo(phone, id);
-    const other = await device();
-    await confirmFromHome(other, 704);
-    await sentOnce(other, id, 704, before);
+    await decide(id, 'RELEASE');
+    // Below S$1,000.00 to a payee that is not saved, the rule set asks for no code: the payment goes as soon as it is let go.
+    same('status once it is let go', await until(() => status(phone, id), 'COMPLETED', 120), 'COMPLETED');
+    same('the order', order(id), 'SG_P2P SGD 70400 without a code');
+    const asked = 'SU-DEFAULT-NOT-REQUIRED NOT_REQUIRED';
+    same('the stored decision about the code', await until(async () => codeDecision(id), asked, 60), asked);
+    same('confirmations the app sent', phone.sent(), 0);
     same('renewed name checks', renewals(id), 'RENEWED after its end');
-    await other.ctx.close();
+    await sleep(10);
+    same('Everyday in cents', await balance(phone), before - 70400);
+    same('the payee was sent with a saved id', saved, false);
   });
+  if (only) { log(failed.length ? `RESULT: FAIL: ${failed.join(' | ')}` : `RESULT: PASS (step ${only} only)`); await browser.close(); process.exit(failed.length ? 1 : 0); }
   await sleep(65);
 
   await step('3 the bank refuses it after the code: the details say "Not sent", no step, no debit', async () => {

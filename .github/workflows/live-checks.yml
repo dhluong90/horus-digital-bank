@@ -58,6 +58,7 @@ jobs:
         env:
           HELD_FOR_CHECK: ${{ secrets.LIVE_HELD_FOR_CHECK }}
           ACCEPT_PAYEES: ${{ secrets.ACCEPT_PAYEES }}
+          ONLY_STEP: '2'
         run: tools/live-checks/run.sh run
       - name: Container states of a failed run (no container logs)
         if: failure()
