@@ -223,8 +223,6 @@ class NameCheckRenewalFlowTest {
                         .getStatus() == 202);
     }
 
-    static final String NAME_CHECK_ENDED = "The name check timed out. Nothing was sent. Check the name again.";
-
     static String toTanWeiMing(long minor) {
         return "{\"paymentType\":\"SG_P2P\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
                 + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":" + minor + "}}";
@@ -239,10 +237,11 @@ class NameCheckRenewalFlowTest {
         return id;
     }
 
+    /** The reason is the code; payments-bff gives the customer the text that belongs to it. */
     private void assertNotSent(String id) throws Exception {
         JsonNode c = ended(id);
         assertThat(c.get("reasonCode").asString()).isEqualTo("PROXY_LOOKUP_EXPIRED");
-        assertThat(c.get("reasonMessage").asString()).isEqualTo(NAME_CHECK_ENDED);
+        assertThat(c.get("status").asString()).isEqualTo("REJECTED");
         assertThat(downstream.hubSubmissions).doesNotContainKey(id);
     }
 
@@ -274,7 +273,7 @@ class NameCheckRenewalFlowTest {
     }
 
     @Test
-    void anotherPayeeEndsThePaymentWithTheTextOfTheNameCheck() throws Exception {
+    void anotherPayeeEndsThePaymentWithTheReasonOfTheNameCheck() throws Exception {
         downstream.proxyRenewalRefused = true;
         assertNotSent(letGoAfterTheEnd("r-changed", 2_500, true));
     }

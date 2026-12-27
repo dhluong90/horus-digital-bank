@@ -188,7 +188,6 @@ class PaymentFlowTest {
         return com.horus.bap.commons.money.Money.ofMinor("SGD", minor);
     }
 
-    /** #628: the bank caps one transfer at S$200; the rule set would allow S$3,000. */
     /** #716: only a payment that waited is checked again; one that was never held and needs no code goes straight to the authorisation. */
     @Test
     void aPaymentThatWasNeverHeldAndNeedsNoCodeIsSentWithoutALastCheck() throws Exception {
@@ -203,6 +202,7 @@ class PaymentFlowTest {
                 .containsExactly("reserveLimit", "authorise");
     }
 
+    /** #628: the bank caps one transfer at S$200; the rule set would allow S$3,000. */
     @Test
     void aBankCapForOnePaymentIsNamedAsSuchWithWhatCanReallyBeSent() throws Exception {
         downstream.reserveRefusal = new com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Exceeded("PER_PAYMENT_LIMIT_EXCEEDED",
