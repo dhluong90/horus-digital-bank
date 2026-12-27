@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { fetchReceiptText, useReceipt } from '../../api/activityApi';
+import { useOverseasPayment } from '../../api/overseasApi';
 import type { Account } from '../../api/types';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { t } from '../../i18n';
+import { routeOfType } from '../overseas/logic';
 import { LoadError } from './LoadError';
 import { methodLabel, when } from './format';
 
@@ -42,6 +44,11 @@ export function ReceiptView({ paymentId, accounts, onBack, onDone }: { paymentId
     }
   };
   const r = q.data;
+  const route = routeOfType(r?.payment.paymentType);
+  const abroad = useOverseasPayment(paymentId, route !== null);
+  const payee = abroad.data?.creditor?.nameMasked ?? r?.payment.payeeName;
+  // Under "It came back" the settlement date would read as the day it came back, which the bank does not give.
+  const returned = r?.payment.status === 'RETURNED';
   const from = r ? accounts.find((a) => a.accountId === r.fromAccountId) : undefined;
   return (
     <div className="view">
@@ -64,7 +71,7 @@ export function ReceiptView({ paymentId, accounts, onBack, onDone }: { paymentId
                 <p className="cap">{t('receipt.header')}</p>
                 {r.payment.amount ? <MoneyDisplay money={r.payment.amount} className="disp" /> : null}
                 <p className="st">
-                  <Icon name="check" />
+                  <Icon name={route === 'SWIFT' ? 'plane' : 'check'} />
                   {r.payment.progress.headline}
                 </p>
               </header>
@@ -72,8 +79,8 @@ export function ReceiptView({ paymentId, accounts, onBack, onDone }: { paymentId
                 <div className="kv">
                   <dt>{t('rcpt.to')}</dt>
                   <dd>
-                    {r.payment.payeeName ?? methodLabel(r.payment.paymentType)}
-                    <span className="sub">{methodLabel(r.payment.paymentType)}</span>
+                    {payee ?? methodLabel(r.payment.paymentType)}
+                    {payee ? <span className="sub">{methodLabel(r.payment.paymentType)}</span> : null}
                   </dd>
                 </div>
                 {from ? (
@@ -85,8 +92,8 @@ export function ReceiptView({ paymentId, accounts, onBack, onDone }: { paymentId
                   </div>
                 ) : null}
                 <div className="kv">
-                  <dt>{t('receipt.date')}</dt>
-                  <dd>{when(r.payment.settledAt ?? r.payment.createdAt)}</dd>
+                  <dt>{returned ? t('detail.sent') : t('receipt.date')}</dt>
+                  <dd>{when(returned ? r.payment.createdAt : (r.payment.settledAt ?? r.payment.createdAt))}</dd>
                 </div>
                 {r.payment.reference ? (
                   <div className="kv">
