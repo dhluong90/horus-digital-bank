@@ -65,7 +65,7 @@ function Signed() {
   const held = useHeldPayments();
   const methods = usePayMethods();
   // Direct debits follow the bank's methods list (#681): no row and no call when the bank does not offer them.
-  const giro = methods.data?.directDebits === true;
+  const giro = methods.data?.directDebitsOffered === true;
   const directDebits = useDirectDebits(giro);
 
   const accounts = home.data?.accounts ?? [];

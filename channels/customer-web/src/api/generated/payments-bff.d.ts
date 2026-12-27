@@ -38,7 +38,7 @@ export interface paths {
         /**
          * List the ways to pay the bank allows
          * @description The ways to pay the app can offer on screen 03, in display order, for the signed-in customer's tenant. Each entry is a `type` the app may send in `createPayment` and whether it is `available` now. The bank profile decides: a type is unavailable when the profile has its payment type off, an operator switched it off (kill switch), or the profile does not know it. The set of types and their order is configuration of this service (`payments-bff.methods.channel-types`), so a new type needs no app code to be shown. The list says nothing about one customer: a freeze or an operator block still refuses a payment. The tenant is the token's. The answer is not cached. If payments cannot be reached the answer is `503`; the app then hides no method and lets `createPayment` decide.
-         *     A type the bank added by configuration also carries `displayName`, the bank's own name for it, and `paidLike`, the way to pay the app already knows (`payments-bff.methods.names` and `proxy-types`). The app shows the type under that name, runs that flow and sends the entry's own `type`. `proxyMethods` lists the kinds of PayNow proxy the app offers for it. It hides a type it does not know that has no `paidLike`, or one it does not know. `directDebits` says whether the bank offers direct debits, so the app shows their row only then.
+         *     A type the bank added by configuration also carries `displayName`, the bank's own name for it, and `paidLike`, the way to pay the app already knows (`payments-bff.methods.names` and `proxy-types`). The app shows the type under that name, runs that flow and sends the entry's own `type`. `proxyMethods` lists the kinds of PayNow proxy the app offers for it. It hides a type it does not know when `paidLike` is missing or has a value it does not know. `directDebitsOffered` says whether the bank offers direct debits, so the app shows their row only then.
          */
         get: operations["listPayMethods"];
         put?: never;
@@ -1437,7 +1437,7 @@ export interface components {
         MethodList: {
             data: components["schemas"]["Method"][];
             /** @description True when the bank offers direct debits. Absent or false, the app does not show them. */
-            directDebits?: boolean;
+            directDebitsOffered?: boolean;
         };
         Method: {
             /**

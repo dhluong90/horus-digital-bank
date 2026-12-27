@@ -8,7 +8,7 @@ export type PayMethod = components['schemas']['Method'];
 export interface PayMethods {
   methods: PayMethod[];
   /** The bank offers direct debits (#681). */
-  directDebits: boolean;
+  directDebitsOffered: boolean;
 }
 
 export const methodKeys = { list: ['pay-methods'] as const };
@@ -23,7 +23,7 @@ export function usePayMethods() {
     queryFn: async () => {
       const { data, error, response } = await paymentsApi.GET('/v1/payments/methods');
       if (!data) throw toApiError(error, response.status);
-      return { methods: data.data, directDebits: data.directDebits === true };
+      return { methods: data.data, directDebitsOffered: data.directDebitsOffered === true };
     },
   });
 }

@@ -205,7 +205,7 @@ test('direct debits are not offered when the bank has them off (#681)', async ({
   // The same methods list, from a bank that does not offer direct debits.
   await page.route('**/v1/payments/methods', async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), directDebits: false } });
+    await route.fulfill({ response, json: { ...(await response.json()), directDebitsOffered: false } });
   });
   await signIn(page);
   await page.getByRole('button', { name: 'Pay', exact: true }).click();

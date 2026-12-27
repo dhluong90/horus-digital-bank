@@ -265,7 +265,7 @@ class CustomerRoutesApiTest {
     void theListSaysThatTheBankOffersDirectDebits() throws Exception {
         when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of());
         mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.directDebits").value(true));
+                .andExpect(jsonPath("$.directDebitsOffered").value(true));
     }
 
     /** #191: a type the profile does not list is not available; payments down is a 503, never an empty list the app would trust. */

@@ -150,7 +150,7 @@ final class Dtos {
     record MethodDto(String type, boolean available, String displayName, String paidLike, List<String> proxyMethods) {
     }
 
-    record MethodList(List<MethodDto> data, boolean directDebits) {
+    record MethodList(List<MethodDto> data, boolean directDebitsOffered) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

@@ -280,7 +280,7 @@ describe('the Pay page follows what the bank configures (#681, #682)', () => {
   });
 
   it('does not offer direct debits when the bank has them off', async () => {
-    server.use(http.get('*/v1/payments/methods', () => HttpResponse.json({ ...bank.methods, directDebits: false })));
+    server.use(http.get('*/v1/payments/methods', () => HttpResponse.json({ ...bank.methods, directDebitsOffered: false })));
     const user = userEvent.setup();
     renderApp();
     await signIn(user);

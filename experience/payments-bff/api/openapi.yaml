@@ -210,8 +210,8 @@ paths:
 
         A type the bank added by configuration also carries `displayName`, the bank's own name for it, and `paidLike`, the way to pay
         the app already knows (`payments-bff.methods.names` and `proxy-types`). The app shows the type under that name, runs that flow
-        and sends the entry's own `type`. `proxyMethods` lists the kinds of PayNow proxy the app offers for it. It hides a type it does not know that has no `paidLike`, or one it does not know.
-        `directDebits` says whether the bank offers direct debits, so the app shows their row only then.
+        and sends the entry's own `type`. `proxyMethods` lists the kinds of PayNow proxy the app offers for it. It hides a type it does not know when `paidLike` is missing or has a value it does not know.
+        `directDebitsOffered` says whether the bank offers direct debits, so the app shows their row only then.
       security:
       - oidc:
         - payments:read
@@ -254,7 +254,7 @@ paths:
                       paidLike: PAYNOW_PROXY
                       proxyMethods:
                       - PAYNOW_MOBILE
-                    directDebits: true
+                    directDebitsOffered: true
         '401':
           $ref: '#/components/responses/Problem401'
         '403':
@@ -3828,7 +3828,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Method'
-        directDebits:
+        directDebitsOffered:
           type: boolean
           description: True when the bank offers direct debits. Absent or false, the app does not show them.
     Method:
