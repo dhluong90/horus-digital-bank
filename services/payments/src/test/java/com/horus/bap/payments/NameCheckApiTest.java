@@ -233,6 +233,7 @@ class NameCheckApiTest {
 
     @Test
     void theFullNameOfTheCheckIsOnlyForTheSameCustomerWhileItCounts() throws Exception {
+        Instant since = Instant.now().minusMillis(5);
         core(ROHAN, "ACTIVE");
         holderName(ROHAN).andExpect(status().isOk());
 
@@ -242,6 +243,11 @@ class NameCheckApiTest {
         registeredName(bffFor("C-2002"), ROHAN, "").andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("NAME_CHECK_REQUIRED"));
         registeredName(bffFor("C-2002"), ROHAN, "?knownPayee=true").andExpect(status().isOk());
+
+        // Every read is on the trail with its customer and how it was asked, never with the name.
+        assertThat(jdbc.sql("SELECT party_id || '/' || known_payee || '/' || found FROM pay_registered_name_read_audit WHERE kind = 'OWN_BANK_NAME' AND lookup_id = :a AND at >= :since")
+                .param("a", ROHAN).param("since", java.sql.Timestamp.from(since)).query(String.class).list())
+                .containsExactlyInAnyOrder("C-1001/false/true", "C-2002/false/false", "C-2002/true/true");
 
         jdbc.sql("UPDATE pay_own_bank_name_check SET tenant_id = 'bank-b'").update();
         registeredName(bffFor("C-1001"), ROHAN, "").andExpect(status().isUnprocessableEntity());

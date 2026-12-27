@@ -2,7 +2,7 @@
 -- here, server-side only, so the payment that follows is screened and ordered with it. One row per customer and account: a new check
 -- replaces the last one. It counts until expires_at. The same protection as pay_proxy_lookup.payee_name_registered (V50): read by a service
 -- scope only, every read on the trail (pay_registered_name_read_audit, kind OWN_BANK_NAME), never logged, in no event.
--- Additive: replicas on the previous release do not write or read it. Rollback: DROP TABLE pay_own_bank_name_check (nothing depends on it).
+-- Additive: replicas on the previous release do not write or read it. Rollback: DROP TABLE pay_own_bank_name_check and the two columns below (nothing depends on them).
 CREATE TABLE pay_own_bank_name_check (
     tenant_id       text        NOT NULL,
     party_id        text        NOT NULL,
@@ -13,3 +13,8 @@ CREATE TABLE pay_own_bank_name_check (
     PRIMARY KEY (tenant_id, party_id, account_id),
     CHECK (expires_at > checked_at)
 );
+
+-- The trail of a read of this kind also names the customer it was made for, and whether it was read as a payee the bank already knows.
+ALTER TABLE pay_registered_name_read_audit
+    ADD COLUMN party_id    text,
+    ADD COLUMN known_payee boolean;

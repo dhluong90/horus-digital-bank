@@ -11,6 +11,7 @@ import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import com.horus.bap.paymentprocess.domain.model.OverseasCreditor;
 import java.text.Normalizer;
 import java.time.Clock;
+import java.util.Collection;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -26,7 +27,7 @@ public class PayeeNames {
     private final Set<String> ownBankCodes;
     private final Clock clock;
 
-    public PayeeNames(PaymentsGateway payments, CustomerGateway customers, Set<String> ownBankCodes, Clock clock) {
+    public PayeeNames(PaymentsGateway payments, CustomerGateway customers, Collection<String> ownBankCodes, Clock clock) {
         this.payments = payments;
         this.customers = customers;
         this.ownBankCodes = Set.copyOf(ownBankCodes);

@@ -78,10 +78,13 @@ public record ProxyLookupProperties(@NotNull @DefaultValue("PT15M") Duration val
      * @param maxRechecksPerOrder how many times one order may re-check its proxy payee at the hub on submit (#384); the next
      *                           submit is refused with 409 and no hub call
      * @param window     length of the fixed counting window
+     * @param tenantMaxKnownPayeeReads names the services may read for payees the bank knows (a saved payee, a repeating payment) in one
+     *                           window, all customers of a tenant together (#744); the next one answers 429 and the payment is tried again
      */
     public record RateLimit(@Min(1) @DefaultValue("10") int maxLookups,
                            @Min(1) @DefaultValue("1000") int tenantMaxLookups, @NotNull @DefaultValue("PT1M") Duration window,
-                           @Min(1) @DefaultValue("3") int maxRechecksPerOrder) {
+                           @Min(1) @DefaultValue("3") int maxRechecksPerOrder,
+                           @Min(1) @DefaultValue("1000") int tenantMaxKnownPayeeReads) {
         public RateLimit {
             if (window != null && window.toSeconds() < 1) {
                 throw new IllegalArgumentException("payments.proxy-lookup.rate-limit.window must be at least one second");

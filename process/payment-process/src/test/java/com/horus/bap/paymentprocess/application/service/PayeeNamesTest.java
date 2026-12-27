@@ -184,4 +184,15 @@ class PayeeNamesTest {
         assertThat(names.named("bank-a", "C-1001", jane)).isSameAs(jane);
         verifyNoInteractions(payments);
     }
+
+    @Test
+    void theAccountValidationKnowsEveryCodeOfTheBankFromTheSameSetting() {
+        PayeeNames twoCodes = new PayeeNames(payments, customers, java.util.List.of("BANKBSGX", "BANKBSGY"), Clock.systemUTC());
+        var validation = new AccountValidationService(null, customers, payments, null, twoCodes, "BANKBSGX");
+        for (String code : new String[] {"BANKBSGY", "HORUSSGSG"}) {
+            when(payments.fastParticipant("bank-a", code)).thenReturn(Optional.of(
+                    new PaymentsGateway.FastParticipant(code, "A bank", code, "[0-9]{10}", 10, 10, true)));
+            assertThat(validation.validateFastParticipant("bank-a", code, "0123456789").onUs()).as(code).isEqualTo(code.startsWith("BANKB"));
+        }
+    }
 }

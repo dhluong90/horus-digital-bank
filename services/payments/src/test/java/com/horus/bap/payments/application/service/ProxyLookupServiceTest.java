@@ -181,6 +181,24 @@ class ProxyLookupServiceTest {
     }
 
     @Test
+    void namesReadForKnownPayeesHaveTheirOwnTenantWideCeiling() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-09T09:00:20Z"));
+        ProxyLookupPolicy capped = new ProxyLookupPolicy(Duration.ofMinutes(15), 10, Duration.ofMinutes(1), Map.of(), java.util.Set.of(), Map.of(),
+            25, 3, 2);
+        ProxyLookupService service = new ProxyLookupService(new InMemoryProxyLookupStore(), new InMemoryBudget(), capped, new StubHub(), clock, () -> "X");
+
+        service.spendKnownPayeeRead("bank-a");
+        service.spendKnownPayeeRead("bank-a");
+        assertThatThrownBy(() -> service.spendKnownPayeeRead("bank-a"))
+            .isInstanceOfSatisfying(ProxyLookupRateLimited.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(40));
+        // The customers' own lookups and the other tenant go on; the next window starts afresh
+        service.spendLookupBudget("bank-a", "C-1001");
+        service.spendKnownPayeeRead("bank-b");
+        clock.advanceSeconds(40);
+        service.spendKnownPayeeRead("bank-a");
+    }
+
+    @Test
     void anOrderMayRecheckItsPayeeUpToTheConfiguredCapAndNeverResetsWithTheWindow() {
         MutableClock clock = new MutableClock(Instant.parse("2026-12-09T09:00:20Z"));
         ProxyLookupService service = new ProxyLookupService(new InMemoryProxyLookupStore(), new InMemoryBudget(), POLICY,

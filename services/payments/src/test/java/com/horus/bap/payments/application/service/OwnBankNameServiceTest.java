@@ -118,4 +118,14 @@ class OwnBankNameServiceTest {
         when(core.holder("bank-a", ROHAN)).thenThrow(new CoreUnavailable("core-acl did not answer", null));
         assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", ROHAN, true)).isInstanceOf(CoreUnavailable.class);
     }
+
+    @Test
+    void aReadForAKnownPayeeCountsAgainstTheTenantAndStopsBeforeTheCore() {
+        org.mockito.Mockito.doThrow(new ProxyLookupRateLimited(40)).when(lookups).spendKnownPayeeRead("bank-a");
+        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", ROHAN, true)).isInstanceOf(ProxyLookupRateLimited.class);
+        verify(core, never()).holder(anyString(), anyString());
+
+        assertThatThrownBy(() -> service.registeredName("bank-a", "C-1001", ROHAN, false)).isInstanceOf(NameCheckRequired.class);
+        verify(lookups, org.mockito.Mockito.times(1)).spendKnownPayeeRead("bank-a");
+    }
 }

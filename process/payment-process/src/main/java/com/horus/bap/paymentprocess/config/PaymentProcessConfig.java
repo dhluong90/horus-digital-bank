@@ -195,8 +195,9 @@ class PaymentProcessConfig {
 
     @Bean
     AccountValidationSteps accountValidationSteps(AccountFactsGateway accountFacts, CustomerGateway customers,
-                                                  PaymentsGateway payments, LimitDecisionLookup decisions) {
-        return new AccountValidationService(accountFacts, customers, payments, decisions);
+                                                  PaymentsGateway payments, LimitDecisionLookup decisions,
+                                                  com.horus.bap.paymentprocess.application.service.PayeeNames names, OwnBankProperties ownBank) {
+        return new AccountValidationService(accountFacts, customers, payments, decisions, names, ownBank.mainCode());
     }
 
     @Bean

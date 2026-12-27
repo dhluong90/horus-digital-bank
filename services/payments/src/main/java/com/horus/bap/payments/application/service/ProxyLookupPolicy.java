@@ -22,13 +22,16 @@ import java.util.Set;
  */
 public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration window, Map<String, String> directoryMethods,
                                 Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods,
-                                int tenantMaxLookups, int maxRechecksPerOrder) {
+                                int tenantMaxLookups, int maxRechecksPerOrder, int tenantMaxKnownPayeeReads) {
 
     /** Prefix no client-sent party id may carry: it is kept for counters of the service itself (#390). */
     public static final String RESERVED_PREFIX = "~";
 
     /** Party id under which the tenant-wide count is kept in the budget store; no real party id starts with a tilde. */
     public static final String TENANT_COUNTER = RESERVED_PREFIX + "tenant";
+
+    /** The tenant-wide count of names read for payees the bank knows without a name check (#744); apart from the customers' own lookups. */
+    public static final String KNOWN_PAYEE_COUNTER = RESERVED_PREFIX + "known-payee";
 
     /** Prefix of the per-order re-check counters in the budget store (#384). */
     public static final String RECHECK_PREFIX = RESERVED_PREFIX + "recheck:";
@@ -45,6 +48,11 @@ public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration wind
                              Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods, int tenantMaxLookups) {
         this(validity, maxLookups, window, directoryMethods, onUsBankCodes, qrMethods, tenantMaxLookups,
             DEFAULT_MAX_RECHECKS_PER_ORDER);
+    }
+
+    public ProxyLookupPolicy(Duration validity, int maxLookups, Duration window, Map<String, String> directoryMethods,
+                             Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods, int tenantMaxLookups, int maxRechecksPerOrder) {
+        this(validity, maxLookups, window, directoryMethods, onUsBankCodes, qrMethods, tenantMaxLookups, maxRechecksPerOrder, Integer.MAX_VALUE);
     }
 
     public ProxyLookupPolicy(Duration validity, int maxLookups, Duration window) {
@@ -72,6 +80,9 @@ public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration wind
         }
         if (maxRechecksPerOrder < 1) {
             throw new IllegalArgumentException("maxRechecksPerOrder must be at least 1");
+        }
+        if (tenantMaxKnownPayeeReads < 1) {
+            throw new IllegalArgumentException("tenantMaxKnownPayeeReads must be at least 1");
         }
         if (window.toSeconds() < 1) {
             throw new IllegalArgumentException("window must be at least one second");

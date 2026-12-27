@@ -128,7 +128,7 @@ class AccountController {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                     .body(new RegisteredNameDto(name.accountId(), name.registeredName()));
         } finally {
-            nameReads.record(caller.tenantId(), accountId.trim(), caller.subject(), answered, clock.instant(), RegisteredNameReadAudit.OWN_BANK_NAME);
+            nameReads.recordOwnBank(caller.tenantId(), accountId.trim(), caller.subject(), party, knownPayee, answered, clock.instant());
         }
     }
 

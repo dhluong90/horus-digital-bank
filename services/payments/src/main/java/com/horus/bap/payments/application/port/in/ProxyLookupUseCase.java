@@ -65,6 +65,10 @@ public interface ProxyLookupUseCase {
      */
     void spendLookupBudget(String tenantId, String partyId);
 
+    /** Counts one name read for a payee the bank knows, against the tenant's own ceiling (#744). @throws ProxyLookupRateLimited above it */
+    default void spendKnownPayeeRead(String tenantId) {
+    }
+
     /**
      * Counts one submit-time re-check of the proxy payee of an order (#384). The count is kept per order for good, in the
      * budget store, so it does not reset with a window.
