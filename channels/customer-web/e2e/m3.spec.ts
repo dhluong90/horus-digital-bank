@@ -112,6 +112,7 @@ test('pay your own card from the statement balance, with step-up', async ({ page
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
   await confirm(page);
   await expect(page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('It will show on your card soon.')).toBeVisible();
 });
 
 test('schedule a bill for a later day, see it upcoming, then cancel it', async ({ page }) => {
@@ -269,6 +270,8 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await snap(page, 'g-05-approved');
   await phone(page, 'direct-debit-approved');
   await page.getByRole('button', { name: 'See my direct debits' }).click();
+  // The region a screen reader listens to is on the page before anything is said in it.
+  await expect(page.getByRole('status')).toHaveText('');
   await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
   await expect(page.getByText('S$92.15').first()).toBeVisible();
   await snap(page, 'g-06-detail');

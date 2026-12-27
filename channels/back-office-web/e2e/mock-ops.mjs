@@ -430,8 +430,8 @@ function traceOf(p) {
   const steps = [
     { at: iso(t0), kind: 'PROCESS', title: 'Order created', detail: { paymentType: p.paymentType, debtorName: p.debtorName, creditorName: p.creditorName } },
     rule(1, 'Eligibility check', 'payment-eligibility', 7, 'Payment eligibility', '2026-11-20T02:00:00Z'),
-    rule(2, 'Limits check', 'pay-anyone-limits', 14, 'Within the daily limit', '2026-12-02T02:00:00Z'),
-    rule(2, 'Risk check', 'payment-risk', 9, 'Risk is low', '2026-11-28T02:00:00Z'),
+    rule(2, 'Limits check', 'pay-limits', 14, 'Within the daily limit', '2026-12-02T02:00:00Z'),
+    rule(2, 'Risk check', 'pay-scam-signals', 9, 'Risk is low', '2026-11-28T02:00:00Z'),
     { at: iso(t0 + 4000), kind: 'HUB', title: 'Handed to the hub', detail: { submissionState: 'ACCEPTED', endToEndId: p.endToEndId } },
     { at: iso(t0 + 34000), kind: 'PROCESS', title: 'No answer in 30 seconds', detail: { status: 'UNKNOWN', previousStatus: 'SENT' } },
   ];

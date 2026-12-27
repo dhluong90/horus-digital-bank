@@ -290,6 +290,7 @@ test('payees: add with step-up, rename, pay a new payee, delete', async ({ page 
   await page.getByLabel('Code').fill(code);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('Rohan at DBS')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Payee saved' })).toHaveCount(1);
 
   await page.getByRole('button', { name: /Rohan at DBS/ }).click();
   await snap(page, 'payees-04-detail');
@@ -300,6 +301,7 @@ test('payees: add with step-up, rename, pay a new payee, delete', async ({ page 
   await page.getByLabel('Code').fill(code);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Rohan Nair' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Name saved' })).toHaveCount(1);
 
   await page.getByRole('button', { name: 'Back' }).click();
   await page.getByRole('button', { name: /Siti Rahman/ }).click();
@@ -322,5 +324,6 @@ test('payees: add with step-up, rename, pay a new payee, delete', async ({ page 
   await page.getByLabel('Code').fill(code);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('Landlord')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Payee deleted' })).toHaveCount(1);
   await expect(page.getByText('Rohan Nair')).toHaveCount(0);
 });

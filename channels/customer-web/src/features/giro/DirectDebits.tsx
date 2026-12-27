@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, isTooMany, isUnknown, NotSentError } from '../../api/client';
 import { useDirectDebits, useGiroAction, type GiroAction } from '../../api/giroApi';
 import type { Account, DirectDebit, Money } from '../../api/types';
@@ -64,11 +64,28 @@ function wording(e: unknown): string {
 }
 
 /** Direct debits (GIRO, eDDA): see requests, approve with a limit, change the limit, cancel. Step-up decisions are the server's; the screens follow D-112. */
-export function DirectDebits({ accounts, onExit }: Props) {
+export function DirectDebits(props: Props) {
+  // The region is on the page before any text goes into it, and stays through every screen, so a screen reader hears what arrives.
+  const [said, setSaid] = useState('');
+  return (
+    <>
+      <div className="sr-only" role="status">
+        {said}
+      </div>
+      <DirectDebitScreens {...props} onSaid={setSaid} />
+    </>
+  );
+}
+
+function DirectDebitScreens({ accounts, onExit, onSaid }: Props & { onSaid: (text: string) => void }) {
   const list = useDirectDebits();
   const act = useGiroAction();
   const attempt = useAttempt('change');
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
+  const savedNow = screen.name === 'detail' && screen.saved === true;
+  useEffect(() => {
+    onSaid(savedNow ? t('giro.limit.saved') : '');
+  }, [savedNow, onSaid]);
   // The limit the customer is choosing for a request or an existing direct debit; null until they change it.
   const [chosen, setChosen] = useState<Money | null>(null);
   // One key per intent so a retry never acts twice.
@@ -315,8 +332,12 @@ export function DirectDebits({ accounts, onExit }: Props) {
               <b>{d.billerName}</b>
               {d.decidedAt ? <span>{t('giro.detail.since', { date: longDay(d.decidedAt) })}</span> : null}
             </div>
-            {/* The region is always there, so a screen reader hears the text when it arrives. */}
-            <div role="status">{screen.name === 'detail' && screen.saved ? <p className="hint calm">{t('giro.limit.saved')}</p> : null}</div>
+            {screen.name === 'detail' && screen.saved ? (
+              <p className="sline" style={{ marginBottom: 12 }} aria-hidden="true">
+                <Icon name="check" />
+                <span>{t('giro.limit.saved')}</span>
+              </p>
+            ) : null}
             {d.suspended ? <ErrorBanner>{t('giro.detail.suspended')}</ErrorBanner> : null}
             {d.cancelling ? <p className="hint">{t('giro.detail.cancelling')}</p> : null}
             <dl className="panelcard" style={{ padding: '4px 16px' }}>

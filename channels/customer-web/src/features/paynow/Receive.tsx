@@ -33,9 +33,12 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
   const [view, setView] = useState<View>({ name: 'main' });
   const [kind, setKind] = useState<Kind>('MOBILE');
   const [text, setText] = useState('');
+  const [left, setLeft] = useState(false);
   const [accountId, setAccountId] = useState(accounts[0]?.accountId ?? '');
 
   const ok = formatOk(kind, text) && accountId !== '';
+  // Said when the customer leaves the field with 1 to 7 digits; it goes at 8.
+  const tooShort = kind === 'MOBILE' && left && text.length > 0 && text.length < 8;
 
   if (view.name === 'notice') {
     return (
@@ -84,6 +87,7 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
               {t('rg.done')}
             </h2>
             <div className="to">{t('rg.doneBody', { proxy: view.reg.maskedProxy, account: accountLabel(accounts, view.reg.accountId) })}</div>
+            <p className="hint">{t('rg.payers', { name: view.reg.maskedName })}</p>
           </div>
         </div>
         <Dock>
@@ -169,7 +173,7 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
 
         <div className="seg" role="group" aria-label={t('rg.type')} style={{ marginTop: 20 }}>
           {(['MOBILE', 'NRIC'] as const).map((k) => (
-            <button key={k} type="button" aria-pressed={k === kind} onClick={() => { setKind(k); setText(''); }}>
+            <button key={k} type="button" aria-pressed={k === kind} onClick={() => { setKind(k); setText(''); setLeft(false); }}>
               {kindLabel(k)}
             </button>
           ))}
@@ -186,9 +190,17 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
             maxLength={kind === 'MOBILE' ? 8 : 9}
             placeholder={t(kind === 'MOBILE' ? 'pn.mobilePh' : 'pn.nricPh')}
             value={text}
+            aria-invalid={tooShort ? true : undefined}
+            aria-describedby={tooShort ? 'rg-value-bad' : undefined}
+            onBlur={() => setLeft(true)}
             onChange={(e) => setText(kind === 'MOBILE' ? e.target.value.replace(/\D/g, '') : e.target.value.toUpperCase().replace(/\s/g, ''))}
           />
         </div>
+        {tooShort ? (
+          <p id="rg-value-bad" className="hint error">
+            {t('pn.mobileBad')}
+          </p>
+        ) : null}
         {accounts.length > 1 ? (
           <>
             <div className="caps fieldlbl">{t('rg.goesTo')}</div>

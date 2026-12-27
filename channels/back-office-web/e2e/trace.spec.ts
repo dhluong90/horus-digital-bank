@@ -16,7 +16,7 @@ test('search, trace with the rule version, and a masked evidence export with a r
   await expect(page.getByTestId('trace-amount')).toHaveText('S$250.00');
   await page.getByTestId('step').filter({ hasText: 'Limits check' }).click();
   const rule = page.getByTestId('rule-version');
-  await expect(rule).toContainText('Pay Anyone limits');
+  await expect(rule).toContainText('Payment limits');
   await expect(rule).toContainText('Version 14');
   await expect(rule).toContainText('Published');
   await page.getByTestId('filter-HUB').click();
