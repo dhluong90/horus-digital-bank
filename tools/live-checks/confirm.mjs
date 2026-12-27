@@ -159,7 +159,7 @@ async function readsNotSent(page) {
 }
 /** Rows of the record of renewed name checks for one payment. Only read. */
 const renewals = (id) => execFileSync('docker', ['compose', '-f', '../../deploy/compose.yml', 'exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'payments', '-tAc',
-  `SELECT coalesce(string_agg(outcome || CASE WHEN old_expires_at < at THEN ' after its end' ELSE ' before its end' END, ', '), 'none') FROM pay_name_check_renewal WHERE payment_id = '${id.replace(/\W/g, '')}'`], { encoding: 'utf8' }).trim();
+  `SELECT coalesce(string_agg(outcome || CASE WHEN old_expires_at < at THEN ' after its end' ELSE ' before its end' END, ', '), 'none') FROM payments.pay_name_check_renewal WHERE payment_id = '${id.replace(/\W/g, '')}'`], { encoding: 'utf8' }).trim();
 async function realm(change) {
   const t = await (await fetch(`${kc}/realms/master/protocol/openid-connect/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'password', client_id: 'admin-cli', username: 'admin', password: process.env.KEYCLOAK_ADMIN_PASSWORD ?? 'admin-demo' }) })).json();
   return change((method, path, body) => fetch(`${kc}/admin/realms/horus-bank${path}`, { method, headers: { Authorization: `Bearer ${t.access_token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }));
