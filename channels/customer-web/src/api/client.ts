@@ -12,6 +12,8 @@ export interface Problem {
   correlationId?: string;
   /** Seconds from the Retry-After header of a 429 or 503, copied into the problem by `retryAfter`. */
   retryAfterSeconds?: number;
+  /** When this phone can confirm payments; only with the refusal of a phone that was set up too recently. */
+  opensAt?: string;
 }
 
 export class ApiError extends Error {
@@ -66,6 +68,8 @@ const common = { baseUrl, credentials: 'include' as const, fetch: (req: Request)
 /** Fired when a call other than sign-in answers 401: the session is over, so the app goes back to sign-in. */
 export const sessionEvents = new EventTarget();
 export const SESSION_EXPIRED = 'session-expired';
+/** Fired when the customer signed out. */
+export const SESSION_CLOSED = 'session-closed';
 
 export const unauthorized: Middleware = {
   onResponse({ request, response }) {

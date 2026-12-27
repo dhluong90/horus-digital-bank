@@ -101,6 +101,7 @@ function markScheduled(p) {
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
+let phoneNew = null;
 const m6 = createM6({ push: (p) => push(p), pushTracking: (paymentId) => send('payment.tracking', { paymentId }), tokens, challenges, ulid });
 const m4 = createM4({ abroad: () => m6.asOrders(payments), made: (id) => madeHere(payments.get(id)) });
 const sessions = new Set();
@@ -111,7 +112,7 @@ function madeHere(p) {
   if (!p) return undefined;
   const status = p.expired ? 'EXPIRED' : { PENDING: 'AUTHORISED', COMPLETED: 'SETTLED' }[p.status] ?? p.status;
   const name = maskName(payeeOf(p));
-  return { paymentId: p.paymentId, paymentType: p.paymentType ?? p.type, status, pending: false, fromAccountId: p.fromAccountId, ...(p.toAccountId ? { toAccountId: p.toAccountId } : {}), ...(name ? { payeeName: name } : {}), amount: p.amount, createdAt: p.createdAt, ...(p.completedAt ? { settledAt: p.completedAt } : {}), progress: progress(status) };
+  return { paymentId: p.paymentId, paymentType: p.paymentType ?? { OWN_TRANSFER: 'INTERNAL_TRANSFER', PAYNOW_PROXY: 'SG_P2P', SGQR: 'SG_P2P' }[p.type] ?? p.type, status, pending: false, fromAccountId: p.fromAccountId, ...(p.toAccountId ? { toAccountId: p.toAccountId } : {}), ...(name ? { payeeName: name } : {}), amount: p.amount, createdAt: p.createdAt, ...(p.completedAt ? { settledAt: p.completedAt } : {}), progress: progress(status) };
 }
 /** How long the customer has for the code (D-155): the normal time, and the longer one after the bank let the payment go on. */
 const CONFIRM_MS = 5 * 60_000;
@@ -125,6 +126,7 @@ function toConfirm() {
   return [...all.filter((p) => p.status === 'PENDING_AUTH').sort(by).map(item('WAITING')), ...all.filter((p) => p.expired).sort((a, b) => by(b, a)).map(item('NOT_CONFIRMED'))];
 }
 function reset() {
+  phoneNew = null;
   accounts = [
     { accountId: '100-200001-1', name: 'Everyday', maskedNumber: '0001', balance: { currency: 'SGD', amountMinor: 500000 }, availableBalance: { currency: 'SGD', amountMinor: 500000 } },
     { accountId: '100-200002-9', name: 'Savings', maskedNumber: '0002', balance: { currency: 'SGD', amountMinor: 1000000 }, availableBalance: { currency: 'SGD', amountMinor: 1000000 } },
@@ -170,9 +172,9 @@ function reset() {
 reset();
 
 // `detail` is the BFF's own sentence for a refusal (RefusalWording); the app shows it as given.
-const problem = (res, status, code, title, extra = {}, detail) => {
+const problem = (res, status, code, title, extra = {}, detail, more = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/problem+json', ...extra });
-  res.end(JSON.stringify({ type: 'about:blank', title, status, code, ...(detail ? { detail } : {}), correlationId: ulid() }));
+  res.end(JSON.stringify({ type: 'about:blank', title, status, code, ...(detail ? { detail } : {}), correlationId: ulid(), ...more }));
 };
 const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
@@ -227,6 +229,12 @@ createServer(async (req, res) => {
     return json(res, 204, {});
   }
   // Test hooks: the bank reached the customer and let the held payments go, so each waits for the code; and the time for the code ran out.
+  // This phone was set up too recently to confirm a payment that another one started; `minutes` until it can, or no time at all.
+  if (req.method === 'POST' && path === '/__phone-new') {
+    const minutes = Number(url.searchParams.get('minutes'));
+    phoneNew = minutes ? { opensAt: new Date(Date.now() + minutes * 60_000).toISOString() } : {};
+    return json(res, 204, {});
+  }
   if (req.method === 'POST' && path === '/__release-hold') {
     for (const p of payments.values()) if (p.hold || p.inCheck) { delete p.hold; delete p.inCheck; p.released = true; if (p.amount.amountMinor === Number(new URL(req.url, EDGE).searchParams.get('savings')) * 100) p.fromAccountId = accounts[1].accountId; askForCode(p, 'STEP_UP', CONFIRM_AFTER_RELEASE_MS); }
     return json(res, 204, {});
@@ -544,6 +552,7 @@ createServer(async (req, res) => {
     const p = payments.get(sm[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
     if (p.status !== 'PENDING_AUTH') return problem(res, 409, 'PAYMENT_NOT_PENDING', 'Not pending');
+    if (phoneNew) return problem(res, 409, 'DEVICE_NOT_ALLOWED_YET', 'Conflict', {}, undefined, phoneNew.opensAt ? { opensAt: phoneNew.opensAt } : {});
     if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
     tokens.delete(b.stepUpToken);
     p.status = 'PENDING';

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, customerApi, paymentsApi, toApiError } from './client';
+import { ApiError, customerApi, paymentsApi, SESSION_CLOSED, sessionEvents, toApiError } from './client';
 import type { Home, PaymentRequest, PaymentStatus } from './types';
 
 /** A payment read this short a while ago is not read again when another screen opens it. The stream tells of a change meanwhile. */
@@ -37,23 +37,21 @@ export function useAccounts(enabled = true) {
 }
 
 export function useSignIn() {
-  const qc = useQueryClient();
   return useMutation<void, ApiError, { username: string; password: string }>({
     mutationFn: async (body) => {
       const { error, response } = await customerApi.POST('/v1/sessions', { body });
       if (!response.ok) throw toApiError(error, response.status);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.home }),
   });
 }
 
+/** The app drops everything of this customer when it hears that the session is closed, as for a session that ends by itself. */
 export function useSignOut() {
-  const qc = useQueryClient();
   return useMutation<void, ApiError>({
     mutationFn: async () => {
       await customerApi.DELETE('/v1/sessions/current');
     },
-    onSuccess: () => qc.resetQueries(),
+    onSuccess: () => void sessionEvents.dispatchEvent(new Event(SESSION_CLOSED)),
   });
 }
 

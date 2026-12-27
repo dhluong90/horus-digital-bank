@@ -5,6 +5,7 @@ import { receiptKey, type Receipt } from '../../api/activityApi';
 import { heldKey, useHeldPayments } from '../../api/heldApi';
 import type { Account } from '../../api/types';
 import { AppBar, Dock } from '../../components/Chrome';
+import { NoticeView } from '../../components/NoticeView';
 import { MoneyInline } from '../../components/Money';
 import { t } from '../../i18n';
 import { methodLabel } from '../activity/format';
@@ -16,11 +17,11 @@ import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { limitText } from './Waiting';
 
 /** The bank pushes every change; this only covers a stream that is down while the customer waits for an answer. */
-const READ_AGAIN_MS = 4000;
+const READ_AGAIN_MS = 15_000;
 /** The bank takes a code within seconds. If the payment still waits after this, the code was not taken and is asked for again. */
 const TAKEN_WITHIN_MS = 20_000;
 
-type Step = 'details' | 'confirm' | 'confirmed';
+type Step = 'details' | 'confirm' | 'confirmed' | 'phoneTooNew';
 
 /**
  * The details of a payment that waits for the customer's code (PENDING_AUTH), however the customer came back to it. It uses the same
@@ -31,6 +32,11 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone, onAg
   const p = receipt.payment;
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>('details');
+  const [opensAt, setOpensAt] = useState('');
+  const phoneTooNew = (at: string) => {
+    setOpensAt(at);
+    setStep('phoneTooNew');
+  };
   const listed = useHeldPayments().data?.toConfirm.find((x) => x.paymentId === p.paymentId);
   // What to ask for is on the payment itself: the plain sheet, or the one that shows what the approval covers.
   const auth = useQuery({ queryKey: ['payment-auth', p.paymentId], retry: false, queryFn: async () => (await fetchPayment(p.paymentId)).payment });
@@ -40,7 +46,9 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone, onAg
     void qc.invalidateQueries({ queryKey: heldKey });
   };
   // While an answer is awaited, and from the moment the list says that the time ran out.
-  const following = step !== 'details' || listed?.timedOut === true;
+  // Abroad the order's own screen follows the payment.
+  const ownScreen = step === 'confirm' && routeOfType(p.paymentType) !== null;
+  const following = !ownScreen && (step !== 'details' || listed?.timedOut === true);
   useEffect(() => {
     if (!following) return;
     if (listed?.timedOut) readAgain();
@@ -59,7 +67,7 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone, onAg
 
   if (step === 'confirm' && route && p.amount) {
     // Abroad the customer first sees the beneficiary as the bank holds it, and signs that.
-    return <Order paymentId={p.paymentId} route={route} debit={p.amount} onNewRate={onAgain} onTrack={onTrack} onExit={() => setStep('details')} />;
+    return <Order paymentId={p.paymentId} route={route} debit={p.amount} onNewRate={onAgain} onTrack={onTrack} onExit={() => setStep('details')} onPhoneTooNew={phoneTooNew} />;
   }
   if (step === 'confirm' && auth.data) {
     return (
@@ -77,7 +85,21 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone, onAg
           setStep('details');
           readAgain();
         }}
+        onPhoneTooNew={phoneTooNew}
         onCancel={() => setStep('details')}
+      />
+    );
+  }
+  if (step === 'phoneTooNew') {
+    // Nothing ended: the payment waits, and the phone it was started from can still confirm it.
+    const tooLate = opensAt !== '' && listed !== undefined && Date.parse(opensAt) > Date.parse(listed.confirmBy);
+    return (
+      <NoticeView
+        tone="wait"
+        title={t('phoneNew.title')}
+        body={opensAt ? t('phoneNew.from', { time: limitText(opensAt) }) : t('phoneNew.noTime')}
+        detail={tooLate ? t('phoneNew.other', { time: limitText(listed.confirmBy) }) : undefined}
+        primary={{ label: t('common.done'), onClick: onDone }}
       />
     );
   }

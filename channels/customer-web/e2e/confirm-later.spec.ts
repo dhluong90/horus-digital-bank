@@ -387,3 +387,25 @@ test('a payment from another account is listed under that account', async ({ pag
   await expect(banner(page, '75')).toBeVisible();
   await expect(banner(page, '50')).toHaveCount(0);
 });
+
+for (const [minutes, name] of [[240, 'after its time limit'], [10, 'before its time limit'], [0, 'at a time the bank does not tell']] as const) {
+  test(`this phone was set up too recently and can confirm ${name}: it says so, and the payment keeps waiting`, async ({ page, browser }) => {
+    await pay(page, '50');
+    await hook(page, '__release-hold');
+    const app = await device(browser);
+    await hook(page, `__phone-new?minutes=${minutes}`);
+    await banner(app).click();
+    await app.getByRole('button', { name: 'Confirm it’s you' }).click();
+    await enterCode(app);
+    await expect(app.getByRole('heading', { name: 'You cannot confirm on this phone yet' })).toBeVisible();
+    await expect(app.getByText(minutes ? /This phone can confirm payments from .*\d{1,2}:\d{2} [ap]m\./ : 'This phone cannot confirm payments yet.')).toBeVisible();
+    await expect(app.getByText(/To send this one, confirm by .* on the phone you started it from\./)).toHaveCount(minutes === 240 ? 1 : 0);
+    await expect(app.getByText(/new phone|security|risk|wrong|attempt/i)).toHaveCount(0);
+    await expect(app.getByRole('button', { name: 'Start again' })).toHaveCount(0);
+    await snap(app, `phone-${minutes}`);
+    await app.getByRole('button', { name: 'Done' }).click();
+    await app.getByRole('button', { name: 'Home', exact: true }).click();
+    await expect(banner(app)).toBeVisible();
+    await app.context().close();
+  });
+}
