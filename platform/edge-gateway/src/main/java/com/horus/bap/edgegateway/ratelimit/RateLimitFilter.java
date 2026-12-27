@@ -32,7 +32,7 @@ class RateLimitFilter implements GlobalFilter, Ordered {
 
     RateLimitFilter(@Value("${edge.rate-limit.commands-per-minute:10}") int commandsPerMinute,
                     @Value("${edge.rate-limit.queries-per-minute:60}") int queriesPerMinute,
-                    @Value("${edge.rate-limit.log-outs-per-minute:10}") int logOutsPerMinute) {
+                    @Value("${edge.rate-limit.log-outs-per-minute:60}") int logOutsPerMinute) {
         this.commandsPerMinute = commandsPerMinute;
         this.queriesPerMinute = queriesPerMinute;
         this.logOutsPerMinute = logOutsPerMinute;

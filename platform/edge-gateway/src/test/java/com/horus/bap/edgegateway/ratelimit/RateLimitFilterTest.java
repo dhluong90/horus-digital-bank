@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import java.net.InetSocketAddress;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
@@ -62,6 +65,14 @@ class RateLimitFilterTest {
 
         send(HttpMethod.GET, "/v1/home");
         assertEquals(3, passed.get(), "log-outs do not use up the read budget");
+    }
+
+    /** Many customers can share one address, and the app tries a failed log-out again. */
+    @Test
+    void sixtyLogOutsAMinutePassUnlessTheBankSetsAnotherNumber() throws Exception {
+        var environment = new StandardEnvironment();
+        new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yml")).forEach(environment.getPropertySources()::addLast);
+        assertEquals("60", environment.getProperty("edge.rate-limit.log-outs-per-minute"));
     }
 
     @Test
