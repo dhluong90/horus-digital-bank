@@ -10922,8 +10922,8 @@ components:
           format: date-time
           description: >-
             When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the
-            order is PENDING_REVIEW, and only for a service caller; a customer-scoped caller never gets it. After it, a step with
-            `onlyIfHeld` may end the hold.
+            order is PENDING_REVIEW, and only for a caller with `svc:payments.read`; no other caller gets it. After it, a step with
+            `onlyIfHeld` may end the hold, and `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`.
     PaymentOrderPageV2:
       type: object
       required:

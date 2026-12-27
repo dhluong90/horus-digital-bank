@@ -213,8 +213,8 @@ Every proposal, approval and rejection writes an append-only row in `pay_control
 ## Payments held for a check (#674, D-146)
 
 - **One end per hold.** When an order moves to `PENDING_REVIEW`, payments stores when the hold began and when it ends in `pay_held_payment`, by the database clock and `HELD_PAYMENT_EXPIRY_HOURS`, in the same transaction. A payment held before this release has no row; its end counts from the order's last change.
-- **Who reads it.** `GET /api/v2/payment-orders/{paymentId}` returns `holdEndsAt` while the order is held, to a service caller only. A customer-scoped caller never gets it. payment-process uses it and keeps no figure of its own.
-- **Ending a hold nobody decided.** payment-process sends `:block` with `onlyIfHeld: true` once `holdEndsAt` has passed. payments blocks the order only if it is still `PENDING_REVIEW` and its end has been reached by the database clock, otherwise `409 PAYMENT_STATE_CONFLICT`, so a decision that came first stands and a call that comes early changes nothing. The customer reads the normal refusal.
+- **Who reads it.** `GET /api/v2/payment-orders/{paymentId}` returns `holdEndsAt` while the order is held, only to a caller with `svc:payments.read`. No other caller gets it, `payments:read` included. payment-process uses it and keeps no figure of its own.
+- **Ending a hold nobody decided.** payment-process sends `:block` with `onlyIfHeld: true` once `holdEndsAt` has passed. payments blocks the order only if it is still `PENDING_REVIEW` and its end has been reached by the database clock, otherwise `409 PAYMENT_STATE_CONFLICT`, so a decision that came first stands and a call that comes early changes nothing. From that end on, `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`: the payment can no longer be let go. The customer reads the normal refusal.
 
 ## Decide a payment held for a check (#676, D-148, D-149)
 Two people decide an order in `PENDING_REVIEW`. There is no screen yet; operators use the API.

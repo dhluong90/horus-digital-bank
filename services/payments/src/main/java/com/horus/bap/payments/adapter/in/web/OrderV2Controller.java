@@ -125,8 +125,8 @@ class OrderV2Controller {
         OrderV2Dto dto = OrderV2Dto.of(view);
         HeldPaymentTimes times = holdTimes.getIfAvailable();
         PaymentOrderV2 o = view.order();
-        // The end of a hold for a check is for payment-process, never for a customer channel (D-120, D-137).
-        if (times != null && o.status() == OrderStateV2.PENDING_REVIEW && !CustomerAccess.customerScoped()) {
+        // The end of a hold for a check is for services: payments:read is also held by the customer apps (D-120, D-137).
+        if (times != null && o.status() == OrderStateV2.PENDING_REVIEW && CustomerAccess.serviceReader()) {
             return dto.withHoldEndsAt(times.holdOf(o.tenantId(), o.paymentId(), o.updatedAt()).endsAt());
         }
         return dto;

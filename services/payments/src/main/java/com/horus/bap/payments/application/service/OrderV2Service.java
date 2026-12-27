@@ -629,11 +629,18 @@ public class OrderV2Service implements OrderV2UseCase {
         if (t.onlyIfHeld() && order.status() != OrderStateV2.PENDING_REVIEW) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
         }
-        if (t.onlyIfHeld()) {
+        if (t.onlyIfHeld() || t.step() == Step.CLEAR_REVIEW) {
             var times = holdTimes.get();
-            // Without the hold times nothing can say the hold has ended, so the step is refused rather than taken early.
-            if (times == null || !times.ended(tenantId, paymentId, order.updatedAt())) {
+            // Without the hold times nothing can say whether the hold has ended, so neither step is taken.
+            if (times == null) {
+                throw conflict("The hold of order " + paymentId + " cannot be read.");
+            }
+            boolean ended = times.ended(tenantId, paymentId, order.updatedAt());
+            if (t.onlyIfHeld() && !ended) {
                 throw conflict("The hold of order " + paymentId + " has not ended.");
+            }
+            if (t.step() == Step.CLEAR_REVIEW && ended) {
+                throw conflict("The hold of order " + paymentId + " has ended.");
             }
         }
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
