@@ -302,12 +302,14 @@ async function api(req, res, url) {
     if (!key) return problem(res, 400, 'VALIDATION_FAILED', 'Bad request', 'Idempotency-Key is required.');
     const body = await readBody(req);
     if (!body.reason?.trim() || body.reason.length > 200) return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', 'The request is not valid.', [{ field: 'reason', message: 'reason is required' }]);
+    if (Object.keys(body).some((k) => !['paymentType', 'reason', 'lapseAfterSeconds'].includes(k))) return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', 'The request is not valid.', [{ field: 'body', message: 'has a field this request does not take' }]);
     const request = JSON.stringify([partyId, body.paymentType, body.reason, body.lapseAfterSeconds]);
     const before = replies.get(key);
     if (before) {
       if (before.request !== request) return problem(res, 422, 'IDEMPOTENCY_KEY_REUSE_MISMATCH', 'Key used before', 'This key was used for another request.');
       return json(res, 200, before.body, { ETag: '"1"', 'Idempotency-Replayed': 'true' });
     }
+    if (body.lapseAfterSeconds !== undefined && !(body.lapseAfterSeconds >= 1 && body.lapseAfterSeconds <= 86_400)) return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', 'The request is not valid.', [{ field: 'lapseAfterSeconds', message: 'must be between 1 and 86400' }]);
     if (!name && partyId !== CUSTOMER_DOWN) return problem(res, 422, 'CUSTOMER_NOT_FOUND', 'Unknown customer', missing);
     const inForce = (b) => b.partyId === partyId && ['PENDING_APPROVAL', 'APPROVED'].includes(b.status) && (!b.orderPaymentType || b.orderPaymentType === body.paymentType);
     if (S.blocks.some(inForce)) return problem(res, 409, 'BLOCK_ALREADY_IN_FORCE', 'Conflict', 'This customer is already blocked for this.');
@@ -380,6 +382,7 @@ async function api(req, res, url) {
     if (im !== `"${b.version}"`) return problem(res, 412, 'VERSION_CONFLICT', 'Out of date', 'Reload the block.');
     const body = await readBody(req);
     if (m[2] === 'approve' && b.createdBy === u.sub) return fourEyes(res);
+    if (m[2] === 'lift' && b.status === 'APPROVED' && b.createdBy === u.sub) return fourEyes(res); // the asker may lift only a waiting one
     if (m[2] === 'lift' && !body.reason?.trim()) return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', 'The request is not valid.', [{ field: 'reason', message: 'reason is required' }]);
     Object.assign(b, m[2] === 'approve' ? { status: 'APPROVED', approvedBy: u.sub, approvedByName: u.name, approvedAt: iso(Date.now()) } : { status: 'LIFTED', liftedBy: u.sub, liftedByName: u.name, liftedAt: iso(Date.now()), liftedReason: body.reason }, { version: b.version + 1 });
     return json(res, 200, b, { ETag: `"${b.version}"` });

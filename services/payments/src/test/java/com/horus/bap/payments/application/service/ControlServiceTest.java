@@ -3,6 +3,7 @@ package com.horus.bap.payments.application.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.ControlUseCase.ApproveBlock;
 import com.horus.bap.payments.application.port.in.ControlUseCase.CreateBlock;
 import com.horus.bap.payments.application.port.in.ControlUseCase.SetKillSwitch;
@@ -15,6 +16,7 @@ import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
 import com.horus.bap.payments.domain.model.PaymentOrder;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -28,6 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class ControlServiceTest {
+
+    private static final Duration LAPSE = Duration.ofHours(24);
 
     private static final class MutableClock extends Clock {
         private Instant now;
@@ -186,7 +190,7 @@ class ControlServiceTest {
         RecordingEvents events = new RecordingEvents();
         AtomicInteger seq = new AtomicInteger();
         ControlService service = new ControlService(store, events, clock, () -> String.format("%026d", seq.incrementAndGet()),
-            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()));
+            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()), LAPSE);
 
         PaymentBlock block = service.createBlock(new CreateBlock(
             "bank-a", "C-1001", "SG_P2P", "Suspected social engineering",
@@ -216,7 +220,7 @@ class ControlServiceTest {
         RecordingEvents events = new RecordingEvents();
         AtomicInteger seq = new AtomicInteger();
         ControlService service = new ControlService(store, events, clock, () -> String.format("%026d", seq.incrementAndGet()),
-            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()));
+            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()), LAPSE);
 
         service.setKillSwitch(new SetKillSwitch("bank-a", "C-1001", 0L, true, "Customer reported lost phone", "C-1001", "corr-1"));
         assertThat(service.evaluate("bank-a", "C-1001", "SG_P2P", "c1").reasonCode()).isEqualTo("DIGITAL_PAYMENTS_FROZEN");
@@ -224,9 +228,9 @@ class ControlServiceTest {
 
         PaymentBlock block = service.createBlock(new CreateBlock(
             "bank-a", "C-1002", null, "Compliance hold", clock.instant().plusSeconds(60), "op-maker", "corr-2"));
-        assertThatThrownBy(() -> service.approveBlock(new ApproveBlock("bank-a", block.blockId(), 1L, "op-maker", "corr-3")))
+        assertThatThrownBy(() -> service.approveBlock(new ApproveBlock("bank-a", block.blockId(), 1L, "op-maker", "corr-3", null, Set.of())))
             .isInstanceOf(FourEyesViolation.class);
-        PaymentBlock approved = service.approveBlock(new ApproveBlock("bank-a", block.blockId(), 1L, "op-checker", "corr-4"));
+        PaymentBlock approved = service.approveBlock(new ApproveBlock("bank-a", block.blockId(), 1L, "op-checker", "corr-4", null, Set.of()));
         assertThat(approved.status()).isEqualTo(BlockStatus.APPROVED);
 
         clock.advanceSeconds(120);
@@ -240,14 +244,45 @@ class ControlServiceTest {
         Instant database = Instant.parse("2026-11-29T01:00:00Z");
         // This replica runs an hour ahead; the block does not.
         ControlService service = new ControlService(new InMemoryControlStore(new MutableClock(database)), new RecordingEvents(),
-            new MutableClock(database.plusSeconds(3600)), () -> "1", new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()));
+            new MutableClock(database.plusSeconds(3600)), () -> "1", new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()), LAPSE);
 
         assertThat(service.createBlock(new CreateBlock("bank-a", "C-1001", null, "Lost phone", null, "op-maker", "c-1", null, null, 600L))
             .expiresAt()).isEqualTo(database.plusSeconds(600));
         assertThat(service.createBlock(new CreateBlock("bank-a", "C-1001", null, "Lost phone", database.plusSeconds(600), "op-maker", "c-2"))
             .createdAt()).isEqualTo(database);
-        Instant late = database.plus(PaymentBlock.MAX_LAPSE).plusSeconds(1);
-        assertThatThrownBy(() -> service.createBlock(new CreateBlock("bank-a", "C-1001", null, "Lost phone", late, "op-maker", "c-3")))
-            .isInstanceOf(IllegalArgumentException.class);
+        for (Instant end : List.of(database, database.minusSeconds(1), database.plus(LAPSE).plusSeconds(1))) {
+            assertThatThrownBy(() -> service.createBlock(new CreateBlock("bank-a", "C-1001", null, "Lost phone", end, "op-maker", "c-3")))
+                .isInstanceOf(ProblemException.class);
+        }
+    }
+
+    @Test
+    void theBanksOwnTimeIsTheEndOfABlockThatAsksForNoneAndTheLongestOneMayAskFor() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-29T01:00:00Z"));
+        for (int hours : List.of(24, 72)) {
+            Duration lapse = Duration.ofHours(hours);
+            ControlService service = new ControlService(new InMemoryControlStore(clock), new RecordingEvents(), clock, () -> "1",
+                new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()), lapse);
+            assertThat(service.createBlock(asks(null)).expiresAt()).isEqualTo(clock.instant().plus(lapse));
+            assertThat(service.createBlock(asks(lapse.toSeconds())).expiresAt()).isEqualTo(clock.instant().plus(lapse));
+            for (long seconds : new long[] {0, -1, lapse.toSeconds() + 1, Long.MAX_VALUE}) {
+                assertThatThrownBy(() -> service.createBlock(asks(seconds))).isInstanceOf(ProblemException.class);
+            }
+        }
+    }
+
+    private static CreateBlock asks(Long lapseAfterSeconds) {
+        return new CreateBlock("bank-a", "C-1001", null, "Lost phone", null, "op-maker", "c-1", null, null, lapseAfterSeconds);
+    }
+
+    @Test
+    void aBlockWithoutACustomerIsRefusedInTheServiceToo() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-29T01:00:00Z"));
+        ControlService service = new ControlService(new InMemoryControlStore(clock), new RecordingEvents(), clock, () -> "1",
+            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()), LAPSE);
+        for (String nobody : new String[] {null, "", "  "}) {
+            assertThatThrownBy(() -> service.createBlock(new CreateBlock("bank-a", nobody, null, "Hub incident", null, "op-maker", "c-1", null,
+                null, null))).isInstanceOf(ProblemException.class);
+        }
     }
 }

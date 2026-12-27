@@ -22,12 +22,14 @@ import com.horus.bap.payments.application.port.in.ControlUseCase.ApproveBlock;
 import com.horus.bap.payments.application.port.in.ControlUseCase.CreateBlock;
 import com.horus.bap.payments.application.port.in.ControlUseCase.LiftBlock;
 import com.horus.bap.payments.application.port.in.ControlUseCase.SetKillSwitch;
+import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.BlockStatus;
 import com.horus.bap.payments.domain.model.ControlEvaluation;
 import com.horus.bap.payments.domain.model.CustomerLookup;
 import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.http.ResponseEntity;
@@ -50,8 +52,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 class ControlController {
 
-    private static final long DEFAULT_LAPSE_SECONDS = 86_400L;
-    private static final long MAX_LAPSE_SECONDS = PaymentBlock.MAX_LAPSE.toSeconds();
     /** The limits of the contract: {@code reason} of a block and of a lift, and {@code CustomerNumber}. */
     private static final int MAX_REASON = 200;
     private static final Pattern CUSTOMER_NUMBER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
@@ -66,12 +66,15 @@ class ControlController {
     private final BlockCustomerUseCase blockCustomers;
     private final IdempotentExecutor idempotent;
     private final TransactionTemplate tx;
+    private final M4Properties.Recall recall;
 
-    ControlController(ControlUseCase controls, BlockCustomerUseCase blockCustomers, IdempotentExecutor idempotent, TransactionTemplate tx) {
+    ControlController(ControlUseCase controls, BlockCustomerUseCase blockCustomers, IdempotentExecutor idempotent, TransactionTemplate tx,
+                      M4Properties.Recall recall) {
         this.controls = controls;
         this.blockCustomers = blockCustomers;
         this.idempotent = idempotent;
         this.tx = tx;
+        this.recall = recall;
     }
 
     @GetMapping("/payment-controls/{partyId}")
@@ -152,7 +155,7 @@ class ControlController {
     ) {
         requireCustomerNumber(partyId);
         String reason = requireReason(body == null ? null : body.reason());
-        long lapse = lapseSeconds(body.lapseAfterSeconds());
+        refuseUnknown(body.unknown());
         Caller caller = Caller.current();
         String actor = actorOf(caller);
         // Read before the transaction, judged inside it: no HTTP while a connection is held, and a replay gives the first answer.
@@ -164,7 +167,7 @@ class ControlController {
                     throw ProblemException.unprocessable("CUSTOMER_NOT_FOUND", "Unknown customer", NO_CUSTOMER);
                 }
                 return dto(controls.blockCustomer(new CreateBlock(caller.tenantId(), partyId, body.paymentType(), reason,
-                    null, actor, Correlation.current(), operatorName(), customer.nameMasked(), lapse)));
+                    null, actor, Correlation.current(), operatorName(), customer.nameMasked(), body.lapseAfterSeconds())));
             });
         return answer(res);
     }
@@ -176,13 +179,15 @@ class ControlController {
         @RequestBody CreateBlockRequest body
     ) {
         String reason = requireReason(body == null ? null : body.reason());
-        long lapse = body.expiresAt() == null ? lapseSeconds(body.lapseAfterSeconds()) : 0;
+        refuseUnknown(body.unknown());
+        requireCustomerNumber(body.partyId());
         Caller caller = Caller.current();
         String actor = actorOf(caller);
         String request = blockRequest("createBlock", body.partyId(), body.paymentType(), body.lapseAfterSeconds(), body.expiresAt(), reason);
         Result<BlockDto> res = idempotent.execute(caller.tenantId(), "createBlock", key, request, 201, BlockDto.class,
             () -> dto(controls.createBlock(new CreateBlock(caller.tenantId(), body.partyId(), body.paymentType(), reason,
-                body.expiresAt(), actor, Correlation.current(), operatorName(), null, lapse))));
+                body.expiresAt(), actor, Correlation.current(), operatorName(), null,
+                body.lapseAfterSeconds()))));
         return answer(res);
     }
 
@@ -216,7 +221,8 @@ class ControlController {
         Result<BlockDto> res = idempotent.execute(caller.tenantId(), "approveBlock", key,
             "approve|" + blockId + "|" + expectedVersion, 200, BlockDto.class,
             () -> dto(controls.approveBlock(
-                new ApproveBlock(caller.tenantId(), blockId, expectedVersion, actor, Correlation.current(), operatorName()))));
+                new ApproveBlock(caller.tenantId(), blockId, expectedVersion, actor, Correlation.current(), operatorName(),
+                    LinkedCustomers.of(recall)))));
         return answer(res);
     }
 
@@ -236,7 +242,8 @@ class ControlController {
         Result<BlockDto> res = idempotent.execute(caller.tenantId(), "liftBlock", key,
             "lift|" + blockId + "|" + expectedVersion + "|" + reason, 200, BlockDto.class,
             () -> dto(controls.liftBlock(
-                new LiftBlock(caller.tenantId(), blockId, expectedVersion, reason, actor, Correlation.current(), operatorName()))));
+                new LiftBlock(caller.tenantId(), blockId, expectedVersion, reason, actor, Correlation.current(), operatorName(),
+                    LinkedCustomers.of(recall)))));
         return answer(res);
     }
 
@@ -252,14 +259,6 @@ class ControlController {
         String tenantId = Caller.current().tenantId();
         return new ControlAuditListDto(
             controls.listAudit(tenantId, partyId, limit).stream().map(ControlAuditDto::of).toList());
-    }
-
-    private static long lapseSeconds(Long asked) {
-        long seconds = asked != null ? asked : DEFAULT_LAPSE_SECONDS;
-        if (seconds <= 0 || seconds > MAX_LAPSE_SECONDS) {
-            throw ProblemException.validation("lapseAfterSeconds", "must be between 1 and " + MAX_LAPSE_SECONDS);
-        }
-        return seconds;
     }
 
     /** What the client sent and nothing else: a lapse time worked out from the clock would make every repeat a different request. */
@@ -280,8 +279,15 @@ class ControlController {
         return clean;
     }
 
+    /** A misspelled field would otherwise be dropped, and the block would not be the one that was meant. */
+    private static void refuseUnknown(Map<String, Object> unknown) {
+        if (unknown != null && !unknown.isEmpty()) {
+            throw ProblemException.validation("body", "has a field this request does not take");
+        }
+    }
+
     private static void requireCustomerNumber(String partyId) {
-        if (!CUSTOMER_NUMBER.matcher(partyId).matches()) {
+        if (partyId == null || !CUSTOMER_NUMBER.matcher(partyId).matches()) {
             throw ProblemException.validation("partyId", "is not a customer number");
         }
     }

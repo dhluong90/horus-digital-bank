@@ -83,8 +83,8 @@ class PaymentsConfig {
 
     @Bean
     ControlUseCase controlUseCase(ControlStore store, EventPublisher events, Clock clock,
-                                  com.horus.bap.payments.application.service.SwitchTypes types) {
-        return new ControlService(store, events, clock, Ulid::next, types);
+                                  com.horus.bap.payments.application.service.SwitchTypes types, BlockProperties blocks) {
+        return new ControlService(store, events, clock, Ulid::next, types, blocks.lapse());
     }
 
     @Bean

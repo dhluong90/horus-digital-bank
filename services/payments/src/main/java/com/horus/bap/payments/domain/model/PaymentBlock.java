@@ -27,8 +27,7 @@ public record PaymentBlock(
     BlockNames names
 ) {
 
-    /** The longest a block runs without approval, however its end time is given. The contract states it as {@code lapseAfterSeconds}. */
-    public static final Duration MAX_LAPSE = Duration.ofDays(30);
+    private static final Duration SAME_END = Duration.ofMinutes(1);
 
     public PaymentBlock {
         if (tenantId == null || tenantId.isBlank()) {
@@ -59,8 +58,8 @@ public record PaymentBlock(
         Instant now,
         Instant expiresAt
     ) {
-        if (!expiresAt.isAfter(now) || expiresAt.isAfter(now.plus(MAX_LAPSE))) {
-            throw new IllegalArgumentException("a block must end later than now and within " + MAX_LAPSE.toDays() + " days");
+        if (!expiresAt.isAfter(now)) {
+            throw new IllegalArgumentException("expiresAt must be after creation time");
         }
         return new PaymentBlock(
             tenantId,
@@ -94,9 +93,14 @@ public record PaymentBlock(
             liftedBy, liftedAt, liftedReason, version, next);
     }
 
-    /** @return true when this block already stops everything a new block of the customer on this type (null: every type) would stop */
-    public boolean alreadyStops(String targetPartyId, String targetPaymentType, Instant now) {
-        return isEffectiveAt(now) && targetPartyId.equals(partyId) && (paymentType == null || paymentType.equals(targetPaymentType));
+    /**
+     * @return true when this block already stops everything a new block of the customer on this type (null: every type) would stop, for as
+     *     long. A block still waiting for approval counts only if it ends no earlier than the new one, give or take a minute: the same
+     *     request sent twice ends a moment later the second time. An approved block always counts
+     */
+    public boolean alreadyStops(String targetPartyId, String targetPaymentType, Instant targetEnd, Instant now) {
+        return isEffectiveAt(now) && targetPartyId.equals(partyId) && (paymentType == null || paymentType.equals(targetPaymentType))
+            && (status == BlockStatus.APPROVED || !expiresAt.isBefore(targetEnd.minus(SAME_END)));
     }
 
     public boolean appliesTo(String targetPartyId, String targetPaymentType) {

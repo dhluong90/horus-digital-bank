@@ -302,6 +302,8 @@ services:
       # features.customerLimits and customerLimits.raiseWaitHours of profiles/bank-a/profile.yaml (D-104, #300).
       PAYMENTS_CUSTOMER_LIMITS_ENABLED: "true"
       PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT: PT24H
+      # operatorBlocks.lapseHours of profiles/bank-a/profile.yaml (D-151, #666).
+      PAYMENTS_BLOCK_LAPSE: PT24H
       # features.recalls of profiles/bank-a/profile.yaml (ADR-0013): off refuses new recall requests; open cases still drain.
       PAYMENTS_RECALL_ENABLED: "true"
       # The overseas creditor-binding keys (ADR-0014): a mounted file, never a value here. DEV keys from tools/gen-dev-creditor-keys.sh

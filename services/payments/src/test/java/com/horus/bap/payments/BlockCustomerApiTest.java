@@ -83,8 +83,18 @@ class BlockCustomerApiTest {
     @MockitoBean CustomerDirectory customers;
 
     static RequestPostProcessor person(String tenant, String subject, String name, String role) {
-        return jwt().jwt(j -> j.claim("tenant_id", tenant).subject(subject).claim("azp", "payments-operator").claim("name", name)
-                .claim("preferred_username", subject).claim("realm_access", Map.of("roles", List.of("payments-operator", role))))
+        return person(tenant, subject, name, role, List.of("NONE"));
+    }
+
+    /** {@code linked}: the customer numbers this person holds as a customer; {@code null} for a token that does not say. */
+    static RequestPostProcessor person(String tenant, String subject, String name, String role, List<String> linked) {
+        return jwt().jwt(j -> {
+            j.claim("tenant_id", tenant).subject(subject).claim("azp", "payments-operator").claim("name", name)
+                .claim("preferred_username", subject).claim("realm_access", Map.of("roles", List.of("payments-operator", role)));
+            if (linked != null) {
+                j.claim("linked_customer_id", linked);
+            }
+        })
             .authorities(new SimpleGrantedAuthority("SCOPE_payments:operator"));
     }
 
@@ -248,6 +258,39 @@ class BlockCustomerApiTest {
     }
 
     @Test
+    void aWaitingBlockThatEndsSoonerDoesNotRefuseItsReplacementButAnApprovedOneAlwaysDoes() throws Exception {
+        String brief = idOf(block(AISHA, "C-1001", "k-1", "{\"reason\":\"Scam alert\",\"lapseAfterSeconds\":60}").andExpect(status().isCreated()));
+        block(AISHA, "C-1001", "k-2", asks(null)).andExpect(status().isCreated());
+        // The long one covers a shorter request.
+        block(AISHA, "C-1001", "k-3", "{\"reason\":\"Scam alert\",\"lapseAfterSeconds\":600}").andExpect(status().isConflict());
+        assertThat(rows("pay_payment_block")).isEqualTo(2);
+
+        String approved = idOf(block(AISHA, "C-1002", "k-4", "{\"reason\":\"Scam alert\",\"lapseAfterSeconds\":60}")
+            .andExpect(status().isCreated()));
+        decide(DANIEL, approved, "approve", 1, "a-1", null).andExpect(status().isOk());
+        block(AISHA, "C-1002", "k-5", asks(null)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("BLOCK_ALREADY_IN_FORCE"));
+        assertThat(brief).isNotEqualTo(approved);
+    }
+
+    /** Blocks saved before the 24-hour limit keep their end time, and one on every customer can still be decided. */
+    @Test
+    void aBlockFromAnEarlierReleaseKeepsItsEndAndIsReadApprovedAndLifted() throws Exception {
+        for (String partyId : new String[] {null, "C-1001"}) {
+            String id = partyId == null ? "blk_all" : "blk_one";
+            jdbc.sql("INSERT INTO pay_payment_block (tenant_id, block_id, party_id, status, reason, created_by, created_at, expires_at) "
+                + "VALUES ('bank-a', ?, ?, 'PENDING_APPROVAL', 'Hub incident', 'op-aisha', now() - interval '2 days', now() + interval '20 days')")
+                .params(java.util.Arrays.asList(id, partyId)).update();
+            mvc.perform(get(BLOCKS + "/" + id).with(DANIEL)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
+            decide(DANIEL, id, "approve", 1, "a-" + id, null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+            assertThat(jdbc.sql("SELECT expires_at > now() + interval '19 days' FROM pay_payment_block WHERE block_id = ?").param(id)
+                .query(Boolean.class).single()).isTrue();
+            decide(DANIEL, id, "lift", 2, "l-" + id, "{\"reason\":\"Hub is back\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("LIFTED"));
+        }
+    }
+
+    @Test
     void twoRequestsAtOnceForTheSameCustomerMakeOneBlock() throws Exception {
         List<CompletableFuture<Integer>> calls = List.of("p-1", "p-2", "p-3", "p-4").stream().map(k -> CompletableFuture.supplyAsync(() -> {
             try {
@@ -315,22 +358,20 @@ class BlockCustomerApiTest {
             .containsExactly("bank-a", "bank-b");
     }
 
-    /** One limit for both ways to give the end time, on both routes: later than now and at most 30 days away. */
+    /** One limit for both ways to give the end time, on both routes: later than now and at most the bank's 24 hours away. */
     @Test
-    void theEndTimeOfABlockIsLaterThanNowAndAtMostThirtyDaysAway() throws Exception {
+    void theEndTimeOfABlockIsLaterThanNowAndAtMostTwentyFourHoursAway() throws Exception {
         java.time.Instant now = jdbc.sql("SELECT clock_timestamp()").query(java.sql.Timestamp.class).single().toInstant();
-        long limit = java.time.Duration.ofDays(30).toSeconds();
+        long limit = java.time.Duration.ofHours(24).toSeconds();
         List<String> refused = List.of("\"lapseAfterSeconds\":0", "\"lapseAfterSeconds\":-1", "\"lapseAfterSeconds\":" + (limit + 1),
             "\"expiresAt\":\"" + now.minusSeconds(1) + "\"", "\"expiresAt\":\"" + now.plusSeconds(limit + 600) + "\"",
             "\"expiresAt\":\"2099-01-01T00:00:00Z\"");
         int n = 0;
         for (String end : refused) {
             // A value outside the contract's own bounds is sent on purpose, so the contract check of the request is left out.
-            for (String partyId : List.of("", "\"partyId\":\"C-1001\",")) {
-                mvc.perform(post(BLOCKS).with(AISHA).header("Idempotency-Key", "old-" + n++).contentType(MediaType.APPLICATION_JSON)
-                    .content("{" + partyId + "\"reason\":\"Scam alert\"," + end + "}")).andExpect(status().isUnprocessableEntity())
-                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-            }
+            mvc.perform(post(BLOCKS).with(AISHA).header("Idempotency-Key", "old-" + n++).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"partyId\":\"C-1001\",\"reason\":\"Scam alert\"," + end + "}")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
             if (end.contains("lapse")) {
                 mvc.perform(post(BLOCKS + "/customers/C-1001:block").with(AISHA).header("Idempotency-Key", "new-" + n++)
                     .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Scam alert\"," + end + "}"))
@@ -339,15 +380,113 @@ class BlockCustomerApiTest {
         }
         assertThat(rows("pay_payment_block")).isZero();
 
-        // The longest time is allowed both ways, and the customer route has no end time to send: it takes its 24 hours.
+        // Nothing asked for is the bank's 24 hours. The longest time is allowed both ways, and the customer route has no field for an end time.
         old("ok-1", "{\"partyId\":\"C-1002\",\"reason\":\"Scam alert\",\"lapseAfterSeconds\":" + limit + "}").andExpect(status().isCreated());
         old("ok-2", "{\"partyId\":\"C-1002\",\"reason\":\"Scam alert\",\"expiresAt\":\"" + now.plusSeconds(limit) + "\"}")
             .andExpect(status().isCreated());
         block(AISHA, "C-1001", "ok-3", "{\"paymentType\":\"SG_P2P\",\"reason\":\"Scam alert\",\"lapseAfterSeconds\":" + limit + "}")
             .andExpect(status().isCreated());
+        old("ok-5", "{\"partyId\":\"C-1002\",\"reason\":\"Scam alert\"}").andExpect(status().isCreated());
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_payment_block WHERE expires_at = created_at + interval '24 hours'").query(Integer.class)
+            .single()).isEqualTo(3);
         mvc.perform(post(BLOCKS + "/customers/C-1001:block").with(AISHA).header("Idempotency-Key", "ok-4").contentType(MediaType.APPLICATION_JSON)
-            .content("{\"paymentType\":\"SG_FAST_ACCOUNT\",\"reason\":\"Scam alert\",\"expiresAt\":\"2099-01-01T00:00:00Z\"}"));
-        assertThat(jdbc.sql("SELECT count(*) FROM pay_payment_block WHERE expires_at > created_at + interval '30 days'").query(Integer.class)
+            .content("{\"paymentType\":\"SG_FAST_ACCOUNT\",\"reason\":\"Scam alert\",\"expiresAt\":\"2099-01-01T00:00:00Z\"}"))
+            .andExpect(status().isUnprocessableEntity());
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_payment_block WHERE expires_at > created_at + interval '24 hours'").query(Integer.class)
             .single()).isZero();
+    }
+
+    /** Stopping everyone is the two-person switch. A block names one customer; one left out, blank or misspelled blocks nobody. */
+    @Test
+    void aBlockWithoutOneCustomerIsRefusedAndNothingIsSaved() throws Exception {
+        List<String> refused = List.of("", "\"partyId\":\"\",", "\"partyId\":\"  \",", "\"partyId\":null,", "\"partyID\":\"C-1001\",",
+            "\"partyId\":\"C 1001\",", "\"partyId\":\"*\",", "\"everyCustomer\":true,", "\"partyId\":\"C-1001\",\"payment_type\":\"SG_P2P\",");
+        int n = 0;
+        for (String who : refused) {
+            mvc.perform(post(BLOCKS).with(AISHA).header("Idempotency-Key", "no-" + n++).contentType(MediaType.APPLICATION_JSON)
+                .content("{" + who + "\"reason\":\"Scam alert\"}")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+        mvc.perform(post(BLOCKS + "/customers/C-1001:block").with(AISHA).header("Idempotency-Key", "no-x").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"reason\":\"Scam alert\",\"payment_type\":\"SG_P2P\"}")).andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        assertThat(rows("pay_payment_block")).isZero();
+        assertThat(rows("pay_outbox")).isZero();
+    }
+
+    @Test
+    void aBlockOfEveryCustomerFromAnEarlierReleaseIsListedAndLifted() throws Exception {
+        jdbc.sql("INSERT INTO pay_payment_block (tenant_id, block_id, status, reason, created_by, created_at, expires_at, approved_by, "
+            + "approved_at, version) VALUES ('bank-a', 'blk_all', 'APPROVED', 'Hub incident', 'op-aisha', now(), now() + interval '1 day', "
+            + "'op-x', now(), 2)").update();
+        mvc.perform(get(BLOCKS).with(DANIEL)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+            .andExpect(jsonPath("$.data[0].blockId").value("blk_all")).andExpect(jsonPath("$.data[0].partyId").doesNotExist());
+        decide(DANIEL, "blk_all", "lift", 2, "l-1", "{\"reason\":\"Hub is back\"}").andExpect(status().isOk())
+            .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("LIFTED"));
+    }
+
+    @Test
+    void theCheckerWhoAskedLiftsAWaitingBlockButNotAnApprovedOne() throws Exception {
+        String reason = "{\"reason\":\"Customer verified\"}";
+        RequestPostProcessor second = person("bank-a", "op-second", "Second Checker", "payments-ops-checker");
+        String waiting = idOf(asksAsChecker("w-1", "C-1002").andExpect(status().isCreated()));
+        decide(DANIEL, waiting, "lift", 1, "l-1", reason).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LIFTED"));
+
+        String approved = idOf(asksAsChecker("w-2", "C-1002").andExpect(status().isCreated()));
+        decide(second, approved, "approve", 1, "a-2", null).andExpect(status().isOk());
+        decide(DANIEL, approved, "lift", 2, "l-2", reason).andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+            .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        assertThat(jdbc.sql("SELECT status FROM pay_payment_block WHERE block_id = ?").param(approved).query(String.class).single())
+            .isEqualTo("APPROVED");
+        // The approver may.
+        decide(second, approved, "lift", 2, "l-3", reason).andExpect(status().isOk()).andExpect(jsonPath("$.liftedByName").value("Second Checker"));
+    }
+
+    private ResultActions asksAsChecker(String key, String partyId) throws Exception {
+        return mvc.perform(post(BLOCKS).with(DANIEL).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"partyId\":\"" + partyId + "\",\"reason\":\"Scam alert\"}"));
+    }
+
+    @Test
+    void nobodyApprovesOrLiftsABlockOnTheirOwnAccount() throws Exception {
+        String id = idOf(block(AISHA, "C-1001", "k-1", asks(null)).andExpect(status().isCreated()));
+        String checker = "payments-ops-checker";
+        RequestPostProcessor isTheCustomer = person("bank-a", "op-self", "Own Account", checker, List.of("C-1001"));
+        List<RequestPostProcessor> doNotSay = List.of(person("bank-a", "op-old", "No Claim", checker, null),
+            person("bank-a", "op-old", "Empty Claim", checker, List.of()));
+        for (String op : List.of("approve", "lift")) {
+            String body = op.equals("lift") ? "{\"reason\":\"Customer verified\"}" : null;
+            decide(isTheCustomer, id, op, 1, "s-" + op, body).andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+            for (RequestPostProcessor who : doNotSay) {
+                decide(who, id, op, 1, "n-" + op, body).andExpect(status().isForbidden()).andExpect(openApi().isValid(SPEC))
+                    .andExpect(jsonPath("$.code").value("FOUR_EYES_IDENTITY_UNKNOWN"));
+            }
+        }
+        assertThat(jdbc.sql("SELECT status FROM pay_payment_block").query(String.class).single()).isEqualTo("PENDING_APPROVAL");
+
+        // A checker who banks here under another number is a different person from this customer.
+        RequestPostProcessor other = person("bank-a", "op-other-customer", "Lee Hui Min", checker, List.of("C-5555"));
+        decide(other, id, "approve", 1, "o-1", null).andExpect(status().isOk());
+        decide(other, id, "lift", 2, "o-2", "{\"reason\":\"Customer verified\"}").andExpect(status().isOk());
+    }
+
+    @Test
+    void theControlsOfACustomerDoNotCarryWhatStaffWroteOrWhoTheyAre() throws Exception {
+        String id = idOf(block(AISHA, "C-1001", "k-1", asks("SG_P2P")).andExpect(status().isCreated()));
+        decide(DANIEL, id, "approve", 1, "a-1", null).andExpect(status().isOk());
+
+        String controls = "/api/v1/payment-controls/C-1001";
+        String read = mvc.perform(get(controls).with(OperatorTokens.service("bank-a"))).andExpect(status().isOk())
+            .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.blocked").value(true)).andExpect(jsonPath("$.reasonCode").value("PAYMENT_BLOCKED"))
+            .andExpect(jsonPath("$.activeBlocks[0].orderPaymentType").value("SG_P2P")).andExpect(jsonPath("$.activeBlocks[0].reason").value(""))
+            .andReturn().getResponse().getContentAsString();
+        String asked = mvc.perform(post(controls + ":evaluate").with(OperatorTokens.service("bank-a")).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"paymentType\":\"SG_P2P\"}")).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_BLOCKED"))
+            .andReturn().getResponse().getContentAsString();
+        for (String answer : List.of(read, asked)) {
+            assertThat(answer).doesNotContain("Scam alert").doesNotContain("Aisha").doesNotContain("Daniel").doesNotContain("op-")
+                .doesNotContain("Tan W");
+        }
     }
 }
