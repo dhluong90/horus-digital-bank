@@ -302,8 +302,8 @@ public class HeldPaymentService implements HeldPaymentUseCase {
 
     /** True only when a release would be refused: a check that is renewed after the release (#701) has no end here. */
     private boolean nameCheckEnded(NameCheck c, Instant now) {
-        boolean renewed = NameCheckRenewal.couldRenew(policy, c.paymentType(), c.creditorKind(), c.partyId(), c.lookup()) && c.lookup().comparable();
-        return !renewed && !now.isBefore(c.lookup().expiresAt());
+        boolean renewed = NameCheckRenewal.couldRenew(policy, c.paymentType(), c.creditorKind(), c.partyId(), c.lookup());
+        return renewed ? !c.lookup().comparable() : !now.isBefore(c.lookup().expiresAt());
     }
 
     private static ProblemException notFound(String decisionId) {

@@ -163,7 +163,7 @@ export interface paths {
          *     A new order is refused with `422 PAYMENT_TYPE_SUSPENDED` while an operator has the payment type switched off, `422 DIGITAL_PAYMENTS_FROZEN`
          *     while the customer froze payments, and `422 PAYMENT_BLOCKED` while an operator block applies (#305). The refusal fails closed: when the
          *     controls cannot be read the answer is `503 PAYMENT_CONTROLS_UNAVAILABLE` and no order exists. An order that already exists is never
-         *     changed by a switch or a block.
+         *     changed by a switch or a block, except a PayNow order that was let go after it was held: it is checked again just before it is sent.
          */
         post: operations["createPaymentOrderV2"];
         delete?: never;
@@ -1518,6 +1518,26 @@ export interface paths {
          * @description Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the full name. The customer is only ever shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the name), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
          */
         get: operations["getProxyLookupRegisteredName"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proxy-lookups/{lookupId}/payee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the payee of a proxy lookup as the customer gave it (service use)
+         * @description Returns the PayNow kind (`scheme`, `MOBILE`, `NRIC` or `UEN`) and the value of the lookup in full, so the bank's fraud assessment can score the payee as it is. The customer is only ever shown the masked value; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The value is personal data and is never logged. 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the value), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId` and `status` let the caller check that the lookup is its order's own and confirmed before it uses the value.
+         */
+        get: operations["getProxyLookupPayee"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7875,6 +7895,52 @@ export interface operations {
                         /** Format: date-time */
                         expiresAt?: string;
                         registeredName?: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getProxyLookupPayee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Proxy lookup id, pxl_-prefixed ULID. */
+                lookupId: components["parameters"]["LookupId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payee of the lookup. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`; the body is personal data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        lookupId: string;
+                        tenantId: string;
+                        partyId: string | null;
+                        /** @enum {string} */
+                        status: "PENDING" | "CONFIRMED" | "EXPIRED";
+                        /**
+                         * @description The kind of proxy, as the fraud adapter names a payee scheme.
+                         * @example MOBILE
+                         */
+                        scheme: string;
+                        /** @description The proxy as the customer gave it. */
+                        value: string;
+                        bankCode?: string | null;
                     };
                 };
             };

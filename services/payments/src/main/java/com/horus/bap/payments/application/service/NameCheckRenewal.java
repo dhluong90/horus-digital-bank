@@ -45,7 +45,12 @@ public class NameCheckRenewal {
         NEW_CHECK_ENDED,
         /** The one renewal was made before and has ended; there is no second one. */
         RENEWAL_ENDED,
-        /** The stored check changed between the read and the claim. */
+        /** The bank or the customer stopped payments while the hub was asked. */
+        PAYMENTS_STOPPED,
+        /**
+         * The stored check changed between the read and the claim. Of two calls with different keys the second can end here when the hub said
+         * that the first sent nothing; that is safe, and the process uses one key.
+         */
         CHECK_CHANGED
     }
 
@@ -72,6 +77,11 @@ public class NameCheckRenewal {
     public record Asked(ProxyLookup read, Reason refusal, boolean reuse, String newReference, Instant newEnd) {
         private static Asked refused(ProxyLookup read, Reason why) {
             return new Asked(read, why, false, null, null);
+        }
+
+        /** The same answer, refused because payments are stopped now; an earlier refusal keeps its reason. */
+        Asked stopped() {
+            return refusal != null ? this : new Asked(read, Reason.PAYMENTS_STOPPED, reuse, newReference, newEnd);
         }
     }
 

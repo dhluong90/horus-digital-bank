@@ -196,7 +196,7 @@ class NameCheckRenewalTest {
     }
 
     @ParameterizedTest
-    @CsvSource(value = {"NULL", "TAN W** M***"}, nullValues = "NULL")
+    @CsvSource(value = {"NULL", "TAN W** M***", "tan  w** m***"}, nullValues = "NULL")
     void aCheckWithoutAFullNameIsRefusedWithoutAskingTheHub(String name) {
         lookups.insert(lookup("PAYNOW_MOBILE", ProxyLookupStatus.CONFIRMED, "HUB-OLD", null, name, OLD_END));
 
@@ -248,6 +248,23 @@ class NameCheckRenewalTest {
         hub.answer(new PaymentHub.ProxyFound("HUB-NEW", "TAN W** M***", "DBSSSGSG", T0, "Tan Wei Ming"));
 
         assertRefused(submit("s1"), Reason.NEW_CHECK_ENDED);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"TAN WXX MXXX, TAN WXX MXXX", "Tan W\u2022\u2022 M\u2022\u2022\u2022, TAN  W\u2022\u2022 M\u2022\u2022\u2022"})
+    void aNameThatIsTheMaskedNameIsNoFullNameWhateverHidesIt(String registered, String masked) {
+        assertThat(ProxyLookup.comparable(registered, "DBSSSGSG", masked)).isFalse();
+        assertThat(ProxyLookup.comparable("Tan Wei Ming", "DBSSSGSG", masked)).isTrue();
+    }
+
+    @Test
+    void theServiceDoesNotStartWhenARenewalCanOutlastTheProcess() {
+        var defaults = new com.horus.bap.payments.config.ProxyLookupProperties.Renewal(Duration.ofSeconds(6), Duration.ofSeconds(2));
+        defaults.requireAnswerInTime(Duration.ofSeconds(2), Duration.ofSeconds(8)); // 16 seconds
+        defaults.requireAnswerInTime(Duration.ofSeconds(2), Duration.ofSeconds(10)); // 18 seconds, the most
+        var longest = new com.horus.bap.payments.config.ProxyLookupProperties.Renewal(Duration.ofSeconds(10), Duration.ofSeconds(2));
+        assertThatThrownBy(() -> longest.requireAnswerInTime(Duration.ofSeconds(2), Duration.ofSeconds(8)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("PT20S").hasMessageContaining("PT18S");
     }
 
     @Test

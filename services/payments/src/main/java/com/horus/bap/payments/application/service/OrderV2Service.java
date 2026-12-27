@@ -440,7 +440,7 @@ public class OrderV2Service implements OrderV2UseCase {
 
     /**
      * A new order is refused while the payment type is switched off, the customer froze payments or an operator blocked the
-     * customer (#305). Only creation asks: an order that already exists, including one at the hub, is never touched. The answer
+     * customer (#305). Of the orders that exist, only a released one is asked about again, just before it is sent (#701). The answer
      * fails closed: when the controls cannot be read, no order is made and the caller is told to try again.
      */
     private void refuseWhenStopped(Create c) {
@@ -922,9 +922,11 @@ public class OrderV2Service implements OrderV2UseCase {
                         : "The payment has no firm rate. Nothing was sent.", null, null, now), correlationId), null);
             }
             if (asked.isEmpty() && renewal != null && renewal.due(order)) {
-                throw conflict("Order " + paymentId + " changed while it was being sent; nothing was sent. Repeat the call.");
+                throw conflict("Order " + paymentId + " changed while it was being sent; nothing was sent.");
             }
-            NameCheckRenewal.Reason refusal = asked.flatMap(a -> renewal.settle(order, key, a, now)).orElse(null);
+            // The hub was asked for some seconds: a stop set meanwhile is read here, before the order counts as sent.
+            NameCheckRenewal.Reason refusal = asked.map(a -> stoppedNow(order) ? a.stopped() : a)
+                    .flatMap(a -> renewal.settle(order, key, a, now)).orElse(null);
             if (refusal != null) {
                 return new Claim(commit(next.refusedByHub(NameCheckRenewal.REFUSED_CODE, NameCheckRenewal.REFUSED_TEXT, null, null, now),
                         correlationId), null, refusal);
@@ -970,6 +972,17 @@ public class OrderV2Service implements OrderV2UseCase {
             throw ProblemException.unavailable("HUB_UNAVAILABLE", "The payment hub is unavailable; nothing was sent. Repeat the call.");
         }
         return result;
+    }
+
+    /** Whether a kill switch, a freeze or an operator block stops this order now. Fails closed: controls that cannot be read send nothing. */
+    private boolean stoppedNow(PaymentOrderV2 order) {
+        try {
+            return gate.refusal(order.tenantId(), order.partyId(), order.paymentType()).isPresent();
+        } catch (RuntimeException e) {
+            LOG.warn("order {} not sent: the payment controls could not be read ({})", order.paymentId(), e.toString());
+            throw ProblemException.unavailable("PAYMENT_CONTROLS_UNAVAILABLE",
+                    "The payment controls could not be read, so nothing was sent. Repeat the call.");
+        }
     }
 
     /**

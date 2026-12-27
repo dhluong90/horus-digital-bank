@@ -365,6 +365,8 @@ class HeldPaymentDecisionApiTest {
 
         jdbc.sql("UPDATE pay_proxy_lookup SET payee_name_registered = NULL WHERE lookup_id = ?").param("pxl_" + pmt("ND")).update();
         mvc.perform(get(URL + "/" + id).with(daniel())).andExpect(jsonPath("$.nameCheckEnded").value(true));
+        jdbc.sql("UPDATE pay_proxy_lookup SET expires_at = now() + interval '10 minutes' WHERE lookup_id = ?").param("pxl_" + pmt("ND")).update();
+        mvc.perform(get(URL + "/" + id).with(daniel())).andExpect(jsonPath("$.nameCheckEnded").value(true));
     }
 
     @Test

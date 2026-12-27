@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -16,13 +19,21 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.in.ControlUseCase;
+import com.horus.bap.payments.application.port.in.KillSwitchUseCase;
+import com.horus.bap.payments.application.port.in.LimitUseCase;
+import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.application.port.out.KillSwitchStore;
+import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.PaymentHub.Acknowledged;
 import com.horus.bap.payments.application.port.out.PaymentHub.Instruction;
 import com.horus.bap.payments.application.port.out.PaymentHub.ProxyFound;
 import com.horus.bap.payments.domain.model.v2.HubStatus;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
+import com.horus.bap.payments.domain.model.v2.OrderStateV2;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -32,6 +43,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -45,10 +58,12 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
@@ -56,7 +71,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * Tan Wei Ming at DBS; the check he confirmed ended while the payment was held.
  */
 @SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
-        "payments.proxy-lookup.renewal.pause=PT0.1S", "payments.proxy-lookup.renewal.window=PT3S"})
+        "payments.v2.holds.pattern=B", "payments.v2.holds.release-interval=PT1H", "payments.proxy-lookup.renewal.pause=PT0.1S", "payments.proxy-lookup.renewal.window=PT3S"})
 @AutoConfigureMockMvc
 class NameCheckRenewalApiTest {
 
@@ -86,9 +101,17 @@ class NameCheckRenewalApiTest {
     static final String SPEC = "api/openapi.yaml";
     static final String P1 = "pmt_01JD00000000000000000000R1";
     static final String MOBILE = "+6591234567";
+    static final String HOLD = "hld_01JD00000000000000000000R1";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired OrderV2UseCase orders;
+    @Autowired LimitUseCase limits;
+    @Autowired ControlUseCase controls;
+    @Autowired KillSwitchUseCase switches;
+    @Autowired TransactionTemplate tx;
+    @MockitoSpyBean OrderV2Store store;
+    @MockitoSpyBean KillSwitchStore killSwitches;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
 
@@ -100,6 +123,14 @@ class NameCheckRenewalApiTest {
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_proxy_lookup, pay_proxy_lookup_budget, pay_callback_hold, "
                 + "pay_held_payment_decision, pay_name_check_renewal").update();
         jdbc.sql("ALTER TABLE pay_name_check_renewal ENABLE TRIGGER ALL").update();
+        jdbc.sql("ALTER TABLE pay_control_audit DISABLE TRIGGER pay_control_audit_no_truncate").update();
+        jdbc.sql("TRUNCATE pay_limit_counter, pay_limit_reservation, pay_payment_block, pay_payment_control, pay_control_audit, "
+                + "pay_kill_switch_change, pay_kill_switch, pay_kill_switch_earlier_stop").update();
+        jdbc.sql("ALTER TABLE pay_control_audit ENABLE TRIGGER pay_control_audit_no_truncate").update();
+        when(holds.place(eq("bank-a"), eq(P1), anyString(), any(), any())).thenReturn(new CoreHolds.Placed(HOLD));
+        String reservation = tx.execute(t -> limits.reserve(new LimitUseCase.Reserve("bank-a", "limit:" + P1, P1, "C-1001", "DAILY_TRANSFER", null,
+                Money.ofMinor("SGD", 5_000), Money.ofMinor("SGD", 60_000), Instant.now().plus(30, ChronoUnit.MINUTES), "corr-1")))
+                .reservation().reservationId();
         hubFinds("HUB-OLD", "Tan Wei Ming", "DBSSSGSG", "TAN W** M***");
         lookup = JsonPath.read(send("/api/v1/proxy-lookups", "r1", "{\"partyId\":\"C-1001\",\"method\":\"PAYNOW_MOBILE\",\"value\":\"" + MOBILE + "\"}")
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.lookupId");
@@ -113,7 +144,7 @@ class NameCheckRenewalApiTest {
                 .formatted(P1, MOBILE, lookup)).andExpect(status().isCreated());
         send("/api/v1/proxy-lookups/" + lookup + ":confirm", "k1", null).andExpect(status().isOk());
         send(order(":validate"), "v1", "{\"creditorDisplayName\":\"TAN W** M***\"}").andExpect(status().isOk());
-        send(order(":authorise"), "a1", "{\"limitReservationId\":\"lim_01JD00000000000000000000R1\"}").andExpect(status().isOk());
+        send(order(":authorise"), "a1", "{\"limitReservationId\":\"" + reservation + "\"}").andExpect(status().isOk());
         jdbc.sql("UPDATE pay_proxy_lookup SET expires_at = now() - interval '1 hour'").update();
         hubFinds("HUB-NEW", "TAN WEI MING", "DBSSSGSG", "TAN W** M***");
         when(hub.submit(anyString(), any())).thenReturn(new Acknowledged(
@@ -250,9 +281,22 @@ class NameCheckRenewalApiTest {
                 .doesNotContain("PAYEE_CHANGED", "Tan Wei Min");
         assertThat(events).contains("payments.order.failed.v2", "PROXY_LOOKUP_EXPIRED").doesNotContain("PAYEE_CHANGED", "Tan Wei Min");
         assertThat(renewals()).containsExactly("REFUSED PAYEE_CHANGED HUB-OLD -");
-        verify(hub, never()).submit(anyString(), any());
+        assertNothingSentAndAllGivenBackOnce();
+    }
+
+    /** SGD 50.00 of the daily limit and the hold in the core come back once, also when the call is repeated. */
+    private void assertNothingSentAndAllGivenBackOnce() throws Exception {
         submit("s1").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        verify(hub, never()).submit(anyString(), any());
         assertThat(renewals()).hasSize(1);
+        assertThat(jdbc.sql("SELECT status FROM pay_limit_reservation").query(String.class).single()).isEqualTo("RELEASED");
+        assertThat(limits.getCounter("bank-a", "C-1001", "DAILY_TRANSFER", null, "SGD").reserved().minorUnits()).isZero();
+        assertThat(orders.releaseHolds(10)).isEqualTo(1);
+        assertThat(orders.releaseHolds(10)).isZero();
+        verify(holds, times(1)).release("bank-a", HOLD, P1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.failed.v2'").query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.compensated.v2'").query(Integer.class).single())
+                .isEqualTo(1);
     }
 
     @Test
@@ -274,7 +318,7 @@ class NameCheckRenewalApiTest {
     void twoSendsAtOnceMakeOneSubmission() throws Exception {
         decision("RELEASE", "APPROVED");
         CountDownLatch both = new CountDownLatch(2);
-        org.mockito.Mockito.doAnswer(i -> {
+        doAnswer(i -> {
             both.countDown();
             both.await(5, TimeUnit.SECONDS);
             return new ProxyFound("HUB-NEW", "TAN W** M***", "DBSSSGSG", Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming");
@@ -320,19 +364,76 @@ class NameCheckRenewalApiTest {
         verify(hub, times(1)).submit(anyString(), any());
     }
 
-    @Test
-    void aPaymentStoppedWhileTheHubAnswersIsNotSentAndLeavesNoRow() throws Exception {
+    /** A stop set through its own service after the hub answered and before the claim (#701). */
+    @ParameterizedTest
+    @ValueSource(strings = {"CUSTOMER_BLOCKED", "TYPE_SWITCHED_OFF_FOR_ALL", "CUSTOMER_FROZEN"})
+    void aStopSetWhileTheHubIsAskedKeepsThePaymentFromBeingSent(String stop) throws Exception {
         decision("RELEASE", "APPROVED");
-        org.mockito.Mockito.doAnswer(i -> {
-            jdbc.sql("UPDATE pay_order SET status = 'BLOCKED'").update();
+        doAnswer(i -> {
+            stop(stop);
             return new ProxyFound("HUB-NEW", "TAN W** M***", "DBSSSGSG", Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming");
         }).when(hub).lookupProxy("bank-a", "MOBILE", MOBILE);
 
-        submit("s1").andExpect(status().isConflict());
+        String body = submit("s1").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("FAILED"))
+                .andReturn().getResponse().getContentAsString();
+
+        String failed = jdbc.sql("SELECT to_jsonb(o)::text FROM pay_outbox o WHERE event_type = 'payments.order.failed.v2'").query(String.class).single();
+        assertThat(body).contains("PROXY_LOOKUP_EXPIRED", "The name check timed out. Nothing was sent. Check the name again.");
+        for (String text : List.of(body, failed)) {
+            assertThat(text).doesNotContain("STOPPED", "PAYMENT_BLOCKED", "PAYMENT_TYPE_SUSPENDED", "DIGITAL_PAYMENTS_FROZEN");
+        }
+        assertThat(renewals()).containsExactly("REFUSED PAYMENTS_STOPPED HUB-OLD HUB-NEW");
+        assertThat(jdbc.sql("SELECT hub_lookup_id FROM pay_proxy_lookup").query(String.class).single()).isEqualTo("HUB-OLD");
+        assertNothingSentAndAllGivenBackOnce();
+    }
+
+    private void stop(String stop) {
+        tx.executeWithoutResult(t -> {
+            switch (stop) {
+                case "CUSTOMER_BLOCKED" -> controls.blockCustomer(new ControlUseCase.CreateBlock("bank-a", "C-1001", null, "Reported by the branch",
+                        null, "aisha", "corr-1", "Aisha", "S*****", 600L));
+                case "TYPE_SWITCHED_OFF_FOR_ALL" -> {
+                    var change = switches.propose(new KillSwitchUseCase.Propose("bank-a", "SG_P2P", true, "Hub outage", "aisha", "corr-1"));
+                    switches.approve(new KillSwitchUseCase.Approve("bank-a", change.changeId(), 1, "daniel", "corr-1"));
+                }
+                case "CUSTOMER_FROZEN" -> controls.setKillSwitch(new ControlUseCase.SetKillSwitch("bank-a", "C-1001", 0, true, "Lost phone",
+                        "customer:C-1001", "corr-1"));
+                default -> throw new IllegalArgumentException(stop);
+            }
+        });
+    }
+
+    @Test
+    void controlsThatCannotBeReadSendNothingAndTheNextCallSends() throws Exception {
+        decision("RELEASE", "APPROVED");
+        doThrow(new IllegalStateException("db down")).when(killSwitches).listSwitches("bank-a");
+
+        submit("s1").andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("PAYMENT_CONTROLS_UNAVAILABLE"));
+
+        verify(hub, never()).submit(anyString(), any());
+        assertThat(renewals()).isEmpty();
+        doCallRealMethod().when(killSwitches).listSwitches("bank-a");
+        submit("s1").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ROUTED"));
+        verify(hub, times(1)).submit(anyString(), any());
+    }
+
+    /** The claim is rolled back after the renewal was written: the hub's answer is lost, only the tries stay counted. */
+    @Test
+    void aClaimThatRollsBackAsksAgainAndSendsOnce() {
+        decision("RELEASE", "APPROVED");
+        doThrow(new IllegalStateException("connection lost")).doCallRealMethod().when(store).update(any());
+
+        assertThatThrownBy(() -> orders.submitToHub("bank-a", P1, "s1", "corr-1")).hasMessageContaining("connection lost");
 
         verify(hub, never()).submit(anyString(), any());
         assertThat(renewals()).isEmpty();
         assertThat(jdbc.sql("SELECT hub_lookup_id FROM pay_proxy_lookup").query(String.class).single()).isEqualTo("HUB-OLD");
+
+        assertThat(orders.submitToHub("bank-a", P1, "s1", "corr-1").order().status()).isEqualTo(OrderStateV2.ROUTED);
+
+        verify(hub, times(1)).submit(anyString(), any());
+        verify(hub, times(3)).lookupProxy("bank-a", "MOBILE", MOBILE); // the customer's own check, then one for each call
+        assertThat(renewals()).containsExactly("RENEWED - HUB-OLD HUB-NEW");
     }
 
     @Test

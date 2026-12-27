@@ -195,10 +195,11 @@ public record ProxyLookup(
         return comparable(payeeNameRegistered, bankCode, payeeNameMasked);
     }
 
-    /** A full name that is there and not masked, a bank, and a masked name. */
+    /** A full name that is there and not masked (no star, and not the masked name itself, whatever sign hides it), a bank, and a masked name. */
     public static boolean comparable(String registeredName, String bankCode, String maskedName) {
         return registeredName != null && !registeredName.isBlank() && registeredName.indexOf('*') < 0
-            && bankCode != null && !bankCode.isBlank() && maskedName != null && !maskedName.isBlank();
+            && bankCode != null && !bankCode.isBlank() && maskedName != null && !maskedName.isBlank()
+            && !oneSpaced(registeredName).equalsIgnoreCase(oneSpaced(maskedName));
     }
 
     /** The same payee: full name (only case and repeated spaces may differ), bank and masked name. A missing value is never the same. */

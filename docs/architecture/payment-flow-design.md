@@ -464,7 +464,8 @@ sequenceDiagram
   end
 ```
 
-- **At most three questions.** Each one counts against the order's own cap, and no new one starts after 6 seconds (`payments.proxy-lookup.renewal`), so the answer comes before the process stops waiting.
+- **At most three questions.** Each one counts against the order's own cap, and no new one starts after 6 seconds (`payments.proxy-lookup.renewal`), so the answer comes before the process hands an unsent payment to a person. `payments` does not start when this time and one whole hub call exceed 18 seconds.
+- **Stops are read again.** The transaction that claims the order reads the kill switch, the freeze and the operator blocks once more. A stop set while the hub was asked ends the payment unsent, with the same general text.
 - **One renewal per payment.** When the hub says that nothing was sent, a repeat uses the same `lookupId` while it is valid. A unique index allows one renewal row per payment.
 - **The process asks first.** `GET /api/v1/proxy-lookups/{lookupId}` gives the bank's services `renewable`: `true` means no end, `false` ends the payment before the customer is asked to confirm, and without it the end of the check applies.
 

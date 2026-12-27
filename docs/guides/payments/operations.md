@@ -26,7 +26,7 @@ Two people decide, through the API (D-148, D-149). A back-office screen follows 
 
 Before you approve, look at `nameCheckEnded` in the answer. When it is `true`: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. When it is `false`, the name check is still valid, or it is renewed before the payment is sent (D-156): the payee is looked up again and must be the same person at the same bank, otherwise nothing is sent. Read again just before you approve. A payment that needs no name check does not show the field.
 
-Set an alert on refused renewals: `sum by (reason) (increase(name_check_renewals_total{outcome="REFUSED"}[15m])) > 0`. The reason is in the metric, in the log of `payments` and in the table `pay_name_check_renewal`; the customer reads one general text. `NO_ANSWER` or `TRIES_USED` points to the hub. For `PAYEE_CHANGED` or `NOT_REGISTERED` nothing needs repair: the customer checks the name again and starts a new payment.
+Set an alert on refused renewals: `sum by (reason) (increase(name_check_renewals_total{outcome="REFUSED"}[15m])) > 0`. The reason is in the metric, in the log of `payments` and in the table `pay_name_check_renewal`; the customer reads one general text. `NO_ANSWER` or `TRIES_USED` points to the hub. For every other reason nothing needs repair: the customer checks the name again and starts a new payment.
 
 The hold ends 24 hours after it began (`HELD_PAYMENT_EXPIRY_HOURS`). A waiting proposal does not stop the clock, and after the end nobody can decide. Every command needs an `Idempotency-Key`; sending it again with the same key gives the first answer and changes nothing.
 

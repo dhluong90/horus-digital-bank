@@ -387,7 +387,7 @@ paths:
         A new order is refused with `422 PAYMENT_TYPE_SUSPENDED` while an operator has the payment type switched off, `422 DIGITAL_PAYMENTS_FROZEN`
         while the customer froze payments, and `422 PAYMENT_BLOCKED` while an operator block applies (#305). The refusal fails closed: when the
         controls cannot be read the answer is `503 PAYMENT_CONTROLS_UNAVAILABLE` and no order exists. An order that already exists is never
-        changed by a switch or a block.
+        changed by a switch or a block, except a PayNow order that was let go after it was held: it is checked again just before it is sent.
       security:
       - oidc:
         - payments:write
@@ -1667,6 +1667,7 @@ paths:
       - PAYMENT_ALREADY_SUBMITTED
       - PROXY_LOOKUP_MISMATCH
       - HUB_UNAVAILABLE
+      - PAYMENT_CONTROLS_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE

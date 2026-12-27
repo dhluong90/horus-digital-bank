@@ -250,7 +250,8 @@ class PaymentsV2Config {
     com.horus.bap.payments.application.service.NameCheckRenewal nameCheckRenewal(OrderV2Store orders,
             com.horus.bap.payments.application.port.out.ProxyLookupStore lookups, ProxyLookupUseCase budget,
             org.springframework.jdbc.core.simple.JdbcClient jdbc, PaymentHub hub, OrderV2Policy policy, ProxyLookupProperties props,
-            Clock clock, io.micrometer.core.instrument.MeterRegistry meters) {
+            PaymentsV2Properties v2, Clock clock, io.micrometer.core.instrument.MeterRegistry meters) {
+        props.renewal().requireAnswerInTime(v2.hub().connectTimeout(), v2.hub().readTimeout());
         return new com.horus.bap.payments.application.service.NameCheckRenewal(orders, lookups, budget,
                 new com.horus.bap.payments.adapter.out.persistence.JdbcNameCheckRenewalStore(jdbc), hub, policy,
                 new com.horus.bap.payments.application.service.NameCheckRenewal.Tries(props.renewal().window(), props.renewal().pause()),

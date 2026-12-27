@@ -42,12 +42,13 @@ public record ProxyLookupProperties(@NotNull @DefaultValue("PT15M") Duration val
     }
 
     /**
-     * @param window no new question to the hub starts this long after the first one; the default leaves room for the hub's own timeout
-     *               before the payment process stops waiting for the answer
+     * @param window no new question to the hub starts this long after the first one; see {@link #requireAnswerInTime}
      * @param pause  time between two questions when the hub did not answer
      */
     public record Renewal(@NotNull @DefaultValue("PT6S") Duration window, @NotNull @DefaultValue("PT2S") Duration pause) {
         private static final Duration MAX_WINDOW = Duration.ofSeconds(10);
+        /** Two seconds below the 20 s after which the payment process hands an unsent payment to a person (HUB_STATUS_TIMEOUT). */
+        private static final Duration MAX_TOTAL = Duration.ofSeconds(18);
 
         public Renewal {
             if (window != null && (window.isNegative() || window.isZero() || window.compareTo(MAX_WINDOW) > 0)) {
@@ -55,6 +56,18 @@ public record ProxyLookupProperties(@NotNull @DefaultValue("PT15M") Duration val
             }
             if (window != null && pause != null && (pause.toMillis() < 100 || pause.compareTo(window) >= 0)) {
                 throw new IllegalArgumentException("payments.proxy-lookup.renewal.pause must be at least PT0.1S and below the window");
+            }
+        }
+
+        /**
+         * The last question may start at the end of the window and take a whole hub call. If that outlasts the wait of the payment process, a
+         * person is shown an unsent payment that is still being sent. Refuses to start on such a setting.
+         */
+        public void requireAnswerInTime(Duration hubConnectTimeout, Duration hubReadTimeout) {
+            Duration total = window.plus(hubConnectTimeout).plus(hubReadTimeout);
+            if (total.compareTo(MAX_TOTAL) > 0) {
+                throw new IllegalStateException("payments.proxy-lookup.renewal.window plus the hub's connect and read timeout is " + total
+                        + "; it must be at most " + MAX_TOTAL + ", or the payment process stops waiting first");
             }
         }
     }
