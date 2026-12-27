@@ -356,7 +356,7 @@ class PaymentFlowTest {
 
     @Test
     void aPendingOrderIsNotQueriedAndCompletesWhenTheHubAccepts() throws Exception {
-        downstream.hub = FakeDownstreams.Hub.PENDING_THEN_ACCEPT;
+        downstream.hub = FakeDownstreams.Hub.PENDING_UNTIL_ACCEPTED;
         MvcResult accepted = start("k-pdng", body(10_000, FakeDownstreams.SAVINGS));
         String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
 
@@ -370,6 +370,7 @@ class PaymentFlowTest {
                 {"specversion":"1.0","id":"evt_%s","source":"/horus/dbk/payments","type":"payments.order.settled.v2",
                 "subject":"%s","tenantid":"bank-a","data":{"paymentId":"%s","status":"SETTLED"}}
                 """.formatted(id, id, id);
+        downstream.hubAccepts(id);
         assertThat(orderEvents.handleMessage(settled)).isEqualTo(OrderEventCorrelator.Result.CORRELATED);
 
         JsonNode done = awaitFinished(id);

@@ -196,6 +196,16 @@ class ConfirmWaitTest {
                 .hasStackTraceContaining("after-release.tenants.bank-a must be between");
     }
 
+    @Test
+    void theListCannotForgetAPaymentBeforeTheLongestWaitOfAnyBankIsOver() {
+        Map<String, String> values = Map.of("payment-process.step-up.after-release.tenants.bank-a", "PT24H",
+                "payment-process.step-up.not-confirmed-listed-for", "PT24H", "payment-process.step-up.requirement-retention", "PT47H");
+        assertThatThrownBy(() -> bind(values)).hasStackTraceContaining("must outlast the longest wait of any tenant (PT24H)");
+        Map<String, String> enough = new HashMap<>(values);
+        enough.put("payment-process.step-up.requirement-retention", "PT48H");
+        assertThat(bind(enough).requirementRetention()).isEqualTo(Duration.ofHours(48));
+    }
+
     // ---- the messages ------------------------------------------------------------------------------------------------
 
     private static final Map<ConfirmMessages.Kind, ConfirmMessages.Message> TEXTS = Map.of(

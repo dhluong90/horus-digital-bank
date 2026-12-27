@@ -400,9 +400,10 @@ class PaymentProcessConfig {
 
     @Bean
     StepUpTokens stepUpTokens(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator,
-                              StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock, StepUpRequirements requirements) {
+                              StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock, StepUpRequirements requirements,
+                              com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps devices) {
         return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX, requirements,
-                stepUp.notConfirmedListedFor());
+                stepUp.notConfirmedListedFor(), devices);
     }
 
     @Bean

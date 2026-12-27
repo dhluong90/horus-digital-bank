@@ -13,8 +13,9 @@
      calls iam; an invalid token leaves the order in PENDING_AUTH and the wait continues until the window ends, then the order
      expires, the limit reservation is released and the customer is told once that nothing was sent (tell-not-confirmed). A payment the
      bank let go gets the longer window payment-process.step-up.after-release and one message that it waits (#716, D-155). The wait never
-     outlives the accepted rate or the name check. check-before-asking and check-before-sending read the bank's stops, the name check, the
-     rate and the limits again; a stop releases the limit and rejects the order.
+     outlives the accepted rate or the name check. pay-last-check-v1 reads the customer, the bank's stops, the name check, the rate and the
+     limits again: before a held payment asks its customer (check-before-asking), and before a payment that was held or confirmed is sent
+     (check-before-sending); a stop releases the limit and rejects the order.
      Repeat warning (#303, DBK-F-045): before any limit is reserved, find-duplicate asks payments for an earlier payment of the same
      customer, from the same account, to the same payee for the same amount and type inside the bank's window; the rule set
      pay-duplicate-check decides. A repeat waits for the message payment.duplicate.answer (confirmed or declined) or the answer window
@@ -528,20 +529,31 @@
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="stepup-gw" name="Step-up needed?" default="stepup-default-repair"/>
 
-    <bpmn:serviceTask id="check-before-asking" name="May the customer still be asked?" horus:mode="remote" horus:handler="payments.checkBeforeSending" horus:resultVariable="stops">
+    <!-- Only a payment that was held has waited here, so only that one is checked again before the customer is asked or, without a
+         confirmation, before it is sent. Every confirmed payment is checked before it is sent. -->
+    <bpmn:exclusiveGateway id="ask-held-gw" name="Held before asking?" default="ask-never-held"/>
+    <bpmn:exclusiveGateway id="send-held-gw" name="Held before sending?" default="send-never-held"/>
+    <bpmn:callActivity id="check-before-asking" name="May the customer still be asked?" calledElement="pay-last-check-v1">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="customerId" value="${instance.customerId}"/>
+        <horus:input name="uetr" value="${instance.uetr}"/>
         <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="channel" value="${instance.channel}"/>
+        <horus:input name="tenantProfileVersion" value="${instance.tenantProfileVersion}"/>
+        <horus:input name="occurrence" value="3"/>
+        <horus:input name="eligibilityEnabled" value="${instance.eligibilityEnabled}"/>
+        <horus:input name="customerId" value="${instance.customerId}"/>
         <horus:input name="proxyLookupId" value="${instance.proxyLookupId}"/>
-        <horus:input name="limitType" value="${instance.limit.limitType}"/>
+        <horus:input name="amount" value="${instance.amount}"/>
+        <horus:input name="limitReservationId" value="${instance.limitRes.reservationId}"/>
         <horus:input name="limitChannel" value="${instance.limitChannel}"/>
-        <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
         <horus:input name="asking" value="true"/>
+        <horus:output name="stops" from="result"/>
       </bpmn:extensionElements>
-    </bpmn:serviceTask>
+    </bpmn:callActivity>
     <bpmn:exclusiveGateway id="ask-gw" name="Ask the customer?" default="ask-now"/>
+    <!-- The message goes out before the order moves to PENDING_AUTH: requestAuthorisation starts the time to confirm, so tries to deliver the
+         message must not use that time up. A customer who opens the app a moment early finds the payment when the next step has run. -->
     <bpmn:serviceTask id="tell-waiting" name="Tell the customer the payment waits" horus:mode="remote" horus:handler="customer.tellConfirmation" horus:resultVariable="told">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
@@ -626,19 +638,24 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
-    <bpmn:serviceTask id="check-before-sending" name="May the payment still be sent?" horus:mode="remote" horus:handler="payments.checkBeforeSending" horus:resultVariable="stops">
+    <bpmn:callActivity id="check-before-sending" name="May the payment still be sent?" calledElement="pay-last-check-v1">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="customerId" value="${instance.customerId}"/>
+        <horus:input name="uetr" value="${instance.uetr}"/>
         <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="channel" value="${instance.channel}"/>
+        <horus:input name="tenantProfileVersion" value="${instance.tenantProfileVersion}"/>
+        <horus:input name="occurrence" value="4"/>
+        <horus:input name="eligibilityEnabled" value="${instance.eligibilityEnabled}"/>
+        <horus:input name="customerId" value="${instance.customerId}"/>
         <horus:input name="proxyLookupId" value="${instance.proxyLookupId}"/>
-        <horus:input name="limitType" value="${instance.limit.limitType}"/>
+        <horus:input name="amount" value="${instance.amount}"/>
+        <horus:input name="limitReservationId" value="${instance.limitRes.reservationId}"/>
         <horus:input name="limitChannel" value="${instance.limitChannel}"/>
-        <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
         <horus:input name="asking" value="false"/>
+        <horus:output name="stops" from="result"/>
       </bpmn:extensionElements>
-    </bpmn:serviceTask>
+    </bpmn:callActivity>
     <bpmn:exclusiveGateway id="send-gw" name="Stopped before sending?" default="send-now"/>
     <bpmn:serviceTask id="authorise-order" name="Authorise the order" horus:mode="remote" horus:handler="payments.authoriseOrder" horus:resultVariable="auth">
       <bpmn:extensionElements>
@@ -1020,27 +1037,35 @@
 
     <bpmn:sequenceFlow id="f-stepup-gw" sourceRef="check-step-up" targetRef="report-check-step-up"/>
     <bpmn:sequenceFlow id="f-stepup-gw-reported" sourceRef="report-check-step-up" targetRef="stepup-gw"/>
-    <bpmn:sequenceFlow id="stepup-not-needed" sourceRef="stepup-gw" targetRef="check-before-sending">
+    <bpmn:sequenceFlow id="stepup-not-needed" sourceRef="stepup-gw" targetRef="send-held-gw">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepUpRule.outcome == 'NOT_REQUIRED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="stepup-needed" sourceRef="stepup-gw" targetRef="check-before-asking">
+    <bpmn:sequenceFlow id="stepup-needed" sourceRef="stepup-gw" targetRef="ask-held-gw">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepUpRule.outcome == 'STEP_UP_REQUIRED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="stepup-signing" sourceRef="stepup-gw" targetRef="check-before-asking">
+    <bpmn:sequenceFlow id="stepup-signing" sourceRef="stepup-gw" targetRef="ask-held-gw">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepUpRule.outcome == 'SIGNING_REQUIRED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="stepup-default-repair" sourceRef="stepup-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="ask-after-call" sourceRef="ask-held-gw" targetRef="check-before-asking">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">holdState.status == 'RELEASED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="ask-after-review" sourceRef="ask-held-gw" targetRef="check-before-asking">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">review.released == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="ask-never-held" sourceRef="ask-held-gw" targetRef="request-auth"/>
+    <bpmn:sequenceFlow id="send-after-call" sourceRef="send-held-gw" targetRef="check-before-sending">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">holdState.status == 'RELEASED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="send-after-review" sourceRef="send-held-gw" targetRef="check-before-sending">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">review.released == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="send-never-held" sourceRef="send-held-gw" targetRef="authorise-order"/>
     <bpmn:sequenceFlow id="f-ask-gw" sourceRef="check-before-asking" targetRef="ask-gw"/>
     <bpmn:sequenceFlow id="ask-stopped" sourceRef="ask-gw" targetRef="release-limit">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stops.stopped == true</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="ask-after-call" sourceRef="ask-gw" targetRef="tell-waiting">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">holdState.status == 'RELEASED'</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="ask-after-review" sourceRef="ask-gw" targetRef="tell-waiting">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">review.released == true</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="ask-now" sourceRef="ask-gw" targetRef="request-auth"/>
+    <bpmn:sequenceFlow id="ask-now" sourceRef="ask-gw" targetRef="tell-waiting"/>
     <bpmn:sequenceFlow id="f-tell-waiting" sourceRef="tell-waiting" targetRef="request-auth"/>
     <bpmn:sequenceFlow id="f-request-gw" sourceRef="request-auth" targetRef="request-gw"/>
     <bpmn:sequenceFlow id="request-ok" sourceRef="request-gw" targetRef="step-race">

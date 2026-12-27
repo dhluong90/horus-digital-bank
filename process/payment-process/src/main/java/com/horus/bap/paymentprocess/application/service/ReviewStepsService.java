@@ -1,12 +1,11 @@
 package com.horus.bap.paymentprocess.application.service;
 
-import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.ReviewSteps;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Done;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.SendCheck;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentStops;
-import com.horus.bap.paymentprocess.domain.model.LimitPosition;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,6 +19,7 @@ public class ReviewStepsService implements ReviewSteps {
 
     /** The internal reason payments keeps when no person decided. The customer reads the general refusal. */
     static final String NO_DECISION = "NOT_DECIDED_IN_TIME";
+    private static final String LIMIT_EXCEEDED = "LIMIT_EXCEEDED";
     private static final String RATE_EXPIRED = "FX_QUOTE_EXPIRED";
     private static final Logger LOG = LoggerFactory.getLogger(ReviewStepsService.class);
 
@@ -80,31 +80,20 @@ public class ReviewStepsService implements ReviewSteps {
     }
 
     @Override
-    public Optional<String> stopBeforeSending(String tenantId, Outgoing p) {
+    public LastCheck lastCheck(String tenantId, Outgoing p) {
         Instant at = p.asking() ? clock.instant().plus(sendMargin) : clock.instant();
         Optional<String> stop = stop(tenantId, p.partyId(), p.paymentType(), p.proxyLookupId(), at);
         if (stop.isPresent()) {
-            return stop;
+            return new LastCheck(stop.get(), null);
         }
-        Instant rateEnd = orders.get(tenantId, p.paymentId()).validUntil();
-        if (rateEnd != null && !at.isBefore(rateEnd)) {
-            return Optional.of(RATE_EXPIRED);
+        SendCheck check = orders.checkBeforeSending(tenantId, p.paymentId(), p.limitReservationId(), p.limitChannel());
+        if (check.validUntil() != null && !at.isBefore(check.validUntil())) {
+            return new LastCheck(RATE_EXPIRED, check.countedToday());
         }
-        return orders.limitPosition(tenantId, p.partyId(), p.limitType(), p.amount().currency().getCurrencyCode(), p.limitChannel())
-                .flatMap(position -> limitStop(position, p.amount()));
-    }
-
-    /** The day's reserved total already counts this payment; after midnight it may not, so the payment alone is the least it can be. */
-    private static Optional<String> limitStop(LimitPosition position, Money amount) {
-        if (over(amount.minorUnits(), position.bankPerPayment())) {
-            return Optional.of("PER_PAYMENT_LIMIT_EXCEEDED");
+        if (!check.fitsLimits()) {
+            return new LastCheck(check.reasonCode() == null ? LIMIT_EXCEEDED : check.reasonCode(), check.countedToday());
         }
-        long used = Math.max(position.reserved().minorUnits(), amount.minorUnits());
-        return over(used, position.bankDaily()) || over(used, position.customerDaily()) ? Optional.of("LIMIT_EXCEEDED") : Optional.empty();
-    }
-
-    private static boolean over(long minor, Money limit) {
-        return limit != null && minor > limit.minorUnits();
+        return new LastCheck(null, check.countedToday());
     }
 
     private Optional<String> stop(String tenantId, String partyId, String paymentType, String proxyLookupId, Instant at) {

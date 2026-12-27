@@ -13,7 +13,9 @@ import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Facts;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Verified;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.Accepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CaseDto;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorAccount;
@@ -70,6 +72,7 @@ class PaymentController {
     @PostMapping("/{paymentId}/step-up")
     @PreAuthorize("hasAuthority('SCOPE_svc:payment.step-up')")
     ResponseEntity<StepUpAccepted> stepUp(@RequestHeader("Idempotency-Key") String key, @PathVariable String paymentId,
+                                          @RequestHeader(value = "X-Device-Id", required = false) String namedDevice,
                                           @RequestBody StepUpCommand b) {
         if (b == null || b.stepUpToken() == null || b.stepUpToken().isBlank()) {
             throw ProblemException.validation("stepUpToken", "is required");
@@ -79,7 +82,7 @@ class PaymentController {
         Result<StepUpAccepted> r = idempotent.execute(caller.tenantId(), "stepUp:" + customer + ":" + paymentId, key,
                 // The token is part of the request, so another token under the same key is a mismatch; it is stored hashed only.
                 sha256(b.stepUpToken()), 202, StepUpAccepted.class, () -> {
-                    stepUps.submit(caller.tenantId(), customer, paymentId, b.stepUpToken(), "step-up:" + paymentId + ":" + key);
+                    stepUps.submit(caller.tenantId(), customer, paymentId, b.stepUpToken(), deviceOf(namedDevice), "step-up:" + paymentId + ":" + key);
                     return new StepUpAccepted(paymentId);
                 });
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
@@ -88,6 +91,19 @@ class PaymentController {
             builder.header("Idempotency-Replayed", "true");
         }
         return builder.body(r.body());
+    }
+
+    /**
+     * The device of the customer's own token. A service that acts for the customer names it, as it names the customer: only a token that may
+     * name a customer is believed.
+     */
+    private String deviceOf(String named) {
+        if (!(SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken auth)) {
+            return null;
+        }
+        String claimed = auth.getToken().getClaimAsString(newDevice.deviceClaim());
+        boolean onBehalf = auth.getAuthorities().stream().anyMatch(a -> Caller.ON_BEHALF_AUTHORITY.equals(a.getAuthority()));
+        return claimed != null ? claimed : onBehalf ? named : null;
     }
 
     /**

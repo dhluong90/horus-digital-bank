@@ -445,7 +445,7 @@ public final class OrderV2ProcessSteps {
         return v == null || v.toString().isEmpty() ? null : v.toString();
     }
 
-    private static Money money(Map<String, Object> in, String name) {
+    static Money money(Map<String, Object> in, String name) {
         Object v = in.get(name);
         if (v instanceof io.github.dhluong90.bpm.expr.api.Money m) {
             return Money.ofMinor(m.currency(), m.minorUnits());

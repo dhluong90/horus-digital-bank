@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Pattern;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.hibernate.validator.constraints.time.DurationMin;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -23,7 +24,8 @@ import org.springframework.validation.annotation.Validated;
  * @param maxRefusedSigns refused signs (a token iam refused) one order accepts; the order then expires with
  *                        STEP_UP_ATTEMPTS_EXCEEDED, because payments has no state between PENDING_AUTH and EXPIRED
  * @param tokenPrefix prefix of a step-up token as iam issues it; anything else is refused before the process is told
- * @param requirementRetention how long a {@code prc_step_up_requirement} row is kept; every insert deletes older rows
+ * @param requirementRetention how long a {@code prc_step_up_requirement} row is kept; every insert deletes older rows; at least the
+ *                             longest wait of any tenant and the time in the list
  * @param tenants per-tenant windows keyed by tenant id
  * @param afterRelease how long the customer has when the bank let a held payment go (#716, D-155): they may have closed the app
  * @param notConfirmedListedFor how long a payment that was not confirmed in time stays in the customer's list
@@ -107,14 +109,19 @@ public record StepUpWaitProperties(@NotNull @DurationMin(seconds = 5) @DefaultVa
         }
         between("not-confirmed-listed-for", notConfirmedListedFor, Duration.ofMinutes(5), LISTED_MAX);
         between("send-margin", sendMargin, Duration.ZERO, MARGIN_MAX);
-        if (requirementRetention != null && requirementRetention.compareTo(notConfirmedListedFor.plus(afterRelease.timeout())) < 0) {
-            throw new IllegalArgumentException("payment-process.step-up.requirement-retention must outlast the wait and the list");
-        }
         tenants.forEach((id, d) -> {
             if (d == null || d.compareTo(Duration.ofSeconds(5)) < 0 || d.compareTo(MAX) > 0) {
                 throw new IllegalArgumentException("payment-process.step-up.tenants." + id + " must be between PT5S and " + MAX);
             }
         });
+        if (requirementRetention != null && timeout != null) {
+            Duration longest = Stream.of(Stream.of(timeout, afterRelease.timeout()), tenants.values().stream(),
+                    afterRelease.tenants().values().stream()).flatMap(d -> d).max(Duration::compareTo).orElseThrow();
+            if (requirementRetention.compareTo(longest.plus(notConfirmedListedFor)) < 0) {
+                throw new IllegalArgumentException("payment-process.step-up.requirement-retention must outlast the longest wait of any tenant ("
+                        + longest + ") and the time in the list (" + notConfirmedListedFor + "), was " + requirementRetention);
+            }
+        }
     }
 
     public Duration windowFor(String tenantId, boolean released) {

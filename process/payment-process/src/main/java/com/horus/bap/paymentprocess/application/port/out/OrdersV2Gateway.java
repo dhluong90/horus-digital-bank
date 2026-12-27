@@ -194,6 +194,24 @@ public interface OrdersV2Gateway {
      */
     Optional<LimitPosition> limitPosition(String tenantId, String partyId, String limitType, String currency, String channel);
 
+    /**
+     * What payments says just before a payment that waited is sent (#716).
+     *
+     * @param reasonCode   the limit that no longer allows it; null while it fits
+     * @param countedToday what was counted on the day of its reservation, up to and including this payment
+     * @param validUntil   when the accepted rate ends; null without one
+     */
+    record SendCheck(boolean fitsLimits, String reasonCode, Money countedToday, Instant validUntil) {
+    }
+
+    /**
+     * Whether the payment still fits the limits of payments: the bank's caps on this channel and the customer's own limit, as they are now.
+     * Unlike {@link #limitPosition} it never leaves the answer open.
+     *
+     * @throws DownstreamUnavailableException when payments cannot tell; the step is then tried again
+     */
+    SendCheck checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel);
+
     /** Releases the reservation of the payment, if any; releasing twice changes nothing. */
     void releaseLimit(String tenantId, String key, String reservationKey);
 }

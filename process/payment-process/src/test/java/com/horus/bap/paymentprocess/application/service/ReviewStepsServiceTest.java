@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.application.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.ReviewSteps;
@@ -8,9 +9,9 @@ import com.horus.bap.paymentprocess.application.port.in.ReviewSteps.Next;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.SendCheck;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.NameCheck;
-import com.horus.bap.paymentprocess.domain.model.LimitPosition;
 import java.lang.reflect.Proxy;
 import java.time.Clock;
 import java.time.Duration;
@@ -120,16 +121,17 @@ class ReviewStepsServiceTest {
         assertThat(stop(Optional.of("PAYMENT_BLOCKED"), "pxl_1", Optional.of(new NameCheck(END, true)))).contains("PAYMENT_BLOCKED");
     }
 
-    /** SGD 250.00 of Tan Wei Ming, as the check before sending finds it: the end of its rate and what payments says about its limits. */
-    private static Optional<String> beforeSending(Optional<String> bankStop, Instant rateEnd, LimitPosition limits, boolean asking) {
-        OrdersV2Gateway orders = (OrdersV2Gateway) Proxy.newProxyInstance(OrdersV2Gateway.class.getClassLoader(),
-                new Class<?>[] {OrdersV2Gateway.class}, (p, m, args) -> switch (m.getName()) {
-                    case "get" -> new Order(ID, "VALIDATED", false, null, null, null, null, null, null, rateEnd, null);
-                    case "limitPosition" -> Optional.ofNullable(limits);
-                    default -> throw new AssertionError("unexpected call " + m.getName());
-                });
-        return at(END, orders, bankStop, only(PaymentsGateway.class, "none", a -> null)).stopBeforeSending("bank-a",
-                new ReviewSteps.Outgoing(ID, "C-1001", "SG_P2P", null, "SG_P2P", sgd(25_000), "PWA", asking));
+    /** SGD 250.00 of Tan Wei Ming, SGD 800.00 counted with it that day, as the check before sending finds it. */
+    private static Optional<String> beforeSending(Optional<String> bankStop, Instant rateEnd, String limitCode, boolean asking) {
+        return Optional.ofNullable(last(bankStop, asking, a -> {
+            assertThat(a).containsExactly("bank-a", ID, "lim_1", "PWA");
+            return new SendCheck(limitCode == null, limitCode, sgd(80_000), rateEnd);
+        }).reasonCode());
+    }
+
+    private static ReviewSteps.LastCheck last(Optional<String> bankStop, boolean asking, Function<Object[], Object> payments) {
+        return at(END, only(OrdersV2Gateway.class, "checkBeforeSending", payments), bankStop, only(PaymentsGateway.class, "none", a -> null))
+                .lastCheck("bank-a", new ReviewSteps.Outgoing(ID, "C-1001", "SG_P2P", null, "lim_1", "PWA", asking));
     }
 
     private static Money sgd(long cents) {
@@ -151,14 +153,17 @@ class ReviewStepsServiceTest {
     }
 
     @Test
-    void aLimitLoweredDuringTheWaitStopsThePayment() {
-        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(80_000), sgd(100_000), null, sgd(80_000)), false)).isEmpty();
-        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(80_000), sgd(100_000), null, sgd(79_999)), false))
-                .contains("LIMIT_EXCEEDED");
-        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(80_000), sgd(79_999), null, null), false))
-                .contains("LIMIT_EXCEEDED");
-        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(0), sgd(20_000), null, null), false)).contains("LIMIT_EXCEEDED");
-        assertThat(beforeSending(Optional.empty(), null, new LimitPosition(sgd(25_000), null, sgd(24_999), null), false))
-                .contains("PER_PAYMENT_LIMIT_EXCEEDED");
+    void theAnswerOfPaymentsAboutTheLimitsDecidesAndTheCountedAmountGoesOnToTheRule() {
+        assertThat(beforeSending(Optional.empty(), null, "LIMIT_EXCEEDED", false)).contains("LIMIT_EXCEEDED");
+        assertThat(beforeSending(Optional.empty(), null, "PER_PAYMENT_LIMIT_EXCEEDED", true)).contains("PER_PAYMENT_LIMIT_EXCEEDED");
+        assertThat(last(Optional.empty(), false, a -> new SendCheck(false, null, sgd(80_000), null)).reasonCode()).isEqualTo("LIMIT_EXCEEDED");
+        assertThat(last(Optional.empty(), false, a -> new SendCheck(true, null, sgd(80_000), null)).countedToday()).isEqualTo(sgd(80_000));
+    }
+
+    @Test
+    void paymentsThatCannotSayAreAskedAgainAndNeverMeanYes() {
+        assertThatThrownBy(() -> last(Optional.empty(), false, a -> {
+            throw new DownstreamUnavailableException("payments is down", null);
+        })).isInstanceOf(DownstreamUnavailableException.class);
     }
 }
