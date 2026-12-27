@@ -26,8 +26,11 @@ public interface HeldPaymentUseCase {
     /** The three commands, named as in the audit row of a refused attempt. */
     enum Step { PROPOSE, APPROVE, REJECT }
 
-    /** {@code secondsLeft} is null once the proposal no longer waits. */
-    record View(HeldPaymentDecision decision, Long secondsLeft) {
+    /**
+     * Both extras are null once the proposal no longer waits. {@code nameCheckEnded} says whether the payment's name check has ended, so that
+     * letting the payment go would only get it refused; it is also null for a payment that is not paid by a name check.
+     */
+    record View(HeldPaymentDecision decision, Long secondsLeft, Boolean nameCheckEnded) {
     }
 
     /**

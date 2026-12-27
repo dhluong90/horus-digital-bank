@@ -21,6 +21,7 @@ import com.horus.bap.payments.domain.model.v2.OrderStateV2;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -139,7 +140,9 @@ public class HeldPaymentService implements HeldPaymentUseCase {
         boolean more = rows.size() > limit;
         List<HeldPaymentDecision> page = more ? rows.subList(0, limit) : rows;
         Instant now = holds.now();
-        return new Paged<>(page.stream().map(d -> view(d, now)).toList(),
+        Map<String, Instant> nameChecks = store.nameCheckEnds(tenantId,
+                page.stream().filter(HeldPaymentDecision::isPending).map(HeldPaymentDecision::paymentId).toList());
+        return new Paged<>(page.stream().map(d -> view(d, now, nameChecks)).toList(),
                 more ? OpsSupport.encode(page.getLast().proposedAt(), page.getLast().decisionId()) : null);
     }
 
@@ -254,8 +257,13 @@ public class HeldPaymentService implements HeldPaymentUseCase {
         return new Person(a.id(), a.name());
     }
 
-    private static View view(HeldPaymentDecision d, Instant now) {
-        return new View(d, d.secondsLeft(now));
+    private View view(HeldPaymentDecision d, Instant now) {
+        return view(d, now, d.isPending() ? store.nameCheckEnds(d.tenantId(), List.of(d.paymentId())) : Map.of());
+    }
+
+    private static View view(HeldPaymentDecision d, Instant now, Map<String, Instant> nameChecks) {
+        Instant end = d.isPending() ? nameChecks.get(d.paymentId()) : null;
+        return new View(d, d.secondsLeft(now), end == null ? null : !now.isBefore(end));
     }
 
     private static ProblemException notFound(String decisionId) {

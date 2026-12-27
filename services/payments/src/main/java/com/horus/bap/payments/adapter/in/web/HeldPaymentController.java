@@ -60,13 +60,14 @@ class HeldPaymentController {
 
     record DecisionDto(String decisionId, String paymentId, String outcome, String status, String reason, String proposedBy,
                        String proposedByName, Instant proposedAt, String decidedBy, String decidedByName, Instant decidedAt,
-                       String decisionReason, Instant heldAt, Instant holdEndsAt, Long secondsLeft, long version) {
+                       String decisionReason, Instant heldAt, Instant holdEndsAt, Long secondsLeft, Boolean nameCheckEnded,
+                       long version) {
         static DecisionDto of(HeldPaymentUseCase.View v) {
             HeldPaymentDecision d = v.decision();
             return new DecisionDto(d.decisionId(), d.paymentId(), d.outcome().name(), d.status().name(), d.reason(), d.proposedBy().id(),
                     d.proposedBy().name(), d.proposedAt(), d.decidedBy() == null ? null : d.decidedBy().id(),
                     d.decidedBy() == null ? null : d.decidedBy().name(), d.decidedAt(), d.decisionReason(), d.heldAt(), d.holdEndsAt(),
-                    v.secondsLeft(), d.version());
+                    v.secondsLeft(), v.nameCheckEnded(), d.version());
         }
     }
 

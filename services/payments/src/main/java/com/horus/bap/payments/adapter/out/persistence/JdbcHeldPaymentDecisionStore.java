@@ -12,9 +12,12 @@ import com.horus.bap.payments.domain.model.HeldPaymentDecision.Status;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -87,6 +90,23 @@ public class JdbcHeldPaymentDecisionStore implements HeldPaymentDecisionStore {
                  ORDER BY proposed_at DESC, decision_id DESC LIMIT :n""")
                 .param("t", tenantId).param("s", status == null ? null : status.name()).param("p", paymentId).param("at", ts(beforeAt))
                 .param("aid", beforeId).param("n", limit).query(JdbcHeldPaymentDecisionStore::map).list();
+    }
+
+    /** The creditors that are paid by a lookup are the ones the submission checks: PROXY, and OVERSEAS when it names a lookup. */
+    @Override
+    public Map<String, Instant> nameCheckEnds(String tenantId, Collection<String> paymentIds) {
+        Map<String, Instant> ends = new HashMap<>();
+        if (!paymentIds.isEmpty()) {
+            jdbc.sql("""
+                    SELECT o.payment_id, l.expires_at FROM pay_order o
+                    JOIN pay_proxy_lookup l ON l.tenant_id = o.tenant_id AND l.lookup_id = o.creditor->>'proxyLookupId'
+                    WHERE o.tenant_id = :t AND o.payment_id IN (:ids) AND o.creditor->>'kind' IN ('PROXY', 'OVERSEAS')""")
+                    .param("t", tenantId).param("ids", paymentIds)
+                    .query(rs -> {
+                        ends.put(rs.getString("payment_id"), instant(rs, "expires_at"));
+                    });
+        }
+        return ends;
     }
 
     @Override

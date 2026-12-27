@@ -224,7 +224,7 @@ Two people decide an order in `PENDING_REVIEW`. There is no screen yet; operator
 | `POST /api/v1/held-payment-decisions` | maker | Proposes `RELEASE` or `REFUSE` with a reason. One proposal waits per payment (`409` for a second) |
 | `POST /api/v1/held-payment-decisions/{decisionId}:approve` | checker, not the proposer | `RELEASE` moves the order to `VALIDATED`, `REFUSE` to `BLOCKED`, in the same transaction |
 | `POST /api/v1/held-payment-decisions/{decisionId}:reject` | checker, not the proposer | Turns the proposal down with a reason. The payment stays held and can be proposed again |
-| `GET /api/v1/held-payment-decisions`, `GET .../{decisionId}` | maker or checker | Reads decisions, with `holdEndsAt` and the seconds left |
+| `GET /api/v1/held-payment-decisions`, `GET .../{decisionId}` | maker or checker | Reads decisions, with `holdEndsAt`, the seconds left and `nameCheckEnded` (`true`: a release would be refused at submission, because the name check has ended) |
 
 - **Access.** Scope `svc:payments.held-decisions` and the maker or checker role, both checked by the API. The person who pays cannot decide their own payment (`linked_customer_id`). A command needs an `Idempotency-Key`, a decision also `If-Match`.
 - **Time.** The end is the stored one of the section above. A waiting proposal does not stop the clock. After the end nothing can be proposed or decided. A proposal still waiting when the order leaves the hold becomes `LAPSED`.

@@ -3639,6 +3639,8 @@ export interface components {
              * @description Whole seconds until `holdEndsAt`, by the server's clock. Present while the proposal waits; 0 after the end.
              */
             secondsLeft?: number;
+            /** @description True when the payment's name check has already ended: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. False while the name check is still valid at the time of the answer. Present while the proposal waits, and absent for a payment that needs no name check. */
+            nameCheckEnded?: boolean;
             /** Format: int64 */
             version: number;
         };

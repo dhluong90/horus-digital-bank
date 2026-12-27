@@ -307,6 +307,42 @@ class HeldPaymentDecisionApiTest {
         assertThat(refused(pmt("RB"))).containsExactly("PROPOSE aisha FORBIDDEN", "APPROVE ben FORBIDDEN", "APPROVE daniel FORBIDDEN");
     }
 
+    /** The payment is paid by a name check that ends this many seconds from now. */
+    private void nameCheckEndsIn(String paymentId, int seconds) {
+        String lookup = "pxl_" + paymentId;
+        jdbc.sql("DELETE FROM pay_proxy_lookup WHERE lookup_id = ?").param(lookup).update();
+        jdbc.sql("INSERT INTO pay_proxy_lookup (tenant_id, lookup_id, party_id, proxy_type, proxy_value, payee_name_masked, status, expires_at, "
+                + "created_at) VALUES ('bank-a', ?, 'C-1001', 'MOBILE', '+6591234567', 'T** A* K**', 'CONFIRMED', "
+                + "clock_timestamp() + ? * interval '1 second', now())").param(lookup).param(seconds).update();
+        jdbc.sql("UPDATE pay_order SET creditor = jsonb_build_object('kind', 'PROXY', 'proxyLookupId', ?::text) WHERE payment_id = ?")
+                .param(lookup).param(paymentId).update();
+    }
+
+    @Test
+    void theAnswerSaysWhenTheNameCheckHasEnded() throws Exception {
+        for (String end : List.of("NA", "NB", "NC")) {
+            held(pmt(end));
+        }
+        nameCheckEndsIn(pmt("NA"), -1);
+        nameCheckEndsIn(pmt("NB"), 600);
+        String body = propose(aisha(), "n1", pmt("NA"), "RELEASE").andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.nameCheckEnded").value(true)).andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("T** A* K**").doesNotContain("91234567").doesNotContain("pxl_");
+        String ended = JsonPath.read(body, "$.decisionId");
+        String valid = proposed(pmt("NB"), "RELEASE");
+        String notNeeded = proposed(pmt("NC"), "RELEASE");
+
+        mvc.perform(get(URL + "/" + ended).with(daniel())).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.nameCheckEnded").value(true));
+        mvc.perform(get(URL + "/" + valid).with(daniel())).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.nameCheckEnded").value(false));
+        mvc.perform(get(URL + "/" + notNeeded).with(daniel())).andExpect(status().isOk()).andExpect(jsonPath("$.nameCheckEnded").doesNotExist());
+        mvc.perform(get(URL).with(daniel())).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].nameCheckEnded").doesNotExist())
+                .andExpect(jsonPath("$.data[1].nameCheckEnded").value(false)).andExpect(jsonPath("$.data[2].nameCheckEnded").value(true));
+
+        nameCheckEndsIn(pmt("NB"), -1);
+        mvc.perform(get(URL + "/" + valid).with(daniel())).andExpect(jsonPath("$.nameCheckEnded").value(true));
+        reject(daniel(), "n2", valid).andExpect(status().isOk()).andExpect(jsonPath("$.nameCheckEnded").doesNotExist());
+    }
+
     @Test
     void nobodyDecidesTheirOwnProposalEvenWithBothRoles() throws Exception {
         held(pmt("05"));
