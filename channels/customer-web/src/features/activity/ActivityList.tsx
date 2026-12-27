@@ -13,7 +13,7 @@ import { WaitingRows, WaitingStale } from '../confirm/Waiting';
 import { HeldRow } from '../hold/Held';
 import { AccountSheet } from './AccountSheet';
 import { entryWithOwnName, withOwnAccountName } from './ownTransfer';
-import { entryInstant, groupByDay, methodLabel, rowClock, signed } from './format';
+import { isNotSent, entryInstant, groupByDay, methodLabel, rowClock, signed } from './format';
 
 export type Opened = { kind: 'payment'; paymentId: string } | { kind: 'entry'; accountId: string; reference: string };
 
@@ -173,7 +173,7 @@ function RowLine({ what, time }: { what: string; time: string }) {
 
 /** A payment still on its way: the server's words for where it stands, plain text under the name. */
 function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => void }) {
-  const out = payment.amount ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : undefined;
+  const out = payment.amount && !isNotSent(payment.status) ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : payment.amount;
   const abroad = routeOfType(payment.paymentType) !== null;
   return (
     <li className="row act-li">

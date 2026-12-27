@@ -13,7 +13,7 @@ import { markSeen } from '../confirm/seen';
 import { againOf, type Again } from '../confirm/again';
 import { WaitingDetail } from '../confirm/WaitingDetail';
 import { routeOfType } from '../overseas/logic';
-import { clock, methodLabel } from './format';
+import { clock, isNotSent, methodLabel } from './format';
 import { LoadError } from './LoadError';
 import { StatusHead } from './StatusHead';
 import { usePaymentPush } from './usePaymentPush';
@@ -109,6 +109,7 @@ function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone, 
   const from = accounts.find((a) => a.accountId === receipt.fromAccountId);
   const settled = p.status === 'SETTLED' || p.status === 'COMPLETED';
   const returned = p.status === 'RETURNED';
+  const unsent = isNotSent(p.status);
   const route = routeOfType(p.paymentType);
   // Abroad it is offered only when the server says so: a bank may not take back what it sent abroad.
   const request = receipt.recall ? (
@@ -151,12 +152,12 @@ function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone, 
           </div>
           {p.amount ? (
             <span className="amtbig">
-              <MoneyInline money={p.status === 'RETURNED' || p.status === 'EXPIRED' ? p.amount : { currency: p.amount.currency, amountMinor: -Math.abs(p.amount.amountMinor) }} />
+              <MoneyInline money={returned || unsent ? p.amount : { currency: p.amount.currency, amountMinor: -Math.abs(p.amount.amountMinor) }} />
             </span>
           ) : null}
         </div>
         {/* It never left, so there is nothing to follow. */}
-        {p.status === 'EXPIRED' ? null : (
+        {unsent ? null : (
         <ol className="tline" aria-label={t('detail.title')}>
           <li className="done">
             <b>{from ? `${t('detail.sent')} · ${from.name}` : t('detail.sent')}</b>
