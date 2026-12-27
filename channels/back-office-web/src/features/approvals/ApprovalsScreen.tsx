@@ -52,7 +52,10 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
   const canDecide = (i: ApprovalItem) => me.scopes.has(i.decideScope);
   const forYou = items.filter((i) => !mine(i) && canDecide(i));
   const waitingChecker = items.filter((i) => !mine(i) && !canDecide(i));
-  const yours = items.filter(mine);
+  // A block on the caller's own account that someone else asked for is not the caller's request: it has its own heading.
+  const ownAccount = (i: ApprovalItem) => i.kind === 'block' && mine(i) && i.preparedBy !== me.subject;
+  const yours = items.filter((i) => mine(i) && !ownAccount(i));
+  const accountOwn = items.filter(ownAccount);
 
   if (!opensArea(me, 'approvals')) {
     return (
@@ -95,6 +98,12 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
         <>
           <div className="group-h caps">{t('approvals.waitingChecker')}</div>
           {waitingChecker.map(row)}
+        </>
+      ) : null}
+      {accountOwn.length > 0 ? (
+        <>
+          <div className="group-h caps">{t('approvals.ownAccount')}</div>
+          {accountOwn.map(row)}
         </>
       ) : null}
       {yours.length > 0 ? (
@@ -222,7 +231,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
   const side = (
     <>
       <div>
-        <h2 className="sh">{t(own ? 'approvals.yourRequest' : 'approvals.yourDecision')}</h2>
+        <h2 className="sh">{t(own ? (item.kind === 'block' && item.preparedBy !== me.subject ? 'approvals.ownAccount' : 'approvals.yourRequest') : 'approvals.yourDecision')}</h2>
         {own ? null : <p className="hint">{t(canDecide ? 'approvals.yourDecisionSub' : 'approvals.readOnlySub')}</p>}
       </div>
       <FourEyes

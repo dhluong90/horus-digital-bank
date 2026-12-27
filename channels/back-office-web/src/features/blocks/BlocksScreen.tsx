@@ -384,7 +384,7 @@ function LiftPane({ block, blocks, onCancel, onLifted }: { block: PaymentBlock; 
               setReason(e.target.value);
             }}
           />
-          <span className="hint">{t('blocks.liftReasonHint')}</span>
+          {gone ? null : <span className="hint">{t('blocks.liftReasonHint')}</span>}
         </div>
         {note ? (
           <p role="alert" className="note" data-testid="block-changed">
@@ -399,8 +399,8 @@ function LiftPane({ block, blocks, onCancel, onLifted }: { block: PaymentBlock; 
             {t('blocks.liftTitle')}
           </button>
         )}
-        <button type="button" className="btn ghost" onClick={onCancel}>
-          {t('action.cancel')}
+        <button type="button" className={gone ? 'btn secondary block' : 'btn ghost'} onClick={onCancel}>
+          {t(gone ? 'action.close' : 'action.cancel')}
         </button>
       </form>
     </div>

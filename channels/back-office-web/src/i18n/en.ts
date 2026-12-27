@@ -54,6 +54,7 @@ export const en = {
   'action.reject': 'Reject',
   'action.lift': 'Lift the block',
   'action.cancel': 'Cancel',
+  'action.close': 'Close',
   'action.sendBack': 'Send back',
   'action.sendForApproval': 'Send for approval',
 
@@ -221,6 +222,7 @@ export const en = {
   'approvals.title': 'Approvals',
   'approvals.count': '{n} waiting for a second person.',
   'approvals.forYou': 'Waiting for you',
+  'approvals.ownAccount': 'Your own account',
   'approvals.yours': 'Your requests',
   'approvals.emptyTitle': 'Nothing waits for a second person',
   'approvals.emptyText': 'New requests appear here.',
