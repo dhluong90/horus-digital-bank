@@ -22,6 +22,7 @@ jobs:
         shell: bash
     env:
       OUT_DIR: ${{ github.workspace }}/live-out
+      PWA_DIST: channels/customer-web/dist   # the Makefile sets the same; without it the edge serves no pages
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
