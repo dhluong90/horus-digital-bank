@@ -131,6 +131,14 @@ class OverseasAndReportTest {
         return Instant.parse(JsonPath.read(advance(1), "$.now"));
     }
 
+    /** Moves the hub clock forward to the next time of day given in Singapore time (the clock only moves forward). */
+    void advanceToSingapore(java.time.LocalTime time) throws Exception {
+        Instant now = hubNow();
+        java.time.ZonedDateTime here = now.atZone(java.time.ZoneId.of("Asia/Singapore"));
+        java.time.ZonedDateTime target = here.with(time);
+        advance(Duration.between(now, (target.isAfter(here) ? target : target.plusDays(1)).toInstant()).getSeconds());
+    }
+
     String today() throws Exception {
         return JsonPath.read(advance(1), "$.businessDate");
     }
@@ -443,6 +451,7 @@ class OverseasAndReportTest {
         // The hub never receives this order (it is lost on the way), so the ACL holds a submission the hub's report lacks.
         mvc.perform(post("/hub/v1/simulator/scripts").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"endToEndId\":\"%s\",\"scenario\":\"NOT_RECEIVED\"}".formatted(e2e))).andExpect(status().isNoContent());
+        advanceToSingapore(java.time.LocalTime.NOON); // the test must not depend on the hour it runs at (#712)
         submitSwift(quoteId(quote("USD", 100000, "SGD").andExpect(status().isOk())), "SHAR", 100000); // 202 unconfirmed or 504, by the ACL's rule
         String date = today();
         report(date).andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.oursOnly.count").value(1))
@@ -454,6 +463,17 @@ class OverseasAndReportTest {
         advance(2 * 86400);
         report(date, null, 100, "client-y").andExpect(status().isOk()).andExpect(contract())
                 .andExpect(jsonPath("$.dayStatus").value("CLOSED_PROVISIONAL"));
+    }
+
+    /** #712: an order the hub does not list, sent in the last minutes before the cut-off, belongs to the next day: it is not an exception. */
+    @Test
+    void anOrderSentJustBeforeMidnightRollsToTheNextDay() throws Exception {
+        mvc.perform(post("/hub/v1/simulator/scripts").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"endToEndId\":\"%s\",\"scenario\":\"NOT_RECEIVED\"}".formatted(e2e))).andExpect(status().isNoContent());
+        advanceToSingapore(java.time.LocalTime.of(23, 59));
+        submitSwift(quoteId(quote("USD", 100000, "SGD").andExpect(status().isOk())), "SHAR", 100000);
+        report(today()).andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.oursOnly.count").value(1))
+                .andExpect(jsonPath("$.oursOnly.items[0].classification").value("ROLLS_TO_NEXT_DAY"));
     }
 
     @Test
