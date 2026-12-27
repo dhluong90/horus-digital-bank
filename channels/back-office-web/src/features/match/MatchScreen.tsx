@@ -52,11 +52,30 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
         </form>
       ) : null}
       <ProblemNote error={runMatch.error} />
+      {missed.error ? (
+        <div className="note stop" role="alert" data-testid="missed-failed">
+          <Icon name="warn" size="sm" />
+          <span>{t('match.missedFailed')}</span>
+        </div>
+      ) : null}
       {missed.data?.data.map((m) => (
-        <div key={m.businessDate} className="row" role="status" data-testid="missed-day">
-          <b>{t('match.missed', { day: formatBusinessDate(m.businessDate) })}</b>
+        <div key={m.businessDate} className="row" data-testid="missed-day">
+          <b>{formatBusinessDate(m.businessDate)}</b>
+          <Status tone="bad">{t('match.didNotRun')}</Status>
           <span className="sub">
-            <small>{t('match.missedText')}</small>
+            {canRun ? (
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={runMatch.isPending}
+                onClick={() => runMatch.mutate({ businessDate: m.businessDate, key: intent.key() }, { onSuccess: (r) => { intent.done(); navigate(`/match/${r.runId}`); } })}
+                data-testid="match-this-day"
+              >
+                {t('match.matchThisDay')}
+              </button>
+            ) : (
+              <small>{t('match.whoCanMatch')}</small>
+            )}
           </span>
         </div>
       ))}
