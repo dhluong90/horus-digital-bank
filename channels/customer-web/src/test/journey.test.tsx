@@ -246,6 +246,9 @@ describe('the Pay page follows what the bank configures (#681, #682)', () => {
     await user.click(await screen.findByRole('button', { name: 'Pay' }));
     await user.click(await screen.findByRole('button', { name: /Family allowance/ }));
     expect(await screen.findByRole('heading', { name: 'Family allowance' })).toBeVisible();
+    // Mobile numbers only, as the bank profile says: no other kind to choose.
+    expect(screen.queryByRole('button', { name: 'NRIC/FIN' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'UEN' })).toBeNull();
     await user.type(screen.getByLabelText('Mobile'), '91234567');
     await user.click(screen.getByRole('button', { name: 'Check the name' }));
     expect(await screen.findByTestId('lookup-name')).toHaveTextContent('Mei Ling T.');
@@ -254,6 +257,18 @@ describe('the Pay page follows what the bank configures (#681, #682)', () => {
     await enterAmount(user, '50');
     await user.click(await screen.findByRole('button', { name: /Send S\$50\.00/ }));
     await waitFor(() => expect(bank.seen.bodies.at(-1)).toMatchObject({ type: 'FAMILY_ALLOWANCE', lookupId: `plk_${'1'.padStart(26, '0')}`, amount: { currency: 'SGD', amountMinor: 5000 } }));
+  });
+
+  it('still offers every kind on the PayNow row, also after Family allowance was opened', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    await user.click(await screen.findByRole('button', { name: /Family allowance/ }));
+    await user.click(await screen.findByRole('button', { name: 'Back' }));
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    await user.click(await screen.findByRole('button', { name: /^PayNow/ }));
+    for (const name of ['Mobile', 'NRIC/FIN', 'UEN']) expect(await screen.findByRole('button', { name })).toBeEnabled();
   });
 
   it('offers direct debits on the Pay page with no hidden setting, because the bank does', async () => {

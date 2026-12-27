@@ -38,7 +38,7 @@ export interface paths {
         /**
          * List the ways to pay the bank allows
          * @description The ways to pay the app can offer on screen 03, in display order, for the signed-in customer's tenant. Each entry is a `type` the app may send in `createPayment` and whether it is `available` now. The bank profile decides: a type is unavailable when the profile has its payment type off, an operator switched it off (kill switch), or the profile does not know it. The set of types and their order is configuration of this service (`payments-bff.methods.channel-types`), so a new type needs no app code to be shown. The list says nothing about one customer: a freeze or an operator block still refuses a payment. The tenant is the token's. The answer is not cached. If payments cannot be reached the answer is `503`; the app then hides no method and lets `createPayment` decide.
-         *     A type the bank added by configuration also carries `displayName`, the bank's own name for it, and `paidLike`, the way to pay the app already knows (`payments-bff.methods.names` and `proxy-types`). The app shows the type under that name, runs that flow and sends the entry's own `type`. It hides a type it does not know that has no `paidLike`, or one it does not know. `directDebits` says whether the bank offers direct debits, so the app shows their row only then.
+         *     A type the bank added by configuration also carries `displayName`, the bank's own name for it, and `paidLike`, the way to pay the app already knows (`payments-bff.methods.names` and `proxy-types`). The app shows the type under that name, runs that flow and sends the entry's own `type`. `proxyMethods` lists the kinds of PayNow proxy the app offers for it. It hides a type it does not know that has no `paidLike`, or one it does not know. `directDebits` says whether the bank offers direct debits, so the app shows their row only then.
          */
         get: operations["listPayMethods"];
         put?: never;
@@ -1457,6 +1457,13 @@ export interface components {
              * @example PAYNOW_PROXY
              */
             paidLike?: string;
+            /**
+             * @description The kinds of PayNow proxy a type paid like `PAYNOW_PROXY` takes, as `method` of `createProxyLookup`. The app offers only these and leaves out a kind it does not know. Absent, the app offers every kind.
+             * @example [
+             *       "PAYNOW_MOBILE"
+             *     ]
+             */
+            proxyMethods?: string[];
         };
         Biller: {
             /** @example OWN-CARD */

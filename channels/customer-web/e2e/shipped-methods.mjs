@@ -11,15 +11,17 @@ export function shippedMethods(yaml) {
  * The answer payments-bff gives to GET /v1/payments/methods with this configuration, every type available: the bank's name and
  * the way it is paid for each of `proxy-types` (`names`), and whether it offers direct debits (`direct-debits`).
  * @param {string} yaml the text of the payments-bff application.yml
- * @returns {{ data: { type: string, available: boolean, displayName?: string, paidLike?: string }[], directDebits: boolean }}
+ * @returns {{ data: { type: string, available: boolean, displayName?: string, paidLike?: string, proxyMethods?: string[] }[], directDebits: boolean }}
  */
 export function shippedMethodList(yaml) {
   const methods = /^ {2}methods:[^\n]*\n((?:(?: {4}[^\n]*)?\n)+)/m.exec(yaml)?.[1] ?? '';
   const proxy = (/^ {4}proxy-types:\s*\[([^\]]*)\]/m.exec(methods)?.[1] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   const namesBlock = /^ {4}names:[^\n]*\n((?: {6}[^\n]*\n)+)/m.exec(methods)?.[1] ?? '';
   const names = Object.fromEntries([...namesBlock.matchAll(/^ {6}([A-Z0-9_]+):\s*(.+?)\s*$/gm)].map((m) => [m[1], m[2]]));
+  const kindsBlock = /^ {4}proxy-methods:[^\n]*\n((?: {6}[^\n]*\n)+)/m.exec(methods)?.[1] ?? '';
+  const kinds = Object.fromEntries([...kindsBlock.matchAll(/^ {6}([A-Z0-9_]+):\s*\[([^\]]*)\]/gm)].map((m) => [m[1], m[2].split(',').map((s) => s.trim())]));
   const directDebits = /^ {4}direct-debits:\s*(true|false)\b/m.exec(methods)?.[1] === 'true';
-  const data = shippedMethods(yaml).map((type) => ({ type, available: true, ...(proxy.includes(type) ? { displayName: names[type], paidLike: 'PAYNOW_PROXY' } : {}) }));
+  const data = shippedMethods(yaml).map((type) => ({ type, available: true, ...(proxy.includes(type) ? { displayName: names[type], paidLike: 'PAYNOW_PROXY', proxyMethods: kinds[type] } : {}) }));
   return { data, directDebits };
 }
 

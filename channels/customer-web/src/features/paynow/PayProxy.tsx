@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
-import { createLookup, QR_METHOD, type ProxyMethod } from '../../api/proxyApi';
+import { createLookup, PROXY_METHODS, QR_METHOD, type ConfiguredType, type ProxyMethod } from '../../api/proxyApi';
 import { useCreatePayment } from '../../api/queries';
 import type { Account, Payee, ProxyLookup } from '../../api/types';
 import { AppBar, Dock, JourneyView } from '../../components/Chrome';
@@ -24,8 +24,9 @@ export type Mode = 'proxy' | 'qr';
 
 interface Props {
   mode: Mode;
-  /** A type the bank added by configuration that is paid like PayNow: its name titles the screens and its type is sent (#682). */
-  paymentType?: { type: string; name: string } | null | undefined;
+  /** A type the bank added by configuration that is paid like PayNow: its name titles the screens, its type is sent and only its
+   *  kinds of proxy are offered (#682). */
+  paymentType?: ConfiguredType | null | undefined;
   accounts: ReadonlyArray<Account>;
   /** A saved PayNow payee: the name check runs at once. */
   payee?: Payee | null | undefined;
@@ -43,10 +44,11 @@ const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED',
 export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const configured = mode === 'proxy' ? (paymentType ?? null) : null;
   const title = configured?.name ?? t(mode === 'qr' ? 'qr.title' : 'pn.title');
+  const methods = configured?.proxyMethods ?? PROXY_METHODS;
   const [from, setFrom] = useSource(accounts);
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>('to');
-  const [draft, setDraft] = useState<ProxyDraft>({ method: METHOD_OF_TYPE[payee?.proxyType ?? ''] ?? 'PAYNOW_MOBILE', text: '' });
+  const [draft, setDraft] = useState<ProxyDraft>({ method: METHOD_OF_TYPE[payee?.proxyType ?? ''] ?? methods[0] ?? 'PAYNOW_MOBILE', text: '' });
   const [qrText, setQrText] = useState('');
   const [lookup, setLookup] = useState<ProxyLookup | null>(null);
   const [checking, setChecking] = useState(false);
@@ -143,6 +145,7 @@ export function PayProxy({ mode, paymentType, accounts, payee, onExit, onOpenMon
       ) : (
         <ProxyEntry
           title={title}
+          methods={methods}
           draft={draft}
           onDraft={(d) => {
             setDraft(d);

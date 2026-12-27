@@ -45,6 +45,9 @@ test('pay a mobile number from Family allowance, and track it to the end', async
   await phone(page, 'pay-page');
   await page.getByRole('button', { name: /^Family allowance/ }).click();
   await expect(page.getByRole('heading', { name: 'Family allowance' })).toBeVisible();
+  // Mobile numbers only, as the bank profile says.
+  await expect(page.getByRole('button', { name: 'NRIC/FIN' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'UEN', exact: true })).toHaveCount(0);
   await phone(page, 'family-allowance-enter');
   await page.getByLabel('Mobile', { exact: true }).fill('91112222');
   await page.getByRole('button', { name: 'Check the name' }).click();

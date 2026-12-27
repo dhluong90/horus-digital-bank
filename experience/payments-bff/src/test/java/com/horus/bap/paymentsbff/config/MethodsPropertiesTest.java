@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -20,7 +21,7 @@ class MethodsPropertiesTest {
 
     @Test
     void anyTypeABankAddsIsNamedByItsSettingsAlone() {
-        MethodsProperties p = bind(Map.of("channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "proxy-types", "SCHOOL_FEES", "names.SCHOOL_FEES", "School fees"));
+        MethodsProperties p = bind(Map.of("channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "proxy-types", "SCHOOL_FEES", "names.SCHOOL_FEES", "School fees", "proxy-methods.SCHOOL_FEES", "PAYNOW_UEN"));
         assertThat(p.names()).containsExactly(Map.entry("SCHOOL_FEES", "School fees"));
         assertThat(p.nameOfPaymentType("SG_SCHOOL_FEES")).isEqualTo("School fees");
         assertThat(p.nameOfPaymentType("SG_P2P")).isNull();
@@ -37,7 +38,7 @@ class MethodsPropertiesTest {
     void aBankThatLeavesAShippedTypeOutOfProxyTypesStillStartsAndTheTypeHasNoName() {
         // The bank's settings merge with the shipped maps: only the list of proxy types is replaced.
         MethodsProperties p = bind(Map.of("channel-types.FAMILY_ALLOWANCE", "SG_FAMILY_ALLOWANCE", "names.FAMILY_ALLOWANCE", "Family allowance",
-                "channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "names.SCHOOL_FEES", "School fees", "proxy-types", "SCHOOL_FEES"));
+                "channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "names.SCHOOL_FEES", "School fees", "proxy-methods.SCHOOL_FEES", "PAYNOW_UEN", "proxy-types", "SCHOOL_FEES"));
         assertThat(p.names()).containsExactly(Map.entry("SCHOOL_FEES", "School fees"));
         assertThat(p.nameOfPaymentType("SG_FAMILY_ALLOWANCE")).isNull();
     }
@@ -46,5 +47,20 @@ class MethodsPropertiesTest {
     void directDebitsAreNotOfferedUnlessTheBankSaysSo() {
         assertThat(bind(Map.of()).directDebits()).isFalse();
         assertThat(bind(Map.of("direct-debits", "true")).directDebits()).isTrue();
+    }
+
+    @Test
+    void anAddedTypeTakesOnlyTheProxyKindsTheBankGivesIt() {
+        MethodsProperties p = bind(Map.of("channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "proxy-types", "SCHOOL_FEES", "names.SCHOOL_FEES", "School fees",
+                "proxy-methods.SCHOOL_FEES", "PAYNOW_UEN,PAYNOW_NRIC"));
+        assertThat(p.proxyMethods()).containsExactly(Map.entry("SCHOOL_FEES", List.of("PAYNOW_UEN", "PAYNOW_NRIC")));
+    }
+
+    @Test
+    void anAddedTypeWithNoProxyKindOrAnUnknownOneStopsTheStart() {
+        assertThatThrownBy(() -> bind(Map.of("channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "proxy-types", "SCHOOL_FEES", "names.SCHOOL_FEES", "School fees")))
+                .rootCause().hasMessageContaining("payments-bff.methods.proxy-methods").hasMessageContaining("SCHOOL_FEES");
+        assertThatThrownBy(() -> bind(Map.of("channel-types.SCHOOL_FEES", "SG_SCHOOL_FEES", "proxy-types", "SCHOOL_FEES", "names.SCHOOL_FEES", "School fees",
+                "proxy-methods.SCHOOL_FEES", "PAYNOW_MOBLE"))).rootCause().hasMessageContaining("PAYNOW_MOBLE");
     }
 }

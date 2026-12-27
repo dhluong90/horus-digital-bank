@@ -30,7 +30,8 @@ class MethodsController {
     ResponseEntity<MethodList> list() {
         Caller caller = Caller.current();
         var data = methods.methods(caller.tenantId(), caller.requireCustomer()).stream().map(m -> new MethodDto(m.type(), m.available(),
-                settings.names().get(m.type()), settings.proxyTypes().contains(m.type()) ? MethodsProperties.PAID_LIKE_PAYNOW : null)).toList();
+                settings.names().get(m.type()), settings.proxyTypes().contains(m.type()) ? MethodsProperties.PAID_LIKE_PAYNOW : null,
+                settings.proxyMethods().get(m.type()))).toList();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new MethodList(data, settings.directDebits()));
     }
 }

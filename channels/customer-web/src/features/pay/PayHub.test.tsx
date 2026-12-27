@@ -51,7 +51,19 @@ describe('PayHub reads the ways to pay from the bank', () => {
     const onAction = vi.fn();
     render(<PayHub onAction={onAction} methods={[{ type: 'PAYNOW_PROXY', available: true }, { type: 'CHILD_BONUS', available: true, displayName: 'Child bonus', paidLike: 'PAYNOW_PROXY' }]} />);
     await userEvent.click(screen.getByRole('button', { name: /child bonus/i }));
-    expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: 'CHILD_BONUS', name: 'Child bonus' });
+    expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: 'CHILD_BONUS', name: 'Child bonus', proxyMethods: ['PAYNOW_MOBILE', 'PAYNOW_NRIC', 'PAYNOW_UEN'] });
+  });
+
+  it('says which proxy kinds an added type takes, and hides one whose kinds the app does not know (#682)', async () => {
+    const onAction = vi.fn();
+    const added = { type: 'CHILD_BONUS', available: true, displayName: 'Child bonus', paidLike: 'PAYNOW_PROXY' };
+    render(<PayHub onAction={onAction} methods={[{ ...added, proxyMethods: ['PAYNOW_MOBILE', 'PAYNOW_FACE'] }]} />);
+    const row = screen.getByRole('button', { name: /child bonus/i });
+    expect(row).toHaveTextContent('Pay a mobile number');
+    expect(row).not.toHaveTextContent(/NRIC|UEN/);
+    await userEvent.click(row);
+    expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: 'CHILD_BONUS', name: 'Child bonus', proxyMethods: ['PAYNOW_MOBILE'] });
+    expect(ids([{ ...added, proxyMethods: ['PAYNOW_FACE'] }])).toEqual(ids([]));
   });
 
   it('hides a type the bank added when the app does not know how it is paid (#682)', () => {
@@ -95,10 +107,12 @@ describe('PayHub with the ways to pay the bank ships (#680)', () => {
     const added = yaml
       .replace(/^( {4}channel-types:[^\n]*\n)/m, '$1      CHILD_BONUS: SG_CHILD_BONUS\n')
       .replace(/^( {4}proxy-types: \[)/m, '$1CHILD_BONUS, ')
-      .replace(/^( {4}names:[^\n]*\n)/m, '$1      CHILD_BONUS: Child bonus\n');
+      .replace(/^( {4}names:[^\n]*\n)/m, '$1      CHILD_BONUS: Child bonus\n')
+      .replace(/^( {4}proxy-methods:[^\n]*\n)/m, '$1      CHILD_BONUS: [PAYNOW_UEN]\n');
     const more = shippedMethodList(added);
     render(<PayHub onAction={() => {}} methods={more.data} />);
     expect(screen.getByRole('button', { name: /child bonus/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /child bonus/i })).toHaveTextContent('Pay a UEN');
     expect(screen.getByRole('button', { name: /family allowance/i })).toBeEnabled();
   });
 });

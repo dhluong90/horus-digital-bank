@@ -145,9 +145,9 @@ final class Dtos {
     record ParticipantList(List<ParticipantDto> data) {
     }
 
-    /** {@code displayName} and {@code paidLike} are set only for a type the bank added by configuration (#682). */
+    /** {@code displayName}, {@code paidLike} and {@code proxyMethods} are set only for a type the bank added by configuration (#682). */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record MethodDto(String type, boolean available, String displayName, String paidLike) {
+    record MethodDto(String type, boolean available, String displayName, String paidLike, List<String> proxyMethods) {
     }
 
     record MethodList(List<MethodDto> data, boolean directDebits) {

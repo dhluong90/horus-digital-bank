@@ -254,6 +254,8 @@ class CustomerRoutesApiTest {
         mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[6].displayName").value("Family allowance"))
                 .andExpect(jsonPath("$.data[6].paidLike").value("PAYNOW_PROXY"))
+                .andExpect(jsonPath("$.data[6].proxyMethods").value(org.hamcrest.Matchers.contains("PAYNOW_MOBILE")))
+                .andExpect(jsonPath("$.data[2].proxyMethods").doesNotExist())
                 .andExpect(jsonPath("$.data[2].displayName").doesNotExist())
                 .andExpect(jsonPath("$.data[2].paidLike").doesNotExist());
     }

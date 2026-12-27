@@ -100,4 +100,18 @@ class ShippedMethodsTest {
         Object profile = at(PROFILES.resolve("bank-a/profile.yaml"), "features").get("directDebits");
         assertThat(shipped).as("payments-bff.methods.direct-debits").isInstanceOf(Boolean.class).isEqualTo(profile);
     }
+
+    /** #682: the app offers for an added type only the proxy kinds the bank profile gives its payment type. */
+    @Test
+    void anAddedTypeTakesTheProxyKindsOfItsPaymentTypeInTheBankProfile() throws IOException {
+        Map<String, Object> methods = at(Path.of("src/main/resources/application.yml"), "payments-bff", "methods");
+        Map<String, Object> types = at(PROFILES.resolve("bank-a/profile.yaml"), "paymentTypes");
+        List<?> added = (List<?>) methods.get("proxy-types");
+        assertThat(added).isNotEmpty();
+        for (Object type : added) {
+            Object paymentType = ((Map<?, ?>) methods.get("channel-types")).get(type);
+            assertThat(((Map<?, ?>) methods.get("proxy-methods")).get(type)).as("payments-bff.methods.proxy-methods." + type)
+                    .isEqualTo(((Map<?, ?>) types.get(paymentType)).get("methods"));
+        }
+    }
 }

@@ -26,8 +26,9 @@ function formatOk(d: ProxyDraft): boolean {
 
 const group = (digits: string) => (digits.length > 4 ? `${digits.slice(0, 4)} ${digits.slice(4)}` : digits);
 
-export function ProxyEntry(props: { title: string; draft: ProxyDraft; onDraft: (d: ProxyDraft) => void; checking: boolean; onBack: () => void; onNext: () => void }) {
+export function ProxyEntry(props: { title: string; methods: readonly ProxyMethod[]; draft: ProxyDraft; onDraft: (d: ProxyDraft) => void; checking: boolean; onBack: () => void; onNext: () => void }) {
   const { draft } = props;
+  const types = TYPES.filter((x) => props.methods.includes(x.method));
   const type = TYPES.find((x) => x.method === draft.method) ?? TYPES[0]!;
   const mobile = draft.method === 'PAYNOW_MOBILE';
   const ok = formatOk(draft);
@@ -41,13 +42,15 @@ export function ProxyEntry(props: { title: string; draft: ProxyDraft; onDraft: (
           if (ok && !props.checking) props.onNext();
         }}
       >
-        <div className="seg" role="group" aria-label={t('pn.typeLabel')}>
-          {TYPES.map((x) => (
-            <button key={x.method} type="button" aria-pressed={x.method === draft.method} onClick={() => props.onDraft({ method: x.method, text: '' })}>
-              {t(x.label)}
-            </button>
-          ))}
-        </div>
+        {types.length > 1 ? (
+          <div className="seg" role="group" aria-label={t('pn.typeLabel')}>
+            {types.map((x) => (
+              <button key={x.method} type="button" aria-pressed={x.method === draft.method} onClick={() => props.onDraft({ method: x.method, text: '' })}>
+                {t(x.label)}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <label className="caps fieldlbl" htmlFor="proxy-value">
           {t(type.label)}
         </label>

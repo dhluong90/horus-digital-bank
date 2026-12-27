@@ -3,6 +3,7 @@ import { JourneyView } from '../../components/Chrome';
 import { Icon, type IconName } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
 import type { PayMethod } from '../../api/methodsApi';
+import { PROXY_METHODS, type ConfiguredType, type ProxyMethod } from '../../api/proxyApi';
 
 type RowId = 'transfer' | 'account' | 'payees' | 'paynow' | 'qr' | 'receive' | 'bills' | 'upcoming' | 'giro' | 'overseas';
 
@@ -12,10 +13,8 @@ interface Row {
   key: string;
   icon: IconName;
   title: MessageKey;
-  /** The bank's own name of a type it added by configuration, shown instead of `title`. */
-  name?: string;
-  /** The payment type the row pays with, for a type the bank added by configuration. */
-  payType?: string;
+  /** The type the bank added by configuration that the row pays with; its name is shown instead of `title`. */
+  added?: ConfiguredType;
   sub: MessageKey;
   live: boolean;
   /** A row that starts a group draws the group's heading above it. */
@@ -52,13 +51,22 @@ const SCREEN_OF_PAID_LIKE: Record<string, RowId> = { PAYNOW_PROXY: 'paynow' };
 const ALWAYS: RowId[] = ['payees', 'receive', 'bills', 'upcoming'];
 
 /** A screen to open, or a type the bank added: its screen opens under the bank's name and pays with that type. */
-export type HubAction = RowId | { type: string; name: string };
+export type HubAction = RowId | ConfiguredType;
+
+/** What the row pays to: every kind, the one kind it takes, or a PayNow ID in general. */
+function paysTo(kinds: readonly ProxyMethod[]): MessageKey {
+  if (kinds.length === PROXY_METHODS.length) return 'pay.paynow.sub';
+  return kinds.length === 1 ? `pay.paynow.sub.${kinds[0]!}` : 'pay.paynow.sub.some';
+}
 
 function rowOf(m: PayMethod): Row | undefined {
   const known = SCREEN_OF_TYPE[m.type];
   if (known) return ROWS[known];
   const like = m.paidLike ? SCREEN_OF_PAID_LIKE[m.paidLike] : undefined;
-  return like && m.displayName ? { ...ROWS[like], key: m.type, name: m.displayName, payType: m.type } : undefined;
+  // Only the kinds the bank gives the type and this app knows; with none left there is nothing to pay to, so no row.
+  const kinds = PROXY_METHODS.filter((k) => m.proxyMethods?.includes(k) ?? true);
+  if (!like || !m.displayName || kinds.length === 0) return undefined;
+  return { ...ROWS[like], key: m.type, sub: paysTo(kinds), added: { type: m.type, name: m.displayName, proxyMethods: kinds } };
 }
 
 /** The rows to draw: the bank's methods in the bank's order, then the other screens, then direct debits when the bank offers them.
@@ -99,12 +107,12 @@ export function PayHub({ onAction, methods, loading = false, directDebits = fals
         {hubRows(methods, { directDebits }).map((r) => (
           <Fragment key={r.key}>
             {r.heading ? <h2 className="sec-h">{t(r.heading)}</h2> : null}
-            <button type="button" className="prow" disabled={!r.live} onClick={r.live ? () => onAction(r.payType && r.name ? { type: r.payType, name: r.name } : r.id) : undefined}>
+            <button type="button" className="prow" disabled={!r.live} onClick={r.live ? () => onAction(r.added ?? r.id) : undefined}>
               <span className="ic-arch">
                 <Icon name={r.icon} />
               </span>
               <span className="tx">
-                <b>{r.name ?? t(r.title)}</b>
+                <b>{r.added?.name ?? t(r.title)}</b>
                 <span>{r.id === 'giro' && giroWaiting > 0 ? t('pay.giro.waiting', { count: String(giroWaiting) }) : t(r.sub)}</span>
               </span>
               {r.live ? <Icon name="chev" /> : null}

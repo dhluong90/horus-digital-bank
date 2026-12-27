@@ -21,6 +21,7 @@ import { useDirectDebits } from './api/giroApi';
 import { Overseas } from './features/overseas/Overseas';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
+import type { ConfiguredType } from './api/proxyApi';
 import { ActivityHub } from './features/activity/ActivityHub';
 import { heldKey, useHeldPayments } from './api/heldApi';
 import { Icon } from './components/Icon';
@@ -58,7 +59,7 @@ function Signed() {
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [payTarget, setPayTarget] = useState<Payee | null>(null);
   // A type the bank added by configuration: PayNow opens under the bank's name and pays with that type (#682).
-  const [payType, setPayType] = useState<{ type: string; name: string } | null>(null);
+  const [payType, setPayType] = useState<ConfiguredType | null>(null);
   const [subview, setSubview] = useState(false);
   const signOut = useSignOut();
   const held = useHeldPayments();
