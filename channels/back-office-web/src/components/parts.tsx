@@ -63,7 +63,7 @@ export function Blocked() {
 }
 
 /** A list or page that could not load. A 403 reads "No access": the API refused the role, whatever the navigation showed. */
-export function LoadError({ error }: { error: unknown }) {
+export function LoadError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const words = problemWords(error);
   if (words.forbidden) return <Blocked />;
   return (
@@ -71,6 +71,11 @@ export function LoadError({ error }: { error: unknown }) {
       <Icon name="warn" />
       <b>{t('state.failed')}</b>
       <span>{error instanceof ApiError ? words.text : t('state.failedText')}</span>
+      {onRetry ? (
+        <button type="button" className="btn secondary" onClick={onRetry} data-testid="try-again">
+          {t('action.tryAgain')}
+        </button>
+      ) : null}
     </div>
   );
 }

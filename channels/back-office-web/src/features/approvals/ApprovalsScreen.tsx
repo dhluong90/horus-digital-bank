@@ -385,6 +385,14 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
           {t('approvals.stopsChanged')}
         </p>
       ) : null}
+      {mayDecide && !settled && item.kind === 'block' && !unlisted && blocks.isError ? (
+        <div role="alert" data-testid="blocks-unread" style={{ display: 'grid', gap: 12 }}>
+          <p className="hint">{t('approvals.blocksUnread')}</p>
+          <button type="button" className="btn secondary block" disabled={blocks.isFetching} onClick={() => void blocks.refetch()} data-testid="try-again">
+            {t('action.tryAgain')}
+          </button>
+        </div>
+      ) : null}
       {mayDecide && !settled && !rejecting ? (
         <div style={{ display: 'grid', gap: 12 }}>
           <button type="button" className="btn primary block" disabled={pending || waiting || outdated || rereading} onClick={() => decide('approve')} data-testid="approve">

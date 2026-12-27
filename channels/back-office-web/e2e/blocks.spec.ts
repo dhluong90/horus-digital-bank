@@ -219,3 +219,31 @@ test('an old block without a customer number reads "Every customer", and its ask
   await expect(page.getByText('Every customer').first()).toBeVisible();
   await expect(page.getByText('Fraud ring at one merchant.').first()).toBeVisible();
 });
+
+test('a block approved while its asker is about to lift it: the note says a colleague lifts it, and the button goes', async ({ page }) => {
+  await page.request.get(`${MOCK}/__add-old-block`);
+  await signInAs(page, 'daniel', '/blocks');
+  await page.getByRole('button', { name: 'Lift the block on Every customer' }).click();
+  await page.getByLabel('Reason for lifting the block').fill('My reason.');
+  await otherCheckerDecides('payment-blocks/pb_old:approve');
+  await page.getByTestId('lift-send').click();
+  await expect(page.getByTestId('block-changed')).toHaveText('Omar Lee approved this block. You asked for it. A colleague lifts it.');
+  await expect(page.getByTestId('lift-send')).toHaveCount(0);
+  await expect(page.getByLabel('Your reason (not sent)')).toHaveValue('My reason.');
+});
+
+test('the block list cannot be read again: nobody decides from the old one, and Try again reads it', async ({ page }) => {
+  await signInAs(page, 'daniel', '/blocks');
+  const see = page.getByRole('link', { name: 'See the request to block Siti B** R***' });
+  await expect(see).toBeVisible();
+  const list = /\/api\/v1\/payment-blocks(\?|$)/;
+  await page.route(list, (route) => route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{"status":503,"code":"PAYMENT_CONTROLS_UNAVAILABLE"}' }));
+  await see.click();
+  await expect(page.getByTestId('blocks-unread')).toContainText('We could not check if this block still waits.');
+  await expect(page.getByTestId('approve')).toBeDisabled();
+  await expect(page.getByTestId('reject')).toBeDisabled();
+  await page.unroute(list);
+  await page.getByTestId('try-again').click();
+  await expect(page.getByTestId('approve')).toBeEnabled();
+  await expect(page.getByTestId('blocks-unread')).toHaveCount(0);
+});

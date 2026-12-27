@@ -104,7 +104,7 @@ export function BlocksScreen() {
         {blocks.isLoading ? (
           <Skeleton rows={3} />
         ) : blocks.error ? (
-          <LoadError error={blocks.error} />
+          <LoadError error={blocks.error} onRetry={() => void blocks.refetch()} />
         ) : shown.length === 0 ? (
           <Empty title={t('blocks.emptyTitle')} text={t('blocks.emptyText')} />
         ) : (
@@ -341,14 +341,16 @@ function StartedPane({ block, onAnother }: { block: PaymentBlock; onAnother: () 
 }
 
 function LiftPane({ block, blocks, onCancel, onLifted }: { block: PaymentBlock; blocks: readonly PaymentBlock[]; onCancel: () => void; onLifted: () => void }) {
+  const me = useSession();
   const [reason, setReason] = useState('');
   const decide = useDecideControl();
   const intent = useIntentKey();
   const heading = useRef<HTMLHeadingElement>(null);
   const conflict = decide.error instanceof ApiError && (decide.error.status === 409 || decide.error.status === 412);
   const again = usePaymentBlock(block.blockId, conflict);
-  const note = again.data ? changedNote(again.data, new Date()) : null;
-  const gone = again.data?.status === 'LIFTED' || again.data?.status === 'LAPSED';
+  const note = again.data ? changedNote(again.data, new Date(), me) : null;
+  // Nothing left for this person to lift: the block ended, or it was approved and they may not lift an approved one.
+  const gone = again.data !== undefined && (again.data.status === 'LIFTED' || again.data.status === 'LAPSED' || whyNotLift(again.data, me) !== null);
   const who = customerCell(block);
   useEffect(() => heading.current?.focus(), []);
 
