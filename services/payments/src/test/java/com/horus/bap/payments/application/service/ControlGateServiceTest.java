@@ -2,6 +2,8 @@ package com.horus.bap.payments.application.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.horus.bap.payments.application.port.out.ControlStore;
@@ -29,5 +31,16 @@ class ControlGateServiceTest {
         assertThat(gate.refusal("bank-a", "C-1001", "SG_P2P").map(r -> r.code())).contains("PAYMENT_BLOCKED");
         when(controls.now()).thenReturn(start.plusSeconds(600));
         assertThat(gate.refusal("bank-a", "C-1001", "SG_P2P")).isEmpty();
+    }
+
+    /** Almost every order: no block, so no extra query for the time. */
+    @Test
+    void theDatabaseIsAskedForTheTimeOnlyWhenThereIsABlockToJudge() {
+        ControlStore controls = mock(ControlStore.class);
+        ControlGateService gate = new ControlGateService(controls, mock(KillSwitchStore.class),
+            new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()));
+
+        assertThat(gate.refusal("bank-a", "C-1001", "SG_P2P")).isEmpty();
+        verify(controls, never()).now();
     }
 }
