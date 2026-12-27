@@ -222,6 +222,8 @@ class OpsApiTest {
     @Test
     void anUnknownOrderIsResolvedAsSettledFromTheHubAnswerAndApprovedByASecondPerson() throws Exception {
         unknownOrder();
+        // As the payment process leaves it: the payee is the name typed with the account number, and no checked name is stored (#723).
+        jdbc.sql("UPDATE pay_order SET creditor_display_name = NULL, creditor = creditor || '{\"name\":\"Lim Mei Ling\"}'::jsonb").update();
         mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].paymentId").value(P1)).andExpect(jsonPath("$.data[0].kind").value("UNKNOWN_OUTCOME"));
 
@@ -266,7 +268,7 @@ class OpsApiTest {
         assertThat(jdbc.sql("SELECT body FROM pay_alert WHERE kind = 'REPAIR_RESOLVED' AND party_id = 'C-1001' AND payment_id = ?").param(P1)
                 .query(String.class).single()).startsWith("SGD 250.00.").contains("went through");
         assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(String.class).single())
-                .contains("REPAIR_RESOLVED").contains("C-1001");
+                .contains("REPAIR_RESOLVED").contains("C-1001").contains("Lim M*** L***").doesNotContain("Mei Ling");
         // The same key again returns the first result.
         // (a replay of approve is answered from the stored result)
     }

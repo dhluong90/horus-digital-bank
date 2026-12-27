@@ -109,6 +109,33 @@ describe('a payment that came back (#658)', () => {
   });
 });
 
+describe('who was paid', () => {
+  const open = async (over: object) => {
+    const mine = { ...payment, ...over };
+    server.use(
+      http.get('*/v1/payments/accounts/:accountId/activity', () => HttpResponse.json({ data: [{ entryId: 'e1', direction: 'DEBIT', amount: sgd(25000), postedAt: '2026-12-15T12:44:00Z', reference: 'R1', payment: mine }], hasNext: false })),
+      http.get('*/v1/payments/:paymentId/receipt', () => HttpResponse.json({ payment: mine, fromAccountId: '100-1' })),
+    );
+    const user = userEvent.setup();
+    renderHub();
+    await user.click(await screen.findByRole('button', { name: /250\.00/ }));
+    await screen.findByRole('button', { name: 'See receipt' });
+    return document.querySelector('.amtcard > div')!;
+  };
+
+  it('the details name the payee and, once, the kind of payment', async () => {
+    const card = await open({ payeeName: 'SP S***', paymentType: 'SG_P2P' });
+    expect(card.querySelector('b')).toHaveTextContent('SP S***');
+    expect(card.children).toHaveLength(2);
+  });
+
+  it('without a payee the kind of payment stands alone, once', async () => {
+    const card = await open({ payeeName: undefined, paymentType: 'SG_P2P' });
+    expect(card.children).toHaveLength(1);
+    expect(card.textContent).toBe('PayNow');
+  });
+});
+
 describe('the payer note (D-115)', () => {
   it('is cut at 35 characters and shown as plain text on the entry only', async () => {
     expect(payerNoteOf('x'.repeat(80))).toHaveLength(35);

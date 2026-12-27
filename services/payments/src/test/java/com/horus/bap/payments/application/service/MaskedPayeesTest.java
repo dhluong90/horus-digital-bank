@@ -1,0 +1,110 @@
+package com.horus.bap.payments.application.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.in.ActivityUseCase;
+import com.horus.bap.payments.application.port.in.RecallUseCase;
+import com.horus.bap.payments.application.port.out.AlertStore;
+import com.horus.bap.payments.application.port.out.CoreEntries;
+import com.horus.bap.payments.application.port.out.M4Events;
+import com.horus.bap.payments.application.port.out.OrderReferences;
+import com.horus.bap.payments.application.port.out.OrderReferences.Brief;
+import com.horus.bap.payments.application.port.out.OrderV2Store;
+import com.horus.bap.payments.application.port.out.RecallStore;
+import com.horus.bap.payments.config.M4Properties;
+import com.horus.bap.payments.domain.model.PaymentAlert;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+
+/** #723: one place says who was paid, masked, for the activity list and for the alerts. The store's part per kind is in M4ApiTest. */
+class MaskedPayeesTest {
+
+    static final String T = "bank-a";
+    static final Instant NOW = Instant.parse("2026-12-28T03:00:00Z");
+    static final Money AMOUNT = Money.ofMinor("SGD", 25000);
+
+    final OrderV2Store orders = mock(OrderV2Store.class);
+    final MaskedPayees payees = new MaskedPayees(orders);
+
+    @BeforeEach
+    void names() {
+        Map<String, String> kept = Map.of("pmt_1", "Lim Mei Ling", "pmt_2", "SP Services", "pmt_3", " \u3000");
+        when(orders.payeeNames(eq(T), any())).thenAnswer(i -> {
+            Map<String, String> found = new java.util.LinkedHashMap<>(kept);
+            found.keySet().retainAll(i.<List<String>>getArgument(1));
+            return found;
+        });
+    }
+
+    @Test
+    void aNameIsMaskedAndABlankOrMissingOneIsLeftOut() {
+        assertThat(payees.of(T, List.of("pmt_1", "pmt_2", "pmt_3", "pmt_4"))).isEqualTo(Map.of("pmt_1", "Lim M*** L***", "pmt_2", "SP S***"));
+        assertThat(payees.of(T, "pmt_1")).isEqualTo("Lim M*** L***");
+        assertThat(payees.of(T, "pmt_4")).isNull();
+    }
+
+    @Test
+    void theActivityListReadsEveryPayeeInOneQuery() {
+        CoreEntries core = mock(CoreEntries.class);
+        OrderReferences references = mock(OrderReferences.class);
+        when(core.list(eq(T), eq("C-1001"), eq("acc-1"), any(), isNull(), isNull(), anyInt())).thenReturn(Optional.of(new CoreEntries.Page(
+                List.of(debit("HUB-1"), debit("HUB-4"), debit("HUB-9")), null, false, null)));
+        when(references.byReference(eq(T), eq("C-1001"), any())).thenReturn(Map.of("HUB-1", brief("pmt_1"), "HUB-4", brief("pmt_4")));
+        when(references.inProgress(eq(T), eq("C-1001"), eq("acc-1"), anyInt())).thenReturn(List.of(brief("pmt_2")));
+        ActivityUseCase.Page page = new ActivityService(core, references, orders, payees, mock(RecallStore.class), mock(RecallUseCase.class),
+                Clock.fixed(NOW, ZoneOffset.UTC), ZoneOffset.UTC, new M4Properties.Activity(20, 50, 12, 5)).activity(T, "C-1001", "acc-1", null, null);
+
+        assertThat(page.data().get(0).payment().payeeName()).isEqualTo("Lim M*** L***");
+        assertThat(page.data().get(1).payment().payeeName()).isNull();
+        assertThat(page.data().get(2).payment()).isNull();
+        assertThat(page.inProgress()).extracting(Brief::payeeName).containsExactly("SP S***");
+        verify(orders, times(1)).payeeNames(eq(T), any());
+    }
+
+    @Test
+    void everyAlertAboutAPaymentNamesItsPayeeMaskedAndNeverInFull() {
+        AlertStore store = mock(AlertStore.class);
+        M4Events events = mock(M4Events.class);
+        when(store.insert(any())).thenReturn(true);
+        M4Properties.Alerts wording = new Binder(new MapConfigurationPropertySource(Map.of())).bindOrCreate("payments.alerts", M4Properties.Alerts.class);
+        AlertService alerts = new AlertService(store, events, wording, payees);
+        alerts.recallRequested(T, "C-1001", "rcl_1", "pmt_1", "acc-1", AMOUNT, "HUB-1", NOW, "c");
+        alerts.paymentReturned(T, "C-1001", "pmt_1", "acc-1", AMOUNT, "CREDITOR_ACCOUNT_CLOSED", false, "RTN-1", NOW, "c");
+        alerts.repairResolved(T, "C-1001", "rep_1", "pmt_1", "acc-1", AMOUNT, AlertService.RepairOutcome.SETTLED, NOW, "c");
+        alerts.paymentReturned(T, "C-1001", "pmt_4", "acc-1", AMOUNT, null, false, "RTN-4", NOW, "c");
+
+        ArgumentCaptor<PaymentAlert> raised = ArgumentCaptor.forClass(PaymentAlert.class);
+        verify(events, times(4)).alertRaised(raised.capture(), eq("c"));
+        assertThat(raised.getAllValues()).extracting(PaymentAlert::counterparty)
+                .containsExactly("Lim M*** L***", "Lim M*** L***", "Lim M*** L***", null);
+        assertThat(raised.getAllValues().toString()).doesNotContain("Mei Ling");
+    }
+
+    private static CoreEntries.Entry debit(String reference) {
+        return new CoreEntries.Entry("ENT-" + reference, "acc-1", "DEBIT", AMOUNT, "PAYMENT", LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 28),
+                NOW, reference, null, null, null, null);
+    }
+
+    private static Brief brief(String paymentId) {
+        return new Brief(paymentId, "SG_FAST_ACCOUNT", "SETTLED", null, null, null, "E2E", "acc-1", AMOUNT, NOW, NOW, "uetr", false, null);
+    }
+}
