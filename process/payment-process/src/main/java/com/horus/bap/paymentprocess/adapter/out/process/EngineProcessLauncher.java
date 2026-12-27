@@ -180,6 +180,8 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("coolingOff", Map.of());
         vars.put("screening", Map.of());
         vars.put("screeningRule", Map.of());
+        vars.put("review", Map.of("action", "", "released", false, "occurrence", 1, "scope", "FULL"));
+        vars.put("stops", Map.of());
         vars.put("auth", Map.of());
         vars.put("stepExpire", Map.of());
         vars.put("stepSign", Map.of());

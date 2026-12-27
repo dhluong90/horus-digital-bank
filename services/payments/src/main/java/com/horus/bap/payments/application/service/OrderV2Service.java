@@ -186,6 +186,16 @@ public class OrderV2Service implements OrderV2UseCase {
         this.repairHooks = hooks;
     }
 
+    private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> holdHooks = () -> null;
+    private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.HeldPaymentTimes> holdTimes = () -> null;
+
+    /** Wires the hold for a check (#674): it learns when a hold begins and ends, and says when it ends. Looked up at use, as above. */
+    public void useHoldHooks(java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> hooks,
+                             java.util.function.Supplier<com.horus.bap.payments.application.port.in.HeldPaymentTimes> times) {
+        this.holdHooks = hooks;
+        this.holdTimes = times;
+    }
+
     private volatile OverseasOrders overseas;
 
     /** Wires the overseas creditor of M6 (#333 to #335): the corridor profile and the firm quote. Not set where no overseas type exists. */
@@ -471,6 +481,7 @@ public class OrderV2Service implements OrderV2UseCase {
                 || (value != null && !lookup.proxyValue().equals(value.toString().trim()))) {
             throw new ProxyLookupMismatch();
         }
+        requireProxyKind(c.paymentType(), lookup);
         requireQrFacts(lookup, c);
         Map<String, Object> stored = new LinkedHashMap<>();
         stored.put("kind", "PROXY");
@@ -484,6 +495,20 @@ public class OrderV2Service implements OrderV2UseCase {
             stored.put("name", lookup.payeeNameMasked());
         }
         return stored;
+    }
+
+    /**
+     * The kind of name check must be one the payment type takes (#695): the method of the stored lookup (never one the request
+     * names, so a recorded lookup with none is refused), and for a scanned QR also the method that resolved it. A type with no list takes
+     * none. The refusal text is fixed, so it names no number or name.
+     */
+    private void requireProxyKind(String paymentType, ProxyLookup lookup) {
+        boolean ok = lookup.method() != null && policy.takesProxyMethod(paymentType, lookup.method())
+                && (lookup.qr() == null || policy.takesProxyMethod(paymentType, lookup.qr().resolvedMethod()));
+        if (!ok) {
+            throw ProblemException.unprocessable("PROXY_KIND_NOT_ALLOWED", "Payee kind not allowed",
+                    "This payment type does not take this kind of PayNow payee.");
+        }
     }
 
     /**
@@ -615,6 +640,23 @@ public class OrderV2Service implements OrderV2UseCase {
         };
         if (t.step() == Step.CLEAR_REVIEW && order.status() != OrderStateV2.PENDING_REVIEW) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
+        }
+        if (t.onlyIfHeld() && order.status() != OrderStateV2.PENDING_REVIEW) {
+            throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
+        }
+        if (t.onlyIfHeld() || t.step() == Step.CLEAR_REVIEW) {
+            var times = holdTimes.get();
+            // Without the hold times nothing can say whether the hold has ended, so neither step is taken.
+            if (times == null) {
+                throw conflict("The hold of order " + paymentId + " cannot be read.");
+            }
+            boolean ended = times.ended(tenantId, paymentId, order.updatedAt());
+            if (t.onlyIfHeld() && !ended) {
+                throw conflict("The hold of order " + paymentId + " has not ended.");
+            }
+            if (t.step() == Step.CLEAR_REVIEW && ended) {
+                throw conflict("The hold of order " + paymentId + " has ended.");
+            }
         }
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not INITIATED.");
@@ -1208,6 +1250,12 @@ public class OrderV2Service implements OrderV2UseCase {
                 hooks.orderUnknown(c.order().tenantId(), c.order().paymentId(), c.order().reasonCode(), correlationId);
             } else if (hooks != null && c.previous() == OrderStateV2.UNKNOWN) {
                 hooks.orderLeftUnknown(c.order().tenantId(), c.order().paymentId(), correlationId);
+            }
+            var held = holdHooks.get();
+            if (held != null && c.order().status() == OrderStateV2.PENDING_REVIEW) {
+                held.orderHeld(c.order().tenantId(), c.order().paymentId(), correlationId);
+            } else if (held != null && c.previous() == OrderStateV2.PENDING_REVIEW) {
+                held.orderLeftHold(c.order().tenantId(), c.order().paymentId(), correlationId);
             }
         }
         return c.order();

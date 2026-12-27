@@ -55,6 +55,12 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - Transfers to another customer get their own S$3,000 a day and no longer share it with own transfers.
   - Payments answers with the limit's own name: send `SG_BILL`, read `BILL_PAYMENT`. A bank cap on an unknown type is now `422`.
 
+- **Viewers could approve** limits, switches and blocks, and decide held payments and recalls (#665). A bank with its own realm must change it there itself, in the order given, or every operator is locked out. [Steps](../guides/payments/operations.md).
+
+- **A payment held for a check now finishes** (#674). Update `payments` before `payment-process`; an older `payments` does not know the step that ends an undecided hold. [Details](../../process/payment-process/README.md).
+  - With no decision, the payment ends as refused after `heldPayment.expiryHours` of the bank profile, 24 hours by default.
+  - Payments started before the update do not get this. If one is held, it can only be refused, never let go.
+
 ## Known limits
 
 - **Account freeze.** It reaches the hub only in the demo, through the simulator control API, until the operations caller is built as an unscheduled follow-up from An's review on #509. (PR #509)
@@ -64,3 +70,10 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - **Demo stack.** The iam step-up limit is 500 challenges per window and is for a laptop only; the service default is 10 per 15 minutes. (PR #539)
 - **`demo-m6` needs a fresh stack.** It moves the hub clock and it never goes back. Run `make demo-reset` before it and before any script after it.
 - **Placeholders.** Corridor caps and fees are demo values, not bank prices (D-134).
+
+## Upgrade note: PayNow kinds of a payment type (#695)
+
+- A payment type takes a PayNow payee only if `payments.v2.payment-types.<type>.proxy-methods` lists its kind (`PAYNOW_MOBILE`, `PAYNOW_NRIC`, `PAYNOW_UEN`, `SGQR`). A type without the setting takes none; an empty list stops the service from starting.
+- Before upgrading, a bank that added its own PayNow type must set `proxy-methods` on it, the same as the `methods` in its profile. Otherwise its PayNow payments are refused with `422 PROXY_KIND_NOT_ALLOWED`.
+- A recorded (record-mode) lookup stores no kind, so it is now refused for every type.
+- Dated payments made before the upgrade are not checked again when they fall due.

@@ -8,11 +8,10 @@ export function useApprovalItems(): { items: ApprovalItem[]; loading: boolean; e
   const s = useSession();
   const ops = s.scopes.has(SCOPE.make) || s.scopes.has(SCOPE.check);
   const operator = s.scopes.has(SCOPE.operator);
-  const blocksOn = s.scopes.has(SCOPE.paymentsRead) || operator;
   const repair = useRepairCases('AWAITING_APPROVAL', ops);
   const limits = useLimitChanges('PENDING_APPROVAL', operator);
   const switches = useKillSwitchChanges('PENDING_APPROVAL', operator);
-  const blocks = usePaymentBlocks(blocksOn);
+  const blocks = usePaymentBlocks(operator);
   const items = sortOldestFirst([
     ...(repair.data?.data ?? []).map(repairItem),
     ...(limits.data?.data ?? []).map(limitItem),

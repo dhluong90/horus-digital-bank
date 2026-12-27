@@ -8,6 +8,7 @@ import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.domain.model.HeldPayment;
 import com.horus.bap.paymentsbff.domain.model.OverseasView;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
+import com.horus.bap.paymentsbff.domain.model.PaymentTypes;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
 import java.time.Instant;
 import java.util.Map;
@@ -22,15 +23,15 @@ import tools.jackson.databind.ObjectMapper;
 /** Calls payment-process: the start with a token exchanged for the customer's (ADR-0011), the reads with this service's token and the customer in a verified header (until #456). Its codes are mapped to the channel's codes; no retry (T-08). */
 public class RestPaymentProcess implements PaymentProcess {
 
-    private static final String OWN = "OWN_TRANSFER";
-    static final String PAYNOW_PROXY = "PAYNOW_PROXY";
-    static final String SGQR = "SGQR";
+    private static final String OWN = PaymentTypes.OWN_TRANSFER;
+    static final String PAYNOW_PROXY = PaymentTypes.PAYNOW_PROXY;
+    static final String SGQR = PaymentTypes.SGQR;
     /** A bill, including the bank's own card or loan (#310): the channel type and the payments type of the bank profile. */
     static final String BILL = "BILL";
-    private static final String BILL_TYPE = "SG_BILL";
-    private static final String OTHER_BANK = "SG_FAST_ACCOUNT";
+    private static final String BILL_TYPE = PaymentTypes.BILL;
+    private static final String OTHER_BANK = PaymentTypes.OTHER_BANK;
     /** The payments type of a PayNow proxy or SGQR payment; the channel types PAYNOW_PROXY and SGQR both map to it. */
-    private static final String PROXY = "SG_P2P";
+    private static final String PROXY = PaymentTypes.PROXY;
 
     private final RestClient client;
     private final ObjectMapper json;
@@ -41,6 +42,7 @@ public class RestPaymentProcess implements PaymentProcess {
     private final String duplicateAnswerScope;
     private final String heldReadScope;
     private final Map<String, String> proxyPaymentTypes;
+    private final PaymentTypes types;
 
     public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
                               Map<String, String> channelByClient, String duplicateAnswerScope) {
@@ -57,6 +59,7 @@ public class RestPaymentProcess implements PaymentProcess {
                               Map<String, String> channelByClient, String duplicateAnswerScope, String heldReadScope,
                               Map<String, String> proxyPaymentTypes) {
         this.proxyPaymentTypes = Map.copyOf(proxyPaymentTypes);
+        this.types = new PaymentTypes(proxyPaymentTypes);
         this.duplicateAnswerScope = duplicateAnswerScope;
         this.heldReadScope = heldReadScope;
         this.channelByClient = Map.copyOf(channelByClient);
@@ -184,7 +187,7 @@ public class RestPaymentProcess implements PaymentProcess {
         }
         CreditorDto other = own || proxy || bill ? null : overseas ? CreditorDto.of(c.creditor().overseas())
                 : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
-        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? (configuredProxy ? proxyPaymentTypes.get(c.type()) : PROXY) : bill ? BILL_TYPE : overseas ? c.type() : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
+        Command body = new Command(own ? PaymentTypes.INTERNAL : proxy ? (configuredProxy ? proxyPaymentTypes.get(c.type()) : PROXY) : bill ? BILL_TYPE : overseas ? c.type() : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId(),
                 proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null, channelOfSignedInClient(),
@@ -286,31 +289,12 @@ public class RestPaymentProcess implements PaymentProcess {
         return new PaymentStatus.EarlierPayment(e.payeeNameMasked(), Money.ofMinor(e.amount().currency(), e.amount().amountMinor()), e.createdAt());
     }
 
-    /**
-     * The channel type a bank added by configuration, as {@code GET /v1/payments/methods} lists it, for a payment of that type; null for
-     * every other payment. The payment type behind it is the one the process stored. Two channel types over one payment type answer the first
-     * in the order of the configuration file. Read from {@link #proxyPaymentTypes}, so nothing names a bank's type in code.
-     */
     private String configuredChannelTypeOf(Case c) {
-        return proxyPaymentTypes.entrySet().stream().filter(e -> e.getValue().equals(c.paymentType())).map(Map.Entry::getKey).findFirst()
-                .orElse(null);
+        return types.configuredType(c.paymentType());
     }
 
-    /** The channel type of a case: a proxy or QR payment (SG_P2P) shows as PAYNOW_PROXY, a scanned SGQR as SGQR (#441). */
     private String typeOf(Case c) {
-        if (proxyPaymentTypes.containsValue(c.paymentType())) {
-            return PAYNOW_PROXY; // a configured PayNow type reads back as a proxy payment: the list of read-back values is fixed
-        }
-        if (PROXY.equals(c.paymentType())) {
-            return Boolean.TRUE.equals(c.scannedQr()) ? SGQR : PAYNOW_PROXY;
-        }
-        if (BILL_TYPE.equals(c.paymentType())) {
-            return OTHER_BANK;
-        }
-        if (PaymentStatus.isOverseas(c.paymentType())) {
-            return c.paymentType();
-        }
-        return c.creditorAccount() == null ? OWN : OTHER_BANK;
+        return types.channelType(c.paymentType(), Boolean.TRUE.equals(c.scannedQr()), c.creditorAccount() == null);
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

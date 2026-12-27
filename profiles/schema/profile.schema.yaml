@@ -173,6 +173,17 @@ properties:
         maximum: 100
         default: 70
         description: Points (0 to 100) from which the payment is held for a call-back.
+  heldPayment:
+    type: object
+    description: A payment held for a check (D-146, #674). Our choice, not regulated. tools/apply-profile.sh --emit-env writes the payments environment from it.
+    additionalProperties: false
+    properties:
+      expiryHours:
+        type: integer
+        minimum: 1
+        maximum: 720
+        default: 24
+        description: Hours after the hold at which a payment nobody decided on ends as refused, never as released. A change applies to payments held after it.
   scamHold:
     type: object
     description: The call-back hold (D-105, #304). Our choice, not regulated. The customer is shown only the two times, never why.

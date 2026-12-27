@@ -618,7 +618,12 @@ export interface paths {
         /**
          * Follow the status of the caller's payments by push
          * @description Server-sent events (`text/event-stream`). The server sends one `payment.status` event each time a payment of the signed-in customer
-         *     changes status, and a `: keep-alive` comment every 20 seconds. The `data` field of an event is one `PaymentStatus` as JSON.
+         *     waits for the customer or ends, and a `: keep-alive` comment every 20 seconds. The `data` field of an event is one `PaymentStatus` as JSON,
+         *     with the same `type` as `GET /v1/payments/{paymentId}`. A payment that was not sent has one event, always with the same fields.
+         *
+         *     A `payment.tracking` event says that the tracking of an overseas payment has something new. Its `data` is `{"paymentId": "..."}` and
+         *     nothing else: read `GET /v1/payments/{paymentId}/tracking` again. Ignore event names you do not know (#659).
+         *
          *     Reconnect with the browser's standard `Last-Event-ID` handling; events are not replayed, so after a reconnect read
          *     `GET /v1/payments/{paymentId}` once for each payment you were waiting for.
          */
@@ -1821,7 +1826,7 @@ export interface components {
              */
             unlockWaitHours: number;
         };
-        /** @description A payments answer passed through. Each payment in it carries progress with headline and detail, and paymentTypeName, the bank's own name, when the bank added its payment type by configuration. Fields are those of payments openapi 0.20.0. */
+        /** @description A payments answer passed through. Each payment in it carries progress with headline and detail, and paymentTypeName, the bank's own name, when the bank added its payment type by configuration. Fields are those of payments openapi 0.32.0. */
         ActivityResult: {
             [key: string]: unknown;
         };

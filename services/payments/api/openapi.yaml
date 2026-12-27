@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.31.0
+  version: 0.34.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -379,7 +379,8 @@ paths:
         `schedule.standingInstructionId`, `payments` also creates the standing instruction and returns its id; this order is its first occurrence.
         Emits `payments.order.initiated.v2` or `payments.order.scheduled.v2`. The same key and body returns the stored order with `200` and
         `Idempotency-Replayed: true`. A proxy or QR creditor is checked against its confirmed lookup (`422 NAME_CHECK_REQUIRED`,
-        `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`); a `qrPayload` that does not decode answers
+        `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`), and the kind of that lookup must be one the payment type takes
+        (`422 PROXY_KIND_NOT_ALLOWED`, see the creditor schema); a `qrPayload` that does not decode answers
         `422 QR_PAYLOAD_INVALID`, and one whose proxy type is not in the method's `resolveWith` map `422 QR_PROXY_TYPE_UNSUPPORTED`.
         A new order is refused with `422 PAYMENT_TYPE_SUSPENDED` while an operator has the payment type switched off, `422 DIGITAL_PAYMENTS_FROZEN`
         while the customer froze payments, and `422 PAYMENT_BLOCKED` while an operator block applies (#305). The refusal fails closed: when the
@@ -449,6 +450,7 @@ paths:
       - BILLER_REFERENCE_INVALID
       - BILLER_DIRECTORY_UNAVAILABLE
       - NAME_CHECK_REQUIRED
+      - PROXY_KIND_NOT_ALLOWED
       - PROXY_LOOKUP_MISMATCH
       - QR_PAYLOAD_INVALID
       - QR_PROXY_TYPE_UNSUPPORTED
@@ -894,7 +896,7 @@ paths:
       summary: Release an order after a cleared review
       description: >-
         PENDING_REVIEW to VALIDATED. Emits `payments.order.screened.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
-        allow answers `409 PAYMENT_STATE_CONFLICT`.
+        allow answers `409 PAYMENT_STATE_CONFLICT`. So does a hold that has reached its end (`holdEndsAt`).
       security:
       - oidc:
         - payments:write
@@ -7932,6 +7934,12 @@ components:
         settledAt:
           type: string
           format: date-time
+        fromAccountId:
+          type: string
+          description: The account the money left. Present only for a transfer between two accounts of the customer.
+        toAccountId:
+          type: string
+          description: The account the money went to. Present only for a transfer between two accounts of the customer; a payment to anyone else names no account here.
     ActivityEntry:
       type: object
       description: One core entry, enriched with its payment when there is one.
@@ -9505,6 +9513,14 @@ components:
         available:
           type: boolean
           description: False when the profile or an operator kill switch has the type off.
+        proxyMethods:
+          type: array
+          items:
+            type: string
+            enum: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR]
+          description: |
+            The kinds of PayNow payee the type takes, set by `payments.v2.payment-types.<type>.proxy-methods`. Left out for a type that
+            takes none. A creditor of another kind is refused with `422 PROXY_KIND_NOT_ALLOWED`.
     FastParticipantList:
       type: object
       required:
@@ -9721,7 +9737,11 @@ components:
         through the QR decoder (which may in turn yield a proxy or an account). Send exactly one of `value` or `qrPayload`. `proxyLookupId` points at the
         confirmed lookup whose masked name the customer saw; the payment type may require it (profile `nameCheck: REQUIRED`), else
         `422 NAME_CHECK_REQUIRED`; a record-mode lookup never counts as a name check. The lookup must belong to the order's `partyId` and,
-        for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`.
+        for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`. The kind of the lookup (`PAYNOW_MOBILE`,
+        `PAYNOW_NRIC`, `PAYNOW_UEN`, and `SGQR` with the method that resolved it) must be one of the PayNow `methods` the bank profile gives the
+        payment type, else `422 PROXY_KIND_NOT_ALLOWED` with a fixed text and no number or name. A type with no PayNow list takes no PayNow payee, and a recorded (record-mode) lookup, which stores no kind, is refused for every type. A bank
+        that added its own PayNow type must list its kinds before upgrading. The check
+        runs when the order is created, before any hold or hub call.
         When the QR payload fixes an amount or a reference, they are not editable: the order's `amount` must equal the QR amount and the
         reference (`remittance.creditorReference`) the QR reference, else `422 QR_AMOUNT_MISMATCH` or `422 QR_REFERENCE_MISMATCH`.
       required:
@@ -10493,6 +10513,13 @@ components:
         settledAt:
           type: string
           format: date-time
+        holdEndsAt:
+          type: string
+          format: date-time
+          description: >-
+            When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the
+            order is PENDING_REVIEW, and only for a caller with `svc:payments.read`; no other caller gets it. After it, a step with
+            `onlyIfHeld` may end the hold, and `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`.
     PaymentOrderPageV2:
       type: object
       required:
@@ -10536,6 +10563,13 @@ components:
         reviewCaseId:
           type: string
           maxLength: 64
+        onlyIfHeld:
+          type: boolean
+          default: false
+          description: >-
+            True when the step ends a hold for a check because its time ran out (#674, D-146): the order is blocked only while it is still
+            PENDING_REVIEW and its hold has reached the end payments fixed, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came
+            first then stands.
     MoneyLockRequest:
       type: object
       required:

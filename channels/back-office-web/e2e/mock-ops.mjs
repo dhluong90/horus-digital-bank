@@ -14,11 +14,14 @@ const sgd = (amountMinor) => ({ currency: 'SGD', amountMinor });
 const READ = 'svc:payments.ops.read';
 const MAKE = 'svc:payments.ops.make';
 const CHECK = 'svc:payments.ops.check';
-const OPERATOR = ['payments:operator', 'payments:write', 'payments:read'];
+// Limits, switches, blocks, held payments and recalls: the realm gives these to the maker and the checker, not the viewer (scopeMappings).
+const OPERATOR = ['payments:operator', 'svc:payments.callback-ops', 'svc:payments.recall-approve'];
+// The realm role the API asks for on every call, whatever the scope.
+const SESSION = 'payments-operator';
 const USERS = {
-  aisha: { sub: 'usr_aisha.tan', name: 'Aisha Tan', roles: ['payments-ops-maker'], scope: [READ, MAKE, ...OPERATOR], blurb: 'Maker. Prepares repairs and requests.' },
-  daniel: { sub: 'usr_daniel.koh', name: 'Daniel Koh', roles: ['payments-ops-checker'], scope: [READ, CHECK, ...OPERATOR], blurb: 'Checker. Approves what a maker prepares.' },
-  mei: { sub: 'usr_mei.ong', name: 'Mei Ong', roles: ['payments-ops-viewer'], scope: [READ], blurb: 'Viewer. Reads and exports masked evidence.' },
+  aisha: { sub: 'usr_aisha.tan', name: 'Aisha Tan', roles: ['payments-ops-maker', SESSION], scope: [READ, MAKE, ...OPERATOR], blurb: 'Maker. Prepares repairs and requests.' },
+  daniel: { sub: 'usr_daniel.koh', name: 'Daniel Koh', roles: ['payments-ops-checker', SESSION], scope: [READ, CHECK, ...OPERATOR], blurb: 'Checker. Approves what a maker prepares.' },
+  mei: { sub: 'usr_mei.ong', name: 'Mei Ong', roles: ['payments-ops-viewer', SESSION], scope: [READ], blurb: 'Viewer. Reads and exports masked evidence.' },
 };
 
 // The bank profile's failure reasons (payments.ops.repair.failed-reasons); the case detail lists them as `failedReasons`.
@@ -43,7 +46,7 @@ function seed() {
       { paymentId: 'pay_01JH0042', paymentType: 'SG_P2P', partyId: 'party_satish', status: 'UNKNOWN', currency: 'SGD', amountMinor: 25000, endToEndId: 'E2E0042', hubReference: 'HB 1215 0011 0042', debtorName: 'Satish K****', creditorName: 'Ben L***', createdAt: iso(now - 10.5 * HOUR), repairCaseId: 'rc_0042' },
       { paymentId: 'pay_01JH0050', paymentType: 'SG_FAST', partyId: 'party_satish', status: 'UNKNOWN', currency: 'SGD', amountMinor: 12500, endToEndId: 'E2E0050', debtorName: 'Satish K****', creditorName: 'Ben L***', createdAt: iso(now - 3 * HOUR), repairCaseId: 'rc_0050' },
       { paymentId: 'pay_01JH0377', paymentType: 'SG_P2P', partyId: 'party_satish', status: 'SENT', currency: 'SGD', amountMinor: 7500, endToEndId: 'E2E0377', hubReference: 'HB 1215 0011 0377', debtorName: 'Satish K****', creditorName: 'Ben L***', createdAt: iso(now - 20 * HOUR) },
-      { paymentId: 'pay_01JH0951', paymentType: 'SG_BILL', partyId: 'party_satish', status: 'COMPLETED', currency: 'SGD', amountMinor: 4800, endToEndId: 'E2E0951', hubReference: 'HB 1210 0011 0951', debtorName: 'Satish K****', creditorName: 'Island Telco', createdAt: iso(now - 5 * 24 * HOUR) },
+      { paymentId: 'pay_01JH0951', paymentType: 'SG_BILL', partyId: 'party_satish', status: 'SETTLED', currency: 'SGD', amountMinor: 4800, endToEndId: 'E2E0951', hubReference: 'HB 1210 0011 0951', debtorName: 'Satish K****', creditorName: 'Island T***', createdAt: iso(now - 5 * 24 * HOUR) },
     ],
     runs: [
       { runId: 'mr_1215', businessDate: '2026-12-15', revision: 2, dayStatus: 'CLOSED_PROVISIONAL', generatedAt: iso(now - 4 * HOUR), ourCount: 1284, hubCount: 1285, matched: 1279, mismatched: 3, hubOnly: 1, oursOnlyExceptions: 1, oursOnlyPending: 0, changedAfterClose: 0, totalsAgree: false, differenceExplained: true, settledAgrees: false, allAgree: false, hubTotals: [], ourTotals: [], totalsDifference: [], createdAt: iso(now - 4 * HOUR) },
@@ -111,7 +114,7 @@ const logAudit = (c, action, u, role, detail) => c.audit.push({ action, actor: u
 const roleOf = (u) => (u.scopes.has(CHECK) ? 'CHECKER' : 'MAKER');
 const need = (res, u, ...scopes) => {
   if (!u) { problem(res, 401, 'UNAUTHENTICATED', 'Sign in again', 'The token is missing or not valid.'); return false; }
-  if (!scopes.some((s) => u.scopes.has(s))) { problem(res, 403, 'FORBIDDEN', 'Not allowed', 'Your role does not open this operation.'); return false; }
+  if (!u.roles.includes(SESSION) || !scopes.some((s) => u.scopes.has(s))) { problem(res, 403, 'FORBIDDEN', 'Not allowed', 'Your role does not open this operation.'); return false; }
   return true;
 };
 const fourEyes = (res) => problem(res, 422, 'FOUR_EYES_REQUIRED', 'A second person is required', 'The person who prepared this cannot approve it. Another operator must decide.');
@@ -185,7 +188,7 @@ async function api(req, res, url) {
         Object.assign(c, { status: 'DONE', outcome, decidedBy: u.sub, decidedByName: u.name, decidedAt: iso(Date.now()) });
         logAudit(c, 'APPROVED', u, 'CHECKER');
         const p = S.payments.find((x) => x.paymentId === c.paymentId);
-        if (p) p.status = outcome === 'SETTLED' ? 'COMPLETED' : outcome === 'FAILED' ? 'FAILED' : p.status;
+        if (p) p.status = outcome === 'SETTLED' ? 'SETTLED' : outcome === 'FAILED' ? 'FAILED' : p.status;
         return json(res, 200, view(c));
       }
       if (verb === 'reject') {
@@ -266,9 +269,9 @@ async function api(req, res, url) {
   }
 
   // ---- M2 controls
-  if (path === '/api/v1/bank-limit-caps' && method === 'GET') { if (!need(res, u, 'payments:read', 'payments:operator')) return; return json(res, 200, { data: S.caps }); }
+  if (path === '/api/v1/bank-limit-caps' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.caps }); }
   if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.switches, paymentTypes: ['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW'] }); }
-  if (path === '/api/v1/payment-blocks' && method === 'GET') { if (!need(res, u, 'payments:read')) return; return json(res, 200, { data: S.blocks }); }
+  if (path === '/api/v1/payment-blocks' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.blocks }); }
   for (const [base, list, idKey, scope] of [['bank-limit-changes', 'limitChanges', 'changeId', 'payments:operator'], ['kill-switch-changes', 'switchChanges', 'changeId', 'payments:operator']]) {
     if (path === `/api/v1/${base}` && method === 'GET') {
       if (!need(res, u, scope)) return;
@@ -310,7 +313,7 @@ async function api(req, res, url) {
     }
   }
   if ((m = /^\/api\/v1\/payment-blocks\/([^/:]+):(approve|lift)$/.exec(path)) && method === 'POST') {
-    if (!need(res, u, 'payments:write')) return;
+    if (!need(res, u, 'payments:operator')) return;
     const b = S.blocks.find((x) => x.blockId === m[1]);
     if (!b) return problem(res, 404, 'NOT_FOUND', 'Not found', 'No such block.');
     const im = req.headers['if-match'];

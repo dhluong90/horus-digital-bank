@@ -40,8 +40,6 @@ export const SCOPE = {
   make: 'svc:payments.ops.make',
   check: 'svc:payments.ops.check',
   operator: 'payments:operator',
-  write: 'payments:write',
-  paymentsRead: 'payments:read',
 } as const;
 
 export const DEFAULT_CONFIG: AppConfig = {
