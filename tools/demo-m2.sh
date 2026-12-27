@@ -289,7 +289,7 @@ c_all="$(propose ALL 100000 50000)"; c_web="$(propose WEB 100000 20000)"; c_mob=
 [[ -n "$c_all$c_web$c_mob" ]] || bad "three cap proposals" "no change ids; last answer $http"
 et="$(etag "$capmaker" "/api/v1/bank-limit-changes/$c_web")"
 op "$capmaker" POST "/api/v1/bank-limit-changes/$c_web:approve" '' -H "If-Match: $et" >/dev/null
-expect "the proposer cannot approve their own cap" "$http $(jq -r .code <<<"$body")" "422 FOUR_EYES_REQUIRED" "nothing applies until a second person approves"
+expect "a maker cannot approve a cap" "$http $(jq -r .code <<<"$body")" "403 FORBIDDEN" "nothing applies until a checker approves"
 op "$capchecker" GET /api/v1/bank-limit-caps '' >/dev/null
 expect "no cap in force before approval" "$(jq -r '.data // [] | length' <<<"$body")" 0 "GET /api/v1/bank-limit-caps"
 for c in "$c_all" "$c_web" "$c_mob"; do [[ "$(decide "$c")" == 200 ]] || bad "approve $c" "http $http $body"; done
@@ -349,7 +349,7 @@ op "$maker" POST /api/v1/kill-switch-changes '{"paymentType":"SG_FAST","killSwit
 ks="$(jq -r '.changeId // empty' <<<"$body")"; expect "op-maker proposes switching SG_FAST_ACCOUNT off" "$http" 201 "$ks"
 et="$(etag "$maker" "/api/v1/kill-switch-changes/$ks")"
 op "$maker" POST "/api/v1/kill-switch-changes/$ks:approve" '' -H "If-Match: $et" >/dev/null
-expect "the maker cannot approve their own change" "$http $(jq -r .code <<<"$body")" "422 FOUR_EYES_REQUIRED"
+expect "a maker cannot approve the change" "$http $(jq -r .code <<<"$body")" "403 FORBIDDEN"
 id="$(pay_dbs "m2-$run-ks0" 1501)"; s="$(settled "$id" 40)"
 expect "nothing changes before the second person approves" "$(accepted "$s")" ACCEPTED "$id"
 op "$checker" POST "/api/v1/kill-switch-changes/$ks:approve" '' -H "If-Match: $et" >/dev/null

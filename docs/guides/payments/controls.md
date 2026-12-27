@@ -33,7 +33,7 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Whe
 | `PAYMENTS_OPERATOR_ROLE`, `PAYMENTS_OPERATOR_CLIENTS` | `payments-operator` | Who counts as an operator session |
 | `STEP_UP_MAX_REFUSED` | `3` | Refused tokens before the order expires with `STEP_UP_ATTEMPTS_EXCEEDED` |
 
-How to change a bank cap: an operator proposes it with `POST /api/v1/bank-limit-changes`; a different operator approves with `:approve` (`Idempotency-Key` and `If-Match` required). The same person approving gets `422 FOUR_EYES_REQUIRED`. Nothing applies before approval.
+How to change a bank cap: an operator proposes it with `POST /api/v1/bank-limit-changes`; a checker approves with `:approve` (`Idempotency-Key` and `If-Match` required). Anyone without the checker role gets `403`; a checker who asked for the change gets `422 FOUR_EYES_REQUIRED`. The same holds for `:reject`. Nothing applies before approval.
 
 Upgrading a running bank to the release with #641 (bills under their own limit), in this order:
 
@@ -56,7 +56,7 @@ What a refused customer sees: the limit that refused, and the most they can send
 
 ### Stop a payment type, or one customer
 
-`POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type then answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. In the back office this is "Limits and switches", "Stop or resume", which offers each type a customer can send once. "Pay Anyone to an account" stops payments to an account at another bank; PayNow has its own switch.
+`POST /api/v1/kill-switch-changes` by one operator, `:approve` by a checker who did not ask for it. A new order of that type then answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. In the back office this is "Limits and switches", "Stop or resume", which offers each type a customer can send once. "Pay Anyone to an account" stops payments to an account at another bank; PayNow has its own switch.
 
 An operator block (`POST /api/v1/payment-blocks`) does the same for one customer, for one type or for all. It answers `422 PAYMENT_BLOCKED`. It works at once and lapses unless a second operator approves it.
 

@@ -283,7 +283,7 @@ Steps:
    | Reason | `Demo: lower the cap` |
 
    The form has no channel choice (#606). The cap applies to all channels.
-2. Still as `op-maker`, open Approvals and the request. There is no "Approve" button, only "Waiting for a checker."
+2. Still as `op-maker`, open Approvals and the request. There is no "Approve" button, only "You asked for this, so another person must approve it."
 3. In a private window, as `op-checker`, open Approvals and the request. "What changes" reads "No bank cap" before, S$5,000.00 and S$200.00 after. "Approve".
 4. As `op-maker` open "Limits and switches". The cap is listed with channel "All channels".
 5. Wait 60 seconds. As `satish` in the customer app: Pay, "To an account number", "DBS Bank Ltd", `0123456789`, Continue, `Lim Mei Ling`, Continue. Type `250`, Review, "Send S$250.00".
@@ -337,13 +337,13 @@ Expected: "Nothing was sent", then "This payment is paused", with one button, "B
 One command runs every control on its own fresh stack and prints one PASS or FAIL line per check. Expected end: `== Result: 55 PASS, 0 FAIL`. The sections print in the order 0, 1, 2, 4, 5, 6, 3, 7. Do not pay by hand on this stack afterwards: Satish's own limit stays at S$30.00 for 24 hours.
 
 ### AT-07 Bank cap by channel
-Capability: the stricter of the channel cap and the cap for all channels wins; self-approval is refused.
+Capability: the stricter of the channel cap and the cap for all channels wins; only a checker approves.
 Scene: terminal, then one back-office screen. The steps by hand are in R1b.
 Steps:
 1. Read section 2.
 2. As `op-maker` open "Limits and switches". Read the "Channel" column of "Bank limits in force".
 
-Expected: the script caps one payment at S$500.00 for all channels, S$200.00 for web and S$100.00 for mobile. The proposer cannot approve his own cap (`422 FOUR_EYES_REQUIRED`), and no new cap holds before approval. After approval S$250.00 on the web is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED`. Step 2 shows three rows: All channels, Web, Mobile.
+Expected: the script caps one payment at S$500.00 for all channels, S$200.00 for web and S$100.00 for mobile. A maker cannot approve a cap (`403 FORBIDDEN`), and no new cap holds before approval. After approval S$250.00 on the web is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED`. Step 2 shows three rows: All channels, Web, Mobile.
 
 ### AT-08 Own lower limit
 Capability: the customer lowers his own limit and is refused above it; a raise waits.
@@ -358,7 +358,7 @@ Steps: read section 7 (new-device cooling-off), section 1 (repeat-payment warnin
 Expected: with cooling-off on, a payment to a new payee is `REJECTED COOLING_OFF_ACTIVE` and `opensAt` is 12 hours away. The same S$43.21 to a saved payee is warned and not sent; "send again" completes it, "don't send" ends it `REJECTED DUPLICATE_DECLINED`. A payment to a mule-listed account is held (`callBackBy`, `holdExpiresAt`); the customer read names no reason or score; an operator releases it, or the system cancels it at expiry.
 
 ### AT-11 Kill switch and screening
-Capability: an operator switches a payment type off with a second person; a screening hit refuses or holds the order.
+Capability: a maker asks to switch a payment type off and a checker approves; a screening hit refuses or holds the order.
 Scene: terminal.
 Steps: read section 6 (kill switch and operator block) and section 5 (screening).
 Expected: the maker proposes `SG_FAST_ACCOUNT` off; nothing changes until `op-checker` approves; then `REJECTED PAYMENT_TYPE_SUSPENDED`. Switching it back on needs both. A true screening hit ends `REJECTED PAYMENT_BLOCKED` with no reason shown; a possible hit stays `PENDING`, held for review. The same refusal in the app is in R2.
