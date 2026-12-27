@@ -47,13 +47,13 @@ class SchedulingConfig {
     }
 
     @Bean
-    StandingInstructionUseCase standingInstructionUseCase(StandingInstructionStore store, EventPublisher events, Transactions tx,
+    StandingInstructionUseCase standingInstructionUseCase(StandingInstructionStore store, OrderV2UseCase orders, EventPublisher events, Transactions tx,
                                                           BusinessCalendar calendar, Clock clock, PaymentsProperties props,
                                                           SchedulingProperties p,
                                                           com.horus.bap.payments.application.port.out.BillReferenceProtector references,
                                                           com.horus.bap.payments.application.port.out.CustomerStepUp stepUp,
                                                           M4Properties.StepUpRule rule) {
-        return new StandingInstructionService(store, events, tx, calendar, clock, ZoneId.of(props.businessZone()), p.catchUpDays(),
+        return new StandingInstructionService(store, orders, events, tx, calendar, clock, ZoneId.of(props.businessZone()), p.catchUpDays(),
                 p.referenceRetention(), references, stepUp, rule.planAmountRaiseAction());
     }
 

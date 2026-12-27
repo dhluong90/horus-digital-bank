@@ -93,6 +93,22 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
                 && updatedAt.atZone(businessZone).toLocalDate().isBefore(requestedExecutionDate);
     }
 
+    /** Still before the start on its day: it waits for the day, or for the customer's confirmation asked before it. */
+    public boolean waitsForItsDay(ZoneId businessZone) {
+        return status == OrderStateV2.SCHEDULED || askedBeforeItsDay(businessZone);
+    }
+
+    /** The customer changed the amount before the order started. Nothing was reserved, held or checked yet. */
+    public PaymentOrderV2 withAmount(Money newAmount, Instant now) {
+        if (status != OrderStateV2.SCHEDULED) {
+            throw new IllegalTransition("order " + paymentId + " is " + status + "; its amount cannot change");
+        }
+        Builder b = new Builder(this);
+        b.amount = newAmount;
+        b.updatedAt = now;
+        return b.build();
+    }
+
     /** A new order of a plan that carries the approval the customer gave for the whole plan (D-122). */
     public PaymentOrderV2 approvedWith(String ref, String method, Instant at) {
         Builder b = new Builder(this);
@@ -396,6 +412,7 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
     /** Copy-and-change helper; keeps the transitions above readable. */
     private static final class Builder {
         private final PaymentOrderV2 o;
+        Money amount;
         OrderStateV2 status;
         boolean hubPending;
         String limitReservationId;
@@ -416,6 +433,7 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
 
         Builder(PaymentOrderV2 o) {
             this.o = o;
+            amount = o.amount;
             status = o.status;
             hubPending = o.hubPending;
             limitReservationId = o.limitReservationId;
@@ -436,7 +454,7 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
         }
 
         PaymentOrderV2 build() {
-            return new PaymentOrderV2(o.tenantId, o.paymentId, o.paymentType, o.partyId, o.payeeId, o.debtorAccountId, o.amount,
+            return new PaymentOrderV2(o.tenantId, o.paymentId, o.paymentType, o.partyId, o.payeeId, o.debtorAccountId, amount,
                     o.creditor, o.remittance, o.creditorReference, o.uetr, o.endToEndId, o.requestedExecutionDate, o.businessDate,
                     status, hubPending, limitReservationId, holdReference, holdConsumedByHub, holdReleased, submission, reasonCode,
                     reasonMessage, isoReasonCode, creditorDisplayName, authorisationRef, authMethod, signedAt, o.createdAt,

@@ -64,6 +64,11 @@ class CoolingOffServiceTest {
         }
 
         @Override
+        public void changeAmount(String tenantId, String paymentId, Money amount) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public void setInstanceId(String tenantId, String paymentId, String instanceId) {
             throw new UnsupportedOperationException();
         }

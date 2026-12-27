@@ -168,6 +168,8 @@ The daily limit (S$3,000.00 for an internal transfer) lives in `src/main/resourc
 
 The step-up and new-device rules run once, when the payment is made (D-122, #740). A payment for a later date that the new-device rule refuses ends `REJECTED` at once with `COOLING_OFF_ACTIVE`; on the day the device is not asked for again. `pay-approve-ahead-v1` asks for the code at once, and an answer that does not come inside the step-up window ends the case `REJECTED` with `STEP_UP_EXPIRED`. The approval stays on the order in payments. On the day `pay-step-up` asks nothing more (row `SU-DECIDED-WHEN-MADE`); limits, screening, scam checks and holds still run. If the day comes before the customer could be asked, the payment is asked for on the day, like one made now. `scheduledFor` shows once nothing is left to confirm.
 
+The customer can change the amount of a plan while its first payment waits (#740). On the day `refresh-order` reads the order again, every later step takes the amount from it (`order.amount`, `order.amountMinor`), and the case is set to it.
+
 Nobody is signed in when a later payment starts (#732). For the one call that starts the process, the service acts for the tenant and the customer of the stored case with the role `ROLE_PAYMENT_PLAN_START` (`processes:start` only). The date comes from the plan (`lastDue` of payments, asked for by the number of the payment), and the case and its process are stored in one transaction, so a start that fails leaves nothing behind.
 
 | A later payment that does not start | What happens |

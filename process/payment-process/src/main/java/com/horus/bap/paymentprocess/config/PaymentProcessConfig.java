@@ -393,8 +393,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock) {
-        return new OrderV2StepsService(orders, customers, wait::policyFor, clock);
+    OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock, CaseStore cases) {
+        return new OrderV2StepsService(orders, customers, wait::policyFor, clock, cases);
     }
 
     @Bean

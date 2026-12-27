@@ -149,6 +149,36 @@ class ScheduledPaymentFlowTest {
         assertThat(downstream.calls).containsSubsequence("createOrder", "validateOrder", "reserveLimit").doesNotContain("submitToHub");
     }
 
+    /** #740: the customer lowers the amount of the plan while its first payment waits; the checks and the hub get the amount of the order. */
+    @Test
+    void anAmountChangedWhileThePaymentWaitsIsTheOneThatIsCheckedAndSent() throws Exception {
+        String id = schedule("k-sched-amount", "\"requestedExecutionDate\":\"2027-01-04\"");
+        awaitWaiting(id);
+        downstream.limitCaps.put("SG_FAST", Money.ofMinor("SGD", 15_000)); // too low for the S$200.00 it was made with
+        downstream.changeAmount(id, Money.ofMinor("SGD", 12_000));
+        downstream.activate(id);
+        send("payments.order.activated.v2", id);
+
+        processes.awaitEnded(id);
+        JsonNode done = read(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(done.get("instructedAmount").get("amountMinor").asLong()).isEqualTo(12_000);
+        assertThat(downstream.calls).containsSubsequence("validateOrder", "reserveLimit", "submitToHub");
+    }
+
+    @Test
+    void aPlanThatEndsBeforeItsFirstPaymentIsRefusedWhenItIsMade() throws Exception {
+        String body = "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+                + "\"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Lim Mei Ling\"},"
+                + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":20000},\"requestedExecutionDate\":\"2027-01-04\","
+                + "\"schedule\":{\"recurrence\":{\"frequency\":\"MONTHLY\",\"interval\":1,\"endDate\":\"2027-01-03\"}}}";
+        MvcResult r = mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-sched-end")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+        assertThat(r.getResponse().getStatus()).isEqualTo(422);
+        assertThat(r.getResponse().getContentAsString()).contains("VALIDATION_FAILED").contains("schedule.recurrence.endDate");
+        assertThat(downstream.calls).doesNotContain("createOrder");
+    }
+
     /** On the day, with the limit as it was, the same case is paid through the standard flow. */
     @Test
     void theDayComesAndTheSameChecksPassSoThePaymentIsSent() throws Exception {

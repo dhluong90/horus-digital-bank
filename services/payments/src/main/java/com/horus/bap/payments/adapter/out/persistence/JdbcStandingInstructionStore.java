@@ -146,6 +146,23 @@ public class JdbcStandingInstructionStore implements StandingInstructionStore {
         return first;
     }
 
+    /** The same test as {@code PaymentOrderV2.waitsForItsDay}, for many plans at once. */
+    @Override
+    public Map<String, LocalDate> firstWaiting(String tenantId, List<String> instructionIds, java.time.ZoneId businessZone) {
+        Map<String, LocalDate> days = new java.util.HashMap<>();
+        if (!instructionIds.isEmpty()) {
+            jdbc.sql("SELECT l.instruction_id, o.requested_execution_date FROM pay_standing_instruction_order l JOIN pay_order o "
+                            + "ON o.tenant_id = l.tenant_id AND o.payment_id = l.payment_id WHERE l.tenant_id = :tenant AND l.occurrence = 1 "
+                            + "AND l.instruction_id IN (:ids) AND (o.status = 'SCHEDULED' OR o.status = 'PENDING_AUTH' "
+                            + "AND (o.updated_at AT TIME ZONE :zone)::date < o.requested_execution_date)")
+                    .param("tenant", tenantId).param("ids", instructionIds).param("zone", businessZone.getId())
+                    .query(rs -> {
+                        days.put(rs.getString("instruction_id"), local(rs.getDate("requested_execution_date")));
+                    });
+        }
+        return days;
+    }
+
     @Override
     public boolean purgeReference(String tenantId, String instructionId) {
         return jdbc.sql("UPDATE pay_standing_instruction SET creditor = creditor - 'billReferenceEnc' WHERE tenant_id = ? "

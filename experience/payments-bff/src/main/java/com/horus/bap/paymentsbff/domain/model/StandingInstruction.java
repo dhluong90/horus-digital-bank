@@ -13,10 +13,11 @@ import java.time.LocalDate;
  * @param nextRun          the day it runs, after the calendar moved it; null once stopped or complete
  * @param count            how many payments in all, or null when the plan has no count
  * @param endDate          the day the plan ends, or null
+ * @param cancelledOccurrence the payment that a skip or a stop just cancelled; null when it cancelled none, and on a list
  */
 public record StandingInstruction(String instructionId, String status, String paymentType, String debtorAccountId, Money amount,
                                   String payeeLabel, String payeeName, String remittance, String frequency, int interval, Integer count, LocalDate endDate,
-                                  int nextOccurrence, LocalDate nextRun) {
+                                  int nextOccurrence, LocalDate nextRun, Integer cancelledOccurrence) {
 
     /** What identifies the payee without exposing it: {@code ••••6789} for an account, the code for a biller, nothing otherwise. */
     public static String labelOf(String kind, String accountNumber, String billerCode) {

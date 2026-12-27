@@ -66,9 +66,13 @@ class ScheduledPaymentsBffApiTest {
     }
 
     static StandingInstruction rent(String status) {
+        return rent(status, null);
+    }
+
+    static StandingInstruction rent(String status, Integer cancelledOccurrence) {
         return new StandingInstruction(STI, status, "SG_FAST_ACCOUNT", "100-200001-1", Money.ofMinor("SGD", 50_000),
                 StandingInstruction.labelOf("ACCOUNT", "0123456789", null), "Tan M*** L***", "Rent",
-                "MONTHLY", 1, 12, null, 2, LocalDate.parse("2027-02-01"));
+                "MONTHLY", 1, 12, null, 2, LocalDate.parse("2027-02-01"), cancelledOccurrence);
     }
 
     @Test
@@ -121,9 +125,22 @@ class ScheduledPaymentsBffApiTest {
                 .andExpect(jsonPath("$.data[0].nextRun").value("2027-02-01"))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("0123456789"))));
 
-        when(scheduled.skip("bank-a", "C-1001", "k-skip", STI)).thenReturn(rent("ACTIVE"));
+        when(scheduled.skip("bank-a", "C-1001", "k-skip", STI, null)).thenReturn(rent("ACTIVE"));
+        // An app that sends no body yet still skips the next payment (the validator of the contract wants a content type, so it is not used here).
         mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":skip").with(satish()).header("Idempotency-Key", "k-skip"))
-                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.instructionId").value(STI));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.instructionId").value(STI))
+                .andExpect(jsonPath("$.cancelledOccurrence").doesNotExist());
+    }
+
+    /** #740: the app says which payment it showed as next, and learns whether that one was cancelled. */
+    @Test
+    void aSkipNamesThePaymentTheCustomerSawAndTheAnswerSaysWhetherItWasCancelled() throws Exception {
+        when(scheduled.skip("bank-a", "C-1001", "k-skip-1", STI, 1)).thenReturn(rent("ACTIVE", 1));
+        mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":skip").with(satish()).header("Idempotency-Key", "k-skip-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"occurrence\":1}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":skip").with(satish()).header("Idempotency-Key", "k-skip-0")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"occurrence\":0}")).andExpect(status().isUnprocessableContent());
     }
 
     @Test

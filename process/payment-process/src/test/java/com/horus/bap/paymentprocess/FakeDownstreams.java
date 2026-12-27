@@ -40,6 +40,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         String iso;
         int reads;
         Money total;
+        Money amount;
         Instant validUntil;
         Instant holdEndsAt;
         boolean askedAhead;
@@ -236,7 +237,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     private OrdersV2Gateway.Order view(String paymentId, V2 o) {
         return new OrdersV2Gateway.Order(paymentId, o.status, o.hubPending, o.submittedAt == null ? null : "ACKNOWLEDGED",
                 o.submittedAt, o.reasonCode, o.reasonMessage, o.iso, o.total, o.validUntil,
-                "PENDING_REVIEW".equals(o.status) ? o.holdEndsAt : null);
+                "PENDING_REVIEW".equals(o.status) ? o.holdEndsAt : null, o.amount);
     }
 
     private V2 order(String paymentId) {
@@ -292,6 +293,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         orderAmount.put(o.paymentId(), o.amount());
         V2 created = new V2();
         created.total = total;
+        created.amount = o.amount();
         // payments holds an order for a later date SCHEDULED; the test says when its day came (#311)
         if (o.schedule() != null && o.schedule().executionDate() != null) {
             created.status = "SCHEDULED";
@@ -322,6 +324,14 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
             }
         }
         return view(paymentId, o);
+    }
+
+    /** The customer changes the amount while the order waits for its day (#740). */
+    synchronized void changeAmount(String paymentId, Money amount) {
+        V2 o = order(paymentId);
+        o.total = o.total.minus(o.amount).plus(amount);
+        o.amount = amount;
+        orderAmount.put(paymentId, amount);
     }
 
     /** What payments does on the day of a scheduled order: SCHEDULED to INITIATED. The test then sends the event it would publish. */

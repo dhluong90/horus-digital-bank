@@ -135,6 +135,7 @@ public final class OrderV2ProcessSteps {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("paymentId", o.paymentId());
             out.put("status", o.status());
+            putAmount(out, Money.ofMinor(text(in, "currency"), number(in, "amountMinor")));
             if (o.projectedDailyTotal() == null) {
                 // payments refused the order (a QR or name check refusal): nothing exists there, the process ends the case rejected.
                 out.put("reasonCode", o.reasonCode());
@@ -146,6 +147,12 @@ public final class OrderV2ProcessSteps {
                     o.projectedDailyTotal().currency().getCurrencyCode(), o.projectedDailyTotal().minorUnits()));
             return AdapterResult.completed(out);
         });
+    }
+
+    /** What the order pays: the later steps take it from here, because the customer may change it while the order waits (#740). */
+    private static void putAmount(Map<String, Object> out, Money amount) {
+        out.put("amount", io.github.dhluong90.bpm.expr.api.Money.ofMinor(amount.currency().getCurrencyCode(), amount.minorUnits()));
+        out.put("amountMinor", amount.minorUnits());
     }
 
     /** What the case carried about the date and the repeat (empty text when the payment is for today). */
@@ -177,8 +184,9 @@ public final class OrderV2ProcessSteps {
      */
     public static ServiceAdapter readOrder(OrderV2Steps steps) {
         return new Remote("payments.readOrder", call -> {
-            Order o = steps.read(tenantId(call), text(call.inputs(), "paymentId"));
+            Order o = steps.readAgain(tenantId(call), text(call.inputs(), "paymentId"));
             Map<String, Object> out = new LinkedHashMap<>();
+            putAmount(out, o.amount());
             out.put("paymentId", o.paymentId());
             out.put("status", o.status());
             if (o.projectedDailyTotal() != null) {

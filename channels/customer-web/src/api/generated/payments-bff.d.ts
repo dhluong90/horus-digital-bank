@@ -685,7 +685,7 @@ export interface paths {
         };
         /**
          * My payments waiting for their day
-         * @description The signed-in customer own one-off payments that wait for a later day, soonest first, by cursor. `runsOn` is the working day each one runs, after a weekend or holiday moved it. Repeating payments are under `/v1/payments/standing-instructions`.
+         * @description The signed-in customer own one-off payments that wait for a later day, soonest first, by cursor. `runsOn` is the working day each one runs, after a weekend or holiday moved it. Repeating payments are under `/v1/payments/standing-instructions`, their first payment included while it waits for its day, so no payment is in both lists.
          */
         get: operations["listScheduledPayments"];
         put?: never;
@@ -889,7 +889,7 @@ export interface paths {
         };
         /**
          * My repeating payments
-         * @description Every repeating payment of the signed-in customer, newest first, stopped and complete ones included.
+         * @description Every repeating payment of the signed-in customer, newest first, stopped and complete ones included. While the first payment waits for its day it is the plan's next one (`nextOccurrence` 1); `/v1/payments/scheduled` leaves it out.
          */
         get: operations["listStandingInstructions"];
         put?: never;
@@ -911,7 +911,7 @@ export interface paths {
         put?: never;
         /**
          * Skip the next payment of a repeat
-         * @description Skips the next payment only; the plan goes on after it. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+         * @description Skips the next payment only, also the first one while it waits for its day; the plan goes on after it. Send `occurrence`, the `nextOccurrence` the customer saw. When that payment has started meanwhile it is sent, nothing is skipped, and the answer has no `cancelledOccurrence` and names the next one after it. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
          */
         post: operations["skipStandingInstructionOccurrence"];
         delete?: never;
@@ -931,7 +931,7 @@ export interface paths {
         put?: never;
         /**
          * Change the amount of a repeat
-         * @description Changes the amount of the payments not yet started; a change of payee, account, frequency or number of payments is a new plan. A lower amount needs no step-up. A raise needs the one-time `stepUpToken`: without it the answer is `422 STEP_UP_REQUIRED`, and one that is not accepted is `422 STEP_UP_INVALID`. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+         * @description Changes the amount of the payments not yet started, also of the first one while it waits for its day; a change of payee, account, frequency or number of payments is a new plan. A lower amount needs no step-up. A raise needs the one-time `stepUpToken`: without it the answer is `422 STEP_UP_REQUIRED`, and one that is not accepted is `422 STEP_UP_INVALID`. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
          */
         post: operations["changeStandingInstructionAmount"];
         delete?: never;
@@ -951,7 +951,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a repeat
-         * @description Ends the plan. Payments already made stay; no later one starts. Errors as for skip.
+         * @description Ends the plan. A first payment that still waits for its day is cancelled with it, `cancelledOccurrence` is then 1. Payments already made or started stay; no later one starts. Errors as for skip.
          */
         post: operations["stopStandingInstruction"];
         delete?: never;
@@ -1185,7 +1185,10 @@ export interface components {
              * @description How many payments in all, the first included. Send `count` or `endDate`, not both; neither means no end.
              */
             count?: number;
-            /** Format: date */
+            /**
+             * Format: date
+             * @description No payment after this date. A date before the first payment is refused, `422 VALIDATION_FAILED`.
+             */
             endDate?: string;
             businessDayRule?: string;
         };
@@ -1210,7 +1213,7 @@ export interface components {
             endDate?: string;
             /**
              * Format: int32
-             * @description The number of the next payment that has not started.
+             * @description The number of the next payment that has not started; 1 while the first payment waits for its day.
              */
             nextOccurrence: number;
             /**
@@ -1218,6 +1221,11 @@ export interface components {
              * @description The day it runs, after the calendar moved it. Absent once stopped or complete.
              */
             nextRun?: string;
+            /**
+             * Format: int32
+             * @description Only on the answer to skip and stop, the number of the payment this call cancelled. Absent when it cancelled none, so the payment the customer saw as next has started and is sent.
+             */
+            cancelledOccurrence?: number;
         };
         StandingInstructionList: {
             data: components["schemas"]["StandingInstruction"][];
@@ -1831,6 +1839,13 @@ export interface components {
         /** @description A payments answer passed through. Each payment in it carries progress with headline and detail, and paymentTypeName, the bank's own name, when the bank added its payment type by configuration. Fields are those of payments openapi 0.32.0. */
         ActivityResult: {
             [key: string]: unknown;
+        };
+        StandingInstructionSkip: {
+            /**
+             * Format: int32
+             * @description The `nextOccurrence` the customer saw. Left out, whichever payment is next is skipped.
+             */
+            occurrence?: number;
         };
         StandingInstructionAmountChange: {
             amount: components["schemas"]["Money"];
@@ -3698,7 +3713,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StandingInstructionSkip"];
+            };
+        };
         responses: {
             /** @description The plan after the change. */
             200: {

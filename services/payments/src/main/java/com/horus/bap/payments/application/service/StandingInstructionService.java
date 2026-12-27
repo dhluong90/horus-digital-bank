@@ -1,6 +1,7 @@
 package com.horus.bap.payments.application.service;
 
 import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.payments.application.port.in.FirstPayments;
 import com.horus.bap.payments.application.port.in.StandingInstructionUseCase;
 import com.horus.bap.payments.application.port.out.BillReferenceProtector;
 import com.horus.bap.commons.money.Money;
@@ -9,6 +10,8 @@ import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.StandingInstructionStore;
 import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
+import com.horus.bap.payments.domain.model.v2.OrderStateV2;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.time.Clock;
 import java.time.Duration;
@@ -26,6 +29,7 @@ import org.slf4j.LoggerFactory;
 public class StandingInstructionService implements StandingInstructionUseCase {
 
     private final StandingInstructionStore store;
+    private final FirstPayments firstPayments;
     private final EventPublisher events;
     private final Transactions tx;
     private final BusinessCalendar calendar;
@@ -46,9 +50,10 @@ public class StandingInstructionService implements StandingInstructionUseCase {
      * @param catchUpDays        an occurrence still due within this many days of its run day is paid late; an older one is marked missed
      * @param referenceRetention how long a stopped or completed plan may keep its sealed bill reference before the sweep deletes it
      */
-    public StandingInstructionService(StandingInstructionStore store, EventPublisher events, Transactions tx, BusinessCalendar calendar,
+    public StandingInstructionService(StandingInstructionStore store, FirstPayments firstPayments, EventPublisher events, Transactions tx, BusinessCalendar calendar,
                                       Clock clock, ZoneId businessZone, int catchUpDays, Duration referenceRetention,
                                       BillReferenceProtector references, CustomerStepUp stepUp, String raiseAction) {
+        this.firstPayments = firstPayments;
         this.stepUp = stepUp;
         this.raiseAction = raiseAction;
         this.catchUpDays = catchUpDays;
@@ -83,41 +88,81 @@ public class StandingInstructionService implements StandingInstructionUseCase {
     }
 
     @Override
-    public StandingInstruction skip(String tenantId, String instructionId, String partyId, String correlationId) {
+    public List<StandingInstruction> asShown(String tenantId, List<StandingInstruction> plans) {
+        Map<String, LocalDate> waiting = store.firstWaiting(tenantId, plans.stream().map(StandingInstruction::instructionId).toList(),
+                businessZone);
+        return plans.stream().map(p -> waiting.containsKey(p.instructionId()) ? p.waitingForFirst(waiting.get(p.instructionId())) : p).toList();
+    }
+
+    private static StandingInstruction shown(StandingInstruction plan, Optional<PaymentOrderV2> first) {
+        return first.map(o -> plan.waitingForFirst(o.requestedExecutionDate())).orElse(plan);
+    }
+
+    @Override
+    public Changed skip(String tenantId, String instructionId, String partyId, Integer occurrence, String correlationId) {
+        get(tenantId, instructionId, partyId); // another customer's plan is not found before anything is locked
         return tx.inTransaction(() -> {
+            Optional<PaymentOrderV2> first = firstPayments.waiting(tenantId, instructionId, true); // the order, then the plan
             StandingInstruction s = locked(tenantId, instructionId, partyId);
-            if (!s.active()) {
-                throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "The repeating payment is " + s.status() + ", not ACTIVE.");
+            StandingInstruction seen = shown(s, first);
+            if (occurrence != null && occurrence < seen.nextOccurrence()) {
+                // It has started and goes on, or an earlier call skipped it: the next one is not touched.
+                return new Changed(s, store.audited(tenantId, instructionId, "SKIPPED", "occurrence " + occurrence) ? occurrence : null);
+            }
+            requireActive(seen);
+            first.ifPresent(StandingInstructionService::requireConfirmed);
+            if (occurrence != null && occurrence > seen.nextOccurrence()) {
+                throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "That payment is not the next one.");
             }
             Instant now = clock.instant();
-            int skipped = s.nextOccurrence();
-            StandingInstruction next = s.afterOccurrence(calendar, now);
-            store.update(next, "SKIPPED", "customer:" + partyId, "occurrence " + skipped, now);
+            int skipped = seen.nextOccurrence();
+            StandingInstruction next = s;
+            if (first.isPresent()) { // the stored plan is already at the payment after it
+                firstPayments.end(first.get(), correlationId);
+                store.audit(tenantId, instructionId, "SKIPPED", "customer:" + partyId, "occurrence " + skipped, now);
+            } else {
+                next = s.afterOccurrence(calendar, now);
+                store.update(next, "SKIPPED", "customer:" + partyId, "occurrence " + skipped, now);
+            }
             events.standingInstructionChanged("payments.standing-instruction.skipped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(next, Map.of("skippedOccurrence", skipped, "customerAlert", MANDATORY_ALERT)));
             store.purgeReferenceWhenDone(tenantId, instructionId); // nothing is left to pay: the sealed reference goes with the plan
-            return next;
+            return new Changed(next, skipped);
         });
     }
 
     @Override
-    public StandingInstruction stop(String tenantId, String instructionId, String partyId, String correlationId) {
+    public Changed stop(String tenantId, String instructionId, String partyId, String correlationId) {
+        get(tenantId, instructionId, partyId);
         return tx.inTransaction(() -> {
+            Optional<PaymentOrderV2> first = firstPayments.waiting(tenantId, instructionId, true); // the order, then the plan
             StandingInstruction s = locked(tenantId, instructionId, partyId);
-            if (s.status() == StandingInstruction.Status.STOPPED) {
-                return s;
+            if (first.isEmpty() && s.status() == StandingInstruction.Status.STOPPED) {
+                return new Changed(s, null);
             }
-            if (!s.active()) {
-                throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "The repeating payment is " + s.status() + ", not ACTIVE.");
-            }
+            requireActive(shown(s, first));
+            first.ifPresent(o -> firstPayments.end(o, correlationId));
             Instant now = clock.instant();
             StandingInstruction stopped = s.stopped(now);
-            store.update(stopped, "STOPPED", "customer:" + partyId, null, now);
+            store.update(stopped, "STOPPED", "customer:" + partyId, first.isPresent() ? "with occurrence 1, which had not started" : null, now);
             store.purgeReference(tenantId, instructionId);
             events.standingInstructionChanged("payments.standing-instruction.stopped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(stopped, Map.of("customerAlert", MANDATORY_ALERT)));
-            return stopped;
+            return new Changed(stopped, first.isPresent() ? 1 : null);
         });
+    }
+
+    private static void requireActive(StandingInstruction plan) {
+        if (!plan.active()) {
+            throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "The repeating payment is " + plan.status() + ", not ACTIVE.");
+        }
+    }
+
+    /** The approval of the first payment is the plan's (D-122): without it nothing later could be paid, so the customer confirms or stops. */
+    private static void requireConfirmed(PaymentOrderV2 first) {
+        if (first.status() == OrderStateV2.PENDING_AUTH) {
+            throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "The first payment still waits for the customer's confirmation.");
+        }
     }
 
     @Override
@@ -128,9 +173,9 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             throw ProblemException.validation("amount.currency", "must be " + seen.amount().currency().getCurrencyCode()
                     + "; a plan in another currency is a new plan");
         }
-        if (!seen.active()) {
-            throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "The repeating payment is " + seen.status() + ", not ACTIVE.");
-        }
+        Optional<PaymentOrderV2> waiting = firstPayments.waiting(tenantId, instructionId, false);
+        requireActive(shown(seen, waiting));
+        waiting.ifPresent(StandingInstructionService::requireConfirmed); // before the customer's token is spent
         boolean raise = amount.minorUnits() > seen.amount().minorUnits();
         CustomerStepUp.Consumed proof = null;
         if (raise) { // a lower amount needs no step-up (it is audited); every raise does (D-122)
@@ -138,10 +183,10 @@ public class StandingInstructionService implements StandingInstructionUseCase {
         }
         CustomerStepUp.Consumed used = proof;
         return tx.inTransaction(() -> {
+            Optional<PaymentOrderV2> first = firstPayments.waiting(tenantId, instructionId, true); // the order, then the plan
             StandingInstruction s = locked(tenantId, instructionId, partyId);
-            if (!s.active()) {
-                throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "The repeating payment is " + s.status() + ", not ACTIVE.");
-            }
+            requireActive(shown(s, first));
+            first.ifPresent(StandingInstructionService::requireConfirmed);
             if (s.amount().minorUnits() == amount.minorUnits()) {
                 return s; // the same amount again changes nothing
             }
@@ -157,8 +202,9 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             String detail = "from " + s.amount().minorUnits() + " to " + amount.minorUnits() + " " + amount.currency().getCurrencyCode()
                     + " (minor units); " + (used == null ? "no step-up" : "step-up " + used.authorisationRef());
             store.updateAmount(changed, up ? "AMOUNT_RAISED" : "AMOUNT_LOWERED", "customer:" + partyId, detail, now);
+            first.ifPresent(o -> firstPayments.changeAmount(o, amount, used));
             events.standingInstructionChanged("payments.standing-instruction.amount-changed.v1", tenantId, instructionId, correlationId,
-                    StandingInstructionEvents.data(changed, Map.of("previousAmountMinor", s.amount().minorUnits(), "customerAlert",
+                    StandingInstructionEvents.data(shown(changed, first), Map.of("previousAmountMinor", s.amount().minorUnits(), "customerAlert",
                             MANDATORY_ALERT)));
             return changed;
         });

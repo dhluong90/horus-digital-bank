@@ -15,6 +15,16 @@ public interface StandingInstructionUseCase {
     StandingInstruction get(String tenantId, String instructionId, String partyId);
 
     /**
+     * The plans as their customer sees them (#740): until the first payment has started, that payment is the next one. The other methods
+     * take and return the plan as it is stored, where the first payment is already an order and the second is next.
+     */
+    List<StandingInstruction> asShown(String tenantId, List<StandingInstruction> plans);
+
+    /** What a skip or a stop did: the plan, and the number of the payment that will not be made because of this call, if any. */
+    record Changed(StandingInstruction plan, Integer cancelledOccurrence) {
+    }
+
+    /**
      * The payment of a plan announced last, the only later one an order may still be made for. {@code executionDate} is the plan's own date
      * after the calendar moved it, and what that order must name. {@code payable} is false once it is later than the catch-up window: it
      * is then reported as missed, never paid late.
@@ -30,14 +40,23 @@ public interface StandingInstructionUseCase {
 
     List<StandingInstruction> list(String tenantId, String partyId, int limit);
 
-    /** The next occurrence will not be paid; the plan carries on with the one after. 409 when the plan is not ACTIVE. */
-    StandingInstruction skip(String tenantId, String instructionId, String partyId, String correlationId);
-
-    /** No occurrence is made from now on. Stopping a stopped plan changes nothing; a completed plan answers 409. */
-    StandingInstruction stop(String tenantId, String instructionId, String partyId, String correlationId);
+    /**
+     * The next payment will not be made; the plan carries on with the one after. The first payment counts while it waits for its day: its
+     * order is cancelled in the same transaction. 409 when the plan is not ACTIVE or the first payment still waits for a confirmation.
+     *
+     * @param occurrence the payment the customer saw as the next one, or null for whichever is next. When it has started meanwhile it is
+     *                   made and nothing is skipped: the plan names the one after it.
+     */
+    Changed skip(String tenantId, String instructionId, String partyId, Integer occurrence, String correlationId);
 
     /**
-     * Changes the amount of the occurrences not yet started (D-122). Lowering needs no step-up and is audited. Raising follows the
+     * No payment is made from now on. A first payment that still waits for its day is cancelled in the same transaction; one that has
+     * started goes on. Stopping a stopped plan changes nothing; a completed plan answers 409.
+     */
+    Changed stop(String tenantId, String instructionId, String partyId, String correlationId);
+
+    /**
+     * Changes the amount of the payments not yet started, a waiting first payment among them (D-122, #740). Lowering needs no step-up and is audited. Raising follows the
      * step-up rule of a payment on the new amount: where it asks for step-up, no token is {@code 422 STEP_UP_REQUIRED} and a token
      * that does not approve this plan and amount is {@code 422 STEP_UP_INVALID}. A change of payee, account, frequency or run count
      * is a new plan and is not possible here. The same amount again changes nothing. 409 when the plan is not ACTIVE.

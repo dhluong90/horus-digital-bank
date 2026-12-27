@@ -531,7 +531,7 @@ export interface paths {
         };
         /**
          * List a customer's one-off scheduled payments
-         * @description The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment (those are listed under `/api/v1/standing-instructions`). `partyId` names the customer the caller acts for; only that customer's payments are returned, so another customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next working day (D-111); the day the customer asked for is on the order. The payee name is masked, except a biller and the merchant of a scanned QR. Page with `cursor` from `nextCursor`.
+         * @description The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment. A plan's first payment is never here, also while it waits for its day: `/api/v1/standing-instructions` carries it as the plan's next payment, so no payment is in both lists. `partyId` names the customer the caller acts for; only that customer's payments are returned, so another customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next working day (D-111); the day the customer asked for is on the order. The payee name is masked, except a biller and the merchant of a scanned QR. Page with `cursor` from `nextCursor`.
          */
         get: operations["listScheduledPayments"];
         put?: never;
@@ -551,7 +551,7 @@ export interface paths {
         };
         /**
          * List a customer's repeating payments
-         * @description Newest first. `partyId` names the customer the caller acts for; only that customer's instructions are returned.
+         * @description Newest first. `partyId` names the customer the caller acts for; only that customer's instructions are returned. This list carries every payment of a plan that is still to come, the first one included: while it waits for its day the plan is `ACTIVE` with `nextOccurrence` 1. `/api/v1/scheduled-payments` leaves it out.
          */
         get: operations["listStandingInstructions"];
         put?: never;
@@ -593,7 +593,7 @@ export interface paths {
         put?: never;
         /**
          * Skip the next payment of a repeating payment
-         * @description The next occurrence is not paid and the plan carries on with the one after (it counts toward `count`). When it was the last, the instruction is `COMPLETED`. An instruction that is not `ACTIVE` answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.skipped.v1` and writes an audit row.
+         * @description The next occurrence is not paid and the plan carries on with the one after (it counts toward `count`). When it was the last, the instruction is `COMPLETED`. While the first payment waits for its day it is the next one: its order is cancelled in the same transaction. `occurrence` names the payment the customer saw as next. When that one has started meanwhile it is made, nothing is skipped, and the answer names the one after it without `cancelledOccurrence`; without `occurrence`, whichever is next is skipped. An instruction that is not `ACTIVE`, one whose first payment still waits for the customer's confirmation, and an `occurrence` after the next one answer `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.skipped.v1` and writes an audit row.
          */
         post: operations["skipStandingInstruction"];
         delete?: never;
@@ -613,7 +613,7 @@ export interface paths {
         put?: never;
         /**
          * Change the amount of a repeating payment
-         * @description Changes the amount of the payments not yet started (D-122); a payment already made or already scheduled is not touched. Only the amount changes here: a change of payee, account, frequency or number of payments is a new plan. The instruction must be `ACTIVE`, else `409 STANDING_INSTRUCTION_STATE_CONFLICT`; another customer's instruction is `404`. The currency must be that of the plan, else `422 VALIDATION_FAILED`. The same amount changes nothing. A lower amount needs no step-up and is audited as `AMOUNT_LOWERED`. A raise needs the customer's one-time `stepUpToken`, spent at iam `consumeStepUp` with the action `STANDING_INSTRUCTION_AMOUNT_RAISE` (property `payments.step-up-rule.plan-amount-raise-action`) bound to the instruction and the new amount; it is not stored. Without a token the answer is `422 STEP_UP_REQUIRED`; a token iam refuses is `422 STEP_UP_INVALID`; iam not reachable is `503 STEP_UP_UNAVAILABLE` and nothing changes. Emits `payments.standing-instruction.amount-changed.v1` (the customer is told) and writes an audit row in the same transaction. A replay with the same key answers the first result.
+         * @description Changes the amount of the payments not yet started (D-122), the first one included while it waits for its day; a payment that has started is not touched. While the first payment still waits for the customer's confirmation the answer is `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Only the amount changes here: a change of payee, account, frequency or number of payments is a new plan. The instruction must be `ACTIVE`, else `409 STANDING_INSTRUCTION_STATE_CONFLICT`; another customer's instruction is `404`. The currency must be that of the plan, else `422 VALIDATION_FAILED`. The same amount changes nothing. A lower amount needs no step-up and is audited as `AMOUNT_LOWERED`. A raise needs the customer's one-time `stepUpToken`, spent at iam `consumeStepUp` with the action `STANDING_INSTRUCTION_AMOUNT_RAISE` (property `payments.step-up-rule.plan-amount-raise-action`) bound to the instruction and the new amount; it is not stored. Without a token the answer is `422 STEP_UP_REQUIRED`; a token iam refuses is `422 STEP_UP_INVALID`; iam not reachable is `503 STEP_UP_UNAVAILABLE` and nothing changes. Emits `payments.standing-instruction.amount-changed.v1` (the customer is told) and writes an audit row in the same transaction. A replay with the same key answers the first result.
          */
         post: operations["changeStandingInstructionAmount"];
         delete?: never;
@@ -633,7 +633,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a repeating payment
-         * @description No occurrence is made from now on. A payment already made, or an order already scheduled, is not touched (cancel a scheduled order by its own id). Stopping a stopped instruction changes nothing. A completed one answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.stopped.v1` and writes an audit row.
+         * @description No occurrence is made from now on. A first payment that still waits for its day, or for the customer's confirmation before it, is cancelled in the same transaction and the answer says `cancelledOccurrence` 1. A payment that has started goes on, and the answer has no `cancelledOccurrence`. Stopping a stopped instruction changes nothing. A completed one answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.stopped.v1` and writes an audit row.
          */
         post: operations["stopStandingInstruction"];
         delete?: never;
@@ -4468,6 +4468,15 @@ export interface components {
             /** @description The customer acting. Only the customer who owns the instruction may change it. */
             partyId: string;
         };
+        StandingInstructionSkip: {
+            /** @description The customer acting. Only the customer who owns the instruction may change it. */
+            partyId: string;
+            /**
+             * Format: int32
+             * @description The `nextOccurrence` the customer saw. When that payment has started meanwhile, nothing is skipped. Left out, whichever payment is next is skipped.
+             */
+            occurrence?: number;
+        };
         MissedOccurrence: {
             partyId: string;
             /** @description Why the occurrence was not started, as a code, for example `PLAN_STOPPED` or `CREDITOR_CANNOT_REPEAT`. */
@@ -4499,7 +4508,7 @@ export interface components {
             firstDate: string;
             /**
              * Format: int32
-             * @description The number of the next payment that has not started yet.
+             * @description The number of the next payment that has not started yet. It is 1 while the first payment waits for its day.
              */
             nextOccurrence: number;
             /**
@@ -4507,6 +4516,11 @@ export interface components {
              * @description The day that payment runs, after the calendar moved it. Absent once the instruction is stopped or complete.
              */
             nextRun?: string;
+            /**
+             * Format: int32
+             * @description The number of the payment that this skip or stop cancelled. Only on the answer to `:skip` and `:stop`; absent when the call cancelled no payment, so the one the customer saw has started.
+             */
+            cancelledOccurrence?: number;
             lastDue?: components["schemas"]["LastDueOccurrence"];
             /** Format: date-time */
             createdAt: string;
@@ -4557,7 +4571,7 @@ export interface components {
             interval: number;
             /**
              * Format: date
-             * @description No occurrence after this date. Absent with no `count` means until cancelled.
+             * @description No occurrence after this date. Absent with no `count` means until cancelled. A date before `requestedExecutionDate` is refused, `422 VALIDATION_FAILED`.
              */
             endDate?: string;
             /**
@@ -6095,7 +6109,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StandingInstructionActor"];
+                "application/json": components["schemas"]["StandingInstructionSkip"];
             };
         };
         responses: {

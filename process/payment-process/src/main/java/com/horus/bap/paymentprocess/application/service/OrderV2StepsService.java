@@ -2,6 +2,7 @@ package com.horus.bap.paymentprocess.application.service;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
+import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
@@ -87,8 +88,15 @@ public class OrderV2StepsService implements OrderV2Steps {
     private final CustomerGateway customers;
     private final HubWaitPolicies policies;
     private final Clock clock;
+    private final CaseStore cases;
 
+    /** Without the cases: for the tests of steps that do not touch them. */
     public OrderV2StepsService(OrdersV2Gateway orders, CustomerGateway customers, HubWaitPolicies policies, Clock clock) {
+        this(orders, customers, policies, clock, null);
+    }
+
+    public OrderV2StepsService(OrdersV2Gateway orders, CustomerGateway customers, HubWaitPolicies policies, Clock clock, CaseStore cases) {
+        this.cases = cases;
         this.orders = orders;
         this.customers = customers;
         this.policies = policies;
@@ -115,6 +123,16 @@ public class OrderV2StepsService implements OrderV2Steps {
     @Override
     public Order read(String tenantId, String paymentId) {
         return orders.get(tenantId, paymentId);
+    }
+
+    @Override
+    public Order readAgain(String tenantId, String paymentId) {
+        Order order = orders.get(tenantId, paymentId);
+        if (order.amount() == null) {
+            throw new IllegalStateException("payments answered order " + paymentId + " without an amount");
+        }
+        cases.changeAmount(tenantId, paymentId, order.amount());
+        return order;
     }
 
     @Override

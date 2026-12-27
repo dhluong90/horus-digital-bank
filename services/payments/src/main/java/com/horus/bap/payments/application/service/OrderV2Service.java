@@ -11,6 +11,7 @@ import com.horus.bap.payments.application.port.out.BillReferenceProtector;
 import com.horus.bap.payments.application.port.out.BillerDirectory;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.domain.model.Biller;
 import com.horus.bap.payments.domain.model.BillerStatus;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
@@ -67,6 +68,7 @@ public class OrderV2Service implements OrderV2UseCase {
     private static final Set<OrderStateV2> RELEASE_LIMIT = Set.of(OrderStateV2.FAILED, OrderStateV2.REJECTED, OrderStateV2.EXPIRED);
     /** The last compensation step of a FAILED, REJECTED or EXPIRED order finished (#286). */
     static final String COMPENSATED = "payments.order.compensated.v2";
+    private static final String CANCELLED_BY_CUSTOMER = "CANCELLED_BY_CUSTOMER";
     private static final String PROXY_CHANGED_DETAIL = "The payee behind this proxy has changed since you confirmed the name. Nothing was sent. Look the proxy up again.";
     private static final String RECHECK_LIMIT_DETAIL = "The payee of this order was re-checked too many times. Nothing was sent. Look the proxy up again and start a new order.";
     private static final Set<String> CREDITOR_KINDS = Set.of("ACCOUNT", "PROXY", "BILLER", "OVERSEAS");
@@ -441,6 +443,9 @@ public class OrderV2Service implements OrderV2UseCase {
         if (recurring && date == null) {
             throw ProblemException.validation("requestedExecutionDate", "is required when schedule.recurrence is set");
         }
+        if (recurring && !c.schedule().recurrence().exists(date, 1)) { // the end date is before the first payment (#740)
+            throw ProblemException.validation("schedule.recurrence.endDate", "must not be before the first payment");
+        }
         if (date == null) {
             return null;
         }
@@ -496,7 +501,8 @@ public class OrderV2Service implements OrderV2UseCase {
         scheduling.instructions().insert(plan, "customer:" + c.partyId());
         scheduling.instructions().linkOrder(c.tenantId(), id, 1, c.paymentId(), now);
         events.standingInstructionChanged("payments.standing-instruction.created.v1", c.tenantId(), id, c.correlationId(),
-                StandingInstructionEvents.data(plan, null));
+                StandingInstructionEvents.data(first.status() == OrderStateV2.SCHEDULED ? plan.waitingForFirst(first.requestedExecutionDate())
+                        : plan, null));
         return new Schedule(r, id, 1);
     }
 
@@ -646,14 +652,35 @@ public class OrderV2Service implements OrderV2UseCase {
         if (!order.partyId().equals(partyId)) {
             throw notFound(paymentId); // another customer's order looks like no order
         }
-        if (order.status() == OrderStateV2.REJECTED && "CANCELLED_BY_CUSTOMER".equals(order.reasonCode())) {
+        if (order.status() == OrderStateV2.REJECTED && CANCELLED_BY_CUSTOMER.equals(order.reasonCode())) {
             return view(order); // cancelling a cancelled order is the answer the first cancel gave, with no second event
         }
         if (order.status() != OrderStateV2.SCHEDULED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not SCHEDULED.");
         }
         Instant now = clock.instant();
-        return view(commit(apply(order, o -> o.cancelled("CANCELLED_BY_CUSTOMER", now)), correlationId));
+        return view(commit(apply(order, o -> o.cancelled(CANCELLED_BY_CUSTOMER, now)), correlationId));
+    }
+
+    @Override
+    public Optional<PaymentOrderV2> waiting(String tenantId, String instructionId, boolean lock) {
+        return scheduling.instructions().orderOf(tenantId, instructionId, 1)
+                .flatMap(id -> lock ? store.findForUpdate(tenantId, id) : store.find(tenantId, id))
+                .filter(o -> o.waitsForItsDay(businessZone));
+    }
+
+    @Override
+    public void end(PaymentOrderV2 first, String correlationId) {
+        Instant now = clock.instant();
+        // An order that waits for a confirmation has one way to end without it, and the Process layer already knows that end.
+        commit(apply(first, o -> o.status() == OrderStateV2.PENDING_AUTH ? o.expired(now) : o.cancelled(CANCELLED_BY_CUSTOMER, now)),
+                correlationId);
+    }
+
+    @Override
+    public void changeAmount(PaymentOrderV2 first, Money amount, CustomerStepUp.Consumed proof) {
+        PaymentOrderV2 changed = first.withAmount(amount, clock.instant());
+        store.updateAmount(proof == null ? changed : changed.approvedWith(proof.authorisationRef(), proof.authMethod(), proof.verifiedAt()));
     }
 
     @Override

@@ -63,6 +63,9 @@ public interface StandingInstructionStore {
     /** The first payment of each plan, by plan id, in one query. */
     Map<String, String> firstOrders(String tenantId, List<String> instructionIds);
 
+    /** The day of the first payment of each plan whose first payment has not started, by plan id, in one query. */
+    Map<String, LocalDate> firstWaiting(String tenantId, List<String> instructionIds, java.time.ZoneId businessZone);
+
     /** Deletes the sealed bill reference of the plan. Returns whether one was there. */
     boolean purgeReference(String tenantId, String instructionId);
 

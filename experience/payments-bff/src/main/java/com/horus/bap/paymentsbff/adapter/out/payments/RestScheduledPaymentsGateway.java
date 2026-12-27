@@ -50,7 +50,7 @@ public class RestScheduledPaymentsGateway implements ScheduledPaymentsGateway {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record PlanDto(String instructionId, String status, String paymentType, DebtorDto debtorAccount, MoneyDto amount,
                    Map<String, Object> creditor, String remittance, RecurrenceDto recurrence, int nextOccurrence, LocalDate nextRun,
-                   String payeeName) {
+                   String payeeName, Integer cancelledOccurrence) {
         StandingInstruction toDomain() {
             Map<String, Object> c = creditor == null ? Map.of() : creditor;
             String label = StandingInstruction.labelOf(String.valueOf(c.get("kind")),
@@ -59,7 +59,8 @@ public class RestScheduledPaymentsGateway implements ScheduledPaymentsGateway {
             return new StandingInstruction(instructionId, status, paymentType, debtorAccount == null ? null : debtorAccount.accountId(),
                     amount == null ? null : Money.ofMinor(amount.currency(), amount.amountMinor()), label, payeeName, remittance,
                     recurrence == null ? null : recurrence.frequency(), recurrence == null || recurrence.interval() == null ? 1 : recurrence.interval(),
-                    recurrence == null ? null : recurrence.count(), recurrence == null ? null : recurrence.endDate(), nextOccurrence, nextRun);
+                    recurrence == null ? null : recurrence.count(), recurrence == null ? null : recurrence.endDate(), nextOccurrence, nextRun,
+                    cancelledOccurrence);
         }
     }
 
@@ -93,13 +94,14 @@ public class RestScheduledPaymentsGateway implements ScheduledPaymentsGateway {
     }
 
     @Override
-    public StandingInstruction skip(String tenantId, String customerId, String idempotencyKey, String instructionId) {
-        return act(tenantId, customerId, idempotencyKey, instructionId, "skip");
+    public StandingInstruction skip(String tenantId, String customerId, String idempotencyKey, String instructionId, Integer occurrence) {
+        return act(tenantId, customerId, idempotencyKey, instructionId, "skip",
+                occurrence == null ? Map.of("partyId", customerId) : Map.of("partyId", customerId, "occurrence", occurrence));
     }
 
     @Override
     public StandingInstruction stop(String tenantId, String customerId, String idempotencyKey, String instructionId) {
-        return act(tenantId, customerId, idempotencyKey, instructionId, "stop");
+        return act(tenantId, customerId, idempotencyKey, instructionId, "stop", Map.of("partyId", customerId));
     }
 
     @Override
@@ -160,10 +162,10 @@ public class RestScheduledPaymentsGateway implements ScheduledPaymentsGateway {
         }
     }
 
-    private StandingInstruction act(String tenantId, String customerId, String key, String id, String action) {
+    private StandingInstruction act(String tenantId, String customerId, String key, String id, String action, Map<String, Object> body) {
         try {
             return client.post().uri(PLANS + "/{id}:" + action, id).headers(h -> tokens.apply(h, tenantId, customerId))
-                    .header("Idempotency-Key", key).body(Map.of("partyId", customerId)).retrieve().body(PlanDto.class).toDomain();
+                    .header("Idempotency-Key", key).body(body).retrieve().body(PlanDto.class).toDomain();
         } catch (RestClientResponseException e) {
             throw UpstreamErrors.of(e, json);
         } catch (ResourceAccessException e) {

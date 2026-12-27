@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Payment Order v2 (ADR-0008, ADR-0009). The tenant always comes from the caller's token. */
-public interface OrderV2UseCase {
+public interface OrderV2UseCase extends FirstPayments {
 
     record Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
                   String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,

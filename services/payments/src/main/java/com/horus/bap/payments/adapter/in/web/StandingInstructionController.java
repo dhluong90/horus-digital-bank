@@ -42,6 +42,10 @@ class StandingInstructionController {
     record ActorV1(String partyId) {
     }
 
+    /** @param occurrence the payment the customer saw as the next one (#740); left out, whichever is next is skipped */
+    record SkipV1(String partyId, Integer occurrence) {
+    }
+
     /** @param stepUpToken one-time token, spent and never stored; sent only when the server asked for step-up (422 STEP_UP_REQUIRED) */
     record ChangeAmountV1(String partyId, MoneyV2 amount, String stepUpToken) {
     }
@@ -59,13 +63,19 @@ class StandingInstructionController {
     record StandingInstructionDto(String instructionId, String partyId, String paymentType, String status,
                                   Map<String, String> debtorAccount, MoneyV2 amount, Map<String, Object> creditor, String remittance,
                                   RecurrenceDto recurrence, LocalDate firstDate, int nextOccurrence, LocalDate nextRun,
-                                  Instant createdAt, Instant updatedAt, LastDueDto lastDue, String payeeName) {
+                                  Instant createdAt, Instant updatedAt, LastDueDto lastDue, String payeeName,
+                                  Integer cancelledOccurrence) {
         static StandingInstructionDto of(StandingInstruction s, LastDueDto lastDue, String payeeName) {
             var r = s.recurrence();
             return new StandingInstructionDto(s.instructionId(), s.partyId(), s.paymentType(), s.status().name(),
                     Map.of("accountId", s.debtorAccountId()), MoneyV2.of(s.amount()), OrderV2Dtos.visible(s.creditor()), s.remittance(),
                     new RecurrenceDto(r.frequency().name(), r.interval(), r.count(), r.endDate(), r.rule().name()), s.firstDate(),
-                    s.nextOccurrence(), s.nextRun(), s.createdAt(), s.updatedAt(), lastDue, payeeName);
+                    s.nextOccurrence(), s.nextRun(), s.createdAt(), s.updatedAt(), lastDue, payeeName, null);
+        }
+
+        StandingInstructionDto cancelled(Integer occurrence) {
+            return new StandingInstructionDto(instructionId, partyId, paymentType, status, debtorAccount, amount, creditor, remittance,
+                    recurrence, firstDate, nextOccurrence, nextRun, createdAt, updatedAt, lastDue, payeeName, occurrence);
         }
     }
 
@@ -102,8 +112,13 @@ class StandingInstructionController {
         return named(plan, null);
     }
 
+    private StandingInstructionDto named(StandingInstructionUseCase.Changed change) {
+        return named(change.plan()).cancelled(change.cancelledOccurrence());
+    }
+
     private StandingInstructionDto named(StandingInstruction plan, LastDueDto lastDue) {
-        return StandingInstructionDto.of(plan, lastDue, payeeNames(plan.tenantId(), List.of(plan)).get(plan.instructionId()));
+        StandingInstruction shown = instructions.asShown(plan.tenantId(), List.of(plan)).getFirst();
+        return StandingInstructionDto.of(shown, lastDue, payeeNames(plan.tenantId(), List.of(plan)).get(plan.instructionId()));
     }
 
     @GetMapping
@@ -114,7 +129,7 @@ class StandingInstructionController {
         }
         CustomerAccess.requireOwnParty(partyId);
         String tenant = Caller.current().tenantId();
-        List<StandingInstruction> plans = instructions.list(tenant, partyId, limit);
+        List<StandingInstruction> plans = instructions.asShown(tenant, instructions.list(tenant, partyId, limit));
         Map<String, String> names = payeeNames(tenant, plans);
         return new StandingInstructionListDto(plans.stream().map(p -> StandingInstructionDto.of(p, null, names.get(p.instructionId())))
                 .toList());
@@ -136,12 +151,15 @@ class StandingInstructionController {
     @PostMapping("/{instructionId}:skip")
     @PreAuthorize(WRITE)
     ResponseEntity<StandingInstructionDto> skip(@PathVariable String instructionId, @RequestHeader("Idempotency-Key") String key,
-                                                @RequestBody ActorV1 b) {
-        String party = party(b);
+                                                @RequestBody SkipV1 b) {
+        String party = party(b == null ? null : new ActorV1(b.partyId()));
+        if (b.occurrence() != null && b.occurrence() < 1) {
+            throw ProblemException.validation("occurrence", "must be 1 or more");
+        }
         Caller caller = Caller.current();
-        return answer(idempotent.execute(caller.tenantId(), "skipStandingInstruction", key, "skip|" + instructionId + "|" + party, 200,
-                StandingInstructionDto.class,
-                () -> named(instructions.skip(caller.tenantId(), id(instructionId), party, Correlation.current()))));
+        String request = "skip|" + instructionId + "|" + party + (b.occurrence() == null ? "" : "|" + b.occurrence());
+        return answer(idempotent.execute(caller.tenantId(), "skipStandingInstruction", key, request, 200, StandingInstructionDto.class,
+                () -> named(instructions.skip(caller.tenantId(), id(instructionId), party, b.occurrence(), Correlation.current()))));
     }
 
     @PostMapping("/{instructionId}:stop")

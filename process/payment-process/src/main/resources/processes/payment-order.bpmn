@@ -116,7 +116,8 @@
 
     <!-- A payment for a later date (#311, #312): payments holds the order SCHEDULED. The case waits for its day, or for the customer's cancel.
          On the day payments activates the order and the process reads it again and runs every check from eligibility on, exactly as a
-         payment made now: a limit, a screening list or an account that changed in between is met here, not on the day it was asked for. -->
+         payment made now: a limit, a screening list or an account that changed in between is met here, not on the day it was asked for.
+         The customer may have changed the amount while it waited (#740), so every step from here on takes it from the order. -->
     <bpmn:eventBasedGateway id="sched-race" name="Day comes or cancelled?"/>
     <bpmn:intermediateCatchEvent id="catch-activated" name="Payment day came" horus:correlationKey="paymentId">
       <bpmn:messageEventDefinition messageRef="m-order-activated"/>
@@ -272,7 +273,7 @@
         <horus:input name="payeeId" value="${instance.payeeId}"/>
         <horus:input name="payeeNew" value="${instance.payeeNew}"/>
         <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        <horus:input name="amountMinor" value="${instance.order.amountMinor}"/>
         <horus:input name="ahead" value="${instance.ahead.outcome}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
@@ -282,7 +283,7 @@
         <horus:input name="deviceAgeHours" value="${instance.coolingFacts.deviceAgeHours}"/>
         <horus:input name="coolingOffHours" value="${instance.coolingFacts.coolingOffHours}"/>
         <horus:input name="payeeAgeHours" value="${instance.payeeAgeHours}"/>
-        <horus:input name="amount" value="${instance.amount}"/>
+        <horus:input name="amount" value="${instance.order.amount}"/>
         <horus:input name="ownAccount" value="${instance.coolingFacts.ownAccount}"/>
         <horus:input name="newPayee" value="${instance.coolingFacts.newPayee}"/>
         <horus:input name="totalDuring" value="${instance.coolingFacts.totalDuring}"/>
@@ -327,7 +328,7 @@
         <horus:input name="billerCode" value="${instance.billerCode}"/>
         <horus:input name="proxyLookupId" value="${instance.proxyLookupId}"/>
         <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        <horus:input name="amountMinor" value="${instance.order.amountMinor}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:businessRuleTask id="check-screening" name="What does the screening answer mean?" horus:ruleSet="pay-screening" horus:resultVariable="screeningRule">
@@ -448,7 +449,7 @@
         <horus:input name="paymentType" value="${instance.paymentType}"/>
         <horus:input name="limitType" value="${instance.limit.limitType}"/>
         <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        <horus:input name="amountMinor" value="${instance.order.amountMinor}"/>
         <horus:input name="dailyLimit" value="${instance.limit.dailyLimit}"/>
         <horus:input name="perTxnLimit" value="${instance.limit.perTxnLimit}"/>
         <horus:input name="limitChannel" value="${instance.limitChannel}"/>
@@ -471,7 +472,7 @@
         <horus:input name="creditorCountry" value="${instance.creditorCountry}"/>
         <horus:input name="creditorBank" value="${instance.creditorBank}"/>
         <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        <horus:input name="amountMinor" value="${instance.order.amountMinor}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:businessRuleTask id="check-scam-signals" name="Add up the scam signals" horus:ruleSet="pay-scam-signals" horus:resultVariable="scamSignals">
@@ -512,7 +513,7 @@
         <horus:input name="customerId" value="${instance.customerId}"/>
         <horus:input name="reservationId" value="${instance.limitRes.reservationId}"/>
         <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        <horus:input name="amountMinor" value="${instance.order.amountMinor}"/>
         <horus:input name="points" value="${instance.scamSignals.points}"/>
         <horus:input name="signals" value="${instance.scamSignals.signals}"/>
         <horus:input name="heldAt" value="${instance.scamFacts.at}"/>
@@ -538,7 +539,7 @@
     <bpmn:businessRuleTask id="check-step-up" name="Does this payment need step-up?" horus:ruleSet="pay-step-up" horus:resultVariable="stepUpRule">
       <bpmn:extensionElements>
         <horus:input name="paymentType" value="${instance.paymentType}"/>
-        <horus:input name="amount" value="${instance.amount}"/>
+        <horus:input name="amount" value="${instance.order.amount}"/>
         <horus:input name="payeeNew" value="${instance.payeeNew}"/>
         <horus:input name="payeeAgeHours" value="${instance.payeeAgeHours}"/>
         <horus:input name="scheduleOccurrence" value="${instance.scheduleOccurrence}"/>
@@ -679,7 +680,7 @@
         <horus:input name="event" value="COMPLETED"/>
         <horus:input name="aboveThreshold" value="${instance.aboveThreshold}"/>
         <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        <horus:input name="amountMinor" value="${instance.order.amountMinor}"/>
         <horus:input name="payeeNameMasked" value="${instance.notifyPayee.payeeNameMasked}"/>
         <horus:output name="notify" from="result"/>
       </bpmn:extensionElements>
@@ -799,7 +800,7 @@
         <horus:input name="event" value="REJECTED"/>
         <horus:input name="aboveThreshold" value="${instance.aboveThreshold}"/>
         <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        <horus:input name="amountMinor" value="${instance.order.amountMinor}"/>
         <horus:input name="payeeNameMasked" value="${instance.payeeNameMasked}"/>
         <horus:output name="notify" from="result"/>
       </bpmn:extensionElements>

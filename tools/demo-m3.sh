@@ -131,10 +131,10 @@ for _ in $(seq 1 30); do
   [[ -n "$plan" ]] && break; sleep 2
 done
 iid="$(jq -r '.instructionId // empty' <<<"$plan")"
-expect "a standing instruction exists and is ACTIVE" "$(jq -r '.status // empty' <<<"$plan")" ACTIVE "$iid $(jq -c '{frequency, nextOccurrence, nextRun}' <<<"${plan:-null}" 2>/dev/null)"
-n0="$(jq -r '.nextOccurrence // 0' <<<"$plan")"
-api -H "Idempotency-Key: m3-$run-r2" -d '{}' "$edge/v1/payments/standing-instructions/${iid:-x}:skip" >/dev/null
-expect "skip moves the plan to its next payment" "$http $(jq -r '.nextOccurrence // 0' <<<"$body")" "200 $((n0 + 1))"
+expect "the plan is ACTIVE and its first payment is the next one" "$(jq -r '"\(.status) \(.nextOccurrence)"' <<<"${plan:-null}")" "ACTIVE 1" "$iid $(jq -c '{frequency, nextOccurrence, nextRun}' <<<"${plan:-null}" 2>/dev/null)"
+api -H "Idempotency-Key: m3-$run-r2" -d '{"occurrence":1}' "$edge/v1/payments/standing-instructions/${iid:-x}:skip" >/dev/null
+s="$(waitfor "${idr:-x}" 60 '.status == "REJECTED"')"
+expect "skip cancels the first payment and the second is next" "$http $(jq -r '"\(.cancelledOccurrence) \(.nextOccurrence)"' <<<"$body") $(brief "$s")" "200 1 2 REJECTED SCHEDULE_CANCELLED"
 api -H "Idempotency-Key: m3-$run-r3" -d "{\"amount\":$(money $((amt - 100)))}" "$edge/v1/payments/standing-instructions/${iid:-x}:change-amount" >/dev/null
 expect "a lower amount is taken without step-up" "$http $(jq -r '.amount.amountMinor // 0' <<<"$body")" "200 $((amt - 100))"
 api -H "Idempotency-Key: m3-$run-r4" -d '{}' "$edge/v1/payments/standing-instructions/${iid:-x}:stop" >/dev/null

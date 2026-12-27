@@ -45,12 +45,14 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     record OrderReply(String paymentId, String status, Boolean hubPending, SubmissionReply submission, String reasonCode,
-                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil, Instant holdEndsAt) {
+                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil, Instant holdEndsAt,
+                      MoneyDto amount) {
         Order toOrder() {
             return new Order(paymentId, status, Boolean.TRUE.equals(hubPending), submission == null ? null : submission.state(),
                     submission == null ? null : submission.submittedAt(), reasonCode, reasonMessage, isoReasonCode,
                     projectedDailyTotal == null ? null : projectedDailyTotal.toMoney(),
-                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil(), holdEndsAt);
+                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil(), holdEndsAt,
+                    amount == null ? null : amount.toMoney());
         }
     }
 

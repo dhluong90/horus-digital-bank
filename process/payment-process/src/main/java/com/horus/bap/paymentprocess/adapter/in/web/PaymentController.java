@@ -301,6 +301,10 @@ class PaymentController {
         if (r != null && (r.frequency() == null || r.frequency().isBlank())) {
             throw ProblemException.validation("schedule.recurrence.frequency", "is required");
         }
+        if (r != null && r.endDate() != null && b.requestedExecutionDate() != null && r.endDate().isBefore(b.requestedExecutionDate())) {
+            // Said now, while the customer is here (#740): the order is made later, and payments would refuse it then.
+            throw ProblemException.validation("schedule.recurrence.endDate", "must not be before the first payment");
+        }
         return new com.horus.bap.paymentprocess.domain.model.ScheduleSpec(b.requestedExecutionDate(), r == null ? null : r.frequency(),
                 r == null ? null : r.interval(), r == null ? null : r.count(), r == null ? null : r.endDate(),
                 r == null ? null : r.businessDayRule(), null, null);

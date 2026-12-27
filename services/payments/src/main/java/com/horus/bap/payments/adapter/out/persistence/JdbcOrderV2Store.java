@@ -149,6 +149,15 @@ public class JdbcOrderV2Store implements OrderV2Store {
     }
 
     @Override
+    public void updateAmount(PaymentOrderV2 o) {
+        jdbc.sql("UPDATE pay_order SET amount_minor = ?, authorisation_ref = ?, auth_method = ?, signed_at = ?, updated_at = ? "
+                        + "WHERE tenant_id = ? AND payment_id = ?")
+                .params(o.amount().minorUnits(), o.authorisationRef(), o.authMethod(), ts(o.signedAt()), ts(o.updatedAt()), o.tenantId(),
+                        o.paymentId())
+                .update();
+    }
+
+    @Override
     public Optional<String> debtorName(String tenantId, String paymentId) {
         return jdbc.sql("SELECT debtor_name FROM pay_order WHERE tenant_id = ? AND payment_id = ?").params(tenantId, paymentId)
                 .query(String.class).optional();

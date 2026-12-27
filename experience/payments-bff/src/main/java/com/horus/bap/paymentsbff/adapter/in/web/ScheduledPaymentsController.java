@@ -35,6 +35,10 @@ class ScheduledPaymentsController {
         this.scheduled = scheduled;
     }
 
+    /** @param occurrence the payment the customer saw as the next one; left out, whichever is next is skipped */
+    record Skip(Integer occurrence) {
+    }
+
     /** @param stepUpToken one-time token, needed when the new amount is higher; payments answers {@code 422 STEP_UP_REQUIRED} without it */
     record AmountChange(MoneyDto amount, String stepUpToken) {
     }
@@ -72,10 +76,12 @@ class ScheduledPaymentsController {
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record PlanDto(String instructionId, String status, String paymentType, String fromAccountId, MoneyDto amount, String payeeLabel,
-                   String payeeName, String reference, String frequency, int interval, Integer count, LocalDate endDate, int nextOccurrence, LocalDate nextRun) {
+                   String payeeName, String reference, String frequency, int interval, Integer count, LocalDate endDate, int nextOccurrence, LocalDate nextRun,
+                   Integer cancelledOccurrence) {
         static PlanDto of(StandingInstruction s) {
             return new PlanDto(s.instructionId(), s.status(), s.paymentType(), s.debtorAccountId(), MoneyDto.of(s.amount()), s.payeeLabel(),
-                    s.payeeName(), s.remittance(), s.frequency(), s.interval(), s.count(), s.endDate(), s.nextOccurrence(), s.nextRun());
+                    s.payeeName(), s.remittance(), s.frequency(), s.interval(), s.count(), s.endDate(), s.nextOccurrence(), s.nextRun(),
+                    s.cancelledOccurrence());
         }
     }
 
@@ -102,9 +108,14 @@ class ScheduledPaymentsController {
 
     @PostMapping("/v1/payments/standing-instructions/{instructionId}:skip")
     @PreAuthorize("hasAuthority('SCOPE_payments:write')")
-    PlanDto skip(@RequestHeader("Idempotency-Key") String key, @PathVariable String instructionId) {
+    PlanDto skip(@RequestHeader("Idempotency-Key") String key, @PathVariable String instructionId,
+                 @RequestBody(required = false) Skip b) {
+        Integer occurrence = b == null ? null : b.occurrence();
+        if (occurrence != null && occurrence < 1) {
+            throw ProblemException.validation("occurrence", "is 1 or more");
+        }
         Caller caller = Caller.current();
-        return PlanDto.of(scheduled.skip(caller.tenantId(), caller.requireCustomer(), key, checked(instructionId)));
+        return PlanDto.of(scheduled.skip(caller.tenantId(), caller.requireCustomer(), key, checked(instructionId), occurrence));
     }
 
     @PostMapping("/v1/payments/standing-instructions/{instructionId}:stop")

@@ -140,14 +140,17 @@ class ScheduledPaymentsApiTest {
                 new SimpleGrantedAuthority("SCOPE_svc:payments.customer.write"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
     }
 
+    private static final String TO_AN_ACCOUNT = "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"100-300001-1\"}";
+    private static final String TO_A_BILLER = "{\"kind\":\"BILLER\",\"billerCode\":\"SP-SERVICES\",\"billReference\":\"8812345678\"}";
+
     private ResultActions create(String paymentId, String type, String date, String schedule) throws Exception {
         String body = """
                 {"paymentId":"%s","paymentType":"%s","partyId":"C-1001",
                  "debtorAccount":{"accountId":"acc_01JD00000000000000000000A1","name":"Tan Wei Ming"},
                  "amount":{"currency":"SGD","amountMinor":50000},
-                 "creditor":{"kind":"ACCOUNT","accountNumber":"100-300001-1"},
+                 "creditor":%s,
                  "uetr":"%s","endToEndId":"E2E%s"%s%s}"""
-                .formatted(paymentId, type, UUID.randomUUID(), paymentId.substring(4, 20),
+                .formatted(paymentId, type, "SG_BILL".equals(type) ? TO_A_BILLER : TO_AN_ACCOUNT, UUID.randomUUID(), paymentId.substring(4, 20),
                         date == null ? "" : ",\"requestedExecutionDate\":\"" + date + "\"",
                         schedule == null ? "" : ",\"schedule\":" + schedule);
         return mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", "k-" + paymentId)
@@ -242,8 +245,11 @@ class ScheduledPaymentsApiTest {
 
         mvc.perform(get("/api/v1/standing-instructions/" + sti).param("partyId", "C-1001").with(service()))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("ACTIVE"))
-                .andExpect(jsonPath("$.nextOccurrence").value(2)).andExpect(jsonPath("$.nextRun").value("2027-02-01"))
+                .andExpect(jsonPath("$.nextOccurrence").value(1)).andExpect(jsonPath("$.nextRun").value("2026-12-30"))
                 .andExpect(jsonPath("$.firstDate").value("2026-12-30"));
+        startFirst("2026-12-30");
+        mvc.perform(get("/api/v1/standing-instructions/" + sti).param("partyId", "C-1001").with(service()))
+                .andExpect(jsonPath("$.nextOccurrence").value(2)).andExpect(jsonPath("$.nextRun").value("2027-02-01"));
         mvc.perform(get("/api/v1/standing-instructions/" + sti).param("partyId", "C-2002").with(service())).andExpect(status().isNotFound());
 
         NOW.set(day("2027-01-31"));
@@ -267,8 +273,8 @@ class ScheduledPaymentsApiTest {
     }
 
     /**
-     * What a stop leaves running (#650): the first payment of a plan is an order made together with the plan, so a stop that comes
-     * between the two does not reach it. The next occurrence asks for a new order and is refused.
+     * What a stop of the bank leaves running (#650): the first payment of a plan is an order made together with the plan, so a switch or
+     * a block that comes between the two does not reach it here. The next occurrence asks for a new order and is refused.
      */
     private void theFirstPaymentIsSentAndTheNextRefused(Runnable stop, String code) throws Exception {
         String first = pmt();
@@ -359,8 +365,20 @@ class ScheduledPaymentsApiTest {
                 .andExpect(status().isNotFound());
     }
 
+    private void startFirst(String date) {
+        NOW.set(day(date));
+        assertThat(orders.activateDue(10)).isEqualTo(1);
+    }
+
+    /** A plan whose first payment has started on its day. */
     private String plan(String firstDate, String recurrence) throws Exception {
-        return com.jayway.jsonpath.JsonPath.read(create(pmt(), "SG_INTERNAL_OWN", firstDate, "{\"recurrence\":" + recurrence + "}")
+        String sti = planFor("SG_INTERNAL_OWN", pmt(), firstDate, recurrence);
+        startFirst(firstDate);
+        return sti;
+    }
+
+    private String planFor(String type, String first, String firstDate, String recurrence) throws Exception {
+        return com.jayway.jsonpath.JsonPath.read(create(first, type, firstDate, "{\"recurrence\":" + recurrence + "}")
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.schedule.standingInstructionId");
     }
 
@@ -480,6 +498,8 @@ class ScheduledPaymentsApiTest {
         String body = create(first, "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()).andReturn().getResponse()
                 .getContentAsString();
         String sti = com.jayway.jsonpath.JsonPath.read(body, "$.schedule.standingInstructionId");
+
+        startFirst("2026-12-30");
 
         // Run 2 is due on Monday 1 Feb 2027. The service was down for two days (catch-up window is three): it still runs, flagged late.
         NOW.set(day("2027-02-03"));
@@ -804,6 +824,181 @@ class ScheduledPaymentsApiTest {
         change(sti, "C-1001", "x4", "SGD", 40_000, null).andExpect(status().isConflict());
         assertThat(amountOf(sti)).isEqualTo(50_000);
         assertThat(events("payments.standing-instruction.amount-changed.v1")).isZero();
+    }
+
+    // ---- #740: the first payment of a plan while it waits for its day ---------------------------------------------------
+
+    private ResultActions act(String sti, String action, String key, String more) throws Exception {
+        return send("/api/v1/standing-instructions/" + sti + ":" + action, key, "{\"partyId\":\"C-1001\"" + more + "}");
+    }
+
+    private ResultActions shown(String sti) throws Exception {
+        return mvc.perform(get("/api/v1/standing-instructions/" + sti).param("partyId", "C-1001").with(service())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC));
+    }
+
+    private long orderAmount(String paymentId) {
+        return jdbc.sql("SELECT amount_minor FROM pay_order WHERE payment_id = ?").param(paymentId).query(Long.class).single();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SG_INTERNAL_OWN", "SG_BILL"})
+    void untilItStartsTheFirstPaymentIsThePlansNextOneAndIsInTheListOfPlansOnly(String type) throws Exception {
+        String sti = planFor(type, pmt(), "2026-12-19", monthly(3)); // a Saturday: it runs on Monday the 21st
+        mvc.perform(get("/api/v1/standing-instructions").param("partyId", "C-1001").with(service())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].instructionId").value(sti)).andExpect(jsonPath("$.data[0].status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data[0].nextOccurrence").value(1)).andExpect(jsonPath("$.data[0].nextRun").value("2026-12-21"))
+                .andExpect(jsonPath("$.data[0].amount.amountMinor").value(50_000))
+                .andExpect(jsonPath("$.data[0].recurrence.count").value(3));
+        mvc.perform(get("/api/v1/scheduled-payments").param("partyId", "C-1001").with(service())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+
+        startFirst("2026-12-21");
+        shown(sti).andExpect(jsonPath("$.nextOccurrence").value(2)).andExpect(jsonPath("$.nextRun").value("2027-01-19"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SG_INTERNAL_OWN", "SG_BILL"})
+    void aStopBeforeTheFirstDayCancelsTheFirstPaymentTooAndNothingIsSent(String type) throws Exception {
+        String first = pmt();
+        String sti = planFor(type, first, "2026-12-30", monthly(3));
+        act(sti, "stop", "f1", "").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("STOPPED"))
+                .andExpect(jsonPath("$.cancelledOccurrence").value(1)).andExpect(jsonPath("$.nextRun").doesNotExist());
+        assertThat(statusOf(first)).isEqualTo("REJECTED");
+        assertThat(events("payments.order.cancelled.v2")).isEqualTo(1);
+        assertThat(holdsReference(sti)).isFalse();
+        act(sti, "stop", "f1", "").andExpect(status().isOk()).andExpect(jsonPath("$.cancelledOccurrence").value(1)); // the same key: the same answer
+        act(sti, "stop", "f2", "").andExpect(status().isOk()).andExpect(jsonPath("$.cancelledOccurrence").doesNotExist());
+        assertThat(events("payments.standing-instruction.stopped.v1")).isEqualTo(1);
+
+        NOW.set(day("2026-12-30"));
+        assertThat(orders.activateDue(10)).isZero();
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isZero();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SG_INTERNAL_OWN", "SG_BILL"})
+    void aSkipBeforeTheFirstDayCancelsOnlyTheFirstPayment(String type) throws Exception {
+        String first = pmt();
+        String sti = planFor(type, first, "2026-12-30", monthly(3));
+        act(sti, "skip", "f0", ",\"occurrence\":2").andExpect(status().isConflict()); // not the next one
+        act(sti, "skip", "f1", ",\"occurrence\":1").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("ACTIVE")).andExpect(jsonPath("$.cancelledOccurrence").value(1))
+                .andExpect(jsonPath("$.nextOccurrence").value(2)).andExpect(jsonPath("$.nextRun").value("2027-02-01"));
+        act(sti, "skip", "f2", ",\"occurrence\":1").andExpect(status().isOk()).andExpect(jsonPath("$.nextOccurrence").value(2)); // tapped twice
+        assertThat(events("payments.standing-instruction.skipped.v1")).isEqualTo(1);
+        assertThat(statusOf(first)).isEqualTo("REJECTED");
+
+        NOW.set(day("2026-12-30"));
+        assertThat(orders.activateDue(10)).isZero();
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        create(pmt(), type, "2027-02-01", payment(sti, 2)).andExpect(status().isCreated());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SG_INTERNAL_OWN", "SG_BILL"})
+    void aFirstPaymentThatHasStartedGoesOnAndTheAnswerNamesTheOneAfterIt(String type) throws Exception {
+        String first = pmt();
+        String sti = planFor(type, first, "2026-12-30", monthly(3));
+        startFirst("2026-12-30"); // while the customer still sees payment 1 as the next one
+        act(sti, "skip", "g1", ",\"occurrence\":1").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.cancelledOccurrence").doesNotExist()).andExpect(jsonPath("$.nextOccurrence").value(2))
+                .andExpect(jsonPath("$.nextRun").value("2027-02-01"));
+        assertThat(events("payments.standing-instruction.skipped.v1")).isZero();
+        change(sti, "C-1001", "g2", "SGD", 40_000, null).andExpect(status().isOk());
+        assertThat(orderAmount(first)).isEqualTo(50_000);
+        act(sti, "stop", "g3", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("STOPPED"))
+                .andExpect(jsonPath("$.cancelledOccurrence").doesNotExist());
+        assertThat(statusOf(first)).isEqualTo("INITIATED");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SG_INTERNAL_OWN", "SG_BILL"})
+    void aNewAmountHoldsForTheWaitingFirstPaymentAndARaiseKeepsItsStepUp(String type) throws Exception {
+        String first = pmt();
+        String sti = planFor(type, first, "2026-12-30", monthly(3));
+        change(sti, "C-1001", "h1", "SGD", 40_000, null).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.nextOccurrence").value(1)).andExpect(jsonPath("$.amount.amountMinor").value(40_000));
+        assertThat(orderAmount(first)).isEqualTo(40_000);
+        change(sti, "C-1001", "h2", "SGD", 70_000, null).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("STEP_UP_REQUIRED"));
+        assertThat(orderAmount(first)).isEqualTo(40_000);
+        iamAccepts("chl-raise");
+        change(sti, "C-1001", "h3", "SGD", 70_000, "tok-1").andExpect(status().isOk());
+        assertThat(orderAmount(first)).isEqualTo(70_000);
+        assertThat(referenceOf(first)).isEqualTo("chl-raise");
+        startFirst("2026-12-30");
+        mvc.perform(get("/api/v2/payment-orders/" + first).with(service())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("INITIATED")).andExpect(jsonPath("$.amount.amountMinor").value(70_000));
+    }
+
+    @Test
+    void aPlanOfOnePaymentIsActiveUntilThatPaymentStartsAndCanBeStoppedOrSkipped() throws Exception {
+        String stopped = planFor("SG_BILL", pmt(), "2026-12-30", monthly(1));
+        shown(stopped).andExpect(jsonPath("$.status").value("ACTIVE")).andExpect(jsonPath("$.nextOccurrence").value(1))
+                .andExpect(jsonPath("$.nextRun").value("2026-12-30"));
+        act(stopped, "stop", "o1", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("STOPPED"))
+                .andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        String skipped = planFor("SG_BILL", pmt(), "2026-12-30", monthly(1));
+        act(skipped, "skip", "o2", "").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        String paid = planFor("SG_BILL", pmt(), "2026-12-30", monthly(1));
+        startFirst("2026-12-30"); // the other two are cancelled
+        shown(paid).andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.nextRun").doesNotExist());
+    }
+
+    @Test
+    void aPlanWhoseFirstPaymentWaitsForTheConfirmationCanOnlyBeStopped() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        order(first, "request-authorisation", "").andExpect(status().isOk());
+        act(sti, "skip", "w1", "").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("STANDING_INSTRUCTION_STATE_CONFLICT"));
+        change(sti, "C-1001", "w2", "SGD", 70_000, "tok-1").andExpect(status().isConflict());
+        verify(stepUp, never()).consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap()); // no code is used up
+        act(sti, "stop", "w3", "").andExpect(status().isOk()).andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        assertThat(statusOf(first)).isEqualTo("EXPIRED");
+        assertThat(events("payments.standing-instruction.stopped.v1")).isEqualTo(1);
+        order(first, "sign", "{\"stepUpToken\":\"tok-1\"}").andExpect(status().isConflict());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SG_INTERNAL_OWN", "SG_BILL"})
+    void aPlanThatEndsBeforeItsFirstPaymentIsRefused(String type) throws Exception {
+        String ends = "{\"recurrence\":{\"frequency\":\"MONTHLY\",\"interval\":1,\"endDate\":\"%s\"}}";
+        create(pmt(), type, "2026-12-30", ends.formatted("2026-12-29")).andExpect(status().isUnprocessableContent())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        assertThat(jdbc.sql("SELECT (SELECT count(*) FROM pay_order) + (SELECT count(*) FROM pay_standing_instruction)").query(Long.class)
+                .single()).isZero();
+        create(pmt(), type, "2026-12-30", ends.formatted("2026-12-30")).andExpect(status().isCreated());
+    }
+
+    /** The day comes in the same moment as the stop: the payment is either cancelled with the plan or sent, and the answer says which. */
+    @Test
+    void aStopAtTheMomentOfTheStartAnswersWhatReallyHappensToTheFirstPayment() throws Exception {
+        for (int round = 0; round < 10; round++) {
+            NOW.set(day("2026-12-16"));
+            String first = pmt();
+            String sti = planOf(first);
+            NOW.set(day("2026-12-30"));
+            String key = "race-" + round;
+            try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var go = new java.util.concurrent.CyclicBarrier(2);
+                var stop = pool.submit(() -> {
+                    go.await();
+                    return act(sti, "stop", key, "").andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                });
+                var start = pool.submit(() -> {
+                    go.await();
+                    return orders.activateDue(10);
+                });
+                boolean cancelled = stop.get(20, java.util.concurrent.TimeUnit.SECONDS).contains("cancelledOccurrence");
+                assertThat(start.get(20, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(cancelled ? 0 : 1);
+                assertThat(statusOf(first)).isEqualTo(cancelled ? "REJECTED" : "INITIATED");
+            }
+        }
     }
 
     // ---- #311: the customer's one-off scheduled payments ----------------------------------------------------------------

@@ -1630,7 +1630,7 @@ components:
           type: integer
         nextOccurrence:
           type: integer
-          description: The number of the next occurrence that has not started, after the change.
+          description: The number of the next occurrence that has not started, after the change; 1 while the first payment waits for its day.
         nextRun:
           type: string
           format: date
