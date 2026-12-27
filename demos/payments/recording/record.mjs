@@ -58,7 +58,8 @@ for (const scene of picked) {
     await stage.camera.off().catch(() => {});
     for (const [k, a] of stage.actors) await a.page.screenshot({ path: resolve(out, `${scene.id}-failed-${k}.png`) }).catch(() => {});
     const why = String(e instanceof Error ? e.message : e).split('\n').slice(0, 4).join(' ');
-    writeFileSync(resolve(out, `${scene.id}-failed.txt`), why);
+    if (!mock) await sleep(60_000); // a late answer tells a slow step from one that never ends
+    writeFileSync(resolve(out, `${scene.id}-failed.txt`), [why, ...stage.answers.slice(-60)].join('\n'));
     console.log(`${scene.optional ? 'skip' : 'FAIL'} ${scene.id.padEnd(18)} ${why}`);
     if (!scene.optional) { failed += 1; if (!mock) break; }
   }
