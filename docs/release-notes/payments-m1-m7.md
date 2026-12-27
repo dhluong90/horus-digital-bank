@@ -64,6 +64,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - Payments started before the update do not get this. If one is held, it can only be refused, never let go.
 - **Payments held for a check** (#676). Update `payments` before `payment-process`; otherwise a retried hold can answer `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`. Finish the rollout on every replica before you rely on the decision by two people: older replicas still use the earlier rule. [Details](../../services/payments/README.md).
 - **A released payment waits for its customer** (#716, D-155). The app lists it, and the customer has two hours to confirm it instead of five minutes (`releasedPayment.confirmMinutes` of the bank profile). Update `payments` before `payment-process`. [Details](../../process/payment-process/README.md).
+- **A released PayNow payment gets a fresh name check** (#701, D-156). Just before sending, `payments` looks the payee up again and sends only when it is the same person at the same bank; otherwise the payment ends unsent with the text of the name check. A QR payment keeps the end of its check. Update `payments` before `payment-process`; hub adapters must meet hub contract 1.5.0, where a `lookupId` pays the account it was resolved to. [Details](../../services/payments/README.md#paying-a-paynow-proxy)
   - The wait never outlives the accepted rate of an overseas payment; such a payment ends unsent and is started again.
   - Payments already waiting at the update keep the earlier time.
 
