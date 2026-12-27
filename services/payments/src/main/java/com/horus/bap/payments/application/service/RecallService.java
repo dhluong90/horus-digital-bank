@@ -261,17 +261,21 @@ public class RecallService implements RecallUseCase {
 
     @Override
     public Optional<PaymentFacts> paymentOf(Recall c) {
-        return orders.find(c.tenantId(), c.paymentId()).map(RecallService::factsOf);
+        return Optional.ofNullable(paymentsOf(c.tenantId(), java.util.List.of(c)).get(c.paymentId()));
     }
 
     @Override
     public java.util.Map<String, PaymentFacts> paymentsOf(String tenantId, java.util.List<Recall> recalls) {
-        return orders.findAll(tenantId, recalls.stream().map(Recall::paymentId).distinct().toList()).stream()
-                .collect(java.util.stream.Collectors.toMap(PaymentOrderV2::paymentId, RecallService::factsOf));
+        java.util.List<String> ids = recalls.stream().map(Recall::paymentId).distinct().toList();
+        java.util.Map<String, String> names = orders.payeeNames(tenantId, ids);
+        return orders.findAll(tenantId, ids).stream()
+                .collect(java.util.stream.Collectors.toMap(PaymentOrderV2::paymentId, o -> factsOf(o, names.get(o.paymentId()))));
     }
 
-    private static PaymentFacts factsOf(PaymentOrderV2 o) {
-        return new PaymentFacts(o.amount(), HolderNameMask.mask(o.creditorDisplayName()), o.paymentType(),
+    /** Read when it is shown, so a case stored earlier gets the name too. A name of white space only is no name. */
+    private static PaymentFacts factsOf(PaymentOrderV2 o, String payeeName) {
+        String masked = HolderNameMask.mask(payeeName);
+        return new PaymentFacts(o.amount(), masked == null || masked.isEmpty() ? null : masked, o.paymentType(),
                 o.settledAt() != null ? o.settledAt() : o.createdAt());
     }
 

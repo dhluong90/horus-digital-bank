@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BankLimitChange, KillSwitchChange, OperatorRecall, PaymentBlock, RepairCase, RepairCaseDetail } from '../../api/queries';
 import { SCOPE } from '../../config';
-import { blockDiff, blockItem, blockOutcome, changeOutcome, isOwn, liftHint, recallAnswerSentence, recallItem, repairOutcome, stopsChanged, stopsInForce, stopsPayments } from './model';
+import { blockDiff, blockItem, blockOutcome, changeOutcome, isOwn, liftHint, recallAnswerSentence, recallItem, recallPayee, recallPayment, repairOutcome, stopsChanged, stopsInForce, stopsPayments } from './model';
 import { word } from '../../labels';
 
 const block = (over: Partial<PaymentBlock>): PaymentBlock =>
@@ -127,10 +127,17 @@ describe('a request for money back in the approvals', () => {
   const recall = (over: { [K in keyof OperatorRecall]?: OperatorRecall[K] | undefined } = {}): OperatorRecall =>
     ({ recallId: 'rcl_1', paymentId: 'pay_1', partyId: 'C-1001', status: 'REQUESTED', requestedAt: '2026-12-24T00:00:00Z', amount: { currency: 'SGD', amountMinor: 25000 }, creditorNameMasked: 'Ben L***', ...over }) as OperatorRecall;
 
-  it('reads as the amount and the masked payee, or plainly when either is missing', () => {
+  it('shows the amount without a payee name, and says that the name is missing', () => {
+    const noName = recall({ creditorNameMasked: undefined });
+    expect(recallItem(noName).title).toBe('S$250.00 back, no payee name');
+    expect(recallPayment(noName)).toBe('S$250.00, no payee name on record');
+    expect(recallAnswerSentence('SENT', recallPayee(noName))).toBe("Approved. We asked the payee's bank.");
+    expect(recallPayment(recall())).toBe('S$250.00 to Ben L***');
+  });
+
+  it('reads as the amount and the masked payee, or plainly when the amount is missing', () => {
     expect(recallItem(recall()).title).toBe('S$250.00 back from Ben L***');
     expect(recallItem(recall({ amount: undefined })).title).toBe('Money back request');
-    expect(recallItem(recall({ creditorNameMasked: undefined })).title).toBe('Money back request');
   });
 
   it('is decided with the recall scope', () => {

@@ -16,11 +16,11 @@ public class JdbcRegisteredNameReadAudit implements RegisteredNameReadAudit {
     }
 
     @Override
-    public void record(String tenantId, String lookupId, String caller, boolean found, Instant at) {
+    public void record(String tenantId, String lookupId, String caller, boolean found, Instant at, String kind) {
         jdbc.sql("""
-                INSERT INTO pay_registered_name_read_audit (tenant_id, audit_id, lookup_id, caller, found, at)
-                VALUES (:t, :id, :l, :c, :f, :at)""")
+                INSERT INTO pay_registered_name_read_audit (tenant_id, audit_id, lookup_id, caller, found, at, kind)
+                VALUES (:t, :id, :l, :c, :f, :at, :k)""")
             .param("t", tenantId).param("id", Ulid.prefixed("rna")).param("l", lookupId).param("c", caller == null ? "unknown" : caller)
-            .param("f", found).param("at", Timestamp.from(at)).update();
+            .param("k", kind).param("f", found).param("at", Timestamp.from(at)).update();
     }
 }

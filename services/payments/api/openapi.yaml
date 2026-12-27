@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.37.0
+  version: 0.38.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -3874,6 +3874,81 @@ paths:
       x-horus-error-codes:
       - PROXY_LOOKUP_NOT_FOUND
       - IDENTITY_UNAVAILABLE
+  /api/v1/proxy-lookups/{lookupId}/payee:
+    get:
+      operationId: getProxyLookupPayee
+      tags:
+      - proxy-lookups
+      summary: Read the payee of a proxy lookup as the customer gave it (service use)
+      description: Returns the PayNow kind (`scheme`, `MOBILE`, `NRIC` or `UEN`) and the value of the lookup in full, so the bank's fraud assessment can
+        score the payee as it is. The customer is only ever shown the masked value; this operation needs a service scope (contract scope `payments:read` or
+        `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The value is
+        personal data and is never logged. 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup,
+        time; never the value), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId` and
+        `status` let the caller check that the lookup is its order's own and confirmed before it uses the value.
+      security:
+      - oidc:
+        - payments:read
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/LookupId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The payee of the lookup.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the body is personal data.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - lookupId
+                - tenantId
+                - partyId
+                - status
+                - scheme
+                - value
+                properties:
+                  lookupId:
+                    type: string
+                  tenantId:
+                    type: string
+                  partyId:
+                    type:
+                    - string
+                    - 'null'
+                  status:
+                    type: string
+                    enum:
+                    - PENDING
+                    - CONFIRMED
+                    - EXPIRED
+                  scheme:
+                    type: string
+                    description: The kind of proxy, as the fraud adapter names a payee scheme.
+                    example: MOBILE
+                  value:
+                    type: string
+                    description: The proxy as the customer gave it.
+                  bankCode:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PROXY_LOOKUP_NOT_FOUND
   /api/v1/proxy-lookups/{lookupId}:confirm:
     post:
       operationId: confirmProxyLookup
@@ -8324,7 +8399,7 @@ components:
           description: The amount of the payment.
         creditorNameMasked:
           type: string
-          description: The payee's name, masked for display.
+          description: The payee's name, masked for display. Left out when the payment has no payee name.
           example: Tan W*** M***
         paymentType:
           type: string
