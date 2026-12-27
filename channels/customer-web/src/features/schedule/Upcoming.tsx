@@ -48,7 +48,7 @@ export function Upcoming({ accounts, onPayAccount, onPayBill, onExit }: Props) {
           kicker={t('up.stopped.kicker')}
           icon="info"
           title={t('up.stopped.title')}
-          sub={screen.dueToday ? `${t('up.stopped.sub')} ${t('up.stop.today')}` : t('up.stopped.sub')}
+          sub={t(screen.dueToday ? 'up.stop.today' : 'up.stopped.sub')}
           rows={[
             [t('up.row.to'), screen.who],
             ...(screen.dueToday ? [] : ([[t('up.row.money'), t('up.row.notMoved')]] as const)),
@@ -89,7 +89,7 @@ function ResultDock({ onList, onDone }: { onList: () => void; onDone: () => void
 function DateTile({ iso, yearly }: { iso: string; yearly?: boolean | undefined }) {
   const [month, day, year] = dateTile(iso, yearly);
   return (
-    <span className="dtile" aria-hidden="true">
+    <span className={year ? 'dtile tall' : 'dtile'} aria-hidden="true">
       <small>{month}</small>
       <b>{day}</b>
       {year ? <small className="y">{year}</small> : null}
@@ -386,7 +386,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
       {sheet?.what === 'skip' && !moved ? (
         <ConfirmSheet id="skip-h" title={t('up.skip.title', { date: dayOf(sheet.date) })} body={t('up.skip.body')} doLabel={t('up.skip.do')} keepLabel={t('up.skip.keep')} pending={skip.isPending} attempt={skipping} onDo={() => doSkip(sheet.date)} onKeep={() => setSheet(null)} />
       ) : sheet?.what === 'stop' ? (
-        <ConfirmSheet id="stop-h" title={t('up.stop.title')} body={[t('up.stop.body', { amount: formatMoney(plan.amount), rhythm: planRhythm(plan).toLowerCase(), name }), sheet.dueToday ? t('up.stop.today') : ''].filter(Boolean).join(' ')} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={stopping} onDo={() => doStop(sheet.dueToday)} onKeep={() => setSheet(null)} />
+        <ConfirmSheet id="stop-h" title={t('up.stop.title')} body={`${t('up.stop.which', { amount: formatMoney(plan.amount), rhythm: planRhythm(plan).toLowerCase(), name })} ${t(sheet.dueToday ? 'up.stop.today' : 'up.stop.after')}`} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={stopping} onDo={() => doStop(sheet.dueToday)} onKeep={() => setSheet(null)} />
       ) : null}
     </div>
   );

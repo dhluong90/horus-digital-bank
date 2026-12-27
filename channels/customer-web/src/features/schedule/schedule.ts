@@ -68,16 +68,23 @@ export const isoOf = (g: MonthGrid, day: number): string => `${g.year}-${String(
 
 export const monthOfIso = (iso: string): { year: number; month: number } => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)) - 1 });
 
-/** A repeat needs an end the server accepts: a count of at least 1, or a day. */
+const isDay = (s: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+/** The repeat ends before its first payment, so nothing would ever be sent. Moving the first day can cause it as well as typing the end. */
+export function endsTooEarly(s: Schedule): boolean {
+  return s.repeat !== 'none' && s.ends.by === 'date' && isDay(s.ends.date) && s.ends.date < (s.date ?? todayIso());
+}
+
+/** A repeat needs an end the server accepts: a count of at least 1, or a day that is not before the first payment. */
 export function repeatReady(s: Schedule): boolean {
   if (s.repeat === 'none') return true;
-  return s.ends.by === 'count' ? s.ends.count >= 1 : /^\d{4}-\d{2}-\d{2}$/.test(s.ends.date);
+  return s.ends.by === 'count' ? s.ends.count >= 1 : isDay(s.ends.date) && !endsTooEarly(s);
 }
 
 /** "Every month, 6 payments" for a screen line, empty when it does not repeat. */
 export function repeatLine(s: Schedule): string {
   if (s.repeat === 'none') return '';
-  const ends = s.ends.by === 'count' ? s.ends.count === 1 ? t('sched.ends.one') : t('sched.ends.afterN', { count: String(s.ends.count) }) : t('sched.ends.until', { date: formatDateLong(s.ends.date) }).toLowerCase();
+  const ends = s.ends.by === 'count' ? s.ends.count === 1 ? t('sched.ends.one') : t('sched.ends.afterN', { count: String(s.ends.count) }) : t('plan.endsUntil', { date: formatDateLong(s.ends.date) });
   return t('sched.repeat.line', { every: t(`sched.repeat.${s.repeat}`), ends });
 }
 

@@ -60,6 +60,8 @@ let moneyLocks = [];
 let releasedLocks = [];
 const challenges = new Map();
 const tokens = new Set();
+/** What each token was confirmed for: the action and its binding. */
+const tokenFor = new Map();
 const stepUpPaid = new Set();
 let usedToday = 0;
 // Customer limits (#308, screens 04 to 10): payments computes every figure; the stand-in only holds them. Raising needs a step-up token and waits.
@@ -105,16 +107,27 @@ const planRun = (i, n) => { const day = planDay(i.first, i.frequency, i.interval
 const dayIn = (tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
 /** The bank's calendar of the stand-in: Saturday and Sunday go to Monday. */
 const workingDay = (iso) => { const d = new Date(`${iso}T00:00:00Z`); while (d.getUTCDay() % 6 === 0) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+const MAX_DAYS_AHEAD = 366;
+const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+/** The first payment of a plan while it still waits for its day: it is the plan's next one, so stop, skip and a new amount reach it. */
+const waitingFirst = (i) => { const p = i.nextOccurrence === 1 ? payments.get(i.order) : undefined; return p?.runsOn && p.status === 'PENDING' ? p : undefined; };
+const cancelWaiting = (p) => { delete p.runsOn; Object.assign(p, { status: 'REJECTED', reasonCode: 'SCHEDULE_CANCELLED', reasonMessage: 'Cancelled.' }); };
+/** Moves a plan past its next payment, as after a skip or a run. */
+const advance = (i) => { i.nextOccurrence += 1; const next = planRun(i, i.nextOccurrence); if (next) i.nextRun = next; else { i.status = 'COMPLETED'; delete i.nextRun; } };
 /** Like payments: only a day after today waits. A plan dated today makes its first payment at once. */
 const waits = (p) => !!p.scheduledFor && workingDay(p.scheduledFor) > dayIn('Asia/Singapore');
 /** A payment for a later day waits PENDING with the day it was asked for; a repeat also starts a plan the server lists. */
 function markScheduled(p) {
+  // Payments refuses the day when it makes the order, so the payment ends REJECTED.
+  const today = dayIn('Asia/Singapore');
+  const refused = p.scheduledFor < today ? 'EXECUTION_DATE_IN_PAST' : p.scheduledFor > addDays(today, MAX_DAYS_AHEAD) ? 'EXECUTION_DATE_TOO_FAR' : null;
+  if (refused) { Object.assign(p, { status: 'REJECTED', reasonCode: refused, reasonMessage: 'Not sent.' }); return push(p); }
   p.status = 'PENDING';
   delete p.authentication;
   if (waits(p)) p.runsOn = workingDay(p.scheduledFor);
   if (p.recurrence) {
     const r = p.recurrence;
-    instructions.unshift({ instructionId: `sti_${ulid()}`, status: 'ACTIVE', paymentType: p.type, fromAccountId: p.fromAccountId, amount: p.amount, payeeLabel: p.billerCode ?? `••••${p.creditor.accountNumber.slice(-4)}`, payeeName: BILLERS.find((x) => x.billerCode === p.billerCode)?.billerName ?? maskName(payeeOf(p)), frequency: r.frequency, interval: r.interval ?? 1, ...(r.count ? { count: r.count } : {}), ...(r.endDate ? { endDate: r.endDate } : {}), nextOccurrence: waits(p) ? 1 : 2, first: p.scheduledFor });
+    instructions.unshift({ instructionId: `sti_${ulid()}`, status: 'ACTIVE', paymentType: p.type, fromAccountId: p.fromAccountId, amount: p.amount, payeeLabel: p.billerCode ?? `••••${p.creditor.accountNumber.slice(-4)}`, payeeName: BILLERS.find((x) => x.billerCode === p.billerCode)?.billerName ?? maskName(payeeOf(p)), frequency: r.frequency, interval: r.interval ?? 1, ...(r.count ? { count: r.count } : {}), ...(r.endDate ? { endDate: r.endDate } : {}), nextOccurrence: waits(p) ? 1 : 2, first: p.scheduledFor, order: p.paymentId });
     const run = planRun(instructions[0], instructions[0].nextOccurrence);
     if (run) instructions[0].nextRun = run; else instructions[0].status = 'COMPLETED';
   }
@@ -174,6 +187,7 @@ function reset() {
   registrations = [];
   challenges.clear();
   tokens.clear();
+  tokenFor.clear();
   stepUpPaid.clear();
   payments.clear();
   keys.clear();
@@ -289,6 +303,15 @@ createServer(async (req, res) => {
   }
   if (path.startsWith('/__m6/') && await m6.handle(req, res, { path, url, json, problem, body, payments, keys, accounts: () => accounts })) return;
   if (path.startsWith('/__m4/')) { await m4.handle(req, res, { path, url, json, problem, body }); return; }
+  // Test hook: the bank's day comes. Every waiting payment and every plan due by then is sent; the answer lists what went out.
+  if (req.method === 'POST' && path === '/__run-day') {
+    const day = new URL(req.url, EDGE).searchParams.get('date') ?? '';
+    const sent = [];
+    const plans = instructions.filter((i) => i.order && i.status === 'ACTIVE' && i.nextRun <= day);
+    for (const p of [...payments.values()].filter((x) => x.runsOn && x.runsOn <= day && x.status === 'PENDING')) { delete p.runsOn; delete p.scheduledFor; sent.push({ paymentId: p.paymentId, amount: p.amount }); finishFast(p); }
+    for (const i of plans) { if (i.nextOccurrence > 1) sent.push({ instructionId: i.instructionId, amount: i.amount }); advance(i); }
+    return json(res, 200, { sent });
+  }
   // Test hook: the day a scheduled payment runs and a check refuses it.
   if (req.method === 'POST' && path === '/__refuse-scheduled') {
     const last = [...payments.values()].reverse().find((p) => p.scheduledFor && p.status === 'PENDING');
@@ -317,6 +340,8 @@ createServer(async (req, res) => {
     const b = await body(req);
     const prior = keys.get(key);
     if (prior) return json(res, 202, { paymentId: prior, status: 'PENDING' }, { Location: `/v1/payments/${prior}`, 'Idempotency-Replayed': 'true' });
+    const rec = b.recurrence;
+    if (rec && (!rec.frequency || !b.requestedExecutionDate || (rec.count && rec.endDate) || (rec.count !== undefined && (rec.count < 1 || rec.count > 999)) || (rec.interval !== undefined && (rec.interval < 1 || rec.interval > 12)))) return problem(res, 400, 'VALIDATION_FAILED', 'Validation failed');
     const paymentId = `pmt_${ulid()}`;
     keys.set(key, paymentId);
     const proxied = b.type === 'PAYNOW_PROXY' || b.type === 'SGQR' || PAID_LIKE_PAYNOW.has(b.type);
@@ -572,6 +597,7 @@ createServer(async (req, res) => {
     if (b.proof !== STEP_UP_CODE) return problem(res, 422, 'STEP_UP_PROOF_INVALID', 'Wrong', {});
     const stepUpToken = `sut_${ulid()}`;
     tokens.add(stepUpToken);
+    tokenFor.set(stepUpToken, { action: c.action, binding: c.binding });
     return json(res, 200, { challengeId: vm[1], status: 'VERIFIED', stepUpToken, authMethod: 'SMS_OTP', tokenExpiresAt: new Date(Date.now() + 120000).toISOString() });
   }
   const sm = path.match(/^\/v1\/payments\/(pmt_\w+)\/step-up$/);
@@ -619,29 +645,41 @@ createServer(async (req, res) => {
     const p = payments.get(cm[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
     if (!p.runsOn || p.status !== 'PENDING') return problem(res, 409, 'PAYMENT_NOT_SCHEDULED', 'Not scheduled');
-    delete p.runsOn;
-    Object.assign(p, { status: 'REJECTED', reasonCode: 'SCHEDULE_CANCELLED', reasonMessage: 'Cancelled.' });
+    cancelWaiting(p);
     res.writeHead(204); return res.end();
   }
-  const pub = ({ first: _f, ...i }) => i;
+  const pub = ({ first: _f, order: _o, ...i }) => i;
   // The single payments that wait, soonest first: the payee masked, a biller in full.
   if (path === '/v1/payments/scheduled' && req.method === 'GET') {
-    const data = [...payments.values()].filter((p) => p.runsOn && !p.recurrence && p.status === 'PENDING').sort((a, b) => a.runsOn.localeCompare(b.runsOn))
-      .map((p) => ({ paymentId: p.paymentId, paymentType: p.type, status: 'SCHEDULED', fromAccountId: p.fromAccountId, amount: p.amount, payeeName: BILLERS.find((x) => x.billerCode === p.billerCode)?.billerName ?? maskName(payeeOf(p)), runsOn: p.runsOn, createdAt: p.createdAt, progress: progress('SCHEDULED') }));
-    return json(res, 200, { data, hasNext: false }, { 'Cache-Control': 'no-store' });
+    const query = new URL(req.url, EDGE).searchParams;
+    const limit = Number(query.get('limit') ?? 20);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) return problem(res, 400, 'VALIDATION_FAILED', 'Validation failed');
+    const place = (p) => `${p.runsOn}|${p.paymentId}`;
+    const after = Buffer.from(query.get('cursor') ?? '', 'base64url').toString();
+    const left = [...payments.values()].filter((p) => p.runsOn && !p.recurrence && p.status === 'PENDING').sort((a, b) => place(a).localeCompare(place(b))).filter((p) => place(p).localeCompare(after) > 0);
+    const page = left.slice(0, limit);
+    const data = page.map((p) => ({ paymentId: p.paymentId, paymentType: p.type, status: 'SCHEDULED', fromAccountId: p.fromAccountId, amount: p.amount, payeeName: BILLERS.find((x) => x.billerCode === p.billerCode)?.billerName ?? maskName(payeeOf(p)), runsOn: p.runsOn, createdAt: p.createdAt, progress: progress('SCHEDULED') }));
+    const hasNext = left.length > limit;
+    return json(res, 200, { data, hasNext, ...(hasNext ? { nextCursor: Buffer.from(place(page.at(-1))).toString('base64url') } : {}) }, { 'Cache-Control': 'no-store' });
   }
   const am = path.match(/^\/v1\/payments\/standing-instructions\/(sti_\w+):change-amount$/);
   if (am && req.method === 'POST') {
     const b = await body(req);
     const i = instructions.find((x) => x.instructionId === am[1]);
     if (!i) return problem(res, 404, 'STANDING_INSTRUCTION_NOT_FOUND', 'Not found');
+    if (b.amount.currency !== i.amount.currency) return problem(res, 400, 'VALIDATION_FAILED', 'Validation failed');
     if (i.status !== 'ACTIVE') return problem(res, 409, 'STANDING_INSTRUCTION_STATE_CONFLICT', 'Conflict');
     if (b.amount.amountMinor > i.amount.amountMinor) {
       if (!b.stepUpToken) return problem(res, 422, 'STEP_UP_REQUIRED', 'Step-up required');
-      if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
+      const made = tokens.has(b.stepUpToken) ? tokenFor.get(b.stepUpToken) : undefined;
+      const wanted = { instructionId: i.instructionId, currency: b.amount.currency, amountMinor: String(b.amount.amountMinor) };
+      const fits = made?.action === 'STANDING_INSTRUCTION_AMOUNT_RAISE' && Object.keys(made.binding ?? {}).length === 3 && Object.entries(wanted).every(([k, v]) => made.binding[k] === v);
+      if (!fits) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
       tokens.delete(b.stepUpToken);
     }
     i.amount = b.amount;
+    const first = waitingFirst(i);
+    if (first) first.amount = b.amount;
     return json(res, 200, pub(i));
   }
   if (path === '/v1/payments/standing-instructions' && req.method === 'GET') return json(res, 200, { data: instructions.map(pub) });
@@ -650,10 +688,10 @@ createServer(async (req, res) => {
     const i = instructions.find((x) => x.instructionId === im[1]);
     if (!i) return problem(res, 404, 'STANDING_INSTRUCTION_NOT_FOUND', 'Not found');
     if (i.status !== 'ACTIVE') return problem(res, 409, 'STANDING_INSTRUCTION_STATE_CONFLICT', 'Conflict');
+    const first = waitingFirst(i);
+    if (first) cancelWaiting(first);
     if (im[2] === 'stop') { i.status = 'STOPPED'; delete i.nextRun; return json(res, 200, pub(i)); }
-    i.nextOccurrence += 1;
-    const next = planRun(i, i.nextOccurrence);
-    if (next) i.nextRun = next; else { i.status = 'COMPLETED'; delete i.nextRun; }
+    advance(i);
     return json(res, 200, pub(i));
   }
   // ---- Direct debits (#313, #314): the contract of pull request #509 ----

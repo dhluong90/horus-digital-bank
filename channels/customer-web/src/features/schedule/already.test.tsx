@@ -91,16 +91,22 @@ it('knows the plan of a biller by its code', async () => {
   expect(await screen.findByText('You already have S$50.00 to Sunrise Energy on 13 Jan 2027.')).toBeInTheDocument();
 });
 
-it('says nothing about a stopped plan, or when either list cannot be read', async () => {
+it('says nothing about a stopped plan', async () => {
   bank({ plans: [{ ...plan, status: 'STOPPED', nextRun: undefined }] });
   show('2027-01-13');
   await quiet();
-  cleanup();
+});
+
+it('goes by the list that can be read when the other cannot', async () => {
   bank({ plans: [plan], listed: null });
   show('2027-01-13');
-  await quiet();
+  expect(await screen.findByText('You already have S$50.00 to Account ••• 6789 on 13 Jan 2027.')).toBeInTheDocument();
   cleanup();
   bank({ plans: null, listed: [once] });
+  show('2027-01-11');
+  expect(await screen.findByText('You already have S$50.00 to Lim M*** L*** on 11 Jan 2027.')).toBeInTheDocument();
+  cleanup();
+  bank({ plans: null, listed: null });
   show('2027-01-11');
   await quiet();
 });

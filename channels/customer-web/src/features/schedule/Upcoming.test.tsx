@@ -90,7 +90,7 @@ it.each([
   open();
   await userEvent.click(await screen.findByRole('button', { name: /Every month/ }));
   await userEvent.click(screen.getByRole('button', { name: 'Stop this plan' }));
-  const words = /Today’s payment may already be on its way\./;
+  const words = /Today’s payment may already be on its way\. No more will be sent after it\./;
   expect(!!screen.queryByText(words)).toBe(told);
   await userEvent.click(screen.getByRole('button', { name: 'Stop payments' }));
   await screen.findByRole('heading', { name: 'Your payments have stopped' });

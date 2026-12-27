@@ -2,10 +2,19 @@ import { useState } from 'react';
 import { AppBar, Dock } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
-import { isoOf, monthGrid, monthOfIso, repeatReady, todayIso, formatDate, type Repeat, type Schedule } from './schedule';
+import { endsTooEarly, isoOf, monthGrid, monthOfIso, repeatReady, todayIso, formatDate, type Repeat, type Schedule } from './schedule';
 import { repeatLine } from './schedule';
 
 const DOW = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+/** Why the repeat cannot be used yet, in the words of the end date. */
+function EndsEarly({ schedule }: { schedule: Schedule }) {
+  return endsTooEarly(schedule) ? (
+    <p className="hint error" role="alert">
+      {t('sched.ends.early')}
+    </p>
+  ) : null;
+}
 
 /** The When row on an amount screen: today or the day, and the repeat. */
 export function WhenRow({ schedule, onOpen }: { schedule: Schedule; onOpen: () => void }) {
@@ -15,7 +24,7 @@ export function WhenRow({ schedule, onOpen }: { schedule: Schedule; onOpen: () =
     <button type="button" className="vst whenrow" onClick={onOpen}>
       <span className="tx">
         <b>{later ? formatDate(schedule.date as string, schedule.repeat === 'YEARLY') : t('sched.today')}</b>
-        <span>{line}</span>
+        {endsTooEarly(schedule) ? <span className="bad">{t('sched.ends.early')}</span> : <span>{line}</span>}
       </span>
       <Icon name="chev" />
     </button>
@@ -117,6 +126,7 @@ export function WhenScreen({ schedule, onChange, onRepeat, onBack }: { schedule:
             <Icon name="chev" />
           </button>
         </div>
+        <EndsEarly schedule={schedule} />
       </div>
       <Dock>
         <button type="button" className="btn primary" onClick={onBack}>
@@ -180,6 +190,7 @@ export function RepeatScreen({ schedule, onChange, onBack }: { schedule: Schedul
                 <div className="field">
                   <input id="ends-date" type="date" value={ends.date} min={schedule.date ?? todayIso()} onChange={(e) => onChange({ ...schedule, ends: { by: 'date', date: e.target.value } })} />
                 </div>
+                <EndsEarly schedule={schedule} />
               </>
             ) : null}
           </>

@@ -209,6 +209,91 @@ test('the same payment scheduled twice: Review says so and does not stop it', as
   await expect(page.getByRole('heading', { name: /^Goes on Mon/ })).toBeVisible({ timeout: 15_000 });
 });
 
+/** Books S$50.00 to Landlord every month from the second Wednesday of next month and opens the plan. Answers that day as YYYY-MM-DD. */
+async function bookMonthly(page: Page): Promise<string> {
+  await payPayee(page, /Landlord/);
+  await type(page, '50');
+  await pickDay(page, 2);
+  await press(page, /^Repeat/);
+  await page.getByRole('radio', { name: 'Every month' }).click();
+  await press(page, 'Done');
+  await press(page, 'Done');
+  await press(page, 'Review');
+  await press(page, 'Schedule S$50.00');
+  await expect(page.getByRole('heading', { name: /^Goes on Wed/ })).toBeVisible({ timeout: 15_000 });
+  await press(page, 'See upcoming payments');
+  // The plan and its first payment are one line, not two.
+  await expect(page.getByRole('button', { name: /S\$50\.00/ })).toHaveCount(1);
+  const plans = (await (await page.request.get('/v1/payments/standing-instructions')).json()) as { data: { nextOccurrence: number; nextRun: string; amount: { amountMinor: number } }[] };
+  const plan = plans.data.find((p) => p.amount.amountMinor === 5000);
+  expect(plan?.nextOccurrence).toBe(1);
+  await press(page, /S\$50\.00/);
+  return plan?.nextRun ?? '';
+}
+const sentBy = async (page: Page, date: string) => ((await (await page.request.post(`${edge}/__run-day?date=${date}`)).json()) as { sent: { amount: { amountMinor: number } }[] }).sent.map((s) => s.amount.amountMinor);
+
+test('a plan stopped before its first day sends nothing, on that day or later', async ({ page }) => {
+  await signIn(page);
+  const first = await bookMonthly(page);
+  await press(page, 'Stop this plan');
+  await press(page, 'Stop payments');
+  await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible();
+  await expect(page.getByText('Not moved')).toBeVisible();
+  expect(await sentBy(page, first)).toEqual([]);
+  expect(await sentBy(page, `${Number(first.slice(0, 4)) + 1}-12-31`)).toEqual([]);
+});
+
+test('a plan left alone sends its first payment on its day, and only once', async ({ page }) => {
+  await signIn(page);
+  const first = await bookMonthly(page);
+  expect(await sentBy(page, first)).toEqual([5000]);
+  expect(await sentBy(page, first)).toEqual([]);
+});
+
+test('a first payment that is skipped does not go, and a new amount holds for a first payment that waits', async ({ page }) => {
+  await signIn(page);
+  const skipped = await bookMonthly(page);
+  await press(page, /^Skip /);
+  await press(page, 'Skip this payment');
+  await expect(page.getByRole('status')).toContainText('Skipped. Next payment');
+  expect(await sentBy(page, skipped)).toEqual([]);
+  await signIn(page);
+  const first = await bookMonthly(page);
+  await press(page, /^Change the amount/);
+  for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
+  await page.keyboard.type('40');
+  await press(page, 'Save');
+  await expect(page.getByText('Saved. Each payment is now S$40.00.')).toBeVisible();
+  expect(await sentBy(page, first)).toEqual([4000]);
+});
+
+test('a repeat that ends before its first payment cannot be reviewed, and the screen says why', async ({ page }) => {
+  await signIn(page);
+  await payPayee(page, /Landlord/);
+  await type(page, '50');
+  await press(page, /^Today/);
+  await press(page, /^Repeat/);
+  await page.getByRole('radio', { name: 'Every week' }).click();
+  await page.getByRole('radio', { name: 'On a date' }).click();
+  const words = 'The end date is before the first payment. Choose a later end date.';
+  await page.getByLabel('End date').fill('2020-01-01');
+  await expect(page.getByText(words)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Done' })).toBeDisabled();
+  await snap(page, '22-ends-too-early');
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Singapore' }).format(new Date());
+  await page.getByLabel('End date').fill(today);
+  await expect(page.getByText(words)).toHaveCount(0);
+  await press(page, 'Done');
+  // Now the first day moves past the end.
+  await page.getByRole('radio', { name: /On a date/ }).click();
+  await expect(page.getByText(words)).toBeVisible();
+  await snap(page, '23-first-day-after-end');
+  await press(page, 'Done');
+  await expect(page.getByText(words)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review' })).toBeDisabled();
+  await snap(page, '24-amount-ends-too-early');
+});
+
 test('a yearly plan: every day shows its year, and a skip moves it by one year', async ({ page }) => {
   await signIn(page);
   await payPayee(page, /Landlord/);

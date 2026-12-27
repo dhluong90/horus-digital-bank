@@ -107,6 +107,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .hint{font-size:13px;color:var(--c-ink-3);margin-top:8px;line-height:1.45}
 .hint.error{color:var(--c-error);font-weight:600}
 .hint.calm{color:var(--c-ink-2);font-weight:600}
+.hint.strong{color:var(--c-ink)}
 .spin{width:18px;height:18px;border-radius:50%;border:3px solid var(--c-mint-2);border-top-color:var(--c-accent);animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 
@@ -409,6 +410,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .phead b{font-size:22px;font-weight:800;line-height:1.3}
 .phead span:not(.ring){font-size:15px;color:var(--c-ink-3);margin-top:2px;line-height:1.45}
 .whenrow{margin-top:12px;padding:12px 14px}
+.vst .tx .bad{color:var(--c-error);font-weight:600}
 .opts.tight{margin-top:4px;gap:0}
 .opt{display:flex;align-items:center;gap:8px;width:100%;min-height:64px;padding:0 16px 0 0;margin-top:10px;border:1.5px solid var(--c-control);border-radius:var(--r-card);background:var(--c-surface)}
 .opt.on{border-color:var(--c-accent);box-shadow:0 0 0 4px var(--c-mint)}
@@ -438,6 +440,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .dtile{width:48px;height:48px;border-radius:var(--r-tile);background:var(--c-mint);color:var(--c-accent-deep);display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none;line-height:1.1}
 .dtile small{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--c-ink-2)}
 .dtile b{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
+.dtile.tall{height:52px}
 .dtile .y{font-size:10px;letter-spacing:0}
 .arows{list-style:none;margin-top:8px}
 .arow{display:grid;grid-template-columns:48px 1fr auto;gap:14px;align-items:center;min-height:64px;width:100%;padding:8px 0;text-align:left}
@@ -529,6 +532,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 /* amount */
 .amtlabel{margin-top:var(--s-5)}
 .amountwrap.lined .amount{margin:4px 0 0}
+.amountwrap.lined .hint+.keypad{margin-top:16px}
 .jv .amount,.lined .amount{display:inline-block;min-width:50%;max-width:100%;margin:4px 0 0;padding:4px 0 6px;border:0;border-bottom:2px solid var(--c-accent);border-radius:0;background:none;box-shadow:none;font-size:48px;line-height:1.15;color:var(--c-ink)}
 .jv .amount.long,.lined .amount.long{font-size:40px}
 .jv .amount small,.lined .amount small{font-size:.58em}

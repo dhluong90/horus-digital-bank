@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PAY_NOW, dateTile, formatDate, formatDayMonth, monthGrid, repeatReady, scheduleFields, todayIso, type Schedule } from './schedule';
+import { PAY_NOW, dateTile, endsTooEarly, formatDate, formatDayMonth, monthGrid, repeatLine, repeatReady, scheduleFields, todayIso, type Schedule } from './schedule';
 import { planLine } from './plan';
 
 describe('what a payment request carries', () => {
@@ -30,6 +30,19 @@ describe('what a payment request carries', () => {
     expect(repeatReady({ date: null, repeat: 'WEEKLY', ends: { by: 'date', date: '' } })).toBe(false);
     expect(repeatReady({ date: null, repeat: 'none', ends: { by: 'date', date: '' } })).toBe(true);
   });
+
+  it.each([
+    ['the day before the first payment', '2027-01-12', '2027-01-11', false],
+    ['the day of the first payment', '2027-01-12', '2027-01-12', true],
+    ['yesterday, starting today', null, '2026-12-27', false],
+    ['today, starting today', null, '2026-12-28', true],
+  ])('a repeat that ends on %s', (_what, date, end, ready) => {
+    vi.useFakeTimers({ now: new Date('2026-12-28T03:00:00Z') });
+    const s: Schedule = { date, repeat: 'WEEKLY', ends: { by: 'date', date: end } };
+    expect(repeatReady(s)).toBe(ready);
+    expect(endsTooEarly(s)).toBe(!ready);
+    vi.useRealTimers();
+  });
 });
 
 describe('words for a plan and a calendar page', () => {
@@ -38,6 +51,10 @@ describe('words for a plan and a calendar page', () => {
     expect(planLine({ frequency: 'WEEKLY', interval: 2 })).toBe('Every 2 weeks');
     expect(planLine({ frequency: 'YEARLY', interval: 1, endDate: '2030-01-05' })).toBe('Every year, until 5 Jan 2030');
     expect(planLine({ frequency: 'FORTNIGHTLY', interval: 1 })).toBe('Repeats');
+  });
+
+  it('words the end day of a repeat with its month as written', () => {
+    expect(repeatLine({ date: '2026-12-21', repeat: 'WEEKLY', ends: { by: 'date', date: '2027-06-01' } })).toBe('Every week, until 1 Jun 2027');
   });
 
   it('lays out December 2026 with Monday first', () => {

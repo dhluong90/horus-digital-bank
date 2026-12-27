@@ -25,7 +25,7 @@ const DAY = 86_400_000;
 const mayBeMovedFrom = (asked: string, runs: string) => runs > asked && Date.parse(runs) - Date.parse(asked) <= 7 * DAY;
 
 /**
- * Says that the same payment is already scheduled. It never blocks, and says nothing when the bank's lists cannot be read. A single
+ * Says that the same payment is already scheduled. It never blocks, and goes by whichever of the bank's two lists can be read. A single
  * payment is the same with this payee, amount and day; a plan with this payee and amount.
  */
 export function useAlreadyScheduled(to: To, amount: Money, day: string): string | null {
@@ -36,10 +36,9 @@ export function useAlreadyScheduled(to: To, amount: Money, day: string): string 
   // The list gives the day a payment runs, not the day that was asked for. The payment itself says it, so no calendar is guessed here.
   const moved = alike.filter((o) => mayBeMovedFrom(day, o.day));
   const asked = useQueries({ queries: moved.map((o) => scheduledStatusQuery(o.paymentId)) });
-  if (!plans.isSuccess || !listed.isSuccess) return null;
 
   const found = [
-    ...plans.data.flatMap((p) => (p.status === 'ACTIVE' && p.nextRun && sameMoney(p.amount, amount) && planTo(p, to) ? [{ day: p.nextRun, who: nameOf(p), yearly: isYearly(p) }] : [])),
+    ...(plans.isSuccess ? plans.data : []).flatMap((p) => (p.status === 'ACTIVE' && p.nextRun && sameMoney(p.amount, amount) && planTo(p, to) ? [{ day: p.nextRun, who: nameOf(p), yearly: isYearly(p) }] : [])),
     ...alike.filter((o) => o.day === day || asked[moved.indexOf(o)]?.data?.scheduledFor === day).map((o) => ({ day: o.day, who: o.who, yearly: false })),
   ].sort((a, b) => a.day.localeCompare(b.day))[0];
   return found ? t('sched.already', { amount: formatMoney(amount), name: found.who, date: formatDayMonth(found.day, found.yearly) }) : null;
@@ -49,7 +48,7 @@ export function useAlreadyScheduled(to: To, amount: Money, day: string): string 
 export function AlreadyScheduled({ to, amount, day }: { to: To; amount: Money; day: string }) {
   const words = useAlreadyScheduled(to, amount, day);
   return words ? (
-    <p className="hint" role="status">
+    <p className="hint strong" role="status">
       {words}
     </p>
   ) : null;
