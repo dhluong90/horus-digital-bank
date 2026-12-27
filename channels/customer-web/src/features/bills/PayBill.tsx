@@ -84,7 +84,7 @@ export function PayBill({ accounts, again, onExit, onUpcoming, onOpenMoneyLock, 
         <BillerList
           billers={billers.data ?? []}
           loading={billers.isPending}
-          failed={billers.isError}
+          failed={billers.isLoadingError}
           onRetry={() => void billers.refetch()}
           onBack={onExit}
           onChoose={(b) => {

@@ -103,7 +103,7 @@ export function PayAccount({ accounts, payee, again, onExit, onOpenMoneyLock, on
           banks={banks.data ?? []}
           selected={bank?.bankCode ?? null}
           loading={banks.isPending}
-          failed={banks.isError}
+          failed={banks.isLoadingError}
           onRetry={() => void banks.refetch()}
           onBack={() => setStep('to')}
           onChoose={(b) => {

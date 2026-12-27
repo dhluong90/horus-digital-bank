@@ -159,7 +159,7 @@ export function Overseas({ accounts, again, onExit }: { accounts: ReadonlyArray<
         <Countries
           corridors={corridors.data ?? []}
           loading={corridors.isPending}
-          failed={corridors.isError}
+          failed={corridors.isLoadingError}
           onBack={onExit}
           onPick={(c) => {
             setCorridor(c);

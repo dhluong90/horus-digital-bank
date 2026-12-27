@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type Query } from '@tanstack/react-query';
 import { receiptKey } from '../../api/activityApi';
 import { overseasKeys } from '../../api/overseasApi';
 import { FRESH_MS, keys } from '../../api/queries';
@@ -23,10 +23,13 @@ export function usePaymentPush(paymentId: string, active: boolean): void {
     let last = -Infinity;
     let later: ReturnType<typeof setTimeout> | undefined;
     let down: ReturnType<typeof setInterval> | undefined;
+    const reread = (predicate?: (q: Query) => boolean) => {
+      last = Date.now();
+      for (const queryKey of [receiptKey(paymentId), overseasKeys.payment(paymentId), overseasKeys.tracking(paymentId)]) void qc.invalidateQueries({ queryKey, ...(predicate ? { predicate } : {}) });
+    };
     const read = () => {
       later = undefined;
-      last = Date.now();
-      for (const queryKey of [receiptKey(paymentId), overseasKeys.payment(paymentId), overseasKeys.tracking(paymentId)]) void qc.invalidateQueries({ queryKey });
+      reread();
     };
     const refresh = () => {
       const wait = last + TOGETHER_MS - Date.now();
@@ -41,13 +44,14 @@ export function usePaymentPush(paymentId: string, active: boolean): void {
         const status = (v as { status?: PaymentState }).status;
         if (status && isTerminal(status)) void qc.invalidateQueries({ queryKey: keys.home });
       },
-      onOpen: () => {
+      onOpen: refresh,
+      onUp: () => {
         clearInterval(down);
         down = undefined;
-        refresh();
       },
       onError: () => {
-        down ??= setInterval(refresh, DOWN_MS);
+        // A read that failed is asked for again by itself, after the pause the bank wants.
+        down ??= setInterval(() => reread((q) => q.state.status !== 'error'), DOWN_MS);
       },
     });
     // What the page before had just read is shown without a read. If the payment changed since, it is read now; otherwise a moment later,

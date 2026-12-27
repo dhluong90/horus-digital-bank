@@ -13,10 +13,10 @@ export interface PaymentOutcome {
 
 const POLL_MS = 1500;
 /** While the bank waits for the customer's code nothing changes by itself, and every read counts towards what this address may send. */
-const CODE_POLL_MS = 10_000;
+export const CODE_POLL_MS = 10_000;
 /** The first reads are quick, as most payments end within seconds. After them the reads are this far apart. */
-const QUICK_POLLS = 5;
-const SLOW_POLL_MS = 5000;
+export const QUICK_POLLS = 5;
+export const SLOW_POLL_MS = 5000;
 const PUSH_GRACE_MS = 4000;
 // After COMPLETED the payment read can lag the push (#619): read again after these waits, then give up silently.
 export const REFERENCE_RETRY_MS = [250, 500, 1000, 1500] as const;
