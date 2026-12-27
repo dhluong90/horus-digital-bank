@@ -350,7 +350,9 @@ class OrderV2LimitTest {
         // The end of the order leaves what was reserved for the other payment alone.
         call(":authorise", "a1", "{\"limitReservationId\":\"" + another + "\"}").andExpect(status().isOk());
         call(":submit-to-hub", "s1", null).andExpect(status().isConflict());
-        call(":reject", "x1", "{\"reasonCode\":\"PAYMENT_BLOCKED\",\"reasonMessage\":\"Not sent\"}").andExpect(status().isOk());
+        // An authorised order cannot be rejected; a refusal of the hub ends it and gives back what the order names.
+        assertThat(new HubEventConsumer(orders, json).handle(hubEvent("evt-9", "RJCT", 9))).isTrue();
+        assertThat(orders.get("bank-a", P1).order().status().name()).isEqualTo("FAILED");
         assertThat(reservationStatus(another)).isEqualTo("RESERVED");
     }
 
