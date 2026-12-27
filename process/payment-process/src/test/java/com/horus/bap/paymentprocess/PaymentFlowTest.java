@@ -189,6 +189,20 @@ class PaymentFlowTest {
     }
 
     /** #628: the bank caps one transfer at S$200; the rule set would allow S$3,000. */
+    /** #716: only a payment that waited is checked again; one that was never held and needs no code goes straight to the authorisation. */
+    @Test
+    void aPaymentThatWasNeverHeldAndNeedsNoCodeIsSentWithoutALastCheck() throws Exception {
+        String id = json.readTree(start("k-direct", body(20_000, FakeDownstreams.SAVINGS)).getResponse().getContentAsString())
+                .get("paymentId").asString();
+
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+
+        assertThat(downstream.sendChecks).isEmpty();
+        assertThat(downstream.calls).containsSubsequence("reserveLimit", "authorise", "submitToHub");
+        assertThat(downstream.calls.subList(downstream.calls.indexOf("reserveLimit"), downstream.calls.indexOf("submitToHub")))
+                .containsExactly("reserveLimit", "authorise");
+    }
+
     @Test
     void aBankCapForOnePaymentIsNamedAsSuchWithWhatCanReallyBeSent() throws Exception {
         downstream.reserveRefusal = new com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Exceeded("PER_PAYMENT_LIMIT_EXCEEDED",

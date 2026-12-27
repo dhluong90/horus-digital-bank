@@ -66,8 +66,8 @@ After the limit is reserved, `payment-order` asks the `pay-step-up` rule set whe
 **Installing #716.** In this order:
 
 1. `payments`, every replica. It answers the check before sending.
-2. `payment-process`: stop the old replicas before the new ones start, so that no old replica runs a step of the new definition.
-3. `payments-bff`, at once after it. With the cooling-off on, an old `payments-bff` names no device and every confirmation is refused until it is updated.
+2. `payments-bff`, every replica. It names the device that confirms; with the cooling-off on, `payment-process` refuses a confirmation without one.
+3. `payment-process`: stop the old replicas before the new ones start, so that no old replica runs a step of the new definition.
 
 A payment that was held or waiting before the update finishes on its earlier definition: five minutes to confirm, and no message that it waits.
 - `payments` keeps the limit reservation on the order while it waits, however long that is, and gives it back at every end.
