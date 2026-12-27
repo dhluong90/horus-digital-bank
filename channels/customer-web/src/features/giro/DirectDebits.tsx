@@ -218,7 +218,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
               <Row k={t('giro.row.valid')} v={t('giro.row.validUntil')} />
             </dl>
             <button type="button" className="btn quiet" onClick={() => setScreen({ name: 'limit', id: d.mandateId })}>
-              <Icon name="send" />
+              <Icon name="edit" />
               {t('giro.change')}
             </button>
           </div>
@@ -393,7 +393,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
       return (
         <Outcome
           kicker={t('giro.declined.kicker')}
-          icon="clock"
+          icon="info"
           title={t('giro.declined.title')}
           sub={t('giro.declined.sub')}
           rows={[
@@ -407,7 +407,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
       return (
         <Outcome
           kicker={t('giro.cancelled.kicker')}
-          icon="clock"
+          icon="info"
           title={t('giro.cancelled.title')}
           sub={t('giro.cancelled.sub', { name: screen.who })}
           rows={[

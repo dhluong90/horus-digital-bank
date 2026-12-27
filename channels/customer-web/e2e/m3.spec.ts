@@ -229,6 +229,8 @@ test('a direct debit limit above what the organisation asked for is refused', as
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect(page.getByText('1 waiting for you')).toBeVisible();
   await phone(page, 'pay-page');
+  await page.getByRole('button', { name: /^Direct debits/ }).scrollIntoViewIfNeeded();
+  await phone(page, 'pay-page-direct-debits');
   await page.getByRole('button', { name: /^Direct debits/ }).click();
   await expect(page.getByRole('heading', { name: 'Who can collect from you' })).toBeVisible();
   await snap(page, 'g-01-list');
@@ -236,6 +238,7 @@ test('a direct debit limit above what the organisation asked for is refused', as
   await page.getByRole('button', { name: /Greatline Insurance/ }).click();
   await expect(page.getByText('Until you cancel it')).toBeVisible();
   await snap(page, 'g-02-request');
+  await phone(page, 'direct-debit-waiting');
   await page.getByRole('button', { name: 'Change the most each time' }).click();
   // Never above what the organisation asked for.
   await retype(page, '350');
