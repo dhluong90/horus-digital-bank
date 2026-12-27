@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.adapter.in.process.OrderV2ProcessSteps;
 import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Held;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import com.horus.bap.paymentprocess.domain.model.StepKey;
@@ -62,7 +63,7 @@ class StepKeyTest {
             }
 
             @Override
-            public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+            public Held holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
                 throw new UnsupportedOperationException();
             }
 

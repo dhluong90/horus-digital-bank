@@ -187,10 +187,13 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> holdHooks = () -> null;
+    private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.HeldPaymentTimes> holdTimes = () -> null;
 
-    /** Wires the decisions on payments held for a check: they learn when a hold begins and when it is over. Looked up at use, as above. */
-    public void useHoldHooks(java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> hooks) {
+    /** Wires the hold for a check (#674): it learns when a hold begins and ends, and says when it ends. Looked up at use, as above. */
+    public void useHoldHooks(java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> hooks,
+                             java.util.function.Supplier<com.horus.bap.payments.application.port.in.HeldPaymentTimes> times) {
         this.holdHooks = hooks;
+        this.holdTimes = times;
     }
 
     private volatile OverseasOrders overseas;
@@ -625,6 +628,13 @@ public class OrderV2Service implements OrderV2UseCase {
         }
         if (t.onlyIfHeld() && order.status() != OrderStateV2.PENDING_REVIEW) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
+        }
+        if (t.onlyIfHeld()) {
+            var times = holdTimes.get();
+            // Without the hold times nothing can say the hold has ended, so the step is refused rather than taken early.
+            if (times == null || !times.ended(tenantId, paymentId, order.updatedAt())) {
+                throw conflict("The hold of order " + paymentId + " has not ended.");
+            }
         }
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not INITIATED.");

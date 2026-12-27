@@ -4524,6 +4524,11 @@ export interface components {
             authorisedAt?: string;
             /** Format: date-time */
             settledAt?: string;
+            /**
+             * Format: date-time
+             * @description When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the order is PENDING_REVIEW, and only for a service caller; a customer-scoped caller never gets it. After it, a step with `onlyIfHeld` may end the hold.
+             */
+            holdEndsAt?: string;
         };
         PaymentOrderPageV2: {
             data: components["schemas"]["PaymentOrderV2"][];
@@ -4545,7 +4550,7 @@ export interface components {
             reasonCode: string;
             reviewCaseId?: string;
             /**
-             * @description True when the step ends a hold, for example because its time ran out: the order is blocked only while it is still PENDING_REVIEW, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came first then stands (D-149).
+             * @description True when the step ends a hold for a check because its time ran out (#674, D-146): the order is blocked only while it is still PENDING_REVIEW and its hold has reached the end payments fixed, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came first then stands.
              * @default false
              */
             onlyIfHeld: boolean;

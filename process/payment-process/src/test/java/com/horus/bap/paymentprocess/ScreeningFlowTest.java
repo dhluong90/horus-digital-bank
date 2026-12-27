@@ -74,6 +74,7 @@ class ScreeningFlowTest {
 
     @Autowired MockMvc mvc;
     @Autowired FakeDownstreams downstream;
+    @Autowired com.horus.bap.paymentprocess.application.service.OrderEventCorrelator events;
     @Autowired ObjectMapper json;
     @Autowired CaseStore cases;
     @Autowired ProcessEngine engine;
@@ -155,10 +156,18 @@ class ScreeningFlowTest {
     void aPossibleHitHoldsTheOrderForComplianceAndNothingIsSent() throws Exception {
         downstream.screeningAnswer = ScreeningPort.ScreeningStatus.POSSIBLE_HIT;
         String id = startPayment("k-scr-hold");
-        JsonNode c = awaitFinished(id);
-        assertThat(c.get("status").asString()).isEqualTo("PENDING");
+        org.awaitility.Awaitility.await("order " + id + " held").atMost(java.time.Duration.ofSeconds(20))
+                .until(() -> "PENDING_REVIEW".equals(downstream.statusOf(id, "none")));
+        assertThat(json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse().getContentAsString())
+                .get("status").asString()).isEqualTo("PENDING");
         assertThat(downstream.calls).contains("holdForReview").doesNotContain("submitToHub", "reserveLimit");
-        assertThat(downstream.v2.get(id).status).isEqualTo("PENDING_REVIEW");
+
+        // what follows a decision is in HeldPaymentFlowTest; here it only ends the case
+        downstream.refuse(id);
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10)).until(() -> events.handleMessage(
+                "{\"id\":\"evt-hold\",\"type\":\"payments.order.blocked.v2\",\"tenantid\":\"bank-a\",\"data\":{\"paymentId\":\"" + id + "\"}}")
+                == com.horus.bap.paymentprocess.application.service.OrderEventCorrelator.Result.CORRELATED);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("REJECTED");
     }
 
     @Test

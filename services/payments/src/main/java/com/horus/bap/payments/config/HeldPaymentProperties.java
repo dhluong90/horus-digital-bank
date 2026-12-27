@@ -7,10 +7,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 /**
- * Payments held for a check (D-148).
+ * Payments held for a check (#674, D-146).
  *
- * @param expiryHours hours a payment is held before nobody can decide it any more; {@code screeningHold.expiryHours} of the bank profile, the
- *                    same value payment-process uses. A change applies to payments held after it.
+ * @param expiryHours hours from the hold to its end, 1 to 720; {@code heldPayment.expiryHours} of the bank profile. The end is fixed when
+ *                    the hold begins, so a change applies to payments held after it. payment-process reads the end from the order.
  */
 @Validated
 @ConfigurationProperties("payments.held-payment")

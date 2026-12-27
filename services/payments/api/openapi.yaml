@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.33.0
+  version: 0.34.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -10908,6 +10908,13 @@ components:
         settledAt:
           type: string
           format: date-time
+        holdEndsAt:
+          type: string
+          format: date-time
+          description: >-
+            When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the
+            order is PENDING_REVIEW, and only for a service caller; a customer-scoped caller never gets it. After it, a step with
+            `onlyIfHeld` may end the hold.
     PaymentOrderPageV2:
       type: object
       required:
@@ -10955,8 +10962,9 @@ components:
           type: boolean
           default: false
           description: >-
-            True when the step ends a hold, for example because its time ran out: the order is blocked only while it is still
-            PENDING_REVIEW, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came first then stands (D-149).
+            True when the step ends a hold for a check because its time ran out (#674, D-146): the order is blocked only while it is still
+            PENDING_REVIEW and its hold has reached the end payments fixed, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came
+            first then stands.
     MoneyLockRequest:
       type: object
       required:

@@ -24,7 +24,7 @@ Two people decide, through the API (D-148, D-149). A back-office screen follows 
 2. A different person with the checker role reads it with `GET /api/v1/held-payment-decisions/{decisionId}`, then calls `:approve`, or `:reject` with a reason. Send the `ETag` of the read as `If-Match`.
 3. After an approval the payment is let go or refused at once. After a `:reject` it stays held, and a maker can propose again.
 
-The hold ends 24 hours after it began (`SCREENING_HOLD_EXPIRY_HOURS`). A waiting proposal does not stop the clock, and after the end nobody can decide. Every command needs an `Idempotency-Key`; sending it again with the same key gives the first answer and changes nothing.
+The hold ends 24 hours after it began (`HELD_PAYMENT_EXPIRY_HOURS`). A waiting proposal does not stop the clock, and after the end nobody can decide. Every command needs an `Idempotency-Key`; sending it again with the same key gives the first answer and changes nothing.
 
 | Answer | Meaning |
 |---|---|

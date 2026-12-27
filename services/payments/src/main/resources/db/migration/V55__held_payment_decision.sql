@@ -1,17 +1,6 @@
 -- Two people decide a payment held for a check (#676, D-148, D-149). Additive tables only, so replicas on the previous release keep working.
--- Rollback: DROP TABLE pay_held_payment_audit, pay_held_payment_decision, pay_held_payment; DROP FUNCTION pay_held_payment_audit_immutable().
+-- Rollback: DROP TABLE pay_held_payment_audit, pay_held_payment_decision; DROP FUNCTION pay_held_payment_audit_immutable().
 -- Export the audit first. A decision already approved has moved its order, which a drop does not undo.
-
--- When the hold of a payment began and ends. The end is fixed here, so a later change of the setting does not move it. A payment held before
--- this release has no row; the service then counts from the order's last change.
-CREATE TABLE pay_held_payment (
-    tenant_id  text        NOT NULL,
-    payment_id text        NOT NULL,
-    held_at    timestamptz NOT NULL,
-    ends_at    timestamptz NOT NULL,
-    PRIMARY KEY (tenant_id, payment_id),
-    CHECK (ends_at > held_at)
-);
 
 -- One row per proposal. Four eyes: the person who decides is never the one who proposed (CHECK below and the service).
 CREATE TABLE pay_held_payment_decision (

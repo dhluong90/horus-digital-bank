@@ -88,10 +88,10 @@ payments:
     initial-delay: ${PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY:PT30S}
     apply-interval: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_INTERVAL:PT1M}
     apply-batch: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_BATCH:50}
-  # Payments held for a check (#676, D-148). Hours until the hold ends, 1 to 720; mirrors screeningHold.expiryHours of the profile. Give
-  # payment-process the same value.
+  # Payments held for a check (#674, D-146). Hours from the hold to its end, 1 to 720; heldPayment.expiryHours of the bank profile. The end
+  # is fixed when the hold begins and payment-process reads it from the order, so this is the only place the figure is set.
   held-payment:
-    expiry-hours: ${SCREENING_HOLD_EXPIRY_HOURS:24}
+    expiry-hours: ${HELD_PAYMENT_EXPIRY_HOURS:24}
   # GIRO direct debits (#313, #314). The step-up actions must be in iam's horus.iam.step-up.actions.
   mandates:
     approve-action: ${PAYMENTS_MANDATES_APPROVE_ACTION:MANDATE_APPROVE}

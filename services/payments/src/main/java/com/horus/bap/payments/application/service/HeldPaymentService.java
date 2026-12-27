@@ -2,25 +2,26 @@ package com.horus.bap.payments.application.service;
 
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.commons.web.Ulid;
+import com.horus.bap.payments.application.port.in.HeldPaymentTimes;
 import com.horus.bap.payments.application.port.in.HeldPaymentUseCase;
 import com.horus.bap.payments.application.port.in.OrderHoldHooks;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Step;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Transition;
 import com.horus.bap.payments.application.port.in.Paged;
+import com.horus.bap.payments.application.port.out.HeldPaymentDecisionStore;
 import com.horus.bap.payments.application.port.out.HeldPaymentEvents;
 import com.horus.bap.payments.application.port.out.HeldPaymentStore;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision;
-import com.horus.bap.payments.domain.model.HeldPaymentDecision.Hold;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision.Outcome;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision.Person;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision.Status;
+import com.horus.bap.payments.domain.model.HoldTime;
 import com.horus.bap.payments.domain.model.ops.OpsActor;
 import com.horus.bap.payments.domain.model.ops.OpsRole;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
@@ -42,19 +43,21 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
     private static final Person UNKNOWN = new Person("unknown", "unknown");
     private static final Logger LOG = LoggerFactory.getLogger(HeldPaymentService.class);
 
-    private final HeldPaymentStore store;
+    private final HeldPaymentDecisionStore store;
+    private final HeldPaymentStore holds;
+    private final HeldPaymentTimes times;
     private final HeldPaymentEvents events;
     private final OrderV2Store orders;
     private final OrderV2UseCase transitions;
-    private final Duration holdTime;
 
-    public HeldPaymentService(HeldPaymentStore store, HeldPaymentEvents events, OrderV2Store orders, OrderV2UseCase transitions,
-                              Duration holdTime) {
+    public HeldPaymentService(HeldPaymentDecisionStore store, HeldPaymentStore holds, HeldPaymentTimes times, HeldPaymentEvents events,
+                              OrderV2Store orders, OrderV2UseCase transitions) {
         this.store = store;
+        this.holds = holds;
+        this.times = times;
         this.events = events;
         this.orders = orders;
         this.transitions = transitions;
-        this.holdTime = holdTime;
     }
 
     @Override
@@ -64,8 +67,8 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
         PaymentOrderV2 order = orders.findForUpdate(c.tenantId(), c.paymentId())
                 .orElseThrow(() -> new OrderNotFound(c.paymentId()));
         requireNotParty(attempt, order);
-        Instant now = store.now();
-        Hold hold = requireHeld(order, now, c.outcome());
+        Instant now = holds.now();
+        HoldTime hold = requireHeld(order, now, c.outcome());
         HeldPaymentDecision proposed = HeldPaymentDecision.propose(c.tenantId(), Ulid.prefixed("hpd"), c.paymentId(), c.outcome(), c.reason(),
                 personOf(maker), c.maker().linkedCustomerIds(), hold, now);
         if (!store.insert(proposed)) {
@@ -80,7 +83,7 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
     public View approve(Decide c) {
         Locked locked = lock(c, "APPROVE");
         Instant now = locked.now();
-        if (locked.decision().outcome() == Outcome.RELEASE && store.findHold(c.tenantId(), locked.decision().paymentId()).isEmpty()) {
+        if (locked.decision().outcome() == Outcome.RELEASE && holds.findHold(c.tenantId(), locked.decision().paymentId()).isEmpty()) {
             throw releaseNotAllowed(locked.decision().paymentId());
         }
         HeldPaymentDecision approved = locked.decision().approved(personOf(c.checker().person()), now);
@@ -104,7 +107,7 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
 
     @Override
     public View get(String tenantId, String decisionId) {
-        return view(store.find(tenantId, decisionId).orElseThrow(() -> notFound(decisionId)), store.now());
+        return view(store.find(tenantId, decisionId).orElseThrow(() -> notFound(decisionId)), holds.now());
     }
 
     @Override
@@ -114,7 +117,7 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
                 after == null ? null : after.id(), limit + 1);
         boolean more = rows.size() > limit;
         List<HeldPaymentDecision> page = more ? rows.subList(0, limit) : rows;
-        Instant now = store.now();
+        Instant now = holds.now();
         return new Paged<>(page.stream().map(d -> view(d, now)).toList(),
                 more ? OpsSupport.encode(page.getLast().proposedAt(), page.getLast().decisionId()) : null);
     }
@@ -136,8 +139,6 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
     @Override
     public void orderHeld(String tenantId, String paymentId, String correlationId) {
         lapseWaiting(tenantId, paymentId, correlationId); // left by a replica that did not know the decisions yet
-        Instant now = store.now();
-        store.saveHold(tenantId, paymentId, new Hold(now, now.plus(holdTime)));
     }
 
     @Override
@@ -147,7 +148,7 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
 
     private void lapseWaiting(String tenantId, String paymentId, String correlationId) {
         store.findWaitingForUpdate(tenantId, paymentId).ifPresent(d -> {
-            Instant now = store.now();
+            Instant now = holds.now();
             HeldPaymentDecision lapsed = d.lapsed(now);
             save(lapsed);
             record(lapsed, SYSTEM, "SYSTEM", null, now, correlationId);
@@ -188,8 +189,9 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
         }
         requireNotParty(attempt, order);
         requireState(order);
-        Instant now = store.now(); // read after both locks, so time spent waiting for them counts
-        requireTime(d.hold(), order.paymentId(), now);
+        Instant now = holds.now(); // read after both locks, so time spent waiting for them counts
+        // The stored end, the one the end of an undecided hold is checked against too.
+        requireTime(times.holdOf(order.tenantId(), order.paymentId(), order.updatedAt()), order.paymentId(), now);
         return new Locked(d, now);
     }
 
@@ -227,16 +229,13 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
         return refusal;
     }
 
-    private Hold requireHeld(PaymentOrderV2 order, Instant now, Outcome outcome) {
+    private HoldTime requireHeld(PaymentOrderV2 order, Instant now, Outcome outcome) {
         requireState(order);
-        Hold hold = store.findHold(order.tenantId(), order.paymentId()).orElse(null);
-        if (hold == null) {
-            // Held before this release: no hold row and no process waiting to send the payment on. Such a payment can only be refused.
-            if (outcome == Outcome.RELEASE) {
-                throw releaseNotAllowed(order.paymentId());
-            }
-            hold = new Hold(order.updatedAt(), order.updatedAt().plus(holdTime));
+        if (outcome == Outcome.RELEASE && holds.findHold(order.tenantId(), order.paymentId()).isEmpty()) {
+            // Held before the times were stored: no process is waiting to send the payment on, so it can only be refused.
+            throw releaseNotAllowed(order.paymentId());
         }
+        HoldTime hold = times.holdOf(order.tenantId(), order.paymentId(), order.updatedAt());
         requireTime(hold, order.paymentId(), now);
         return hold;
     }
@@ -252,7 +251,7 @@ public class HeldPaymentService implements HeldPaymentUseCase, OrderHoldHooks {
         }
     }
 
-    private static void requireTime(Hold hold, String paymentId, Instant now) {
+    private static void requireTime(HoldTime hold, String paymentId, Instant now) {
         if (hold.endedAt(now)) {
             throw ProblemException.conflict("HELD_PAYMENT_TIME_ENDED", "The time to decide payment " + paymentId + " ended at " + hold.endsAt()
                     + ".");

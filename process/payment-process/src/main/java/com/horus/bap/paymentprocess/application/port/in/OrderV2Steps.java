@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.application.port.in;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Held;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import com.horus.bap.paymentprocess.domain.model.LimitPosition;
@@ -25,7 +26,7 @@ public interface OrderV2Steps {
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
     /** Parks the order in PENDING_REVIEW for compliance (#305). */
-    Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
+    Held holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
 
     /** Blocks the order after a true screening hit (#305). */
     Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId);

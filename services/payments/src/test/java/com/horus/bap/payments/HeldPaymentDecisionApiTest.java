@@ -183,10 +183,15 @@ class HeldPaymentDecisionApiTest {
                 .query(String.class).list();
     }
 
+    /** Moves the stored end of the hold to this many milliseconds from now; below 0 is in the past. */
+    private void holdEndsIn(String id, long millis) {
+        jdbc.sql("UPDATE pay_held_payment SET held_at = clock_timestamp() - interval '24 hours', "
+                + "ends_at = clock_timestamp() + ? * interval '1 millisecond' WHERE payment_id = ?").param(millis).param(id).update();
+    }
+
+    /** The hold has reached its end and nobody has sent the step that ends it yet. */
     private void endHold(String id) {
-        jdbc.sql("UPDATE pay_held_payment SET held_at = now() - interval '25 hours', ends_at = now() - interval '1 second' WHERE payment_id = ?")
-                .param(id).update();
-        jdbc.sql("UPDATE pay_held_payment_decision SET hold_ends_at = now() - interval '1 second' WHERE payment_id = ?").param(id).update();
+        holdEndsIn(id, -1_000);
     }
 
     // ---- the decision ------------------------------------------------------------------------------------------------
@@ -357,18 +362,23 @@ class HeldPaymentDecisionApiTest {
         }
     }
 
+    /** An approval and the end of the hold meet around the stored end: never both, and the payment shows the one that counted. */
     @Test
-    void ofAnApprovalAndTheExpiryAtOnceExactlyOneWins() throws Exception {
+    void ofAnApprovalAndTheEndOfTheHoldNeverBothTakeEffect() throws Exception {
         for (int i = 0; i < 10; i++) {
             String po = pmt("X" + i);
             held(po);
             String id = proposed(po, "RELEASE");
+            holdEndsIn(po, i * 5L);
             List<Integer> answers = together(() -> approve(daniel(), "d-" + po, id).andReturn().getResponse().getStatus(),
                     () -> expire(po, "x-" + po).andReturn().getResponse().getStatus());
+            assertThat(answers.get(0)).as("412 when the proposal lapsed first").isIn(200, 409, 412);
+            assertThat(answers.get(1)).isIn(200, 409);
+            assertThat(answers).isNotEqualTo(List.of(200, 200));
             boolean approved = answers.get(0) == 200;
-            assertThat(answers.get(1)).as("the expiry, approval " + answers.get(0)).isEqualTo(approved ? 409 : 200);
-            assertThat(state(po)).isEqualTo(approved ? "VALIDATED" : "BLOCKED");
-            assertThat(decision(id)).isEqualTo(approved ? "APPROVED" : "LAPSED");
+            boolean ended = answers.get(1) == 200;
+            assertThat(state(po)).isEqualTo(approved ? "VALIDATED" : ended ? "BLOCKED" : "PENDING_REVIEW");
+            assertThat(decision(id)).isEqualTo(approved ? "APPROVED" : ended ? "LAPSED" : "PENDING_APPROVAL");
         }
     }
 
@@ -376,6 +386,9 @@ class HeldPaymentDecisionApiTest {
     void aWaitingProposalLapsesWhenThePaymentLeavesTheHold() throws Exception {
         held(pmt("09"));
         String id = proposed(pmt("09"), "RELEASE");
+        expire(pmt("09"), "x0").andExpect(status().isConflict()); // before the end nothing lapses
+        assertThat(decision(id)).isEqualTo("PENDING_APPROVAL");
+        endHold(pmt("09"));
         expire(pmt("09"), "x1").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
         mvc.perform(get(URL + "/" + id).with(daniel())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.status").value("LAPSED")).andExpect(jsonPath("$.decidedBy").doesNotExist())
@@ -389,6 +402,7 @@ class HeldPaymentDecisionApiTest {
     void theExpiryNeverBlocksAPaymentThatWasLetGo() throws Exception {
         held(pmt("10"));
         approve(daniel(), "k2", proposed(pmt("10"), "RELEASE")).andExpect(status().isOk());
+        endHold(pmt("10"));
         expire(pmt("10"), "x1").andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC));
         assertThat(state(pmt("10"))).isEqualTo("VALIDATED");
     }
@@ -398,7 +412,6 @@ class HeldPaymentDecisionApiTest {
         held(pmt("11"));
         String id = proposed(pmt("11"), "RELEASE");
         endHold(pmt("11"));
-        mvc.perform(get(URL + "/" + id).with(daniel())).andExpect(jsonPath("$.secondsLeft").value(0));
         approve(daniel(), "k2", id).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HELD_PAYMENT_TIME_ENDED"));
         reject(daniel(), "k3", id).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HELD_PAYMENT_TIME_ENDED"));
         held(pmt("12"));
@@ -406,6 +419,25 @@ class HeldPaymentDecisionApiTest {
         propose(aisha(), "k4", pmt("12"), "RELEASE").andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("HELD_PAYMENT_TIME_ENDED"));
         assertThat(state(pmt("11"))).isEqualTo("PENDING_REVIEW");
+        // The step that ends the hold comes later and still finds the payment held.
+        expire(pmt("11"), "x1").andExpect(status().isOk());
+        assertThat(state(pmt("11"))).isEqualTo("BLOCKED");
+        assertThat(decision(id)).isEqualTo("LAPSED");
+    }
+
+    /** One end for everybody: the proposal, the order read and the table show the same time, and the seconds left count down to it. */
+    @Test
+    void theTimeLeftCountsToTheStoredEnd() throws Exception {
+        held(pmt("20"));
+        holdEndsIn(pmt("20"), 3_600_000);
+        String body = propose(aisha(), "k1", pmt("20"), "RELEASE").andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        java.time.Instant stored = jdbc.sql("SELECT ends_at FROM pay_held_payment WHERE payment_id = ?").param(pmt("20"))
+                .query(java.sql.Timestamp.class).single().toInstant();
+        assertThat(java.time.Instant.parse(JsonPath.<String>read(body, "$.holdEndsAt"))).isEqualTo(stored);
+        assertThat(((Number) JsonPath.read(body, "$.secondsLeft")).longValue()).isBetween(3_500L, 3_600L);
+        String order = mvc.perform(get("/api/v2/payment-orders/" + pmt("20")).with(SERVICE)).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString();
+        assertThat(java.time.Instant.parse(JsonPath.<String>read(order, "$.holdEndsAt"))).isEqualTo(stored);
     }
 
     @Test

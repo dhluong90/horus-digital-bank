@@ -6,7 +6,8 @@ import java.util.Set;
 
 /**
  * One proposed decision on a payment held for a check (D-148, D-149). A maker proposes with a reason, a different person approves or turns
- * it down. It lapses when the payment leaves the held state first. The end of the hold is fixed when the hold begins and never moves.
+ * it down. It lapses when the payment leaves the held state first. {@code holdEndsAt} is the stored end of
+ * the hold, which is fixed when the hold begins and never moves.
  */
 public record HeldPaymentDecision(String tenantId, String decisionId, String paymentId, Outcome outcome, Status status, String reason,
                                   Person proposedBy, Set<String> proposedByLinked, Instant proposedAt, Person decidedBy, Instant decidedAt, String decisionReason,
@@ -24,15 +25,8 @@ public record HeldPaymentDecision(String tenantId, String decisionId, String pay
     public record Person(String id, String name) {
     }
 
-    /** The time a payment is held for: from the moment it was held, up to but not including the end. */
-    public record Hold(Instant heldAt, Instant endsAt) {
-        public boolean endedAt(Instant now) {
-            return !now.isBefore(endsAt);
-        }
-    }
-
     public static HeldPaymentDecision propose(String tenantId, String decisionId, String paymentId, Outcome outcome, String reason,
-                                              Person maker, Set<String> makerLinked, Hold hold, Instant now) {
+                                              Person maker, Set<String> makerLinked, HoldTime hold, Instant now) {
         return new HeldPaymentDecision(tenantId, decisionId, paymentId, outcome, Status.PENDING_APPROVAL, reason, maker, makerLinked, now, null, null, null,
                 hold.heldAt(), hold.endsAt(), 1);
     }
@@ -57,10 +51,6 @@ public record HeldPaymentDecision(String tenantId, String decisionId, String pay
 
     public boolean isPending() {
         return status == Status.PENDING_APPROVAL;
-    }
-
-    public Hold hold() {
-        return new Hold(heldAt, holdEndsAt);
     }
 
     /** Whole seconds until the hold ends, never below 0; null once the proposal no longer waits. */

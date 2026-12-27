@@ -18,11 +18,13 @@ import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ResolveV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ReviewV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.SignV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ValidateV2;
+import com.horus.bap.payments.application.port.in.HeldPaymentTimes;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Step;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Transition;
 import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import com.horus.bap.payments.domain.model.v2.Recurrence;
 import java.time.LocalDate;
 import java.util.Map;
@@ -65,11 +67,14 @@ class OrderV2Controller {
     private final Idempotency idempotency;
     private final ObjectMapper json;
     private final com.horus.bap.payments.application.port.in.HeldPaymentUseCase heldDecisions;
+    private final org.springframework.beans.factory.ObjectProvider<HeldPaymentTimes> holdTimes;
 
     OrderV2Controller(OrderV2UseCase orders, IdempotentExecutor idempotent, Idempotency idempotency, ObjectMapper json,
-                      com.horus.bap.payments.application.port.in.HeldPaymentUseCase heldDecisions) {
+                      com.horus.bap.payments.application.port.in.HeldPaymentUseCase heldDecisions,
+                      org.springframework.beans.factory.ObjectProvider<HeldPaymentTimes> holdTimes) {
         this.heldDecisions = heldDecisions;
         this.orders = orders;
+        this.holdTimes = holdTimes;
         this.idempotent = idempotent;
         this.idempotency = idempotency;
         this.json = json;
@@ -117,7 +122,14 @@ class OrderV2Controller {
         if (!CustomerAccess.mayRead(view.order().partyId())) {
             throw ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment not found."); // another customer's order looks like no order
         }
-        return OrderV2Dto.of(view);
+        OrderV2Dto dto = OrderV2Dto.of(view);
+        HeldPaymentTimes times = holdTimes.getIfAvailable();
+        PaymentOrderV2 o = view.order();
+        // The end of a hold for a check is for payment-process, never for a customer channel (D-120, D-137).
+        if (times != null && o.status() == OrderStateV2.PENDING_REVIEW && !CustomerAccess.customerScoped()) {
+            return dto.withHoldEndsAt(times.holdOf(o.tenantId(), o.paymentId(), o.updatedAt()).endsAt());
+        }
+        return dto;
     }
 
     @PostMapping("/{paymentId}:activate")
