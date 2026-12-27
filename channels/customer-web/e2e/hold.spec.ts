@@ -78,29 +78,3 @@ test('a cancelled hold says nothing was sent and offers Pay again', async ({ pag
   await snap(page, '28-p-hold-cancelled');
   await page.getByRole('button', { name: 'Pay again' }).click();
 });
-
-test('a payment let go after the call: the reopened app asks for the code and sends it once', async ({ page, browser }) => {
-  const edge = `http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}`;
-  await payTo(page, '6666666666');
-  await expect(page.getByRole('heading', { name: 'We will call you before sending this' })).toBeVisible({ timeout: 15_000 });
-  await page.context().close(); // the customer closes the app
-  await fetch(`${edge}/__release-hold`, { method: 'POST' });
-
-  const again = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
-  await again.goto('/?hour=8');
-  await again.getByLabel('Username').fill('satish');
-  await again.getByLabel('Password').fill('Satish-demo-1');
-  await again.getByRole('button', { name: 'Log in' }).click();
-  await again.getByRole('navigation', { name: 'Main' }).waitFor();
-  await again.waitForTimeout(1500);
-  const home = await again.locator('body').innerText();
-  await snap(again, 'gap-home');
-  await again.getByRole('button', { name: 'Activity', exact: true }).click();
-  await expect(again.getByRole('heading', { name: 'Activity' })).toBeVisible();
-  await again.waitForTimeout(1500);
-  const activity = await again.locator('body').innerText();
-  await snap(again, 'gap-activity');
-  console.log('HOME:', JSON.stringify(home.slice(0, 500)), '\nACTIVITY:', JSON.stringify(activity.slice(0, 600)));
-  expect.soft(home, 'Home tells the customer that a payment waits').toMatch(/waiting for you|confirm/i);
-  expect.soft(activity, 'Activity lists the payment').toMatch(/S\$50\.00\b[\s\S]*waiting for you|waiting for you[\s\S]*S\$50\.00/i);
-});

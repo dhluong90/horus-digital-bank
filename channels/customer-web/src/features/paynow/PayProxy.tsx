@@ -1,3 +1,4 @@
+import type { Again } from '../confirm/again';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { createLookup, PROXY_METHODS, QR_METHOD, type ConfiguredType, type ProxyMethod } from '../../api/proxyApi';
@@ -23,6 +24,8 @@ type Step = 'to' | 'name' | 'amount' | 'source' | 'review' | 'sending' | 'reject
 export type Mode = 'proxy' | 'qr';
 
 interface Props {
+  /** What a payment that was not sent already said: the amount and the account to pay from. */
+  again?: Again | null | undefined;
   mode: Mode;
   /** A type the bank added by configuration that is paid like PayNow: its name titles the screens, its type is sent and only its
    *  kinds of proxy are offered (#682). */
@@ -41,11 +44,11 @@ const METHOD_OF_TYPE: Record<string, ProxyMethod> = { MOBILE: 'PAYNOW_MOBILE', N
 const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED', 'PROXY_LOOKUP_EXPIRED'];
 
 /** Pay a PayNow proxy or a scanned QR: check the name, then amount, review and pay; the server confirms the lookup. */
-export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, again, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const configured = mode === 'proxy' ? (paymentType ?? null) : null;
   const title = configured?.name ?? t(mode === 'qr' ? 'qr.title' : 'pn.title');
   const methods = configured?.proxyMethods ?? PROXY_METHODS;
-  const [from, setFrom] = useSource(accounts);
+  const [from, setFrom] = useSource(accounts, again?.fromAccountId);
   const currency = from?.balance.currency ?? 'SGD';
   /** The saved payee being paid, until the customer chooses another one. */
   const [payee, setPayee] = useState(savedPayee);
@@ -56,7 +59,7 @@ export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExi
   const [checking, setChecking] = useState(false);
   const attempt = useAttempt('check');
   const { notice } = attempt;
-  const [text, setText] = useState('');
+  const [text, setText] = useState(again?.amount ? toAmountInput(again.amount) : '');
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const lookupKey = useRef<string | null>(null);

@@ -59,6 +59,9 @@ function paysTo(kinds: readonly ProxyMethod[]): MessageKey {
   return kinds.length === 1 ? `pay.paynow.sub.${kinds[0]!}` : 'pay.paynow.sub.some';
 }
 
+/** The type a method pays with when the bank added it and this app has a screen for it. */
+export const addedTypeOf = (m: PayMethod | undefined): ConfiguredType | null => (m ? (rowOf(m)?.added ?? null) : null);
+
 function rowOf(m: PayMethod): Row | undefined {
   const known = SCREEN_OF_TYPE[m.type];
   if (known) return ROWS[known];

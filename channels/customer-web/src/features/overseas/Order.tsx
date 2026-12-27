@@ -78,6 +78,8 @@ export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: P
             setChanged(true);
             void read.refetch();
           }}
+          // Confirmed elsewhere, or over: the payment itself says which, a moment later.
+          onNotPending={() => setConfirmed(true)}
           onCancel={() => setSigning(null)}
         />
       );

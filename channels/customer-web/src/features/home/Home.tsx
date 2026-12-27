@@ -6,6 +6,8 @@ import { greetingKey, t, type MessageKey } from '../../i18n';
 import { formatMoney } from '../../money';
 import { BANK_TIME_ZONE, now, wallClock } from '../../clock';
 import type { Home as HomeData, HeldPayment } from '../../api/types';
+import type { ToConfirm } from '../../api/toConfirm';
+import { WaitingBanner } from '../confirm/Waiting';
 import { HeldBanner } from '../hold/Held';
 import type { ApiError } from '../../api/client';
 
@@ -31,10 +33,12 @@ interface Props {
   onProfile: () => void;
   onAlerts?: () => void;
   held?: HeldPayment[];
+  toConfirm?: ToConfirm[];
+  onOpenPayment?: (paymentId: string) => void;
   onOpenHeld?: () => void;
 }
 
-export function HomeScreen({ home, error, onAction, onProfile, onAlerts, held = [], onOpenHeld }: Props) {
+export function HomeScreen({ home, error, onAction, onProfile, onAlerts, held = [], toConfirm = [], onOpenPayment, onOpenHeld }: Props) {
   const today = now();
   const greeting = t(greetingKey(wallClock(today).hour));
   const primary = home?.accounts[0];
@@ -82,6 +86,7 @@ export function HomeScreen({ home, error, onAction, onProfile, onAlerts, held = 
             </button>
           ))}
         </div>
+        {onOpenHeld && onOpenPayment ? <WaitingBanner payments={toConfirm} onOpen={onOpenPayment} onOpenAll={onOpenHeld} /> : null}
         {onOpenHeld ? <HeldBanner held={held} onOpen={onOpenHeld} /> : null}
         {home ? <AccountList home={home} /> : null}
       </div>

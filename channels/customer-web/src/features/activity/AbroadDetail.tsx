@@ -33,13 +33,14 @@ interface Props {
   onTrack: () => void;
   onReceipt: () => void;
   onDone: () => void;
+  onAgain?: (() => void) | undefined;
 }
 
 /**
  * One payment abroad. Its order settles within seconds, days before the money is credited, so what it says comes from the tracking and
  * never from the settled state (#658). A refusal is told in the bank's own words, and a hold is never named (D-137).
  */
-export function AbroadDetail({ receipt, route, accounts, children, onTrack, onReceipt, onDone }: Props) {
+export function AbroadDetail({ receipt, route, accounts, children, onTrack, onReceipt, onDone, onAgain }: Props) {
   const p = receipt.payment;
   const sent = LEFT.has(p.status);
   const order = useOverseasPayment(p.paymentId);
@@ -132,7 +133,12 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
             {arrived ? t('detail.receipt') : t('os.sent.track')}
           </button>
         ) : null}
-        <button type="button" className={left ? 'btn quiet' : 'btn primary'} onClick={onDone}>
+        {onAgain ? (
+          <button type="button" className="btn primary" onClick={onAgain}>
+            {t('waiting.again')}
+          </button>
+        ) : null}
+        <button type="button" className={left || onAgain ? 'btn quiet' : 'btn primary'} onClick={onDone}>
           {t('common.done')}
         </button>
       </Dock>

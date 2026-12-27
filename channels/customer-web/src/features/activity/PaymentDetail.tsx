@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { Account } from '../../api/types';
 import { useReceipt, type Receipt } from '../../api/activityApi';
 import { AppBar, Dock } from '../../components/Chrome';
@@ -5,6 +6,9 @@ import { Icon } from '../../components/Icon';
 import { MoneyInline } from '../../components/Money';
 import { t } from '../../i18n';
 import { AbroadDetail } from './AbroadDetail';
+import { useHeldPayments } from '../../api/heldApi';
+import { againOf, type Again } from '../confirm/again';
+import { WaitingDetail } from '../confirm/WaitingDetail';
 import { routeOfType } from '../overseas/logic';
 import { clock, methodLabel } from './format';
 import { LoadError } from './LoadError';
@@ -24,6 +28,7 @@ export function PaymentDetail({
   onAsk,
   onCase,
   onDone,
+  onAgain,
 }: {
   paymentId: string;
   accounts: Account[];
@@ -34,13 +39,31 @@ export function PaymentDetail({
   onAsk: () => void;
   onCase: () => void;
   onDone: () => void;
+  /** Opens the form for a new payment like one that ran out of time. */
+  onAgain?: ((again: Again) => void) | undefined;
 }) {
   const q = useReceipt(paymentId);
   // A settled payment abroad still moves for days: it is credited later, or comes back.
   const p = q.data?.payment;
   usePaymentPush(paymentId, !p || !FINAL.has(p.status) || (SETTLED.has(p.status) && routeOfType(p.paymentType) !== null));
+  const listed = useHeldPayments().data?.toConfirm.find((x) => x.paymentId === paymentId);
+  const again = q.data && p?.status === 'EXPIRED' && onAgain ? againOf(q.data, listed?.channelType) : null;
+  // It waited for the customer on this screen and now it does not: the news takes the focus, as the button that had it is gone.
+  const waits = p?.status === 'PENDING_AUTH';
+  const waited = useRef(false);
+  const view = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (waited.current && !waits) {
+      const news = view.current?.querySelector<HTMLElement>('.content h2');
+      news?.setAttribute('tabindex', '-1');
+      news?.focus();
+    }
+    waited.current = waits;
+  }, [waits]);
+  // Before the error below: a failed read must not take the code step away from under the customer.
+  if (q.data && waits) return <WaitingDetail receipt={q.data} accounts={accounts} onBack={onBack} onTrack={onTrack} onDone={onDone} />;
   return (
-    <div className="view">
+    <div className="view" ref={view}>
       <AppBar title={t('detail.title')} onBack={onBack} />
       {q.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
@@ -50,13 +73,13 @@ export function PaymentDetail({
       ) : q.isError ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void q.refetch()} />
       ) : (
-        <Loaded receipt={q.data} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} />
+        <Loaded receipt={q.data} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} onAgain={again && onAgain ? () => onAgain(again) : undefined} />
       )}
     </div>
   );
 }
 
-function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone }: { receipt: Receipt; accounts: Account[]; onTrack: () => void; onReceipt: () => void; onAsk: () => void; onCase: () => void; onDone: () => void }) {
+function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone, onAgain }: { receipt: Receipt; accounts: Account[]; onTrack: () => void; onReceipt: () => void; onAsk: () => void; onCase: () => void; onDone: () => void; onAgain?: (() => void) | undefined }) {
   const p = receipt.payment;
   const from = accounts.find((a) => a.accountId === receipt.fromAccountId);
   const settled = p.status === 'SETTLED' || p.status === 'COMPLETED';
@@ -87,7 +110,7 @@ function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone }
   ) : null;
   if (route) {
     return (
-      <AbroadDetail receipt={receipt} route={route} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onDone={onDone}>
+      <AbroadDetail receipt={receipt} route={route} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onDone={onDone} onAgain={onAgain}>
         {request}
       </AbroadDetail>
     );
@@ -103,10 +126,12 @@ function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone }
           </div>
           {p.amount ? (
             <span className="amtbig">
-              <MoneyInline money={p.status === 'RETURNED' ? p.amount : { currency: p.amount.currency, amountMinor: -Math.abs(p.amount.amountMinor) }} />
+              <MoneyInline money={p.status === 'RETURNED' || p.status === 'EXPIRED' ? p.amount : { currency: p.amount.currency, amountMinor: -Math.abs(p.amount.amountMinor) }} />
             </span>
           ) : null}
         </div>
+        {/* It never left, so there is nothing to follow. */}
+        {p.status === 'EXPIRED' ? null : (
         <ol className="tline" aria-label={t('detail.title')}>
           <li className="done">
             <b>{from ? `${t('detail.sent')} · ${from.name}` : t('detail.sent')}</b>
@@ -125,6 +150,7 @@ function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone }
             </li>
           ) : null}
         </ol>
+        )}
         {request}
       </div>
       <Dock>
@@ -133,7 +159,12 @@ function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone }
             {t('detail.receipt')}
           </button>
         ) : null}
-        <button type="button" className={settled ? 'btn quiet' : 'btn primary'} onClick={onDone}>
+        {onAgain ? (
+          <button type="button" className="btn primary" onClick={onAgain}>
+            {t('waiting.again')}
+          </button>
+        ) : null}
+        <button type="button" className={settled || onAgain ? 'btn quiet' : 'btn primary'} onClick={onDone}>
           {t('common.done')}
         </button>
       </Dock>

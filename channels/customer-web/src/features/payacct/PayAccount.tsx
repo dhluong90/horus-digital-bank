@@ -14,7 +14,8 @@ import { NoticeView } from '../../components/NoticeView';
 import { SourcePicker, SourceRow } from '../../components/SourcePicker';
 import { OWN_BANK_CODE } from '../../config';
 import { t } from '../../i18n';
-import { formatMoney, parseAmountInput } from '../../money';
+import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
+import type { Again } from '../confirm/again';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { FailureLine } from './FailureLine';
 import { useAttempt } from './useAttempt';
@@ -30,22 +31,24 @@ interface Props {
   accounts: ReadonlyArray<Account>;
   /** Paying a saved payee skips the bank, account and name steps. */
   payee?: Payee | null;
+  /** What a payment that was not sent already said: the amount and the account to pay from. */
+  again?: Again | null | undefined;
   onExit: () => void;
   /** Where "Open Money Lock" goes from a refusal about locked money. */
   onOpenMoneyLock?: (() => void) | undefined;
   onOpenLimits?: (() => void) | undefined;
 }
 
-export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+export function PayAccount({ accounts, payee, again, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const banks = useBanks();
-  const [from, setFrom] = useSource(accounts);
+  const [from, setFrom] = useSource(accounts, again?.fromAccountId);
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>(payee ? 'amount' : 'to');
   const [bank, setBank] = useState<Participant | null>(null);
   const [number, setNumber] = useState('');
   const [name, setName] = useState(payee?.name ?? '');
   const [nameFromBank, setNameFromBank] = useState(false);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(again?.amount ? toAmountInput(again.amount) : '');
   const [intentKey, setIntentKey] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);

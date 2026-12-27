@@ -2,11 +2,13 @@ import { useState } from 'react';
 import type { ActEntry, ActPayment } from '../../api/activityApi';
 import { useAccountActivity } from '../../api/activityApi';
 import type { Account, HeldPayment } from '../../api/types';
+import type { ToConfirm } from '../../api/toConfirm';
 import { AppBar } from '../../components/Chrome';
 import { Icon, type IconName } from '../../components/Icon';
 import { formatMoney } from '../../money';
 import { t } from '../../i18n';
 import { routeOfType } from '../overseas/logic';
+import { WaitingRows } from '../confirm/Waiting';
 import { HeldRow } from '../hold/Held';
 import { AccountSheet } from './AccountSheet';
 import { entryWithOwnName, withOwnAccountName } from './ownTransfer';
@@ -18,11 +20,12 @@ interface Props {
   accounts: Account[];
   held: HeldPayment[];
   heldLoading: boolean;
+  toConfirm: ToConfirm[];
   onOpen: (target: Opened) => void;
 }
 
 /** Screens 25 to 29, 31 to 33: one account's activity, 20 entries a page, picked with the selector. */
-export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
+export function ActivityList({ accounts, held, heldLoading, toConfirm, onOpen }: Props) {
   const main = accounts[0];
   const [accountId, setAccountId] = useState<string | undefined>(main?.accountId);
   const [picking, setPicking] = useState(false);
@@ -48,7 +51,7 @@ export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
             </p>
           )
         ) : null}
-        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} onOpen={onOpen} /> : null}
+        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} toConfirm={selected.accountId === main?.accountId ? toConfirm : []} onOpen={onOpen} /> : null}
       </div>
       {picking && selected ? (
         <AccountSheet
@@ -65,7 +68,7 @@ export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
   );
 }
 
-function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: string; accounts: Account[]; held: HeldPayment[]; heldLoading: boolean; onOpen: Props['onOpen'] }) {
+function Body({ accountId, accounts, held, heldLoading, toConfirm, onOpen }: { accountId: string; accounts: Account[]; held: HeldPayment[]; heldLoading: boolean; toConfirm: ToConfirm[]; onOpen: Props['onOpen'] }) {
   const q = useAccountActivity(accountId);
   if (q.isPending) {
     return (
@@ -91,7 +94,7 @@ function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: s
   const entries = pages.flatMap((p) => p.entries).map((e) => entryWithOwnName(e, accountId, accounts));
   const inProgress = (pages[0]?.inProgress ?? []).map((p) => withOwnAccountName(p, accountId, accounts));
   const groups = groupByDay(entries);
-  const nothing = entries.length === 0 && inProgress.length === 0 && held.length === 0;
+  const nothing = entries.length === 0 && inProgress.length === 0 && held.length === 0 && toConfirm.length === 0;
   if (nothing) {
     return heldLoading ? null : (
       <div className="emptyst">
@@ -102,6 +105,7 @@ function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: s
   }
   return (
     <>
+      <WaitingRows payments={toConfirm} onOpen={(paymentId) => onOpen({ kind: 'payment', paymentId })} />
       {inProgress.length > 0 || held.length > 0 ? (
         <section aria-labelledby="act-progress">
           <h2 id="act-progress" className="sec-h">

@@ -1,3 +1,4 @@
+import type { Again } from '../confirm/again';
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { requestFxQuote, useCorridors, type Corridor, type CorridorRoute, type FxQuote } from '../../api/overseasApi';
@@ -6,7 +7,7 @@ import { useCreatePayment } from '../../api/queries';
 import type { Account, Money, ProxyLookup } from '../../api/types';
 import { NoticeView } from '../../components/NoticeView';
 import { t } from '../../i18n';
-import { formatMoney, parseAmountInput } from '../../money';
+import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
 import { useAttempt } from '../payacct/useAttempt';
 import { useSource } from '../payacct/useSource';
 import { Amount, Countries, NameFound, Purposes, Routes, WhoBank, WhoProxy } from './Entry';
@@ -23,10 +24,10 @@ type Bearer = 'OUR' | 'SHA' | 'BEN';
 const wordsOf = (e: unknown) => (e instanceof ApiError ? e.problem.detail : null);
 
 /** Pay abroad: country, who, purpose, amount, a firm quote, the masked beneficiary, sign, track. */
-export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account>; onExit: () => void }) {
+export function Overseas({ accounts, again, onExit }: { accounts: ReadonlyArray<Account>; again?: Again | null; onExit: () => void }) {
   const corridors = useCorridors();
   const create = useCreatePayment();
-  const [from] = useSource(accounts);
+  const [from] = useSource(accounts, again?.fromAccountId);
   const [step, setStep] = useState<Step>('country');
   const [corridor, setCorridor] = useState<Corridor | null>(null);
   const [route, setRoute] = useState<CorridorRoute | null>(null);
@@ -36,7 +37,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
   const [lookup, setLookup] = useState<ProxyLookup | null>(null);
   const [checking, setChecking] = useState(false);
   const [purpose, setPurpose] = useState<string | null>(null);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(again?.amount ? toAmountInput(again.amount) : '');
   const [quote, setQuote] = useState<FxQuote | null>(null);
   const [bearer, setBearer] = useState<Bearer>('SHA');
   const [moved, setMoved] = useState<string | null>(null);

@@ -6,7 +6,7 @@ import { AppBar, TabBar, type Tab } from './components/Chrome';
 import { SignIn } from './features/auth/SignIn';
 import { HomeScreen, type QuickAction } from './features/home/Home';
 import { usePayMethods } from './api/methodsApi';
-import { PayHub, type HubAction } from './features/pay/PayHub';
+import { addedTypeOf, PayHub, type HubAction } from './features/pay/PayHub';
 import { PayAccount } from './features/payacct/PayAccount';
 import { Payees } from './features/payees/Payees';
 import type { Payee } from './api/types';
@@ -21,9 +21,10 @@ import { useDirectDebits } from './api/giroApi';
 import { Overseas } from './features/overseas/Overseas';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
+import type { Again } from './features/confirm/again';
 import type { ConfiguredType } from './api/proxyApi';
 import { ActivityHub } from './features/activity/ActivityHub';
-import { heldKey, useHeldPayments } from './api/heldApi';
+import { heldKey, useHeldPayments, useHeldPush } from './api/heldApi';
 import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
@@ -63,6 +64,10 @@ function Signed() {
   const [subview, setSubview] = useState(false);
   const signOut = useSignOut();
   const held = useHeldPayments();
+  // The payment the banner on Home opens, and what is known of one that ran out of time when the customer starts again.
+  const [opened, setOpened] = useState<string | null>(null);
+  const [again, setAgain] = useState<Again | null>(null);
+  useHeldPush(overlay === null);
   const methods = usePayMethods();
   // Direct debits follow the bank's methods list (#681): no row and no call when the bank does not offer them.
   const giro = methods.data?.directDebitsOffered === true;
@@ -76,26 +81,43 @@ function Signed() {
     setOverlay(null);
     setPayTarget(null);
     setPayType(null);
+    setAgain(null);
+    setOpened(null);
     setTab('home');
   };
 
+  const openPayment = (paymentId: string) => {
+    setOpened(paymentId);
+    setTab('activity');
+  };
+  const selectTab = (next: Tab) => {
+    setOpened(null);
+    setTab(next);
+  };
+  const startAgain = (a: Again) => {
+    setAgain(a);
+    setPayTarget(null);
+    setPayType(addedTypeOf(methods.data?.methods.find((m) => m.type === a.channelType)));
+    setOverlay(a.form);
+  };
+
   if (overlay === 'transfer' && accounts.length >= 2) {
-    return <TransferFlow accounts={accounts} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <TransferFlow again={again} accounts={accounts} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'account' && accounts.length >= 1) {
-    return <PayAccount accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <PayAccount again={again} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if ((overlay === 'paynow' || overlay === 'qr') && accounts.length >= 1) {
-    return <PayProxy mode={overlay === 'qr' ? 'qr' : 'proxy'} paymentType={overlay === 'paynow' ? payType : null} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <PayProxy again={again} mode={overlay === 'qr' ? 'qr' : 'proxy'} paymentType={overlay === 'paynow' ? payType : null} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'moneylock' && accounts.length >= 1) {
     return <MoneyLock accounts={accounts} onExit={close} />;
   }
   if (overlay === 'alerts') {
-    return <ActivityHub root="alerts" accounts={accounts} onExit={close} />;
+    return <ActivityHub root="alerts" accounts={accounts} onAgain={startAgain} onExit={close} />;
   }
   if (overlay === 'bills' && accounts.length >= 1) {
-    return <PayBill accounts={accounts} onExit={close} onUpcoming={() => setOverlay('upcoming')} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <PayBill again={again} accounts={accounts} onExit={close} onUpcoming={() => setOverlay('upcoming')} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'upcoming') {
     return <Upcoming accounts={accounts} onPay={() => setOverlay('bills')} onExit={close} />;
@@ -104,7 +126,7 @@ function Signed() {
     return <DirectDebits accounts={accounts} onExit={close} />;
   }
   if (overlay === 'overseas' && accounts.length >= 1) {
-    return <Overseas accounts={accounts} onExit={close} />;
+    return <Overseas again={again} accounts={accounts} onExit={close} />;
   }
   if (overlay === 'limits') {
     return <Limits onExit={close} />;
@@ -131,11 +153,11 @@ function Signed() {
 
   return (
     <div className="view">
-      {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} onAlerts={() => setOverlay('alerts')} held={held.data ?? []} onOpenHeld={() => setTab('activity')} /> : null}
+      {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} onAlerts={() => setOverlay('alerts')} held={held.data?.held ?? []} toConfirm={held.data?.toConfirm ?? []} onOpenPayment={openPayment} onOpenHeld={() => setTab('activity')} /> : null}
       {tab === 'pay' ? (
         <PayHub onAction={onHub} methods={methods.data?.methods ?? null} loading={methods.isPending} directDebits={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
       ) : null}
-      {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data ?? []} heldLoading={held.isPending} onSubview={setSubview} /> : null}
+      {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data?.held ?? []} heldLoading={held.isPending} toConfirm={held.data?.toConfirm ?? []} startAt={opened} onAgain={startAgain} onSubview={setSubview} /> : null}
       {tab === 'payees' ? (
         <Payees
           onSubview={setSubview}
@@ -185,7 +207,7 @@ function Signed() {
           </div>
         </>
       ) : null}
-      {(tab === 'payees' || tab === 'activity') && subview ? null : <TabBar current={tab} onSelect={setTab} />}
+      {(tab === 'payees' || tab === 'activity') && subview ? null : <TabBar current={tab} onSelect={selectTab} />}
     </div>
   );
 }

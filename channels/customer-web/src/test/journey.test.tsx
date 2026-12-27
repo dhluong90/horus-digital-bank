@@ -117,7 +117,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     expect(bank.seen.idempotencyKeys).toHaveLength(1);
     expect(bank.seen.idempotencyKeys[0]).toMatch(/^[0-9a-f-]{36}$/);
 
-    const stream = FakeEventSource.instances[0];
+    const stream = FakeEventSource.instances.find((s) => !s.closed);
     expect(stream?.url).toBe('/v1/payments/stream');
     bank.release(PMT1);
     act(() => stream?.emit(bank.finalOf(PMT1)));
@@ -154,7 +154,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     await user.click(screen.getByRole('button', { name: 'Move S$6,000.00' }));
     await screen.findByText('Moving S$6,000.00');
     bank.release(PMT1);
-    act(() => FakeEventSource.instances[0]?.emit(bank.finalOf(PMT1)));
+    act(() => FakeEventSource.instances.find((s) => !s.closed)?.emit(bank.finalOf(PMT1)));
 
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText('Nothing was sent')).toBeInTheDocument();
@@ -183,7 +183,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     bank.release(PMT1);
     const { limit: _omitted, ...pushed } = bank.finalOf(PMT1) ?? {};
     expect(_omitted).toBeDefined();
-    act(() => FakeEventSource.instances[0]?.emit(pushed));
+    act(() => FakeEventSource.instances.find((s) => !s.closed)?.emit(pushed));
     expect(await screen.findByRole('button', { name: 'Send S$3,000 now' })).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('You can still send S$3,000 to Savings today.');
   });
@@ -200,7 +200,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     await user.click(screen.getByRole('button', { name: 'Move S$6,000.00' }));
     await screen.findByText('Moving S$6,000.00');
     plain.release(PMT1);
-    act(() => FakeEventSource.instances[0]?.emit(plain.finalOf(PMT1)));
+    act(() => FakeEventSource.instances.find((s) => !s.closed)?.emit(plain.finalOf(PMT1)));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('This payment would take today past your daily limit.');
     expect(screen.getByText('Your limit refills at midnight.')).toBeInTheDocument();
