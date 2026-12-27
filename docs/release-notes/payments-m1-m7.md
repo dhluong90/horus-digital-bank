@@ -64,3 +64,10 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - **Demo stack.** The iam step-up limit is 500 challenges per window and is for a laptop only; the service default is 10 per 15 minutes. (PR #539)
 - **`demo-m6` needs a fresh stack.** It moves the hub clock and it never goes back. Run `make demo-reset` before it and before any script after it.
 - **Placeholders.** Corridor caps and fees are demo values, not bank prices (D-134).
+
+## Upgrade note: PayNow kinds of a payment type (#695)
+
+- A payment type takes a PayNow payee only if `payments.v2.payment-types.<type>.proxy-methods` lists its kind (`PAYNOW_MOBILE`, `PAYNOW_NRIC`, `PAYNOW_UEN`, `SGQR`). A type without the setting takes none; an empty list stops the service from starting.
+- Before upgrading, a bank that added its own PayNow type must set `proxy-methods` on it, the same as the `methods` in its profile. Otherwise its PayNow payments are refused with `422 PROXY_KIND_NOT_ALLOWED`.
+- A recorded (record-mode) lookup stores no kind, so it is now refused for every type.
+- Dated payments made before the upgrade are not checked again when they fall due.
