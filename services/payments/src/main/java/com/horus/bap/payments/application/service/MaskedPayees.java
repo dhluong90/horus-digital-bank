@@ -7,12 +7,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * Who was paid, as a person may read it (#723). Every reader that shows or tells a payee asks here and not the order's own columns, so no
  * kind of payment loses its name. A name is masked by {@link HolderNameMask}; a biller shows in full, as it is a company of the bank's own list.
  */
 public class MaskedPayees {
+
+    private static final Pattern STARS = Pattern.compile("\\*+");
 
     private final OrderV2Store orders;
 
@@ -58,7 +61,9 @@ public class MaskedPayees {
         if (p.biller()) {
             return p.name();
         }
-        return HolderNameMask.mask(blank(p.name()) ? p.qrMerchant() : p.name());
+        // A name a lookup or the order masked already has as many stars as letters; every payee gets three, so one person reads one way.
+        String masked = HolderNameMask.mask(blank(p.name()) ? p.qrMerchant() : p.name());
+        return masked == null ? null : STARS.matcher(masked).replaceAll("***");
     }
 
     private static boolean blank(String s) {

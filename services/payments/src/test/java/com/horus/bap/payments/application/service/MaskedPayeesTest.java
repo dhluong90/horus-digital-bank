@@ -49,7 +49,7 @@ class MaskedPayeesTest {
     @BeforeEach
     void names() {
         Map<String, PayeeName> kept = Map.of("pmt_1", new PayeeName("Lim Mei Ling", false, null), "pmt_2", new PayeeName("SP Services", true, null),
-                "pmt_3", new PayeeName(" \u3000", false, null), "pmt_5", new PayeeName(null, false, "Kopi House Pte"));
+                "pmt_3", new PayeeName(" \u3000", false, null), "pmt_6", new PayeeName("T** W** M***", false, null), "pmt_5", new PayeeName(null, false, "Kopi House Pte"));
         when(orders.payeeNames(eq(T), any())).thenAnswer(i -> {
             Map<String, PayeeName> found = new java.util.LinkedHashMap<>(kept);
             found.keySet().retainAll(i.<List<String>>getArgument(1));
@@ -62,6 +62,12 @@ class MaskedPayeesTest {
         assertThat(payees.of(T, List.of("pmt_1", "pmt_2", "pmt_3", "pmt_4"))).isEqualTo(Map.of("pmt_1", "Lim M*** L***", "pmt_2", "SP Services"));
         assertThat(payees.of(T, "pmt_1")).isEqualTo("Lim M*** L***");
         assertThat(payees.of(T, "pmt_4")).isNull();
+    }
+
+    @Test
+    void aNameMaskedElsewhereReadsWithThreeStarsAWord() {
+        assertThat(payees.of(T, "pmt_6")).isEqualTo("T*** W*** M***");
+        assertThat(payees.asConfirmed(T, "pmt_6")).isEqualTo("T*** W*** M***");
     }
 
     @Test
