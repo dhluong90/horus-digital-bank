@@ -177,7 +177,7 @@ Nobody is signed in when a later payment starts (#732). For the one call that st
 | The customer never confirmed the plan and a confirmation was needed | The same, with `APPROVAL_MISSING`. |
 | It is past the catch-up window of payments, or the next payment of the plan is already due | The same, with `START_PAST_CATCH_UP` or `NEXT_OCCURRENCE_DUE`. It is never paid late. |
 
-A reported payment writes an audit row on the plan and `payments.standing-instruction.occurrence-missed.v1`, and counts in `payment.plan_occurrences.missed{reason}`; alert on any increase. Install `payments` 0.41.0 before this version: one older than 0.40.0 does not name the date, and later payments then wait and are tried again; 0.40.0 cannot ask for the code before the day.
+A reported payment writes an audit row on the plan and `payments.standing-instruction.occurrence-missed.v1`, and counts in `payment.plan_occurrences.missed{reason}`; alert on any increase. Install `payments` 0.43.0 before this version: one older than 0.42.0 does not name the date, and later payments then wait and are tried again; 0.42.0 cannot ask for the code before the day.
 
 ## Sample
 
