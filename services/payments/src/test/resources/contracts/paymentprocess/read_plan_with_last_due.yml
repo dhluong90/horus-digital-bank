@@ -1,0 +1,42 @@
+# payment-process -> payments (#732). On the day of a later payment the process reads the plan and takes the date the order must name from it.
+name: read_plan_with_last_due
+description: Satish's S$500.00 rent, a monthly plan whose second payment payments has announced for 1 July 2026
+request:
+  method: GET
+  urlPath: /api/v1/standing-instructions/sti_01JD0000000000000000000CP1
+  queryParameters:
+    partyId: C-1001
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    instructionId: sti_01JD0000000000000000000CP1
+    partyId: C-1001
+    paymentType: SG_FAST_ACCOUNT
+    status: ACTIVE
+    debtorAccount:
+      accountId: 100-200001-1
+    amount:
+      currency: SGD
+      amountMinor: 50000
+    creditor:
+      kind: ACCOUNT
+      accountNumber: "0123456789"
+      bankCode: DBSSSGSG
+      name: Tan Mei Ling
+    remittance: Rent
+    nextOccurrence: 3
+    lastDue:
+      occurrence: 2
+      executionDate: "2026-07-01"
+      payable: true
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+    body:
+      # depends on the day the test runs: true inside the catch-up window only
+      - path: $.lastDue.payable
+        type: by_regex
+        predefined: any_boolean

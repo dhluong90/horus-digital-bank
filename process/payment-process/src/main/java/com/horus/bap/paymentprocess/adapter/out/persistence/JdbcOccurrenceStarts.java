@@ -4,7 +4,9 @@ import com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 public class JdbcOccurrenceStarts implements OccurrenceStarts {
@@ -40,6 +42,16 @@ public class JdbcOccurrenceStarts implements OccurrenceStarts {
     public void release(String tenantId, String instructionId, int occurrence) {
         jdbc.sql("DELETE FROM prc_occurrence_start WHERE tenant_id = :t AND instruction_id = :i AND occurrence = :o AND payment_id IS NULL")
                 .param("t", tenantId).param("i", instructionId).param("o", occurrence).update();
+    }
+
+    @Override
+    public Map<String, Integer> unstarted() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        jdbc.sql("SELECT tenant_id, count(*) AS n FROM prc_occurrence_start WHERE payment_id IS NULL GROUP BY tenant_id ORDER BY tenant_id")
+                .query(rs -> {
+                    counts.put(rs.getString("tenant_id"), rs.getInt("n"));
+                });
+        return counts;
     }
 
     @Override

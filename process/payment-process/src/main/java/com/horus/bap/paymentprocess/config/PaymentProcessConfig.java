@@ -274,9 +274,17 @@ class PaymentProcessConfig {
     com.horus.bap.paymentprocess.application.service.OccurrenceStarter occurrenceStarter(
             com.horus.bap.paymentprocess.application.port.out.StandingInstructions instructions,
             com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts starts, PaymentUseCase payments, ObjectMapper json,
-            OrderEventsProperties props) {
-        return new com.horus.bap.paymentprocess.application.service.OccurrenceStarter(instructions, starts, payments, json,
-                props.occurrenceLimitChannel(), props.occurrenceClaimLease());
+            OrderEventsProperties props, PlatformTransactionManager tm, io.micrometer.core.instrument.MeterRegistry metrics) {
+        TransactionTemplate tx = new TransactionTemplate(tm);
+        return new com.horus.bap.paymentprocess.application.service.OccurrenceStarter(instructions, starts, payments,
+                command -> tx.execute(s -> payments.start(command)), json, props.occurrenceLimitChannel(), props.occurrenceClaimLease(),
+                reason -> metrics.counter("payment.plan_occurrences.missed", "reason", reason).increment());
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.adapter.in.scheduling.UnstartedOccurrencesGauge unstartedOccurrencesGauge(
+            com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts starts, io.micrometer.core.instrument.MeterRegistry registry) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.UnstartedOccurrencesGauge(starts, registry);
     }
 
     @Bean
@@ -289,8 +297,9 @@ class PaymentProcessConfig {
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnProperty(prefix = "payment-process.events", name = "consumer-enabled", havingValue = "true")
     com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep occurrenceSweep(
-            com.horus.bap.paymentprocess.application.service.OccurrenceStarter starter, OrderEventsProperties props) {
-        return new com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep(starter, props.occurrenceSweepInterval());
+            com.horus.bap.paymentprocess.application.service.OccurrenceStarter starter, OrderEventsProperties props,
+            com.horus.bap.paymentprocess.adapter.in.scheduling.UnstartedOccurrencesGauge gauge) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep(starter, props.occurrenceSweepInterval(), gauge);
     }
 
     @Bean

@@ -8,7 +8,9 @@ import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.StartPayment;
 import com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts;
 import com.horus.bap.paymentprocess.application.port.out.StandingInstructions.Instruction;
+import com.horus.bap.paymentprocess.application.port.out.StandingInstructions.LastDue;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -27,15 +29,21 @@ class OccurrenceStarterTest {
     static final String EVENT = "{\"specversion\":\"1.0\",\"id\":\"e1\",\"type\":\"payments.standing-instruction.occurrence-due.v1\","
             + "\"tenantid\":\"bank-a\",\"data\":{\"instructionId\":\"sti_01JD0000000000000000000001\",\"partyId\":\"C-1001\",\"occurrence\":3}}";
 
+    static final LastDue DUE = new LastDue(3, LocalDate.parse("2027-03-01"), true);
+
     final List<StartPayment> started = new ArrayList<>();
     final Set<String> claimed = new HashSet<>();
     Instruction instruction = rent("ACTIVE");
     boolean startFails;
+    String refusal;
+    boolean paymentsDown;
+    PaymentCase stored;
+    final List<String> counted = new ArrayList<>();
 
     static Instruction rent(String status) {
         return new Instruction("sti_01JD0000000000000000000001", "C-1001", "SG_FAST_ACCOUNT", status, "100-200001-1",
                 Money.ofMinor("SGD", 50_000),
-                Map.of("kind", "ACCOUNT", "accountNumber", "0123456789", "bankCode", "DBSSSGSG", "name", "Tan Mei Ling"), "Rent");
+                Map.of("kind", "ACCOUNT", "accountNumber", "0123456789", "bankCode", "DBSSSGSG", "name", "Tan Mei Ling"), "Rent", DUE);
     }
 
     /** Claims with the time they were taken; a claim with no payment older than the lease can be taken again. */
@@ -78,6 +86,11 @@ class OccurrenceStarterTest {
             });
             return out;
         }
+
+        @Override
+        public Map<String, Integer> unstarted() {
+            throw new UnsupportedOperationException();
+        }
     };
 
     final List<String> missed = new ArrayList<>();
@@ -90,6 +103,9 @@ class OccurrenceStarterTest {
             if (startFails) {
                 throw new IllegalStateException("down");
             }
+            if (refusal != null) {
+                throw new PaymentFailure(refusal, "refused");
+            }
             started.add(command);
             return PaymentCase.open(command.tenantId(), "pmt_01JD00000000000000000000A1", command.customerId(), command.paymentType(),
                     command.debtorAccountId(), "100-200002-9", command.amount(), null, null, "u", java.time.Instant.EPOCH);
@@ -97,7 +113,10 @@ class OccurrenceStarterTest {
 
         @Override
         public PaymentCase get(String tenantId, String customerId, String paymentId) {
-            throw new UnsupportedOperationException();
+            if (stored == null) {
+                throw new CaseNotFound(paymentId);
+            }
+            return stored;
         }
     };
 
@@ -116,9 +135,12 @@ class OccurrenceStarterTest {
 
             @Override
             public void reportMissed(String t, String i, String p, int occurrence, String reason) {
+                if (paymentsDown) {
+                    throw new IllegalStateException("payments is down");
+                }
                 missed.add(occurrence + ":" + reason);
             }
-        }, marks, payments, JsonMapper.builder().build(), "MOBILE", java.time.Duration.ofMinutes(2));
+        }, marks, payments, payments::start, JsonMapper.builder().build(), "MOBILE", java.time.Duration.ofMinutes(2), counted::add);
     }
 
     @Test
@@ -131,7 +153,7 @@ class OccurrenceStarterTest {
         assertThat(s.creditorAccount().bankCode()).isEqualTo("DBSSSGSG");
         assertThat(s.schedule().standingInstructionId()).isEqualTo("sti_01JD0000000000000000000001");
         assertThat(s.schedule().occurrence()).isEqualTo(3);
-        assertThat(s.schedule().executionDate()).isNull();
+        assertThat(s.schedule().executionDate()).hasToString("2027-03-01");
         assertThat(s.channel()).isEqualTo("MOBILE");
     }
 
@@ -186,7 +208,7 @@ class OccurrenceStarterTest {
     void aBillPlanReadsTheReferenceFromPaymentsOnTheDayAndNeverFromTheEvent() {
         instruction = new Instruction("sti_01JD0000000000000000000001", "C-1001", "SG_BILL", "ACTIVE", "100-200001-1",
                 Money.ofMinor("SGD", 12_000), Map.of("kind", "BILLER", "billerCode", "SP_UTILITIES", "billReference", "4111********1111"),
-                null);
+                null, DUE);
         assertThat(starter().handleMessage(EVENT)).isEqualTo(OccurrenceStarter.Result.STARTED);
         assertThat(started.getFirst().billReference()).isEqualTo("4111111111111111");
         assertThat(references).hasValue(1);
@@ -195,7 +217,7 @@ class OccurrenceStarterTest {
     @Test
     void aBillPlanStoppedWhileWaitingIsReportedNotPaidWithAMaskedReference() {
         instruction = new Instruction("sti_01JD0000000000000000000001", "C-1001", "SG_BILL", "ACTIVE", "100-200001-1",
-                Money.ofMinor("SGD", 12_000), Map.of("kind", "BILLER", "billerCode", "SP_UTILITIES"), null);
+                Money.ofMinor("SGD", 12_000), Map.of("kind", "BILLER", "billerCode", "SP_UTILITIES"), null, DUE);
         billReference = null;
         assertThat(starter().handleMessage(EVENT)).isEqualTo(OccurrenceStarter.Result.SKIPPED);
         assertThat(started).isEmpty();
@@ -205,8 +227,89 @@ class OccurrenceStarterTest {
     @Test
     void aProxyPlanIsNeverStartedBecauseItsNameCheckExpires() {
         instruction = new Instruction("sti_01JD0000000000000000000001", "C-1001", "SG_P2P", "ACTIVE", "100-200001-1",
-                Money.ofMinor("SGD", 1_000), Map.of("kind", "PROXY", "proxyLookupId", "lk_1"), null);
+                Money.ofMinor("SGD", 1_000), Map.of("kind", "PROXY", "proxyLookupId", "lk_1"), null, DUE);
         assertThat(starter().handleMessage(EVENT)).isEqualTo(OccurrenceStarter.Result.SKIPPED);
         assertThat(started).isEmpty();
+    }
+
+    // ---- #732 ---------------------------------------------------------------------------------------------------------
+
+    private void isReportedOnceAndNotTriedAgain(String reason) {
+        var starter = starter();
+        assertThat(starter.handleMessage(EVENT)).isEqualTo(OccurrenceStarter.Result.SKIPPED);
+        now += java.time.Duration.ofMinutes(3).toMillis();
+        assertThat(starter.recover(10)).isZero();
+        assertThat(started).isEmpty();
+        assertThat(missed).containsExactly("3:" + reason);
+        assertThat(counted).containsExactly(reason);
+    }
+
+    @Test
+    void aStartTheBankRefusesForGoodIsReportedAsMissedAndNotTriedForEver() {
+        refusal = "ACCOUNT_NOT_OWNED";
+        isReportedOnceAndNotTriedAgain("ACCOUNT_NOT_OWNED");
+    }
+
+    @Test
+    void aPaymentPastTheCatchUpWindowOfPaymentsIsReportedAsMissedNeverPaidLate() {
+        instruction = with(new LastDue(3, LocalDate.parse("2027-03-01"), false));
+        isReportedOnceAndNotTriedAgain("START_PAST_CATCH_UP");
+    }
+
+    @Test
+    void aPaymentThatTheNextOneOvertookIsReportedAsMissed() {
+        instruction = with(new LastDue(4, LocalDate.parse("2027-04-01"), true));
+        isReportedOnceAndNotTriedAgain("NEXT_OCCURRENCE_DUE");
+    }
+
+    /** An older payments does not name the date: nothing is reported as missed, the sweep asks again. */
+    @Test
+    void withoutADateFromPaymentsNothingIsStartedOrReportedAndItIsTriedAgain() {
+        instruction = with(null);
+        var starter = starter();
+        assertThatThrownBy(() -> starter.handleMessage(EVENT)).isInstanceOf(IllegalStateException.class);
+        assertThat(missed).isEmpty();
+        instruction = with(DUE);
+        now += java.time.Duration.ofMinutes(3).toMillis();
+        assertThat(starter.recover(10)).isEqualTo(1);
+        assertThat(started).hasSize(1);
+    }
+
+    @Test
+    void aReportThatDoesNotReachPaymentsIsMadeAgain() {
+        instruction = rent("STOPPED");
+        paymentsDown = true;
+        var starter = starter();
+        assertThatThrownBy(() -> starter.handleMessage(EVENT)).isInstanceOf(IllegalStateException.class);
+        paymentsDown = false;
+        now += java.time.Duration.ofMinutes(3).toMillis();
+        assertThat(starter.recover(10)).isEqualTo(1);
+        assertThat(missed).containsExactly("3:PLAN_STOPPED");
+    }
+
+    /** The service stopped after the case was stored and before the claim was marked; meanwhile the window closed. The case runs. */
+    @Test
+    void aCaseThatAlreadyRunsIsFoundAgainAndNeverReportedAsMissed() {
+        stored = running(PaymentCase.open("bank-a", "pmt_01JD00000000000000000000A1", "C-1001", "SG_FAST_ACCOUNT", "100-200001-1",
+                "100-200002-9", Money.ofMinor("SGD", 50_000), null, null, "u", java.time.Instant.EPOCH));
+        instruction = with(new LastDue(3, LocalDate.parse("2027-03-01"), false));
+        assertThat(starter().handleMessage(EVENT)).isEqualTo(OccurrenceStarter.Result.STARTED);
+        assertThat(paid).containsValue("pmt_01JD00000000000000000000A1");
+        assertThat(started).isEmpty();
+        assertThat(missed).isEmpty();
+    }
+
+    private static Instruction with(LastDue due) {
+        Instruction i = rent("ACTIVE");
+        return new Instruction(i.instructionId(), i.partyId(), i.paymentType(), i.status(), i.debtorAccountId(), i.amount(), i.creditor(),
+                i.remittance(), due);
+    }
+
+    private static PaymentCase running(PaymentCase c) {
+        return new PaymentCase(c.tenantId(), c.paymentId(), c.customerId(), c.paymentType(), c.debtorAccountId(), c.creditorAccountId(),
+                c.amount(), c.remittanceInformation(), c.endToEndId(), c.uetr(), c.status(), c.reasonCode(), c.reasonMessage(),
+                c.limitDecision(), "pi_1", c.holdId(), c.journalId(), c.createdAt(), c.completedAt(), c.stage(), c.profileVersion(),
+                c.attempts(), c.reservations(), c.limit(), c.reserve(), c.screen(), c.creditorBankCode(), c.creditorName(), c.payeeId(),
+                c.proxyLookupId(), c.qrRef(), c.deviceId(), c.opensAt(), c.attrs());
     }
 }

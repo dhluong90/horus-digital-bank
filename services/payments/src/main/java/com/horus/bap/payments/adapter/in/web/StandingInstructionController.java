@@ -57,14 +57,22 @@ class StandingInstructionController {
     record StandingInstructionDto(String instructionId, String partyId, String paymentType, String status,
                                   Map<String, String> debtorAccount, MoneyV2 amount, Map<String, Object> creditor, String remittance,
                                   RecurrenceDto recurrence, LocalDate firstDate, int nextOccurrence, LocalDate nextRun,
-                                  Instant createdAt, Instant updatedAt) {
+                                  Instant createdAt, Instant updatedAt, LastDueDto lastDue) {
         static StandingInstructionDto of(StandingInstruction s) {
+            return of(s, null);
+        }
+
+        static StandingInstructionDto of(StandingInstruction s, LastDueDto lastDue) {
             var r = s.recurrence();
             return new StandingInstructionDto(s.instructionId(), s.partyId(), s.paymentType(), s.status().name(),
                     Map.of("accountId", s.debtorAccountId()), MoneyV2.of(s.amount()), OrderV2Dtos.visible(s.creditor()), s.remittance(),
                     new RecurrenceDto(r.frequency().name(), r.interval(), r.count(), r.endDate(), r.rule().name()), s.firstDate(),
-                    s.nextOccurrence(), s.nextRun(), s.createdAt(), s.updatedAt());
+                    s.nextOccurrence(), s.nextRun(), s.createdAt(), s.updatedAt(), lastDue);
         }
+    }
+
+    /** The payment announced last (#732); only on the read of one plan. */
+    record LastDueDto(int occurrence, LocalDate executionDate, boolean payable) {
     }
 
     record StandingInstructionListDto(List<StandingInstructionDto> data) {
@@ -93,7 +101,9 @@ class StandingInstructionController {
     @PreAuthorize(READ)
     StandingInstructionDto get(@PathVariable String instructionId, @RequestParam String partyId) {
         CustomerAccess.requireOwnParty(partyId);
-        return StandingInstructionDto.of(instructions.get(Caller.current().tenantId(), id(instructionId), partyId));
+        StandingInstruction plan = instructions.get(Caller.current().tenantId(), id(instructionId), partyId);
+        return StandingInstructionDto.of(plan, instructions.lastDue(plan)
+                .map(d -> new LastDueDto(d.occurrence(), d.executionDate(), d.payable())).orElse(null));
     }
 
     @PostMapping("/{instructionId}:skip")

@@ -68,6 +68,17 @@ public class StandingInstructionService implements StandingInstructionUseCase {
     }
 
     @Override
+    public Optional<LastDue> lastDue(StandingInstruction plan) {
+        int n = plan.nextOccurrence() - 1;
+        if (n < 2 || !store.occurrenceAnnounced(plan.tenantId(), plan.instructionId(), n)) {
+            return Optional.empty();
+        }
+        LocalDate day = calendar.roll(plan.recurrence().dateOf(plan.firstDate(), n), plan.recurrence().rule());
+        LocalDate oldest = clock.instant().atZone(businessZone).toLocalDate().minusDays(catchUpDays);
+        return Optional.of(new LastDue(n, day, !day.isBefore(oldest)));
+    }
+
+    @Override
     public List<StandingInstruction> list(String tenantId, String partyId, int limit) {
         return store.listByParty(tenantId, partyId, limit);
     }

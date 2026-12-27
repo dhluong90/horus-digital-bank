@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.application.port.out;
 
 import com.horus.bap.commons.money.Money;
+import java.time.LocalDate;
 import java.util.Map;
 import java.util.Optional;
 
@@ -8,11 +9,18 @@ import java.util.Optional;
 public interface StandingInstructions {
 
     /**
+     * The payment of the plan that payments announced last, with the plan's own date for it. An order for a later payment must name that
+     * date, and payments takes one for this occurrence only. {@code payable} is false once it is past the catch-up window of payments.
+     */
+    record LastDue(int occurrence, LocalDate executionDate, boolean payable) {
+    }
+
+    /**
      * What an occurrence needs. {@code creditor} is the creditor object as payments holds it ({@code kind} ACCOUNT or BILLER; a
      * proxy is never repeated, because its name check expires). It holds personal data and is never logged.
      */
     record Instruction(String instructionId, String partyId, String paymentType, String status, String debtorAccountId, Money amount,
-                       Map<String, Object> creditor, String remittance) {
+                       Map<String, Object> creditor, String remittance, LastDue lastDue) {
 
         public boolean active() {
             return "ACTIVE".equals(status);

@@ -1,10 +1,15 @@
 package com.horus.bap.paymentprocess;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
+import com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
+import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.application.port.out.StandingInstructions;
 import com.horus.bap.paymentprocess.application.service.OccurrenceStarter;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
@@ -33,6 +38,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.client.HttpClientErrorException;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
@@ -82,17 +88,19 @@ class RepeatingPaymentFlowTest {
 
     /** The plan as payments stores it. */
     static class Plans implements StandingInstructions {
-        volatile Instruction plan = rent();
+        volatile String debtor;
+        /** The payment announced last. */
+        volatile int announced;
         final List<String> missed = new java.util.concurrent.CopyOnWriteArrayList<>();
-
-        static Instruction rent() {
-            return new Instruction(PLAN, "C-1001", "SG_FAST_ACCOUNT", "ACTIVE", FakeDownstreams.EVERYDAY, Money.ofMinor("SGD", 50_000),
-                    Map.of("kind", "ACCOUNT", "accountNumber", "0123456789", "bankCode", "DBSSSGSG", "name", "Tan Mei Ling"), "Rent");
-        }
 
         @Override
         public Optional<Instruction> find(String tenantId, String instructionId, String partyId) {
-            return "bank-a".equals(tenantId) && PLAN.equals(instructionId) && plan.partyId().equals(partyId) ? Optional.of(plan) : Optional.empty();
+            if (!"bank-a".equals(tenantId) || !PLAN.equals(instructionId) || !"C-1001".equals(partyId)) {
+                return Optional.empty();
+            }
+            return Optional.of(new Instruction(PLAN, "C-1001", "SG_FAST_ACCOUNT", "ACTIVE", debtor, Money.ofMinor("SGD", 50_000),
+                    Map.of("kind", "ACCOUNT", "accountNumber", "0123456789", "bankCode", "DBSSSGSG", "name", "Tan Mei Ling"), "Rent",
+                    new LastDue(announced, DUE, true)));
         }
 
         @Override
@@ -134,7 +142,9 @@ class RepeatingPaymentFlowTest {
     @Autowired CaseStore cases;
     @Autowired ProcessEngine engine;
     @Autowired OccurrenceStarter starter;
+    @Autowired OccurrenceStarts starts;
     @Autowired JdbcClient jdbc;
+    @MockitoSpyBean ProcessLauncher launcher;
 
     private PaymentProcessDrain processes;
 
@@ -142,7 +152,7 @@ class RepeatingPaymentFlowTest {
     void reset() {
         SecurityContextHolder.clearContext();
         downstream.reset();
-        plans.plan = Plans.rent();
+        plans.debtor = FakeDownstreams.EVERYDAY;
         plans.missed.clear();
         jdbc.sql("DELETE FROM prc_occurrence_start").update();
         processes = new PaymentProcessDrain(cases, engine, json);
@@ -153,13 +163,15 @@ class RepeatingPaymentFlowTest {
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
 
-    private static String due(int occurrence) {
+    private String due(int occurrence) {
+        plans.announced = occurrence;
         return "{\"specversion\":\"1.0\",\"id\":\"evt-" + occurrence + "\",\"type\":\"payments.standing-instruction.occurrence-due.v1\","
                 + "\"tenantid\":\"bank-a\",\"data\":{\"instructionId\":\"" + PLAN + "\",\"partyId\":\"C-1001\",\"occurrence\":" + occurrence + "}}";
     }
 
     /** What a crash after the claim leaves behind: the claim, older than the lease, and no payment. */
     private void diedAfterClaiming(int occurrence) {
+        plans.announced = occurrence;
         jdbc.sql("INSERT INTO prc_occurrence_start (tenant_id, instruction_id, occurrence, party_id, claimed_at)"
                 + " VALUES ('bank-a', ?, ?, 'C-1001', now() - interval '10 minutes')").params(PLAN, occurrence).update();
     }
@@ -221,19 +233,33 @@ class RepeatingPaymentFlowTest {
         assertThat(paymentOf(5)).isNull();
     }
 
-    /** Proof only: with somebody signed in the process starts, so what payments answers to the order can be seen. */
+    /** The bank closed the account since: no case, no process, reported once, and nothing is left to try for ever. */
     @Test
-    void withSomebodySignedInTheSecondPaymentIsSent() {
-        var jwt = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("t").header("alg", "none").claim("tenant_id", "bank-a")
-                .claim("sub", "test").claim("customer_id", "C-1001").build();
-        SecurityContextHolder.getContext().setAuthentication(
-                new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(jwt,
-                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"))));
-        try {
-            assertThat(starter.handleMessage(due(7))).isEqualTo(OccurrenceStarter.Result.STARTED);
-        } finally {
-            SecurityContextHolder.clearContext();
-        }
-        isPaidOnce(7);
+    void aStartTheBankRefusesIsReportedAsMissedAndLeavesNothingBehind() {
+        plans.debtor = "100-999999-9";
+        assertThat(starter.handleMessage(due(8))).isEqualTo(OccurrenceStarter.Result.SKIPPED);
+        assertThat(plans.missed).containsExactly("8:ACCOUNT_NOT_OWNED");
+        assertThat(paymentOf(8)).isEqualTo("-");
+        assertThat(starts.unstarted()).isEmpty();
+        assertThat(downstream.calls).doesNotContain("createOrder");
+    }
+
+    /** The engine cannot start the process: the case is rolled back with it, the occurrence counts as not started, and the sweep pays it. */
+    @Test
+    void aStartThatFailsLeavesNoCaseAndIsCountedUntilTheSweepMakesIt() {
+        doThrow(new IllegalStateException("the engine is down")).doCallRealMethod().when(launcher).start(any(), any());
+        long before = caseCount();
+        assertThatThrownBy(() -> starter.handleMessage(due(9))).isInstanceOf(IllegalStateException.class);
+        assertThat(caseCount()).isEqualTo(before);
+        assertThat(paymentOf(9)).isNull();
+        assertThat(starts.unstarted()).containsEntry("bank-a", 1);
+        jdbc.sql("UPDATE prc_occurrence_start SET claimed_at = now() - interval '10 minutes'").update();
+        assertThat(starter.recover(10)).isEqualTo(1);
+        isPaidOnce(9);
+        assertThat(starts.unstarted()).isEmpty();
+    }
+
+    private long caseCount() {
+        return jdbc.sql("SELECT count(*) FROM prc_payment_case").query(Long.class).single();
     }
 }

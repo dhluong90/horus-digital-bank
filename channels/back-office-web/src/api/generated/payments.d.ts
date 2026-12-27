@@ -4481,10 +4481,23 @@ export interface components {
              * @description The day that payment runs, after the calendar moved it. Absent once the instruction is stopped or complete.
              */
             nextRun?: string;
+            lastDue?: components["schemas"]["LastDueOccurrence"];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /** @description The payment of the plan that was announced last, the only later one an order may still be made for. Only on the read of one instruction; absent while only the first payment has come, and after the customer skipped the next one. */
+        LastDueOccurrence: {
+            /** Format: int32 */
+            occurrence: number;
+            /**
+             * Format: date
+             * @description The plan's own date for it, after the calendar moved it. The order of this payment must name it as `requestedExecutionDate`.
+             */
+            executionDate: string;
+            /** @description False once the date is further back than the catch-up window. The payment is then reported as missed and not made. */
+            payable: boolean;
         };
         StandingInstructionList: {
             data: components["schemas"]["StandingInstruction"][];

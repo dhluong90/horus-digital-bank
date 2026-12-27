@@ -1,6 +1,7 @@
 package com.horus.bap.payments.application.port.in;
 
 import com.horus.bap.payments.domain.model.v2.StandingInstruction;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -12,6 +13,17 @@ import java.util.Optional;
 public interface StandingInstructionUseCase {
 
     StandingInstruction get(String tenantId, String instructionId, String partyId);
+
+    /**
+     * The payment of a plan announced last, the only later one an order may still be made for. {@code executionDate} is the plan's own date
+     * after the calendar moved it, and what that order must name. {@code payable} is false once it is later than the catch-up window: it
+     * is then reported as missed, never paid late.
+     */
+    record LastDue(int occurrence, LocalDate executionDate, boolean payable) {
+    }
+
+    /** Empty while only the first payment has come, and after the customer skipped the next one. */
+    Optional<LastDue> lastDue(StandingInstruction plan);
 
     List<StandingInstruction> list(String tenantId, String partyId, int limit);
 

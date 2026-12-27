@@ -384,6 +384,27 @@ class ScheduledPaymentsApiTest {
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
     }
 
+    /** #732: run 2 falls on Saturday 30 Jan and moves to Monday 1 Feb. The plan names that date, so the start can ask for it. */
+    @Test
+    void thePlanNamesTheDateOfThePaymentAnnouncedLastAndWhetherItCanStillBePaid() throws Exception {
+        String body = create(pmt(), "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString();
+        String sti = com.jayway.jsonpath.JsonPath.read(body, "$.schedule.standingInstructionId");
+        String plan = "/api/v1/standing-instructions/" + sti;
+        mvc.perform(get(plan).param("partyId", "C-1001").with(service())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.lastDue").doesNotExist());
+
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        mvc.perform(get(plan).param("partyId", "C-1001").with(service())).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.lastDue.occurrence").value(2)).andExpect(jsonPath("$.lastDue.executionDate").value("2027-02-01"))
+                .andExpect(jsonPath("$.lastDue.payable").value(true));
+        NOW.set(day("2027-02-04")); // three days late: the last day it is paid
+        mvc.perform(get(plan).param("partyId", "C-1001").with(service())).andExpect(jsonPath("$.lastDue.payable").value(true));
+        NOW.set(day("2027-02-05"));
+        mvc.perform(get(plan).param("partyId", "C-1001").with(service())).andExpect(jsonPath("$.lastDue.payable").value(false));
+    }
+
     @Test
     void theProcessLayerReportsAnAnnouncedOccurrenceItCouldNotStartOnceAndTheCustomerIsToldOnce() throws Exception {
         String body = create(pmt(), "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()).andReturn().getResponse()

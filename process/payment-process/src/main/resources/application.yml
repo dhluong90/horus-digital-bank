@@ -77,6 +77,8 @@ horus:
           ROLE_PAYMENT_CHANNEL: [processes:start, processes:read]
           ROLE_PAYMENT_OPS: [processes:read, processes:incident:manage]
           ROLE_PAYMENT_CORRELATOR: [processes:message:correlate]
+          # A later payment of a repeating plan starts on its day with nobody signed in (#732). Only the service itself takes this role.
+          ROLE_PAYMENT_PLAN_START: [processes:start]
     rules:
       security:
         role-permissions:

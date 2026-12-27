@@ -25,11 +25,11 @@ public class RestStandingInstructions implements StandingInstructions {
     }
 
     record InstructionReply(String instructionId, String partyId, String paymentType, String status, DebtorReply debtorAccount,
-                            HttpSupport.MoneyDto amount, Map<String, Object> creditor, String remittance) {
+                            HttpSupport.MoneyDto amount, Map<String, Object> creditor, String remittance, LastDue lastDue) {
         Instruction toInstruction() {
             Money money = amount == null ? null : amount.toMoney();
             return new Instruction(instructionId, partyId, paymentType, status, debtorAccount == null ? null : debtorAccount.accountId(),
-                    money, creditor == null ? Map.of() : creditor, remittance);
+                    money, creditor == null ? Map.of() : creditor, remittance, lastDue);
         }
     }
 
