@@ -48,8 +48,15 @@ export async function startSignIn(cfg: AppConfig): Promise<void> {
   location.assign(url.toString());
 }
 
+/** Everything this app keeps in the tab about a sign-in; gone at sign-out, expiry and a 401. */
+export function forgetSignIn(): void {
+  for (const k of [VERIFIER_KEY, STATE_KEY, RETURN_KEY, RETURNING_KEY]) sessionStorage.removeItem(k);
+}
+
 export interface TokenResult {
   accessToken: string;
+  /** Kept in memory for the sign-out address only; Keycloak ends the person's session on it without asking. */
+  idToken?: string;
   /** The screen the person was on before Keycloak, so a reload or a lapsed session lands back there. */
   returnTo: string;
 }
@@ -70,15 +77,15 @@ export async function finishSignIn(cfg: AppConfig, search: string, fetcher: type
     body: new URLSearchParams({ grant_type: 'authorization_code', client_id: cfg.clientId, code, redirect_uri: redirectUri(), code_verifier: verifier }),
   });
   if (!res.ok) throw new Error(`Sign-in was refused (${res.status}).`);
-  const body = (await res.json()) as { access_token?: string };
+  const body = (await res.json()) as { access_token?: string; id_token?: string };
   if (!body.access_token) throw new Error('Keycloak sent no access token.');
   const returnTo = sessionStorage.getItem(RETURN_KEY) ?? '/';
   sessionStorage.removeItem(RETURN_KEY);
-  return { accessToken: body.access_token, returnTo: returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/' };
+  return { accessToken: body.access_token, ...(body.id_token ? { idToken: body.id_token } : {}), returnTo: returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/' };
 }
 
-export function signOutUrl(cfg: AppConfig): string {
+export function signOutUrl(cfg: AppConfig, idToken?: string): string {
   const url = new URL(endpoint(cfg, 'logout'));
-  url.search = new URLSearchParams({ client_id: cfg.clientId, post_logout_redirect_uri: redirectUri() }).toString();
+  url.search = new URLSearchParams({ client_id: cfg.clientId, post_logout_redirect_uri: redirectUri(), ...(idToken ? { id_token_hint: idToken } : {}) }).toString();
   return url.toString();
 }

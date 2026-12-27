@@ -67,6 +67,7 @@ export const en = {
   'signin.button': 'Sign in with staff account',
   'signin.note': 'One sign-in. Every action is kept in one audit trail.',
   'signin.expired': 'Your session ended. Sign in again.',
+  'signin.ended': 'You signed out in another tab, or someone else signed in there. Sign in again.',
 
   // four eyes
   'fe.title': 'Two people are needed',

@@ -475,7 +475,7 @@ createServer(async (req, res) => {
       sessions.delete(f.get('code'));
       const verifier = f.get('code_verifier') ?? '';
       if (!s || createHash('sha256').update(verifier).digest('base64url') !== s.challenge) return json(res, 400, { error: 'invalid_grant' });
-      return json(res, 200, { access_token: tokenFor(USERS[s.user]), token_type: 'Bearer', expires_in: 3600 });
+      return json(res, 200, { access_token: tokenFor(USERS[s.user]), id_token: `idtoken-${s.user}`, token_type: 'Bearer', expires_in: 3600 });
     }
     if (url.pathname === `${RE}/logout`) {
       res.writeHead(302, { Location: url.searchParams.get('post_logout_redirect_uri') ?? '/', 'Set-Cookie': 'kc_user=; Path=/; Max-Age=0' });
