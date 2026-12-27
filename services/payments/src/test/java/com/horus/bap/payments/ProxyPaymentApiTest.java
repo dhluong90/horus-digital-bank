@@ -217,9 +217,12 @@ class ProxyPaymentApiTest {
         // The read is on the audit trail as a payee read, not a name read, and the unknown lookup is there too with found false; never the value.
         var reader = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payment-process")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
         mvc.perform(get("/api/v1/proxy-lookups/pxl_unknown/payee").with(reader)).andExpect(status().isNotFound());
-        var rows = jdbc.sql("SELECT kind, found, caller FROM pay_registered_name_read_audit WHERE lookup_id IN (:l, 'pxl_unknown') AND kind = 'PAYEE' ORDER BY found")
+        var rows = jdbc.sql("SELECT kind, found, caller FROM pay_registered_name_read_audit WHERE tenant_id = 'bank-a' AND lookup_id IN (:l, 'pxl_unknown') AND kind = 'PAYEE' ORDER BY found")
                 .param("l", id).query().listOfRows();
         assertThat(rows).extracting(r -> r.get("found")).containsExactly(false, true);
+        // The refused read as another tenant is on its own trail: one row, not found.
+        assertThat(jdbc.sql("SELECT found FROM pay_registered_name_read_audit WHERE tenant_id = 'bank-b' AND lookup_id = :l AND kind = 'PAYEE'")
+                .param("l", id).query(Boolean.class).list()).containsExactly(false);
         assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit WHERE lookup_id = :l AND kind = 'REGISTERED_NAME'").param("l", id)
                 .query(Long.class).single()).isZero();
         assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit x WHERE x::text LIKE :v").param("v", "%" + MOBILE + "%")
