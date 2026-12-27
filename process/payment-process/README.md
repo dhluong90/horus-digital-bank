@@ -57,7 +57,9 @@ After the limit is reserved, `payment-order` asks the `pay-step-up` rule set whe
 
 - The time starts when the customer is asked, right after the release, and is kept in `prc_step_up_requirement.confirm_by`. Asking again never moves it, and a token that comes later is refused with `409 PAYMENT_NOT_PENDING`.
 - The wait always ends `STEP_UP_SEND_MARGIN` before the accepted rate does. If the rate already ended, the customer is not asked and the payment ends unsent.
-- Before asking and again before sending, `pay-last-check-v1` reads the customer record, the bank's stops, the name check, the rate and the limits again, and runs `pay-limits` with its present figures. A stop gives the limit back and rejects the order. An answer that cannot be read is asked for again; nothing is sent without it.
+- Before asking and again before sending, `pay-last-check-v1` reads the customer record, the bank's stops, the name check, the rate and the limits again, and runs `pay-limits` with its present figures. A stop gives the limit back and rejects the order.
+- A check that cannot be read, or a customer record with a missing or unknown `status`, `kycState` or `restricted`, is tried 3 times, the first time again after 10 seconds. Then the step waits as an incident until an operator retries it. Nothing is sent, the limit stays reserved, and the retry reads everything again.
+- A payment that no longer holds its part of the limit goes to repair: `payments` answers `409 PAYMENT_STATE_CONFLICT` to the check. Nothing is sent.
 - The limits count what was reserved up to and including this payment, on the day of its reservation. So a payment that fitted when it was made is stopped only when a limit was lowered, and one confirmed after midnight still counts on the day it was reserved.
 - With the new-device cooling-off on, the device that started the payment may confirm it; another one only when its cooling-off is over (`409 DEVICE_NOT_ALLOWED_YET`). The device comes from the token, or from `X-Device-Id` of a service that acts for the customer.
 - A payment parked in repair keeps its reservation until an operator ends it.
@@ -66,8 +68,8 @@ After the limit is reserved, `payment-order` asks the `pay-step-up` rule set whe
 **Installing #716.** In this order:
 
 1. `payments`, every replica. It answers the check before sending.
-2. `payments-bff`, every replica. It names the device that confirms; with the cooling-off on, `payment-process` refuses a confirmation without one.
-3. `payment-process`: stop the old replicas before the new ones start, so that no old replica runs a step of the new definition.
+2. `payments-bff`, every replica. It passes on the device that confirms; an older `payment-process` ignores it.
+3. `payment-process`: stop the old replicas before the new ones start, so that no old replica runs a step of the new definition. In the other order, with the cooling-off on, every confirmation is refused until `payments-bff` is updated.
 
 A payment that was held or waiting before the update finishes on its earlier definition: five minutes to confirm, and no message that it waits.
 - `payments` keeps the limit reservation on the order while it waits, however long that is, and gives it back at every end.
@@ -102,7 +104,7 @@ After a customer's device is bound, a payment to a new payee, or one that takes 
 - **Keep the flag OFF outside the demo.** `NEW_DEVICE_COOLING_OFF_ENABLED=false` is the default, and the value printed by `--emit-env` must not be applied to a real bank until three things ship: (a) the Keycloak `device_id` mapper on the exchanged token, with an exchanged-token test and a per-tenant, per-party device ownership check in iam (Phát and Tín); (b) cooling-off checks for adding a payee, raising limits and disabling alerts (D-104).
 - `SCREENING_OWN_ACCOUNT_PAYMENT_TYPES` (default `OWN_TRANSFER,INTERNAL_TRANSFER`): payment types that may be exempt.
 - `SCREENING_OWN_ACCOUNT_PRODUCTS` (default `EVERYDAY,SAVINGS`): product codes whose own-account moves are exempt from name screening (D-110). The exemption also needs both accounts active and unrestricted, one OWNER with a SINGLE mandate on each, the customer active and unrestricted, and no other-bank code; otherwise the creditor is screened. Empty turns the exemption off.
-- If the flag is on and the realm has no mapper, the check fails closed: the token has no `device_id`, so the device counts as bound now and the customer is held in cooling-off for the whole period. Nothing is paid by mistake, but every payment to a new payee or above the total is refused.
+- If the flag is on and the realm has no mapper, the check fails closed: the token has no `device_id`, so the device counts as bound now and the customer is held in cooling-off for the whole period. Nothing is paid by mistake, but every payment to a new payee or above the total is refused, and **no payment at all can be confirmed** (`409 DEVICE_NOT_ALLOWED_YET`, #716): two devices without a name do not count as the same one. So the flag stays off until the token carries the claim.
 
 ## Scam scoring and the call-back hold (#304)
 
