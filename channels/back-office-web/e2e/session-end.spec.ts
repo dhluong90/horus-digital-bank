@@ -290,6 +290,25 @@ test('a computer that slept: only Date moved on, and the session still ends when
   await noOperatorData(page);
 });
 
+test('a sign-in after a sign-out that stalled works at the first try', async ({ page }) => {
+  await signInAs(page, 'aisha', '/blocks');
+  // The sign-out address answers "no content": the browser stays on the page and the sign-out is never finished.
+  await page.route('**/protocol/openid-connect/logout*', (r) => r.fulfill({ status: 204 }));
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByTestId('signin')).toBeVisible();
+  await page.getByTestId('signin').click();
+  await page.locator('a[data-user="daniel"]').click();
+  await expect(page.getByTestId('who-name')).toHaveText('Daniel Koh');
+});
+
+test('a computer that slept: the page empties by itself, without a focus event or the timer', async ({ page }) => {
+  await signInAs(page, 'aisha', '/blocks');
+  await expect(page.getByTestId('block-row')).toHaveCount(3);
+  await page.clock.setFixedTime(Date.now() + 2 * 3_600_000);
+  await expect(page.getByTestId('signin-message')).toHaveText('Your session has ended. Sign in again.', { timeout: 15_000 });
+  await noOperatorData(page);
+});
+
 test.afterAll(async () => {
   await fetch(`${MOCK}/__reset`);
 });
