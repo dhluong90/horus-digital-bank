@@ -58,7 +58,7 @@ public interface RecallUseCase {
 
     Optional<Recall> latestForPayment(String tenantId, String partyId, String paymentId);
 
-    /** What an operator reads about the payment of a case (#683, D-152): the payee's name is masked. */
+    /** What an operator reads about the payment of a case (#683, D-152): the payee's name is masked, or null when the payment keeps none. */
     record PaymentFacts(com.horus.bap.commons.money.Money amount, String payeeMasked, String paymentType, Instant paidAt) {
     }
 

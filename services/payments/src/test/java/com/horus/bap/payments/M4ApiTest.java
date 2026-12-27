@@ -396,6 +396,69 @@ class M4ApiTest {
                 .andExpect(jsonPath("$.amount.currency").value("SGD")).andExpect(jsonPath("$.paidAt").value("2026-10-02T03:04:05Z"));
     }
 
+    /** As the payment process does it: the name is typed with the account number, and the validation brings no name. */
+    @Test
+    void aPaymentToAnAccountNumberShowsTheTypedPayeeMaskedInTheQueueAndTheCase() throws Exception {
+        mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", "c1").contentType(MediaType.APPLICATION_JSON)
+                .content(ownTransfer().replace("\"accountNumber\":\"0123456789\"", "\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"")))
+                .andExpect(status().isCreated());
+        call(":validate", "v1", "{}").andExpect(status().isOk());
+        jdbc.sql("UPDATE pay_order SET status = 'SETTLED', settled_at = now()").update();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order WHERE creditor_display_name IS NULL").query(Integer.class).single()).isEqualTo(1);
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+
+        assertPayee("Lim M*** L***");
+        decide("reject", "x1", "op-mai", "{\"reason\":\"no\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.creditorNameMasked").value("Lim M*** L***"));
+    }
+
+    /** The case is stored first and the payment shapes follow, so this is also how a case stored earlier reads. */
+    @Test
+    void everyKindOfPaymentShowsItsPayeeMaskedAndAPaymentWithoutANameStillShowsItsAmount() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        jdbc.sql("DELETE FROM pay_proxy_lookup WHERE lookup_id LIKE 'pxl_m4_%'").update();
+        lookup(TENANT, "pxl_m4_paynow", "BEN L*M", null);
+        lookup(TENANT, "pxl_m4_qr", null, "Kopi House Pte");
+        lookup("bank-b", "pxl_m4_other", "Someone Else", null);
+
+        creditor("{\"kind\":\"PROXY\",\"method\":\"PAYNOW_MOBILE\",\"value\":\"+6591234567\",\"proxyLookupId\":\"pxl_m4_paynow\"}");
+        assertPayee("BEN L***");
+        creditor("{\"kind\":\"PROXY\",\"method\":\"SGQR\",\"proxyLookupId\":\"pxl_m4_qr\"}");
+        assertPayee("Kopi H*** P***");
+        creditor("{\"kind\":\"OVERSEAS\",\"country\":\"US\",\"beneficiary\":{\"name\":\"J*** R**\"}}");
+        assertPayee("J*** R***");
+        for (String none : List.of("{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\"}", "{\"kind\":\"ACCOUNT\",\"name\":\" \"}",
+                "{\"kind\":\"PROXY\",\"proxyLookupId\":\"pxl_m4_other\"}")) { // the last one is another tenant's lookup
+            creditor(none);
+            assertPayee(null);
+        }
+    }
+
+    private void creditor(String shape) {
+        jdbc.sql("UPDATE pay_order SET creditor_display_name = NULL, creditor = CAST(? AS jsonb)").param(shape).update();
+    }
+
+    private void lookup(String tenant, String id, String masked, String merchant) {
+        jdbc.sql("INSERT INTO pay_proxy_lookup (tenant_id, lookup_id, party_id, proxy_type, proxy_value, payee_name_masked, qr_merchant_name, status, "
+                + "expires_at, created_at) VALUES (?, ?, 'C-1001', 'MOBILE', '+6591234567', ?, ?, 'CONFIRMED', now(), now())")
+                .params(tenant, id, masked, merchant).update();
+    }
+
+    /** The queue and the case both show the amount and this payee; null: no name at all. */
+    private void assertPayee(String masked) throws Exception {
+        for (String url : List.of("/api/v1/payment-recalls/queue?status=REQUESTED", "/api/v1/payment-recalls/" + recallId() + "/case")) {
+            String c = url.contains("queue") ? "$.data[0]" : "$";
+            var answer = mvc.perform(get(url).with(operator("op-mai"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                    .andExpect(jsonPath(c + ".amount.amountMinor").value(25000));
+            if (masked == null) {
+                answer.andExpect(jsonPath(c + ".creditorNameMasked").doesNotExist());
+            } else {
+                answer.andExpect(jsonPath(c + ".creditorNameMasked").value(masked));
+            }
+        }
+    }
+
     @Test
     void aMakerOrACheckerAnswersARecallAndAViewerDoesNot() throws Exception {
         settled();

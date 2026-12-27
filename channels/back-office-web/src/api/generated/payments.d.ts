@@ -3212,7 +3212,7 @@ export interface components {
             /** @description The amount of the payment. */
             amount?: components["schemas"]["Money"];
             /**
-             * @description The payee's name, masked for display.
+             * @description The payee's name, masked for display. Left out when the payment has no payee name.
              * @example Tan W*** M***
              */
             creditorNameMasked?: string;
