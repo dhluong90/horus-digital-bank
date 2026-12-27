@@ -75,12 +75,19 @@ pace() {
   if (( n >= 9 )); then sleep $(( start + 62 - now )); start="$(date +%s)"; n=0; fi
   echo "$start $((n + 1))" > "$pace_file"
 }
+note_http() { # the answer in one line, once while it stays the same
+  [[ -n "${HTTP_FACTS:-}" ]] || return 0
+  local a u="" l; for a in "$@"; do [[ "$a" == http* ]] && u="${a%%\?*}"; done
+  l="$([[ "$1" == 1 ]] && echo POST || echo GET) /${u#*://*/} $http $(jq -c '{paymentId,status,reasonCode,scheduledFor,code} | with_entries(select(.value != null))' 2>/dev/null <<<"$body")"
+  [[ "$(tail -1 "$HTTP_FACTS" 2>/dev/null | cut -d' ' -f2-)" == "$l" ]] || echo "$(TZ=Asia/Singapore date +%T) $l" >>"$HTTP_FACTS"
+}
 call() { # curl args -> body; sets $http
   local out i a post=0
   for a in "$@"; do [[ "$a" == -d || "$a" == POST ]] && post=1; done
   for i in 1 2 3 4 5; do
     (( post )) && [[ -z "${nopace:-}" ]] && pace
     out="$(curl -sS -w '\n%{http_code}' "$@")"; http="${out##*$'\n'}"; body="${out%$'\n'*}"
+    note_http "$post" "$@"
     [[ "$http" == 429 ]] || break
     sleep $((20 + i * 10))   # backoff: 30, 40, 50, 60, 70 seconds (the edge asks for about 31)
   done
