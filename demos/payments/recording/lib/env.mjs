@@ -33,6 +33,12 @@ export const url = {
 export const build = () => execFileSync(resolve(kit, 'build-id.sh'), { encoding: 'utf8' }).trim();
 /** @param {number} ms */
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Runs a step of the kit that has no picture. @param {string} script @param {string[]} args @returns {Promise<void>} */
+export const runStep = (script, ...args) => new Promise((ok, no) => {
+  const p = spawn(resolve(kit, script), args, { cwd: repo, stdio: 'inherit' });
+  p.on('error', no);
+  p.on('exit', (code) => (code === 0 ? ok() : no(new Error(`${script} ended with ${code}`))));
+});
 /** Runs a check script during a scene and keeps its log for the check pages, as run-all.sh does. @param {string} log @param {string} script @returns {Promise<void>} */
 export const runScript = (log, script) => new Promise((ok, no) => {
   const p = spawn(resolve(kit, 'capture.sh'), [log, script], { cwd: repo, stdio: 'inherit' });

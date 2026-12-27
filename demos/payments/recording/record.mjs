@@ -1,6 +1,6 @@
 // @ts-check
 // Records UI scenes as frames with their captions. Usage:
-//   node record.mjs --run R1 [--group after-m5] [--scene paynow]     on the real stack
+//   node record.mjs --run R6 [--group lock] [--scene paynow]     on the real stack
 //   node record.mjs --mock [--scene paynow]                          dry run on the mock servers of the channels
 import { spawn } from 'node:child_process';
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { scenes } from './plan.mjs';
 const { values: o } = parseArgs({ options: { run: { type: 'string' }, group: { type: 'string' }, scene: { type: 'string', multiple: true }, mock: { type: 'boolean', default: false } } });
 const mock = o.mock === true;
 const picked = scenes.filter((s) => (o.scene ? o.scene.includes(s.id) : (!o.run || s.run === o.run) && (!o.group || s.group === o.group)));
-if (picked.length === 0 || (!mock && !o.run && !o.scene)) { console.error('Nothing to record. Give --run R1 (R1b, R2, R3, R4), --scene <id>, or --mock.'); process.exit(2); }
+if (picked.length === 0 || (!mock && !o.run && !o.scene)) { console.error('Nothing to record. Give --run R1 (to R11), --scene <id>, or --mock.'); process.exit(2); }
 
 /** @type {import('node:child_process').ChildProcess[]} */
 const servers = [];

@@ -18,7 +18,7 @@ export function realLog(name) {
   if (meta.exit !== 0) throw new Error(`${name} ended with exit code ${meta.exit}`);
   return { checks: passed(readFileSync(at, 'utf8')), build: meta.build };
 }
-const FILES = { 'step-up': 'tools/demo-step-up.sh', m0: 'tools/demo-m0.sh', m2: 'tools/demo-m2.sh', m3: 'tools/demo-m3.sh', m4: 'tools/demo-m4.sh', m5: 'tools/demo-m5.sh', m6: 'tools/demo-m6.sh', 'money-lock': 'tools/demo-money-lock.sh', scenes: 'tools/demo-payments.sh', 'at-22': 'demos/payments/recording/at-22.sh' };
+const FILES = { 'step-up': 'tools/demo-step-up.sh', m0: 'tools/demo-m0.sh', m2: 'tools/demo-m2.sh', m3: 'tools/demo-m3.sh', m4: 'tools/demo-m4.sh', m5: 'tools/demo-m5.sh', m6: 'tools/demo-m6.sh', 'money-lock': 'tools/demo-money-lock.sh', scenes: 'tools/demo-payments.sh', 'config-change': 'tools/demo-payments.sh', 'at-22': 'demos/payments/recording/at-22.sh' };
 /** For the draft only: the check labels as they stand in the script itself, so a renamed check is found before the recording. @param {string} name */
 export function labels(name) {
   const src = readFileSync(resolve(repo, FILES[/** @type {keyof typeof FILES} */ (name)]), 'utf8');

@@ -27,6 +27,9 @@ export const stripPage = (s) => page(`<div class="s"><div><div class="w">${esc(s
   `body{width:${VIEW.width}px;height:${STRIP}px;overflow:hidden}.s{height:${STRIP}px;border-top:1px solid ${C.line};padding:0 40px;display:flex;justify-content:space-between;align-items:center;gap:40px}
 .w{font-size:16px;font-weight:600;color:${C.green};line-height:1.4}.t{font-size:27px;font-weight:600;word-spacing:.04em;line-height:1.4;white-space:nowrap}.i{font-size:16px;line-height:1.5;color:${C.quiet};text-align:right;white-space:nowrap;font-weight:500}.i b{color:${C.amber}}`);
 
+/** The picture of a wait that was cut out. @param {string} text */
+export const gapPage = (text) => page(`<div class="leaf"></div><div class="leaf b"></div><main><h1>${esc(text)}</h1></main>`, cardCss);
+
 /** `shown` lines are visible, the others keep their place. @param {{ title: string, command: string, lines: { text: string, evidence?: string }[], shown: number, checks: string }} t */
 export const checksPage = (t) => page(`<main><h1>${esc(t.title)}</h1><div class="c"><i>$</i> ${esc(t.command)}</div><ul>${t.lines.map((l, i) => `<li class="${i < t.shown ? '' : 'off'}"><svg viewBox="0 0 24 24"><path d="M4.5 12.5l5 5L19.5 7"/></svg><div>${esc(l.text)}</div></li>`).join('')}</ul></main><footer class="${t.shown >= t.lines.length ? '' : 'off'}">${esc(t.checks)}</footer>`,
   `body{width:${VIEW.width}px;height:${VIEW.height}px;background:${C.ground};position:relative;overflow:hidden}main{padding:76px 150px 0}
@@ -54,6 +57,6 @@ export class Printer {
     if (!ready) throw new Error('the typeface Plus Jakarta Sans did not load: the cards need the internet');
     const spill = await p.evaluate(() => { const t = document.querySelector('.t, main'); const i = document.querySelector('.i, .ids, footer'); if (!t || !i) return false; const a = t.getBoundingClientRect(); const b = i.getBoundingClientRect(); return t.matches('.t') ? a.right + 20 > b.left : [...document.querySelectorAll('main > *, li')].some((e) => e.getBoundingClientRect().bottom > b.top - 10); });
     if (spill) throw new Error(`text does not fit on ${file}`);
-    await p.screenshot({ path: file });
+    await p.screenshot({ path: file, ...(file.endsWith('.jpg') ? { quality: 92 } : {}) });
   }
 }

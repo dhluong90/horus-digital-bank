@@ -14,18 +14,29 @@ Needs what `make demo-up` needs, plus `ffmpeg` and the internet (for the typefac
 
 | Run | What it records |
 |---|---|
-| R1 | Payments in the app, repair and trace, bills, a bill over the bank's limit, "Pay Anyone" switched off and on, a held payment, trying again after a wait |
-| R1b | Approvals that run out, the family allowance type, direct debit, the bank's limit, the customer's own limit |
-| R2 | Money Lock, then a customer whose payments are paused |
-| R3 | `tools/demo-m2.sh` on its own stack, then the limits by channel |
-| R4 | The hub's faults, a rule change, bills, scheduled payments, recall, matching, one payment abroad from quote to arrival. That scene is last: it runs `demo-m6.sh`, which moves the clock of the hub two days |
+| R1 | Own accounts, another bank, a new payee, the repeat warning, PayNow |
+| R2 | A shop QR, money by PayNow, a large payment, repair and trace, a bill and a bill over the bank's limit, a payment held for a call, trying again after a wait |
+| R3 | "Pay Anyone" switched off and on, direct debit, the bank's limit, the customer's own limit |
+| R4 | Approvals that run out, moves between own accounts (scripts only) |
+| R5 | The family allowance type (script only) |
+| R6 | Money Lock, then a customer whose payments are paused |
+| R7 | `tools/demo-m2.sh` on its own stack, then the limits by channel |
+| R8 | The hub's faults, money received, returned money |
+| R9 | A rule change, bills, recall, matching |
+| R10 | Scheduled payments |
+| R11 | A PayNow payment that is held, let go by the bank, confirmed from Home and sent once. Then one payment abroad from quote to arrival, which runs `demo-m6.sh` and moves the clock of the hub two days |
 
-If a scene fails, the run stops and leaves a screenshot in `raw/real`. Fix the cause and repeat that run from its own reset, for example `run-all.sh R1b`, then `run-all.sh assemble`. Do not repeat a single scene on a used stack: the bank warns about repeated payments and the balances differ. Optional scenes are skipped when they fail. All clips must come from the same product, or the assembly stops. A commit that changes only `demos/` does not count, so a fix to a scene needs only its own run again.
+The stacks run with the settings of `profiles/bank-a` for the checks of a payment, and `run-all.sh` stops if the running service does not have them. Every payment to someone who is not a saved payee then asks for the code, and a customer's sixth payment to a new payee within 24 hours is held for a call. That is why there are eleven short runs: none has more than five before a payment that must go through. Count again before you move a scene.
+
+R11 needs the payee of the held payment in `PAYNOW_CHECK_SAME`, as `number|full name|masked name|bank`. Do not write the value into this repository or a log. The wait of about five minutes is cut, and a plain page says how long it was.
+
+If a scene fails, the run stops and leaves a screenshot in `raw/real`. Fix the cause and repeat that run from its own reset, for example `run-all.sh R3`, then `run-all.sh assemble`. Do not repeat a single scene on a used stack: the bank warns about repeated payments and the balances differ. Optional scenes are skipped when they fail. All clips must come from the same product, or the assembly stops. A commit that changes only `demos/` does not count, so a fix to a scene needs only its own run again.
 
 ## Check on the first real run
 
-`plan.mjs` marks four scenes with `check`:
+`plan.mjs` marks five scenes with `check`:
 
+- `held-then-sent` needs #716, #701, #698 and the check of PayNow payments (#717). Read the words on screen while the payment is held.
 - `type-switch` needs #652. Satish starts his payment before the stop, because after it the Pay page no longer offers the type.
 - `overseas` keeps the tracking page open while `demo-m6.sh` moves the clock. The page reads the steps again when the customer comes back to it, and the kit sends that signal of the browser.
 - `bill-cap` shows the refusal of a bill over the bank's limit.
@@ -57,7 +68,7 @@ node demos/payments/recording/assemble.mjs --draft --card 2
 | `plan.mjs` | The order of the video, the scenes per run, the check pages |
 | `customer.mjs`, `backoffice.mjs` | The scenes and their captions |
 | `run-all.sh`, `capture.sh`, `build-id.sh` | The order of the stacks, the scripts and the waits, and the mark of the product a clip comes from |
-| `at-22.sh`, `block-customer.sh` | Two steps of SCRIPT.md that have no script of their own |
+| `at-22.sh`, `block-customer.sh`, `held-payment.sh`, `faults.sh` | Steps of SCRIPT.md that have no script of their own |
 | `record.mjs`, `assemble.mjs`, `lib/` | Recording, cards, captions, one H.264 file of 40 MB or less |
 
 To add a verdict line to the cards, write `verdicts.json`, for example `{ "1": "Accepted" }`, and run `run-all.sh assemble`.

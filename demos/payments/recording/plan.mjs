@@ -3,36 +3,43 @@
 import * as c from './customer.mjs';
 import * as b from './backoffice.mjs';
 
-/** @typedef {{ id: string, run: 'R1' | 'R1b' | 'R2' | 'R3' | 'R4', ids: string, play: (s: import('./lib/stage.mjs').Stage) => Promise<void>, optional?: boolean, check?: string, group?: string }} Scene */
-/** UI scenes in recording order. `group` lets run-all.sh record a few scenes between two scripts. @type {Scene[]} */
+/** @typedef {{ id: string, run: string, ids: string, play: (s: import('./lib/stage.mjs').Stage) => Promise<void>, optional?: boolean, check?: string, group?: string }} Scene */
+/**
+ * UI scenes in recording order. Each run starts on its own fresh stack. `group` lets run-all.sh record a few scenes between two scripts.
+ * With the bank's own settings a sixth payment of one customer to a new payee within 24 hours is held for a call. So no run has more than
+ * five before a payment that must go through; moves between a customer's own accounts and payments that wait for a date do not count there.
+ * The number after a scene is how many payments of Satish it makes.
+ * @type {Scene[]}
+ */
 export const scenes = [
   { id: 'own-transfer', run: 'R1', ids: 'AT-01', play: c.ownTransfer },
-  { id: 'another-bank', run: 'R1', ids: 'AT-02', play: c.anotherBank },
-  { id: 'paynow', run: 'R1', ids: 'AT-03', play: c.payNow },
-  { id: 'shop-qr', run: 'R1', ids: 'AT-04', play: c.shopQr },
-  { id: 'new-payee', run: 'R1', ids: 'AT-05', play: c.newPayee },
-  { id: 'repeat-warning', run: 'R1', ids: 'AT-10', play: c.repeatWarning, optional: true },
-  { id: 'receive-paynow', run: 'R1', ids: 'AT-06', play: c.receivePayNow },
-  { id: 'large-payment', run: 'R1', ids: 'AT-09', play: c.largePayment },
-  { id: 'repair', run: 'R1', ids: 'AT-19', play: b.repair },
-  { id: 'trace', run: 'R1', ids: 'AT-20', play: b.trace },
-  { id: 'pay-bill', run: 'R1', ids: 'AT-13', play: c.payBill },
-  { id: 'bill-cap', run: 'R1', ids: 'AT-13', play: b.billCap, check: 'the words of the refusal, on a build with #646' },
-  { id: 'type-switch', run: 'R1', ids: 'AT-11', play: b.payAnyoneSwitch, check: 'needs #652 in the product: the refusal of the open payment, and the Pay page without the type' },
-  { id: 'held-payment', run: 'R1', ids: 'AT-10', play: c.heldPayment, optional: true },
-  { id: 'try-again', run: 'R1', ids: 'AT-16', play: c.tryAgain, check: 'the refusal and the countdown come from the real edge' },
-  { id: 'direct-debit', run: 'R1b', ids: 'AT-15', play: c.directDebit },
-  { id: 'bank-cap', run: 'R1b', ids: 'AT-07', play: b.bankCap },
-  { id: 'own-limit', run: 'R1b', ids: 'AT-08', play: c.ownLimit },
-  { id: 'money-lock', run: 'R2', ids: 'AT-12', play: c.moneyLock, group: 'lock' },
-  { id: 'paused-customer', run: 'R2', ids: 'AT-11', play: c.pausedCustomer, group: 'block' },
-  { id: 'caps-by-channel', run: 'R3', ids: 'AT-07', play: b.capsByChannel },
-  { id: 'money-received', run: 'R4', ids: 'AT-18', play: c.moneyReceived, group: 'after-scenes' },
-  { id: 'returned-money', run: 'R4', ids: 'AT-24, AT-26', play: c.returnedMoney, group: 'after-scenes' },
-  { id: 'match', run: 'R4', ids: 'AT-20', play: b.match, group: 'after-m5' },
-  { id: 'schedule', run: 'R4', ids: 'AT-14', play: c.schedule, optional: true, group: 'after-m5' },
-  { id: 'recall-request', run: 'R4', ids: 'AT-17', play: c.recallRequest, optional: true, group: 'after-m5' },
-  { id: 'overseas', run: 'R4', ids: 'AT-21', play: c.overseas, group: 'last', check: 'the words of the tracking, and that demo-m6 passed while its page was open' },
+  { id: 'another-bank', run: 'R1', ids: 'AT-02', play: c.anotherBank }, // 1
+  { id: 'new-payee', run: 'R1', ids: 'AT-05', play: c.newPayee }, // 2; the second needs no code, which holds for the first five only
+  { id: 'repeat-warning', run: 'R1', ids: 'AT-10', play: c.repeatWarning, optional: true }, // 1
+  { id: 'paynow', run: 'R1', ids: 'AT-03', play: c.payNow }, // 1
+  { id: 'shop-qr', run: 'R2', ids: 'AT-04', play: c.shopQr }, // 1
+  { id: 'receive-paynow', run: 'R2', ids: 'AT-06', play: c.receivePayNow }, // 0, Rohan pays
+  { id: 'large-payment', run: 'R2', ids: 'AT-09', play: c.largePayment }, // 1
+  { id: 'repair', run: 'R2', ids: 'AT-19', play: b.repair },
+  { id: 'trace', run: 'R2', ids: 'AT-20', play: b.trace },
+  { id: 'pay-bill', run: 'R2', ids: 'AT-13', play: c.payBill }, // 1
+  { id: 'bill-cap', run: 'R2', ids: 'AT-13', play: b.billCap, check: 'the words of the refusal' }, // 1
+  { id: 'held-payment', run: 'R2', ids: 'AT-10', play: c.heldPayment, optional: true }, // 1
+  { id: 'try-again', run: 'R2', ids: 'AT-16', play: c.tryAgain, check: 'the refusal and the countdown come from the real edge' },
+  { id: 'type-switch', run: 'R3', ids: 'AT-11', play: b.payAnyoneSwitch, check: 'the refusal of the open payment, and the Pay page without the type' }, // 2
+  { id: 'direct-debit', run: 'R3', ids: 'AT-15', play: c.directDebit },
+  { id: 'bank-cap', run: 'R3', ids: 'AT-07', play: b.bankCap }, // 2
+  { id: 'own-limit', run: 'R3', ids: 'AT-08', play: c.ownLimit }, // 1
+  { id: 'money-lock', run: 'R6', ids: 'AT-12', play: c.moneyLock, group: 'lock' },
+  { id: 'paused-customer', run: 'R6', ids: 'AT-11', play: c.pausedCustomer, group: 'block' },
+  { id: 'caps-by-channel', run: 'R7', ids: 'AT-07', play: b.capsByChannel },
+  { id: 'money-received', run: 'R8', ids: 'AT-18', play: c.moneyReceived },
+  { id: 'returned-money', run: 'R8', ids: 'AT-24, AT-26', play: c.returnedMoney },
+  { id: 'recall-request', run: 'R9', ids: 'AT-17', play: c.recallRequest, optional: true },
+  { id: 'match', run: 'R9', ids: 'AT-20', play: b.match },
+  { id: 'schedule', run: 'R10', ids: 'AT-14', play: c.schedule, optional: true }, // scored on its day, not now
+  { id: 'held-then-sent', run: 'R11', ids: 'AT-10', play: c.heldThenSent, check: 'the words while it is held, and that the wait was longer than the name check' }, // 1
+  { id: 'overseas', run: 'R11', ids: 'AT-21', play: c.overseas, check: 'the words of the tracking, and that demo-m6 passed while its page was open' }, // 1, and 2 of demo-m6
 ];
 
 /** @typedef {{ id: string, log: string, command: string, ids: string, title: string, caption: string, lines: [RegExp, string][] }} Checks */
@@ -52,18 +59,18 @@ export const checks = [
     [/a limit above the bank maximum is refused/, 'A limit above the bank’s maximum is refused'],
     [/a raise to S\$80\.00 is accepted but waits/, 'He asks for S$80.00 and it waits'],
     [/S\$50\.00 is still refused while the raise waits/, 'S$50.00 is still refused while he waits'] ] },
-  { id: 'c-scam', log: 'm2', command: 'tools/demo-m2.sh', ids: 'AT-10', title: 'Checks against scams', caption: 'The bank slows down risky payments and says little.', lines: [
+  { id: 'c-scam', log: 'm2', command: 'tools/demo-m2.sh', ids: 'AT-10', title: 'Checks before the money leaves', caption: 'The bank slows some payments down, and does not say why.', lines: [
     [/a payment to a new payee in the cooling-off is refused/, 'A new device cannot pay a new payee yet'],
     [/about 12 hours from now/, 'He is told when payments open again: in about 12 hours'],
-    [/a payment to a mule-listed account is held for a call-back/, 'A payment to an account on the scam list is held for a call'],
-    [/the customer read names no reason, score or signal/, 'The customer is not shown a reason or a score'],
+    [/a payment to a mule-listed account is held for a call-back/, 'A payment can be held until the bank has called'],
+    [/the customer read names no reason, score or signal/, 'The customer is not shown a reason'],
     [/the operator releases the hold/, 'An operator can release it'],
     [/an unanswered hold is cancelled by expiry/, 'With no answer the payment is cancelled'] ] },
-  { id: 'c-screening', log: 'm2', command: 'tools/demo-m2.sh', ids: 'AT-11', title: 'Stop and screen', caption: 'Every one of these changes is in the audit trail.', lines: [
+  { id: 'c-screening', log: 'm2', command: 'tools/demo-m2.sh', ids: 'AT-11', title: 'Stop and check', caption: 'Every one of these changes is in the audit trail.', lines: [
     [/the maker cannot approve their own change/, 'Nobody can stop a payment type alone'],
     [/switching it back on needs the second person too/, 'Switching it on again takes two people too'],
-    [/a true screening hit is refused/, 'A name on the sanctions list is refused'],
-    [/a possible hit waits for review/, 'A possible match waits for a person'],
+    [/a true screening hit is refused/, 'After a check, a payment can be refused'],
+    [/a possible hit waits for review/, 'Or it waits until a person has looked'],
     [/every control change is in the audit trail/, 'Every change is recorded with who made it'] ] },
   { id: 'c-lock', log: 'money-lock', command: 'tools/demo-money-lock.sh', ids: 'AT-12', title: 'Locked means locked', caption: 'The money stays locked during the whole wait.', lines: [
     [/S\$10\.00 inside the available money completes/, 'Money that is not locked can still be sent'],
@@ -122,14 +129,14 @@ export const checks = [
     [/S\$500\.00 is sent/, 'S$500.00 is sent'],
     [/S\$600\.00 is over the limit for one payment/, 'S$600.00 is over its limit for one payment'],
     [/S\$470\.00 is over the limit for the day/, 'After four payments S$470.00 is over its limit for the day'] ] },
-  { id: 'c-change', log: 'scenes', command: 'tools/demo-payments.sh scene config-change', ids: 'AT-23', title: 'Change a rule while the bank runs', caption: 'No new build and no restart.', lines: [
+  { id: 'c-change', log: 'config-change', command: 'tools/demo-payments.sh scene config-change', ids: 'AT-23', title: 'Change a rule while the bank runs', caption: 'No new build and no restart.', lines: [
     [/before the change: S\$.* goes through/, 'Before the change the payment goes through'],
     [/maker imports the changed rule set as a draft/, 'One person drafts a new limit of S$10.00 a day'],
     [/checker approves what maker requested/, 'A second person approves it'],
     [/the next payment follows the new version: refused/, 'The next payment is refused under the new version'],
     [/the original pay-limits is back in force/, 'The old rules are put back'],
     [/after the restore the same kind of payment goes through again/, 'And the payment goes through again'] ] },
-  { id: 'c-fails', log: 'scenes', command: 'tools/demo-payments.sh scene all', ids: 'AT-24, AT-25, AT-26', title: 'When the hub fails', caption: 'In each case the customer reads the truth.', lines: [
+  { id: 'c-fails', log: 'scenes', command: 'demos/payments/recording/faults.sh', ids: 'AT-24, AT-25, AT-26', title: 'When the hub fails', caption: 'In each case the customer reads the truth.', lines: [
     [/the customer is not told it was sent/, 'No answer: the customer is not told it was sent'],
     [/the payment lands in the repair queue/, 'It waits for an operator'],
     [/the customer sees the payment rejected/, 'Refused by the hub: he sees that it was not paid'],
@@ -141,7 +148,7 @@ export const checks = [
 export const video = {
   1: ['own-transfer', 'another-bank'], 2: ['paynow', 'shop-qr'], 3: ['new-payee'], 4: ['receive-paynow'],
   5: ['bank-cap', 'caps-by-channel', 'c-caps'], 6: ['own-limit', 'c-own-limit'], 7: ['large-payment', 'c-step-up'],
-  8: ['repeat-warning', 'held-payment', 'c-scam'], 9: ['type-switch', 'paused-customer', 'c-screening'], 10: ['money-lock', 'c-lock'],
+  8: ['repeat-warning', 'held-payment', 'held-then-sent', 'c-scam'], 9: ['type-switch', 'paused-customer', 'c-screening'], 10: ['money-lock', 'c-lock'],
   11: ['pay-bill', 'bill-cap', 'c-bills'], 12: ['schedule', 'c-later'], 13: ['direct-debit', 'c-debit'],
   14: ['c-lost', 'c-window', 'try-again'], 15: ['recall-request', 'c-recall'], 16: ['money-received', 'c-credit'],
   17: ['repair', 'trace', 'match', 'c-ops'], 18: ['overseas', 'c-overseas'], 19: ['c-new-type', 'c-change'], 20: ['returned-money', 'c-fails'],

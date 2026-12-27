@@ -1,11 +1,12 @@
 // @ts-check
 // The stage of a UI scene: who is on screen, what they do at a human pace, and what the caption says.
 // Frames are taken from the browser itself. Sign-ins, page loads and waits happen with the camera off, so the clip has no dead time.
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { count, room } from './budget.mjs';
-import { VIEW, sleep, url } from './env.mjs';
+import { VIEW, raw, sleep, url } from './env.mjs';
 import { daySky, pointer } from './pointer.mjs';
+import { Printer, gapPage } from './render.mjs';
 
 /** @typedef {import('playwright-core').Page} Page @typedef {import('playwright-core').Locator} Locator */
 
@@ -246,6 +247,31 @@ export class Stage {
   }
   /** Waits, off camera, until the edge takes this many more commands. @param {number} posts */
   async breathe(posts) { await this.offCamera(() => (this.mock ? Promise.resolve() : room(posts))); }
+  /** A long wait that was cut, said on screen: a plain page with the minutes that really passed. @param {number} since  when the wait began (ms) */
+  async gap(since) {
+    await this.hold();
+    await this.camera.off();
+    const minutes = this.mock ? 5 : Math.floor((Date.now() - since) / 60_000);
+    if (minutes < 1) throw new Error('there was no wait to cut');
+    const text = minutes === 1 ? '1 minute later' : `${minutes} minutes later`;
+    const file = resolve(raw, 'gap.jpg');
+    mkdirSync(raw, { recursive: true });
+    const printer = new Printer(this.browser);
+    await printer.print(gapPage(text), file, VIEW.height);
+    await printer.page?.close();
+    this.camera.frames.push({ t: this.camera.clock, data: readFileSync(file) });
+    this.captions.push({ t: this.camera.clock, who: 'The wait is cut', text: `${text}.` });
+    this.camera.clock += 2.2;
+    this.free = this.camera.clock;
+    this.onScreen = null;
+  }
+  /** Closes the app of a person for good. The next `person()` signs in anew, with nothing kept. @param {keyof typeof PEOPLE} key */
+  async forget(key) {
+    const a = this.actors.get(key);
+    if (this.camera.page === a?.page) { await this.hold(); await this.camera.off(); }
+    await a?.page.context().close();
+    this.actors.delete(key);
+  }
   async end() { await this.hold(); if (this.camera.page) await sleep(500); await this.camera.off(); }
 
   /** @param {string} dir @param {object} meta */

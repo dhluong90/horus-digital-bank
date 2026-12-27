@@ -2,7 +2,7 @@
 // Scenes in the customer app. The steps are those of ../SCRIPT.md; the selectors are those of the acceptance run (docs/acceptance/mvp-run).
 /** @typedef {import('./lib/stage.mjs').Stage} Stage @typedef {import('./lib/stage.mjs').Actor} Actor */
 import { room } from './lib/budget.mjs';
-import { runScript, sleep, url } from './lib/env.mjs';
+import { runScript, runStep, sleep, url } from './lib/env.mjs';
 
 const text = (/** @type {Actor} */ a, /** @type {string | RegExp} */ t, exact = typeof t === 'string') => a.page.getByText(t, { exact }).first();
 const heading = (/** @type {Actor} */ a, /** @type {string | RegExp} */ name) => a.page.getByRole('heading', { name }).first();
@@ -22,10 +22,11 @@ export async function confirm(a) {
   await a.type(code, '246810');
   await a.press('Confirm', { exact: true, move: 260, after: 200 });
 }
-/** The receipt, with an approval first when the bank asks for one. @param {Actor} a */
+/** The receipt. With the bank's own settings every payment to someone who is not a saved payee asks for the code first; the mock may not. @param {Actor} a */
 async function receipt(a) {
   await a.see(sheet(a).or(done(a)));
   if (await sheet(a).isVisible().catch(() => false)) await confirm(a);
+  else if (!a.stage.mock) throw new Error('no code was asked for: the stack does not run on the settings of the bank profile');
   await a.see(done(a));
 }
 /** The bank says no. It may ask for the approval first. @param {Actor} a */
@@ -369,13 +370,97 @@ export async function heldPayment(s) {
   const a = await s.person('satish');
   await accountForm(a, s.pick('8888000001', '6666666666'));
   await a.film();
-  await s.say('This account is on the scam list. Satish does not know that.');
+  await s.say('Satish sends S$50.00 to someone he has not paid before.');
   await send(a, '50', 'Send S$50.00');
   await a.see(sheet(a).or(heading(a, /We will call you/)));
   if (await sheet(a).isVisible().catch(() => false)) await confirm(a);
   await a.see(heading(a, /We will call you/));
-  await s.say('The bank holds the payment and calls him first. No reason is shown.');
+  await s.say('The bank will call him first. No money has left his account.');
   await a.look(2400);
+}
+/** "number|full name|masked name|bank" of the PayNow payee, given by whoever starts the recording. It is not written in this repository. */
+function heldPayee() {
+  const [number, name, masked, bank] = (process.env['PAYNOW_CHECK_SAME'] ?? '').split('|');
+  if (!number || !name || !masked || !bank) throw new Error('PAYNOW_CHECK_SAME is not set: "number|full name|masked name|bank"');
+  return { number, masked };
+}
+/** A PayNow payment is held, and the bank lets it go after its name check has ended. Nothing on screen or in a caption says why. @param {Stage} s */
+export async function heldThenSent(s) {
+  const payee = s.mock ? { number: '87654321', masked: 'LIM S** H**' } : heldPayee();
+  if (!s.mock) await runStep('held-payment.sh', 'payee');
+  let a = await s.person('satish');
+  await pay(a);
+  await a.press(/^PayNow/);
+  // The mock holds payments to one account only, so the dry run adds that account. It does not list a held payment either: another one in a check stands in.
+  if (s.mock) await a.page.route('**/v1/payments', (r) => (r.request().method() === 'POST' ? r.continue({ postData: JSON.stringify({ ...r.request().postDataJSON(), creditorAccount: { accountNumber: '3333333333', name: 'Lim Siew Hoon' } }) }) : r.continue()));
+  const answer = (/** @type {string} */ path) => a.page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === path && r.ok(), { timeout: 60_000 }).then((r) => r.json());
+  // The number is typed before the picture starts: it stays out of the video.
+  await a.type(a.page.getByRole('textbox').first(), payee.number);
+  const looked = answer('/v1/payments/proxy-lookups');
+  await a.press('Check the name');
+  const { expiresAt } = await looked;
+  await a.see(text(a, payee.masked));
+  await a.film();
+  await s.say('Satish pays S$56.00 by PayNow. The bank has checked the name.');
+  await a.look(900);
+  await a.press('Continue');
+  await a.digits('56');
+  await a.press('Review');
+  await a.look(700);
+  const made = answer('/v1/payments');
+  await a.press('Send S$56.00', { after: 250 });
+  const { paymentId } = await made;
+  const since = Date.now();
+  await a.look(1500);
+  await s.offCamera(async () => { await home(a); await a.press('Activity', { exact: true }); await a.press(s.mock ? /Island Telco/ : /S\$56\.00/); await heading(a, 'Checking your payment').waitFor(); });
+  await s.say('It is held for a check. No money has moved.');
+  await a.point(heading(a, 'Checking your payment'));
+  await a.look(1500);
+  await s.hold();
+  await s.forget('satish');
+  if (s.mock) await fetch('http://127.0.0.1:18110/__release-hold', { method: 'POST' });
+  else {
+    // The bank decides only after the name check has ended, which is the harder case: the name is checked again.
+    await sleep(Math.max(0, Date.parse(expiresAt) + 5000 - Date.now()));
+    await runStep('held-payment.sh', 'release', paymentId);
+  }
+  await s.gap(since);
+  a = await s.person('satish');
+  const banner = a.button(/^Confirm (it’s you to send )?S\$56\.00/);
+  await banner.waitFor({ timeout: 40_000 });
+  let confirmations = 0;
+  a.page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === `/v1/payments/${paymentId}/step-up`) confirmations += 1; });
+  await a.film();
+  await s.say('The bank let it go. He opens the app again, and Home shows it.');
+  await a.point(banner);
+  await a.look(1500);
+  await s.hold();
+  await a.click(banner);
+  await a.see(heading(a, 'Waiting for you'));
+  await s.say('He sees until when he can confirm.');
+  await a.point(text(a, 'Confirm by'));
+  await a.look(1300);
+  await s.hold();
+  await a.press('Confirm it’s you');
+  await a.see(sheet(a));
+  await s.say('He confirms it with his code.');
+  await confirm(a);
+  await a.see(a.page.getByRole('heading', { name: 'Sent', exact: true }));
+  await s.say('Now it is sent.');
+  await a.look(1500);
+  const row = s.mock ? /Ben L/ : /S\$56\.00/; // the list of the mock never changes
+  await s.offCamera(async () => {
+    await sleep(s.mock ? 0 : 10_000);
+    await home(a);
+    if (await banner.count() > 0) throw new Error('the payment still waits on Home');
+    await a.press('Activity', { exact: true });
+    await a.button(row).waitFor();
+  });
+  const rows = await a.page.getByRole('button', { name: row }).count();
+  if (rows !== 1 || confirmations !== 1) throw new Error(`sent once is not true: ${rows} rows, ${confirmations} confirmations`);
+  await s.say('Sent once: one payment in his activity.');
+  await a.point(a.button(row));
+  await a.look(1800);
 }
 /** @param {Stage} s */
 export async function ownLimit(s) {
@@ -399,7 +484,7 @@ export async function ownLimit(s) {
 }
 /** @param {Stage} s */
 export async function directDebit(s) {
-  const a = await s.person('satish', { setup: () => localStorage.setItem('horus.feature.giro', 'on') });
+  const a = await s.person('satish');
   await pay(a);
   await a.film();
   await s.say('An insurer asks to collect from his account.');
@@ -499,7 +584,7 @@ export async function recallRequest(s) {
 export async function moneyReceived(s) {
   const a = await s.person('satish');
   await a.film();
-  await s.say('S$55.00 came in from another bank.');
+  await s.say('Money came in from another bank.');
   await a.press(/Alerts/);
   await a.look(900);
   if (!s.mock) await a.point(text(a, /Money received/, false));

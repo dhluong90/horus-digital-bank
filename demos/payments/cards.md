@@ -11,8 +11,8 @@ One card before each capability. Title of 6 words or fewer, a 2-line outcome, th
 | 5 | Limits that need two people | One operator lowers a bank cap and a second approves it.<br>The next payment above it is refused, and self-approval is not allowed. | AT-07 |
 | 6 | Your own lower limit | The customer lowers his limit and is refused above it at once.<br>Raising it waits 24 hours and the old limit holds. | AT-08 |
 | 7 | Sign large payments | A large payment shows its amount and payee for signing.<br>A token signed for one amount is refused for another. | AT-09 |
-| 8 | Scam checks that hold | A new device is cooled off and a repeat payment is warned.<br>A risky payment is held for a call-back, with no reason given. | AT-10 |
-| 9 | Kill switch and screening | Two operators switch a payment type off and it is refused.<br>A screening hit blocks or holds the order. | AT-11 |
+| 8 | Checks that can hold a payment | A new device has to wait and a repeat payment is warned.<br>A payment can be held. Once let go, it is confirmed from Home and sent once. | AT-10 |
+| 9 | Stop a type or a customer | Two operators switch a payment type off and it is refused.<br>They can pause one customer too. | AT-11 |
 | 10 | Money Lock | Locked funds cannot be sent.<br>Unlocking needs a check and a 48-hour wait. | AT-12 |
 | 11 | Pay bills | A utility bill and the bank's own card are paid.<br>A wrong reference is refused before anything is sent. | AT-13 |
 | 12 | Pay later and repeat | A scheduled payment re-checks every limit on its day and is refused after a cap change.<br>A monthly plan makes orders, and one can be skipped. | AT-14 |
@@ -25,6 +25,6 @@ One card before each capability. Title of 6 words or fewer, a 2-line outcome, th
 | 19 | New and changed payment types | A new type is offered by configuration. A maker and a checker change a limit at run time.<br>No code, no rebuild, and the next payment follows the new version. | AT-22, AT-23 |
 | 20 | When the hub fails | No answer goes to repair, a reject ends in plain words.<br>A return after settlement alerts the customer. | AT-24, AT-25, AT-26 |
 
-Run order of the recording: R1, R1b, R2, R3, R4, as in `SCRIPT.md`, "Runs and order". Cards are cut back into the order above.
+Run order of the recording: R1 to R11, as in `recording/README.md`. Cards are cut back into the order above.
 
 Opening card: "Payments acceptance run. 26 cases, 20 capabilities." Closing card: "Your verdict per case goes in REVIEW-PO.md." The product manager's verdict line is added under each outcome after the product manager's review, before the video goes to the product owner.
