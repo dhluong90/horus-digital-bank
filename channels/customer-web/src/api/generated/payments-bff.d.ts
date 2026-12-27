@@ -1322,11 +1322,15 @@ export interface components {
             type: string;
             /** @description Present only for a payment of a PayNow type the bank added by configuration: the channel type that `GET /v1/payments/methods` lists for it. Absent for every other payment. */
             channelType?: string;
+            /** @description The customer's own account the payment is paid from. */
+            fromAccountId: string;
             /** @description The receiving account when it is at this bank. */
             toAccountId?: string;
             /** @description The payee's name, masked. Absent when the payment has none, such as one between the customer's own accounts. */
             payeeNameMasked?: string;
             amount: components["schemas"]["Money"];
+            /** @description The customer's saved payee, when the payment was made to one. Absent otherwise. It only fills in a new payment; the payee's name is checked again. */
+            payeeId?: string;
             /** Format: date-time */
             createdAt: string;
             /**

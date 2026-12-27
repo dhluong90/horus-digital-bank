@@ -1963,6 +1963,7 @@ paths:
                     toConfirm:
                     - paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
                       type: PAYNOW_PROXY
+                      fromAccountId: 100-200001-1
                       payeeNameMasked: TAN M** L***
                       amount:
                         currency: SGD
@@ -3618,6 +3619,7 @@ components:
       required:
       - paymentId
       - type
+      - fromAccountId
       - amount
       - createdAt
       - confirmBy
@@ -3633,6 +3635,9 @@ components:
           description: >-
             Present only for a payment of a PayNow type the bank added by configuration: the channel type that `GET /v1/payments/methods` lists
             for it. Absent for every other payment.
+        fromAccountId:
+          type: string
+          description: The customer's own account the payment is paid from.
         toAccountId:
           type: string
           description: The receiving account when it is at this bank.
@@ -3641,6 +3646,11 @@ components:
           description: The payee's name, masked. Absent when the payment has none, such as one between the customer's own accounts.
         amount:
           $ref: '#/components/schemas/Money'
+        payeeId:
+          type: string
+          description: >-
+            The customer's saved payee, when the payment was made to one. Absent otherwise. It only fills in a new payment; the payee's name is
+            checked again.
         createdAt:
           type: string
           format: date-time

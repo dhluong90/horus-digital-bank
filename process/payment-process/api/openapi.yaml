@@ -568,6 +568,7 @@ components:
       required:
       - paymentId
       - paymentType
+      - debtorAccountId
       - instructedAmount
       - createdAt
       - confirmBy
@@ -582,6 +583,9 @@ components:
           description: True when the payment came from a scanned QR.
         instructedAmount:
           $ref: '#/components/schemas/Money'
+        debtorAccountId:
+          type: string
+          description: The customer's own account the payment is paid from.
         creditorAccountId:
           type: string
           description: The receiving account when it is at this bank.
@@ -590,6 +594,11 @@ components:
         payeeNameMasked:
           type: string
           description: The payee's name, masked. Absent when the payment has none.
+        payeeId:
+          type: string
+          description: >-
+            The customer's saved payee, when the payment was made to one. Absent otherwise. It only fills in a new payment; the payee's name is
+            checked again.
         createdAt:
           type: string
           format: date-time
