@@ -50,6 +50,8 @@ export interface RecallCase {
   status: string;
   caseReference?: string;
   requestedAt?: string;
+  /** When our team answered, whichever way. A request turned down shows only this. */
+  decidedAt?: string;
   answeredAt?: string;
 }
 
@@ -158,7 +160,7 @@ export function parseRecall(v: unknown): RecallCase | undefined {
   const recallId = str(r?.['recallId']);
   const status = str(r?.['status']);
   if (!r || !recallId || !status) return undefined;
-  return only<RecallCase>({ recallId, status, caseReference: str(r['caseReference']), requestedAt: str(r['requestedAt']), answeredAt: str(r['answeredAt']) });
+  return only<RecallCase>({ recallId, status, caseReference: str(r['caseReference']), requestedAt: str(r['requestedAt']), decidedAt: str(r['decidedAt']), answeredAt: str(r['answeredAt']) });
 }
 
 export function parseReceipt(raw: unknown): Receipt | undefined {
@@ -274,11 +276,11 @@ export function useEntryDetail(accountId: string, reference: string) {
 
 /** Asks for a payment back. The caller keeps one key per intent, so a repeat returns the first case. */
 export function useRequestRecall(paymentId: string) {
-  return useMutation<RecallCase, ApiError, { reason: string; idempotencyKey: string }>({
-    mutationFn: async ({ reason, idempotencyKey }) => {
+  return useMutation<RecallCase, ApiError, { reason: string; evidence?: string; idempotencyKey: string }>({
+    mutationFn: async ({ reason, evidence, idempotencyKey }) => {
       const { data, error, response } = await paymentsApi.POST('/v1/payments/{paymentId}/recall', {
         params: { path: { paymentId }, header: { 'Idempotency-Key': idempotencyKey } },
-        body: { reason },
+        body: { reason, ...(evidence ? { evidence } : {}) },
       });
       const made = data ? parseRecall(data) : undefined;
       if (!made) throw toApiError(error, response.status);
