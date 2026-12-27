@@ -164,13 +164,8 @@ async function expiry() {
   await step(`3a the page empties by itself when the token ends (${wait} s)`, async () => {
     await maker.signIn();
     seen.push(`${at()} signed in`);
-    for (let waited = 0; waited < wait + 5; waited += 60) {
-      await maker.page.waitForTimeout(Math.min(60, wait + 5 - waited) * 1000);
-      const who = await maker.page.getByTestId('who-name').count();
-      const msg = await maker.page.getByTestId('signin-message').count();
-      const keys = await maker.page.evaluate(() => `session:${Object.keys(sessionStorage).join(',')} local:${Object.keys(localStorage).join(',')}`);
-      log(`AT ${at()}: path=${new URL(maker.page.url()).pathname} operator-shown=${who} message-shown=${msg} stored-keys=${keys}`);
-    }
+    // The tab is left alone: nothing from this script touches the page until the end of the wait.
+    await new Promise((r) => setTimeout(r, (wait + 5) * 1000));
     for (const line of seen) log('EVENT', line);
     await describe(maker.page, 'expiry the page after the wait');
     await expect(maker.page.getByTestId('signin-message')).toBeVisible();
@@ -240,7 +235,7 @@ async function fourEyes() {
     let bearer = '';
     p.on('request', (r) => { const h = r.headers().authorization; if (h?.startsWith('Bearer ')) bearer = h; });
     await p.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Approvals/ }).click();
-    await p.getByTestId('approval-row').filter({ hasText: 'Live check: two persons' }).first().click();
+    await p.locator(`[data-testid="approval-row"][href$="/${encodeURIComponent(id)}"]`).click();
     await p.getByTestId('approve').click();
     await expect(p.getByTestId('decided')).toContainText('Approved', { timeout: 15000 });
     const r = await fetch(`${api}/api/v1/payment-blocks/${id}`, { headers: { Authorization: bearer } });
