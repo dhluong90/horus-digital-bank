@@ -169,6 +169,9 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 @keyframes shimmer{to{background-position:-200% 0}}
 .banner{display:flex;gap:10px;align-items:flex-start;padding:12px 0;background:none;color:var(--c-error);font-size:14px;font-weight:600;line-height:1.45;margin-top:var(--s-4)}
 .banner.calm{color:var(--c-ink-2)}
+.unread{margin-bottom:16px}
+.unread .banner{font-weight:400}
+.unread .btn[aria-disabled=true]{opacity:.55;cursor:default}
 .banner .ic{width:20px;height:20px;margin-top:1px;flex:none}
 .banner span b{display:block;font-weight:700}
 

@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useLayoutEffect, useRef } from 'react';
 import { JourneyView } from '../../components/Chrome';
 import { Icon, type IconName } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
@@ -83,8 +83,40 @@ export function hubRows(methods: readonly PayMethod[] | null, options: { directD
   return [...once, ...ALWAYS.map((id) => ROWS[id]), ...(options.directDebits ? [ROWS.giro] : [])];
 }
 
+/** The bank's list could not be read; `reading` while the next try runs. */
+interface Unread {
+  reading: boolean;
+  again: () => void;
+}
+
+/** Says that some ways to pay may be missing. The button is only marked as disabled while a try runs, so it keeps the keyboard focus. */
+function UnreadNote({ reading, again }: Unread) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const el = button.current;
+    // The list has arrived and this note goes away: a customer whose focus was on the button continues at the page title.
+    return () => {
+      if (!el || document.activeElement !== el) return;
+      const title = el.closest('.view')?.querySelector('h1');
+      title?.setAttribute('tabindex', '-1');
+      title?.focus();
+    };
+  }, []);
+  return (
+    <div className="unread">
+      <p className="banner calm" role="status">
+        <Icon name="info" />
+        <span>{t('pay.unread')}</span>
+      </p>
+      <button ref={button} type="button" className="btn outline small" aria-disabled={reading} onClick={reading ? undefined : again}>
+        {t(reading ? 'pay.unread.reading' : 'common.retry')}
+      </button>
+    </div>
+  );
+}
+
 /** A row that is not available is plain muted text: no tag, no chevron, nothing to tap. */
-export function PayHub({ onAction, methods, loading = false, directDebits = false, giroWaiting = 0 }: { onAction: (a: HubAction) => void; methods: readonly PayMethod[] | null; loading?: boolean; directDebits?: boolean; giroWaiting?: number }) {
+export function PayHub({ onAction, methods, loading = false, directDebits = false, giroWaiting = 0, unread }: { onAction: (a: HubAction) => void; methods: readonly PayMethod[] | null; loading?: boolean; directDebits?: boolean; giroWaiting?: number; unread?: Unread | undefined }) {
   if (loading) {
     return (
       <JourneyView title={t('pay.title')} root>
@@ -105,6 +137,7 @@ export function PayHub({ onAction, methods, loading = false, directDebits = fals
   }
   return (
     <JourneyView title={t('pay.title')} root>
+      {unread ? <UnreadNote {...unread} /> : null}
       <div className="prows">
         {hubRows(methods, { directDebits }).map((r) => (
           <Fragment key={r.key}>
