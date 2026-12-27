@@ -141,6 +141,14 @@ describe('a payment abroad in Activity (#658)', () => {
     expect(document.body.textContent).not.toMatch(/[−-]S\$/);
   });
 
+  it('with only the first step so far, the details mark "Sent" as the current step, as the tracking does', async () => {
+    Object.assign(state, { status: 'SENT', tracking: { steps: [SENT], late: false } });
+    await openDetails(/Overseas bank transfer/);
+    const items = within(await screen.findByRole('list', { name: 'Payment' })).getAllByRole('listitem');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveClass('now');
+  });
+
   it('a payment that has left keeps the minus and what they get', async () => {
     await openDetails(/Overseas bank transfer/);
     await screen.findByRole('heading', { name: 'With another bank' });
@@ -171,11 +179,11 @@ describe('a payment abroad in Activity (#658)', () => {
     const user = await openDetails(/Overseas bank transfer/);
     await user.click(await screen.findByRole('button', { name: 'Done' }));
     const line = (await screen.findByRole('button', { name: /Overseas bank transfer/ })).querySelector('.s')?.textContent;
-    expect(line).toMatch(/^Sent · \d+:\d\d\u00a0[ap]m$/);
+    expect(line).toMatch(/^Sent ·\u00a0\d+:\d\d\u00a0[ap]m$/);
   });
 
   it('the row says that a bank transfer was sent', async () => {
-    await openDetails(/Overseas bank transfer.*Sent · /);
+    await openDetails(/Overseas bank transfer.*Sent ·\u00a0/);
     expect(await screen.findByRole('heading', { name: 'With another bank' })).toBeInTheDocument();
   });
 

@@ -95,7 +95,7 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
         ) : null}
         {left || returned ? (
           <ol className="tline" aria-label={t('detail.title')}>
-            <li className="done">
+            <li className={left && !arrived && passed.length === 0 ? 'now' : 'done'}>
               <b>{from ? `${t('detail.sent')} · ${from.name}` : t('detail.sent')}</b>
               <span>{when(p.createdAt)}</span>
             </li>

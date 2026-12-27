@@ -9,6 +9,7 @@ import { t } from '../../i18n';
 import { routeOfType } from '../overseas/logic';
 import { HeldRow } from '../hold/Held';
 import { AccountSheet } from './AccountSheet';
+import { entryWithOwnName, withOwnAccountName } from './ownTransfer';
 import { entryInstant, groupByDay, methodLabel, rowClock, signed } from './format';
 
 export type Opened = { kind: 'payment'; paymentId: string } | { kind: 'entry'; accountId: string; reference: string };
@@ -47,7 +48,7 @@ export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
             </p>
           )
         ) : null}
-        {selected ? <Body key={selected.accountId} accountId={selected.accountId} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} onOpen={onOpen} /> : null}
+        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} onOpen={onOpen} /> : null}
       </div>
       {picking && selected ? (
         <AccountSheet
@@ -64,7 +65,7 @@ export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
   );
 }
 
-function Body({ accountId, held, heldLoading, onOpen }: { accountId: string; held: HeldPayment[]; heldLoading: boolean; onOpen: Props['onOpen'] }) {
+function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: string; accounts: Account[]; held: HeldPayment[]; heldLoading: boolean; onOpen: Props['onOpen'] }) {
   const q = useAccountActivity(accountId);
   if (q.isPending) {
     return (
@@ -87,8 +88,8 @@ function Body({ accountId, held, heldLoading, onOpen }: { accountId: string; hel
     );
   }
   const pages = q.data.pages;
-  const entries = pages.flatMap((p) => p.entries);
-  const inProgress = pages[0]?.inProgress ?? [];
+  const entries = pages.flatMap((p) => p.entries).map((e) => entryWithOwnName(e, accountId, accounts));
+  const inProgress = (pages[0]?.inProgress ?? []).map((p) => withOwnAccountName(p, accountId, accounts));
   const groups = groupByDay(entries);
   const nothing = entries.length === 0 && inProgress.length === 0 && held.length === 0;
   if (nothing) {
@@ -135,6 +136,15 @@ function Body({ accountId, held, heldLoading, onOpen }: { accountId: string; hel
   );
 }
 
+/** "what · time" on one line: a long "what" is cut with an ellipsis, so the dot and the time never part or sit alone. */
+function RowLine({ what, time }: { what: string; time: string }) {
+  return (
+    <span className="s ln">
+      <span className="w">{what}</span> <span className="tm">{t('activity.line.time', { time })}</span>
+    </span>
+  );
+}
+
 /** A payment still on its way: the server's words for where it stands, plain text under the name. */
 function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => void }) {
   const out = payment.amount ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : undefined;
@@ -147,7 +157,7 @@ function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => v
         </span>
         <span className="m">
           <span className="t">{payment.payeeName ?? methodLabel(payment.paymentType)}</span>
-          <span className="s">{t('activity.line.progress', { what: payment.progress.headline || methodLabel(payment.paymentType), time: rowClock(payment.createdAt) })}</span>
+          <RowLine what={payment.progress.headline || methodLabel(payment.paymentType)} time={rowClock(payment.createdAt)} />
         </span>
         <span className="v">{out ? formatMoney(out) : ''}</span>
       </button>
@@ -183,7 +193,7 @@ function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: st
       </span>
       <span className="m">
         <span className="t">{name}</span>
-        <span className="s">{sub ? t('activity.line', { what: sub, time: rowClock(entryInstant(entry)) }) : rowClock(entryInstant(entry))}</span>
+        {sub ? <RowLine what={sub} time={rowClock(entryInstant(entry))} /> : <span className="s">{rowClock(entryInstant(entry))}</span>}
       </span>
       <span className={entry.direction === 'CREDIT' ? 'v in' : 'v'}>{signed(entry.amount, entry.direction)}</span>
     </>

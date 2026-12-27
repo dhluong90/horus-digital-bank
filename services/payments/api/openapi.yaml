@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.31.0
+  version: 0.32.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -7932,6 +7932,12 @@ components:
         settledAt:
           type: string
           format: date-time
+        fromAccountId:
+          type: string
+          description: The account the money left. Present only for a transfer between two accounts of the customer.
+        toAccountId:
+          type: string
+          description: The account the money went to. Present only for a transfer between two accounts of the customer; a payment to anyone else names no account here.
     ActivityEntry:
       type: object
       description: One core entry, enriched with its payment when there is one.

@@ -3121,6 +3121,10 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             settledAt?: string;
+            /** @description The account the money left. Present only for a transfer between two accounts of the customer. */
+            fromAccountId?: string;
+            /** @description The account the money went to. Present only for a transfer between two accounts of the customer; a payment to anyone else names no account here. */
+            toAccountId?: string;
         };
         /** @description One core entry, enriched with its payment when there is one. */
         ActivityEntry: {
