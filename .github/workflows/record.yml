@@ -50,7 +50,7 @@ jobs:
           (while sleep 10; do echo "$(date +%s) $(cut -d' ' -f1-3 /proc/loadavg) $(free -m | awk '/Mem:/{print $3}')"; done >"$RUNNER_TEMP/load.txt") &
           if demos/payments/recording/run-all.sh ${{ matrix.run }} >"$RUNNER_TEMP/run.log" 2>&1
           then rc=0; else rc=1; fi
-          grep -E '^(ok|FAIL|optional|skip) |^ +waiting |^\[ *[0-9]+ min\]|^Not between|is not |^The ' "$RUNNER_TEMP/run.log" || true
+          grep -E '^(ok|FAIL|optional|skip) |^ +waiting |^\[ *[0-9]+ min\]|^Not between|is not |^The |^Error: ' "$RUNNER_TEMP/run.log" || true
           mkdir -p demos/payments/recording/raw && cp "$RUNNER_TEMP/load.txt" demos/payments/recording/raw/
           exit "$rc"
       - name: Keep only the result lines of the scripts, because everyone can read the upload
