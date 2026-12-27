@@ -8,7 +8,7 @@ Satish sees a firm exchange rate and the fees before he confirms, then pays a Pa
 - **PayNow cross-border** (`SG_XB_PAYNOW`). A corridor cap applies on the converted amount. Over the cap the payment is refused with `CORRIDOR_CAP_EXCEEDED`, and the customer is offered bank transfer as a plain link, never as a way around the cap (D-132).
 - **SWIFT** (`SG_SWIFT_OUT`). The customer chooses who pays the fees (`OUR`, `SHA`, `BEN`) and gives a purpose. The beneficiary details depend on the corridor, such as a US ABA routing number or an Indian IFSC.
 - **Signing.** The beneficiary is shown masked (`A*** K*** ***9012`). A signature binds to a keyed digest of the whole creditor (ADR-0014), so the customer signs exactly what was shown. A changed view is refused with `409 CASE_CHANGED`.
-- **Tracking.** At most four steps: Sent, In progress, At another bank, Credited. A late payment shows "We are looking into it" and opens a repair case. A screening hold is never shown (D-137).
+- **Tracking.** At most four steps: Sent, In progress, At another bank, Credited. A late payment shows "We are looking into it" and opens a repair case. An open tracking page updates by itself when a new step arrives. A screening hold is never shown (D-137).
 
 ## Configure it
 

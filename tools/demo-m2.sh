@@ -337,7 +337,7 @@ expect "a service token cannot use the operator hold API" "$http" 403
 # ---------------------------------------------------------------------------------------------------------------------
 step "5. Screening (#305, #487)"
 id="$(pay_dbs "m2-$run-scr1" 2000 0123456789 "SANCTIONS Test Trading")"; s="$(settled "$id" 40)"
-expect "a true screening hit is refused" "$(brief "$s")" "REJECTED PAYMENT_BLOCKED" "$id; the customer is not told why"
+expect "a true screening hit is refused" "$(brief "$s")" "REJECTED PAYMENT_DECLINED" "$id; the customer is not told why"
 id="$(pay_dbs "m2-$run-scr2" 2000 0123456789 "POSSIBLE Match Holdings")"; sleep 12; s="$(status "$id")"
 expect "a possible hit waits for review: not sent, not rejected" "$(jq -r .status <<<"$s")" PENDING "$id held for compliance review"
 
@@ -376,7 +376,7 @@ op "$checker" POST "/api/v1/payment-blocks/$blk:approve" '' -H "If-Match: $et" >
 expect "op-checker approves the block" "$http" 200 "$(jq -r .status <<<"$body")"
 force block-open
 id="$(pay_dbs "m2-$run-blk1" 1504)"; s="$(settled "$id" 40)"
-expect "a blocked customer's payment is refused" "$(brief "$s")" "REJECTED PAYMENT_BLOCKED" "$id"
+expect "a blocked customer's payment is refused" "$(brief "$s")" "REJECTED PAYMENT_DECLINED" "$id"
 et="$(etag "$checker" "/api/v1/payment-blocks/$blk")"
 op "$checker" POST "/api/v1/payment-blocks/$blk:lift" '{"reason":"M2 demo: lifted"}' -H "If-Match: $et" >/dev/null
 [[ "$http" == 200 ]] && blk_open=""

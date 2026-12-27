@@ -78,6 +78,7 @@ export const en = {
   'fe.waitingChecker': 'Not yet decided',
   'fe.approvedBy': '{name} approved',
   'fe.rejectedBy': '{name} sent it back',
+  'fe.liftedBy': '{name} lifted the block',
 
   // diff
   'diff.title': 'What changes',
@@ -147,6 +148,10 @@ export const en = {
   'approvals.ownRequest': 'Waiting for a checker.',
   'approvals.rejectReason': 'Reason for sending it back',
   'approvals.rejectHint': 'The person who prepared it reads this.',
+  'approvals.liftReason': 'Reason for lifting the block',
+  'approvals.liftHint': 'The customer can pay again at once.',
+  'approvals.liftHintAll': 'Customers can pay again at once.',
+  'approvals.liftHintOther': 'Another block still stops payments.',
   'approvals.approved': 'Approved. Two people agreed.',
   'approvals.liftsStop': 'Lifts this stop',
   'approvals.otherStop': 'Already stopped for',
@@ -155,6 +160,7 @@ export const en = {
   'approvals.nowStopped': '{type} is stopped.',
   'approvals.nowRunning': '{type} is running again.',
   'approvals.rejected': 'Sent back with your reason.',
+  'approvals.lifted': 'The block is lifted.',
   'approvals.decidedCrumb': 'Decided',
   'approvals.back': 'Back to approvals',
   'after.repair.1': 'The payment shows its new status in every view.',
