@@ -67,8 +67,9 @@ function Signed() {
   // Direct debits follow the bank's methods list (#681): no row and no call when the bank does not offer them.
   // Read again on every visit to Pay, so a list that could not be read does not stay missing until the next sign-in. A read on its way is kept.
   const readMethods = methods.refetch;
-  // A read that failed stays known while the next one runs, so the rows and the message stay where they are.
-  const unread = !methods.data && methods.errorUpdateCount > 0;
+  // Known from the first try that fails until an answer comes, also while the list is read again: the rows and the message stay where they are.
+  // With an earlier list on the page, that list stays and the message says it may be out of date.
+  const unread = methods.isError || methods.failureCount > 0 || (!methods.data && methods.errorUpdateCount > 0);
   useEffect(() => {
     if (tab === 'pay') void readMethods({ cancelRefetch: false });
   }, [tab, readMethods]);

@@ -57,7 +57,7 @@ export const en = {
   'soon.label': 'Coming soon',
   'pay.unavailable': 'Not available at your bank',
   'pay.loading': 'Loading',
-  'pay.unread': 'We could not load all ways to pay. Some may be missing here.',
+  'pay.unread': 'We could not load the ways to pay. Some may be missing, and some shown here may be off for now.',
   'pay.unread.reading': 'Trying again',
   'soon.title': 'Coming in the next release',
   'soon.body': 'This part of the app is on its way. Moving money between your accounts works today.',
