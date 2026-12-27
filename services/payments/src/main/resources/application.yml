@@ -269,7 +269,7 @@ payments:
     # it, that rule set decides. StepUpFloorContractTest fails the build if a floor is above the rule set's threshold or
     # missing for a type that has one; the service refuses to start on a blank, non-positive or unknown-currency floor.
     # proxy-methods: the PayNow kinds of the type's methods in the bank profile; a PROXY creditor of another kind is refused with
-    # PROXY_KIND_NOT_ALLOWED. ProxyKindsMatchProfileTest keeps it equal to the profile. Omitted, the type takes every kind.
+    # PROXY_KIND_NOT_ALLOWED. ProxyKindsMatchProfileTest keeps it equal to the profile. Omitted, the type takes no PayNow payee.
     payment-types:
       OWN_TRANSFER: { service-level: INSTANT, schedule: RECURRING }
       INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD", schedule: RECURRING }

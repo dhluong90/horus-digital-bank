@@ -18,7 +18,7 @@ import java.util.Set;
  * @param holdTtl             how long a channel hold lives in the core before it expires by itself
  * @param holdReleaseLease    how long one replica owns a hold it is releasing before another may claim it again
  * @param nameCheckTypes      payment types whose profile says {@code nameCheck: REQUIRED} (#292)
- * @param proxyMethods        payment type to the PayNow kinds it takes (#695); a type not listed takes every kind
+ * @param proxyMethods        payment type to the PayNow kinds it takes (#695); a type not listed takes none
  * @param signatureRequiredFrom payment type to the amount from which payments itself refuses {@code :authorise} without the
  *                            customer's signed step-up (#381 S2); a type not listed leaves the decision to the orchestrator
  */
@@ -36,7 +36,7 @@ public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inact
         proxyMethods = Map.copyOf(proxyMethods);
     }
 
-    /** A policy whose types all take every PayNow kind. */
+    /** A policy whose types take no PayNow payee. */
     public OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
                          Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
                          Duration holdReleaseLease, Set<String> nameCheckTypes, Map<String, Money> signatureRequiredFrom) {
@@ -81,10 +81,10 @@ public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inact
         return nameCheckTypes.contains(paymentType);
     }
 
-    /** True when the type takes a name check of this kind; a type with no list takes every kind. */
+    /** True when the type lists this kind of PayNow payee; a type with no list takes none (#695). */
     public boolean takesProxyMethod(String paymentType, String method) {
         Set<String> kinds = proxyMethods.get(paymentType);
-        return kinds == null || kinds.contains(method);
+        return kinds != null && kinds.contains(method);
     }
 
     public Duration validUntilFor(String serviceLevel) {

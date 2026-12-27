@@ -471,7 +471,7 @@ public class OrderV2Service implements OrderV2UseCase {
                 || (value != null && !lookup.proxyValue().equals(value.toString().trim()))) {
             throw new ProxyLookupMismatch();
         }
-        requireProxyKind(c.paymentType(), lookup, method);
+        requireProxyKind(c.paymentType(), lookup);
         requireQrFacts(lookup, c);
         Map<String, Object> stored = new LinkedHashMap<>();
         stored.put("kind", "PROXY");
@@ -488,12 +488,12 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     /**
-     * The kind of name check must be one the payment type takes (#695): the method of the lookup, and for a scanned QR also the
-     * method that resolved it. A type with no list takes every kind. The refusal text is fixed, so it names no number or name.
+     * The kind of name check must be one the payment type takes (#695): the method of the stored lookup (never one the request
+     * names, so a recorded lookup with none is refused), and for a scanned QR also the method that resolved it. A type with no list takes
+     * none. The refusal text is fixed, so it names no number or name.
      */
-    private void requireProxyKind(String paymentType, ProxyLookup lookup, Object requested) {
-        String method = lookup.method() != null ? lookup.method() : requested == null ? "" : requested.toString().trim();
-        boolean ok = policy.takesProxyMethod(paymentType, method)
+    private void requireProxyKind(String paymentType, ProxyLookup lookup) {
+        boolean ok = lookup.method() != null && policy.takesProxyMethod(paymentType, lookup.method())
                 && (lookup.qr() == null || policy.takesProxyMethod(paymentType, lookup.qr().resolvedMethod()));
         if (!ok) {
             throw ProblemException.unprocessable("PROXY_KIND_NOT_ALLOWED", "Payee kind not allowed",

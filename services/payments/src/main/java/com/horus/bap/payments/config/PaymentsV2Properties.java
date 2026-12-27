@@ -49,6 +49,17 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
                                    @Valid @NotNull @DefaultValue HubEvents hubEvents,
                                    @Valid @NotNull @DefaultValue Balances balances) {
 
+    public PaymentsV2Properties {
+        if (paymentTypes != null) {
+            paymentTypes.forEach((type, cfg) -> {
+                if (cfg != null && cfg.proxyMethods() != null && cfg.proxyMethods().isEmpty()) {
+                    throw new IllegalArgumentException("payments.v2.payment-types." + type + ".proxy-methods is empty: list the PayNow kinds"
+                            + " the type takes or leave the setting out so that it takes none");
+                }
+            });
+        }
+    }
+
     /**
      * @param serviceLevel          the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
      * @param active                false switches the type off (422 PAYMENT_TYPE_INACTIVE)
@@ -62,7 +73,8 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      *                              also accepts {@code schedule.recurrence} (422 SCHEDULE_NOT_ALLOWED otherwise)
      * @param proxyMethods          profile {@code methods} of the type that are PayNow kinds: any of PAYNOW_MOBILE, PAYNOW_NRIC,
      *                              PAYNOW_UEN and SGQR. A PROXY creditor whose name check is of another kind is refused with 422
-     *                              PROXY_KIND_NOT_ALLOWED (#695); omitted accepts every kind, as before
+     *                              PROXY_KIND_NOT_ALLOWED (#695). Omitted, the type takes no PayNow payee; an empty list stops the
+     *                              start, so it can never open the type
      */
     public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active,
                               @NotNull @Pattern(regexp = "REQUIRED|OPTIONAL") @DefaultValue("OPTIONAL") String nameCheck,
@@ -86,7 +98,7 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
          */
         @ConstructorBinding
         public PaymentType {
-            proxyMethods = proxyMethods == null || proxyMethods.isEmpty() ? null : List.copyOf(proxyMethods);
+            proxyMethods = proxyMethods == null ? null : List.copyOf(proxyMethods);
             if (signatureRequiredFrom != null) {
                 String[] parts = signatureRequiredFrom.trim().split(" ");
                 if (parts.length != 2) {

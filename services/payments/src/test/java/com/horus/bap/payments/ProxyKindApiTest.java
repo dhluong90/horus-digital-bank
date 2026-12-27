@@ -39,7 +39,8 @@ import tools.jackson.databind.ObjectMapper;
  * The PayNow kinds a payment type takes (#695). The bank profile gives Family allowance a mobile number only; the service holds the
  * same rule, so an NRIC, a UEN or a scanned QR is refused with 422 when the order is created, before anything is held or sent.
  */
-@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false"})
+@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
+        "payments.v2.payment-types.TEST_LISTED.service-level=INSTANT", "payments.v2.payment-types.TEST_LISTED.proxy-methods=PAYNOW_MOBILE"})
 @AutoConfigureMockMvc
 class ProxyKindApiTest {
 
@@ -162,6 +163,33 @@ class ProxyKindApiTest {
                 .andExpect(jsonPath("$.code").value(CODE));
         assertThat(orders()).isZero();
         assertThat(jdbc.sql("SELECT count(*) FROM pay_standing_instruction").query(Integer.class).single()).isZero();
+    }
+
+    /** A type with no list of kinds takes no PayNow payee; it does not fall back to taking every kind. */
+    @Test
+    void aTypeWithNoListOfKindsTakesNoPayNowPayee() throws Exception {
+        String id = lookup("PAYNOW_MOBILE", MOBILE);
+        order("SG_FAST", "PAYNOW_MOBILE", MOBILE, id).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value(CODE));
+        order("INTERNAL_TRANSFER", "PAYNOW_MOBILE", MOBILE, id).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value(CODE));
+        assertThat(orders()).isZero();
+    }
+
+    /** The kind comes from the stored name check; a recorded lookup has none, so the request cannot supply it. */
+    @Test
+    void aRecordedLookupCannotTakeItsKindFromTheRequest() throws Exception {
+        String recorded = json.readTree(mvc.perform(post("/api/v1/proxy-lookups")
+                        .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
+                                new SimpleGrantedAuthority("SCOPE_svc:payments.proxy-record")))
+                        .header("Idempotency-Key", "rec1").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"partyId":"C-1001","proxyType":"NRIC","proxyValue":"%s","bankCode":"DBSSSGSG",
+                                 "accountNumber":"7171998877","payeeNameMasked":"TAN W** M***"}""".formatted(NRIC)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("lookupId").asText();
+        order("TEST_LISTED", "PAYNOW_MOBILE", NRIC, recorded).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value(CODE));
+        assertThat(orders()).isZero();
     }
 
     @Test

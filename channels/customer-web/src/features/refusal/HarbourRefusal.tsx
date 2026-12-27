@@ -93,6 +93,7 @@ const LABEL: Record<Step, MessageKey> = {
   change: 'reject.change',
   again: 'reject.again',
   checkAgain: 'reject.checkAgain',
+  choosePayee: 'reject.choosePayee',
   scanAgain: 'reject.scanAgain',
   payAgain: 'reject.holdAgain',
   moneyLock: 'ml.refusal.open',
@@ -107,6 +108,7 @@ function handlerOf(action: Step, p: RefusalProps): () => void {
       return p.onChange;
     case 'again':
     case 'checkAgain':
+    case 'choosePayee':
     case 'scanAgain':
     case 'payAgain':
       return p.onAgain ?? p.onChange;

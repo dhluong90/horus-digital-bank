@@ -15,6 +15,16 @@ describe.each(PAY_ROUTES)('the refusal mapping on the %s route', (route: PayRout
     expect(pick(refusalFor(code, route, open))).toEqual({ kind: 'plain', wording: code, actions: ['home'] });
   });
 
+  it('a payee kind the payment type does not take offers another payee, not a new amount, on the PayNow and QR routes only', () => {
+    const p = refusalFor('PROXY_KIND_NOT_ALLOWED', route, open);
+    if (route === 'paynow' || route === 'qr') {
+      expect(pick(p)).toEqual({ kind: 'plain', wording: 'PROXY_KIND_NOT_ALLOWED', actions: ['choosePayee', 'home'] });
+      expect(p.actions).not.toContain('change');
+    } else {
+      expect(p.wording).toBe('default');
+    }
+  });
+
   it('LIMIT_EXCEEDED with nothing left today offers home only', () => {
     expect(pick(refusalFor('LIMIT_EXCEEDED', route, { ...open, noLimitLeft: true }))).toEqual({ kind: 'dailyLimit', wording: 'LIMIT_EXCEEDED', actions: ['home'] });
   });
