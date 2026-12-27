@@ -15,7 +15,7 @@ import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Refusal;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Refused;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyRegisteredName;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.NameCheck;
 import com.horus.bap.paymentprocess.application.port.out.StepUpRequirements;
 import com.horus.bap.paymentprocess.application.port.out.StepUpTokenVault;
 import com.horus.bap.paymentprocess.config.StepUpWaitProperties;
@@ -79,6 +79,7 @@ class ConfirmWaitTest {
     final Waits waits = new Waits();
     final StepUpWaitProperties settings = bind(Map.of("payment-process.step-up.after-release.tenants.bank-b", "PT30M"));
     String pinned;
+    private Boolean renewable;
 
     private static StepUpWaitProperties bind(Map<String, String> values) {
         return new Binder(new MapConfigurationPropertySource(values)).bindOrCreate("payment-process.step-up", StepUpWaitProperties.class);
@@ -106,7 +107,7 @@ class ConfirmWaitTest {
             default -> throw new AssertionError("unexpected call " + method);
         });
         PaymentsGateway payments = port(PaymentsGateway.class, (method, a) ->
-                Optional.of(new ProxyRegisteredName("pxl_1", BANK, "C-1001", "CONFIRMED", lookupEnd, "Tan Wei Ming")));
+                Optional.of(new NameCheck(lookupEnd, renewable)));
         StepUpTokenVault vault = port(StepUpTokenVault.class, (method, a) -> Optional.of("sut_1"));
         return new StepUpStepsService(orders, settings::windowFor, Clock.fixed(now, ZoneOffset.UTC), 3, vault, waits, new NameCheckValidity(payments),
                 settings.sendMargin());
@@ -134,6 +135,17 @@ class ConfirmWaitTest {
         waits.by.clear();
         assertThat(ask(BANK, true, null, NOW.plusSeconds(300))).containsEntry("confirmBy", "2026-12-28T10:04:55Z")
                 .containsEntry("lapseCode", "PROXY_LOOKUP_EXPIRED");
+    }
+
+    @Test
+    void aCheckThatIsRenewedLeavesTheWholeTimeAndOneThatCannotBeLeavesNone() {
+        renewable = true;
+        assertThat(ask(BANK, true, null, NOW.minusSeconds(3600))).containsEntry("confirmBy", "2026-12-28T12:00:00Z").containsEntry("lapseCode", "");
+        waits.by.clear();
+        renewable = false;
+        Map<String, Object> none = ask(BANK, true, null, NOW.plusSeconds(300));
+        assertThat(Instant.parse((String) none.get("confirmBy"))).isBefore(NOW);
+        assertThat(none).containsEntry("lapseCode", "PROXY_LOOKUP_EXPIRED");
     }
 
     @Test

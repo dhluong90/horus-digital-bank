@@ -9,7 +9,7 @@ import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableEx
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyRegisteredName;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.NameCheck;
 import com.horus.bap.paymentprocess.domain.model.LimitPosition;
 import java.lang.reflect.Proxy;
 import java.time.Clock;
@@ -93,13 +93,13 @@ class ReviewStepsServiceTest {
                 .isEqualTo(Next.WAIT);
     }
 
-    private static Optional<String> stop(Optional<String> bankStop, String lookupId, Optional<ProxyRegisteredName> lookup) {
-        return at(END, only(OrdersV2Gateway.class, "none", a -> null), bankStop, only(PaymentsGateway.class, "proxyRegisteredName", a -> lookup))
+    private static Optional<String> stop(Optional<String> bankStop, String lookupId, Optional<NameCheck> lookup) {
+        return at(END, only(OrdersV2Gateway.class, "none", a -> null), bankStop, only(PaymentsGateway.class, "nameCheck", a -> lookup))
                 .stop("bank-a", "C-1001", "SG_P2P", lookupId);
     }
 
-    private static Optional<ProxyRegisteredName> lookupUntil(Instant expiresAt) {
-        return Optional.of(new ProxyRegisteredName("pxl_1", "bank-a", "C-1001", "CONFIRMED", expiresAt, "Tan Wei Ming"));
+    private static Optional<NameCheck> lookupUntil(Instant expiresAt) {
+        return Optional.of(new NameCheck(expiresAt, null));
     }
 
     @Test
@@ -110,6 +110,14 @@ class ReviewStepsServiceTest {
         assertThat(stop(Optional.empty(), "pxl_1", lookupUntil(END))).contains("PROXY_LOOKUP_EXPIRED");
         assertThat(stop(Optional.empty(), "pxl_1", lookupUntil(null))).contains("PROXY_LOOKUP_EXPIRED");
         assertThat(stop(Optional.empty(), "pxl_1", Optional.empty())).contains("PROXY_LOOKUP_EXPIRED");
+    }
+
+    /** #701: payments decides whether the check is renewed; the end of the old check then no longer matters, either way. */
+    @Test
+    void aCheckThatIsRenewedNeverStopsAndOneThatCannotBeAlwaysDoes() {
+        assertThat(stop(Optional.empty(), "pxl_1", Optional.of(new NameCheck(END.minusSeconds(3600), true)))).isEmpty();
+        assertThat(stop(Optional.empty(), "pxl_1", Optional.of(new NameCheck(END.plusSeconds(3600), false)))).contains("PROXY_LOOKUP_EXPIRED");
+        assertThat(stop(Optional.of("PAYMENT_BLOCKED"), "pxl_1", Optional.of(new NameCheck(END, true)))).contains("PAYMENT_BLOCKED");
     }
 
     /** SGD 250.00 of Tan Wei Ming, as the check before sending finds it: the end of its rate and what payments says about its limits. */

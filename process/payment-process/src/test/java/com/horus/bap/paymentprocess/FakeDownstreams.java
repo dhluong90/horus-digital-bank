@@ -87,6 +87,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         proxyRegisteredName = "Tan Wei Ming";
         proxyLookupParty = "C-1001";
         proxyLookupStatus = "CONFIRMED";
+        proxyRenewable = null;
+        proxyRenewalRefused = false;
+        lostSubmitAnswers = 0;
         exemptionAuditDown = false;
         exemptionAudits.clear();
         segment = "PRESTIGE";
@@ -216,6 +219,19 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     volatile String proxyLookupParty = "C-1001";
     volatile String proxyLookupStatus = "CONFIRMED";
     volatile java.time.Instant proxyLookupExpiresAt = java.time.Instant.now().plus(java.time.Duration.ofDays(1));
+
+    /** What payments says about renewing the check of a payment it let go (#701); null is a check that keeps its end. */
+    volatile Boolean proxyRenewable;
+    /** The payee is not the same any more when payments looks again. */
+    volatile boolean proxyRenewalRefused;
+    /** How many answers of the submission are lost after payments acted on it. */
+    int lostSubmitAnswers;
+
+    @Override
+    public synchronized Optional<NameCheck> nameCheck(String tenantId, String lookupId) {
+        calls.add("nameCheck");
+        return Optional.of(new NameCheck(proxyLookupExpiresAt, proxyRenewable));
+    }
 
     @Override
     public synchronized Optional<ProxyRegisteredName> proxyRegisteredName(String tenantId, String lookupId) {
@@ -576,10 +592,23 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         if (o.submittedAt != null && applied.contains(key)) {
             return view(paymentId, o); // the same call again
         }
+        if (proxyRenewalRefused && "FAILED".equals(o.status) && applied.contains(key)) {
+            return view(paymentId, o); // the same call again
+        }
         if (!"AUTHORISED".equals(o.status)) {
             throw stateConflict(o.status + " cannot be submitted");
         }
-        if (orders.containsKey(paymentId) && orders.get(paymentId).proxyLookupId() != null && proxyLookupExpiresAt.isBefore(Instant.now())) {
+        if (proxyRenewalRefused) {
+            o.status = "FAILED";
+            o.reasonCode = "PROXY_LOOKUP_EXPIRED";
+            o.reasonMessage = "The name check timed out. Nothing was sent. Check the name again.";
+            applied.add(key);
+            if (lostSubmitAnswers-- > 0) {
+                throw new DownstreamUnavailableException("payments did not answer in time", null);
+            }
+            return view(paymentId, o);
+        }
+        if (proxyRenewable == null && orders.containsKey(paymentId) && orders.get(paymentId).proxyLookupId() != null && proxyLookupExpiresAt.isBefore(Instant.now())) {
             throw stateConflict("the name check expired");
         }
         if (rateExpired) {
