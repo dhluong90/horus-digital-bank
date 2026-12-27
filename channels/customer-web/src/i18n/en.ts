@@ -425,7 +425,6 @@ export const en = {
   'limits.type.SG_P2P': 'PayNow',
   'limits.type.SG_FAST': 'Bank transfer',
   'limits.type.BILL_PAYMENT': 'Bills',
-  'limits.type.SG_FAMILY_ALLOWANCE': 'Family allowance',
   'limits.type.other': 'Daily limit',
   'limits.usedToday': 'used today',
   'limits.noneSet': 'Not set by you',

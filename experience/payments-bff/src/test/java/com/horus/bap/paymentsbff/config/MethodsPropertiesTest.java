@@ -59,8 +59,8 @@ class MethodsPropertiesTest {
 
     @Test
     void anAddedTypeOverThePaymentTypeOfABuiltInTypeStopsTheStart() {
-        // SG_P2P is behind PAYNOW_PROXY in the settings; bills and transfers inside the bank have no line there
-        for (String taken : List.of("SG_P2P", "SG_BILL", "SG_INTERNAL_OWN", "SG_INTERNAL_THIRD_PARTY")) {
+        // SG_P2P is behind PAYNOW_PROXY in the settings; bills, transfers inside the bank and money received have no line there
+        for (String taken : List.of("SG_P2P", "SG_BILL", "SG_INTERNAL_OWN", "SG_INTERNAL_THIRD_PARTY", "SG_INBOUND_CREDIT")) {
             assertThatThrownBy(() -> bind(schoolFeesOver(taken, Map.of()))).as(taken)
                     .rootCause().hasMessageContaining("payments-bff.methods.channel-types").hasMessageContaining("SCHOOL_FEES").hasMessageContaining(taken);
         }

@@ -47,7 +47,7 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 
    `proxy-methods` lists the PayNow kinds the type takes (`PAYNOW_MOBILE`, `PAYNOW_NRIC`, `PAYNOW_UEN`, `SGQR`) and must equal the `methods` of the profile row; `ProxyKindsMatchProfileTest` fails the build if not. Leave it out and the type takes no PayNow payee; an empty list stops the service from starting. Payments gives the list on `GET /api/v2/payment-types` as `proxyMethods`.
 
-4. Offer it in the app. The first line is the channel type the app sends and the profile type behind it; the order of the lines is the order on the Pay page, so put a PayNow type right after `PAYNOW_PROXY`; `proxy-types` marks it as paid like a PayNow proxy; `names` is the name the customer reads. The app offers the kinds of proxy that payments gives for the type; a type with none is not shown. The service does not start when a type in `proxy-types` has no name of 1 to 40 characters. It also does not start when the payment type behind it belongs to a built-in type or to another type in `proxy-types`: the name applies to every payment of that payment type, so `SCHOOL_FEES: SG_P2P` would rename all PayNow payments.
+4. Offer it in the app. The first line is the channel type the app sends and the profile type behind it; the order of the lines is the order on the Pay page, so put a PayNow type right after `PAYNOW_PROXY`; `proxy-types` marks it as paid like a PayNow proxy; `names` is the name the customer reads. The app offers the kinds of proxy that payments gives for the type; a type with none is not shown. The service does not start when a type in `proxy-types` has no name of 1 to 40 characters. It also does not start when the payment type behind it belongs to a built-in type or to another type in `proxy-types`: the name applies to every payment of that payment type, so `SCHOOL_FEES: SG_P2P` would rename all PayNow payments. The one exception is a shipped added type that the bank leaves out of its `proxy-types`: it no longer gives a name, so a type of the bank's own may use its payment type.
 
    ```yaml
    channel-types:
@@ -97,7 +97,7 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 ## Limits of this guide
 
 - The names and the direct-debit setting apply to every bank that one `payments-bff` deployment serves.
-- The kinds of proxy a type takes are applied by the app only. The services do not check them: an order of the type sent through the API with a name check of an NRIC or UEN is accepted.
+- The app offers only the kinds of proxy a type takes, and payments checks them again: an order whose name check is of another kind is refused with `422 PROXY_KIND_NOT_ALLOWED` before any money is held.
 - A type is switched off with the operator kill switch of payments, not by deleting these lines while payments are in flight.
 - The operator can switch the new type off as soon as steps 2 and 3 are done. It reads the label of file 6, for example `'paymentType.SG_FAMILY_ALLOWANCE': 'Family allowance'`. If `payments` knows the type by a second name, add that name to `payments.kill-switch.aliases`. An operator block uses the same names. `PaymentTypeControlParityTest` fails until the form and the check know the type.
 - Add the row's `limitType` to `payments.limit-types` in `services/payments/src/main/resources/application.yml`; otherwise a bank cap on it is refused.

@@ -54,7 +54,7 @@ describe('Limits screens', () => {
   });
 
   it('names the family allowance row for what it is, never "Daily limit"', async () => {
-    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', currency: 'SGD', bankMaximum: sgd(200000), used: sgd(0) }];
+    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', displayName: 'Family allowance', currency: 'SGD', bankMaximum: sgd(200000), used: sgd(0) }];
     renderIt();
     const row = await screen.findByRole('button', { name: /Family allowance/ });
     expect(row).toHaveTextContent('S$2,000.00');
@@ -62,7 +62,7 @@ describe('Limits screens', () => {
   });
 
   it('says the customer has set none, and that the banks own limits still apply, when no figure is known', async () => {
-    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', currency: 'SGD', used: sgd(0) }];
+    more = [{ limitType: 'SG_FAMILY_ALLOWANCE', displayName: 'Family allowance', currency: 'SGD', used: sgd(0) }];
     renderIt();
     const row = await screen.findByRole('button', { name: /Family allowance/ });
     expect(row).toHaveTextContent('Not set by you');

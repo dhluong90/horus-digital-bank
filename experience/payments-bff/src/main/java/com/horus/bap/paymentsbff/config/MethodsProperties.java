@@ -34,9 +34,9 @@ public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<
 
     private static final Set<String> BUILT_IN = Set.of("OWN_TRANSFER", "SG_FAST_ACCOUNT", "PAYNOW_PROXY", "SGQR", "BILL", "SG_SWIFT_OUT",
             "SG_XB_PAYNOW");
-    /** Payment types of built-in payments that have no line in {@code channelTypes}: bills and transfers inside the bank. */
+    /** Payment types of built-in payments that have no line in {@code channelTypes}: bills, transfers inside the bank and money received. */
     private static final Set<String> BUILT_IN_PAYMENT_TYPES = Set.of("SG_BILL", "SG_INTERNAL_OWN", "SG_INTERNAL_THIRD_PARTY",
-            "INTERNAL_TRANSFER");
+            "INTERNAL_TRANSFER", "SG_INBOUND_CREDIT");
 
     public MethodsProperties {
         channelTypes = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(channelTypes));
