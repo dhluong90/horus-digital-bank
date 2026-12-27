@@ -210,10 +210,10 @@ class ProxyLookupController {
         try {
             l = lookups.get(caller.tenantId(), lookupId);
         } catch (ProxyLookupNotFound e) {
-            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant()); // a probe for an unknown lookup is on the trail too
+            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant(), RegisteredNameReadAudit.REGISTERED_NAME); // a probe for an unknown lookup is on the trail too
             throw e;
         }
-        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant()); // who, tenant, lookup, time; never the name
+        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant(), RegisteredNameReadAudit.REGISTERED_NAME); // who, tenant, lookup, time; never the name
         // Never cached by a client or an intermediary: the body is personal data.
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(new RegisteredNameDto(l.lookupId(), l.tenantId(), l.partyId(), l.status().name(), l.expiresAt(), l.payeeNameRegistered()));
@@ -227,6 +227,34 @@ class ProxyLookupController {
         @Override
         public String toString() {
             return "RegisteredNameDto[lookupId=" + lookupId + "]";
+        }
+    }
+
+    /**
+     * The payee of a lookup as the customer gave it, for the bank's fraud assessment (payment-process, #717): the proxy kind
+     * (MOBILE, NRIC or UEN) and its value in full. Service scope only, never cached, every read audited like the registered name, found or
+     * not; the value is personal data and is not logged.
+     */
+    @GetMapping("/{lookupId}/payee")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.write')")
+    ResponseEntity<PayeeDto> payee(@PathVariable String lookupId) {
+        Caller caller = Caller.current();
+        ProxyLookup l;
+        try {
+            l = lookups.get(caller.tenantId(), lookupId);
+        } catch (ProxyLookupNotFound e) {
+            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant(), RegisteredNameReadAudit.PAYEE);
+            throw e;
+        }
+        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant(), RegisteredNameReadAudit.PAYEE);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(new PayeeDto(l.lookupId(), l.tenantId(), l.partyId(), l.status().name(), l.proxyType(), l.proxyValue(), l.bankCode()));
+    }
+
+    record PayeeDto(String lookupId, String tenantId, String partyId, String status, String scheme, String value, String bankCode) {
+        @Override
+        public String toString() {
+            return "PayeeDto[lookupId=" + lookupId + "]";
         }
     }
 

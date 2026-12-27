@@ -121,6 +121,17 @@ class DuplicateCheckApiTest {
         assertThat(body).doesNotContain("0123456789").doesNotContain("Ben Lim").doesNotContain("DBSSSGSG");
     }
 
+    /** #723: a biller is a company of the bank's list, so the warning names it in full, from the name kept with the bill. */
+    @Test
+    void theSameBillAgainNamesTheBillerInFull() throws Exception {
+        String bill = "{\"kind\":\"BILLER\",\"billerCode\":\"SP-SERVICES\",\"name\":\"SP Services\"}";
+        order(EARLIER_ID, "bank-a", "C-1001", EVERYDAY, "SG_BILL", 25_000, "SETTLED", Instant.now().minus(4, ChronoUnit.MINUTES), bill, "SP-SERVICES", "Typed Name");
+        order(NOW_ID, "bank-a", "C-1001", EVERYDAY, "SG_BILL", 25_000, "VALIDATED", Instant.now(), bill, "SP-SERVICES", null);
+
+        check("bank-a", NOW_ID).andExpect(status().isOk()).andExpect(jsonPath("$.duplicate").value(true))
+                .andExpect(jsonPath("$.earlier.payeeNameMasked").value("SP Services"));
+    }
+
     @Test
     void theSamePaymentElevenMinutesLaterIsOutsideTheConfiguredWindowOfTenMinutes() throws Exception {
         benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "SETTLED", Instant.now().minus(11, ChronoUnit.MINUTES));

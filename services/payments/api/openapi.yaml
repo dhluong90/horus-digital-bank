@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.37.0
+  version: 0.38.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -742,7 +742,7 @@ paths:
         customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than
         the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the
         order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name
-        masked as D-099 says, the amount and the time. No account number, proxy value or reference.
+        masked as D-099 says (a biller in full), the amount and the time. No account number, proxy value or reference.
       security:
       - oidc:
         - payments:read
@@ -1266,7 +1266,7 @@ paths:
         The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment (those are
         listed under `/api/v1/standing-instructions`). `partyId` names the customer the caller acts for; only that customer's payments are returned, so another
         customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next
-        working day (D-111); the day the customer asked for is on the order. The payee name is masked. Page with `cursor` from `nextCursor`.
+        working day (D-111); the day the customer asked for is on the order. The payee name is masked, except a biller and the merchant of a scanned QR. Page with `cursor` from `nextCursor`.
       security:
       - oidc:
         - payments:read
@@ -3874,6 +3874,81 @@ paths:
       x-horus-error-codes:
       - PROXY_LOOKUP_NOT_FOUND
       - IDENTITY_UNAVAILABLE
+  /api/v1/proxy-lookups/{lookupId}/payee:
+    get:
+      operationId: getProxyLookupPayee
+      tags:
+      - proxy-lookups
+      summary: Read the payee of a proxy lookup as the customer gave it (service use)
+      description: Returns the PayNow kind (`scheme`, `MOBILE`, `NRIC` or `UEN`) and the value of the lookup in full, so the bank's fraud assessment can
+        score the payee as it is. The customer is only ever shown the masked value; this operation needs a service scope (contract scope `payments:read` or
+        `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The value is
+        personal data and is never logged. 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup,
+        time; never the value), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId` and
+        `status` let the caller check that the lookup is its order's own and confirmed before it uses the value.
+      security:
+      - oidc:
+        - payments:read
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/LookupId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The payee of the lookup.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the body is personal data.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - lookupId
+                - tenantId
+                - partyId
+                - status
+                - scheme
+                - value
+                properties:
+                  lookupId:
+                    type: string
+                  tenantId:
+                    type: string
+                  partyId:
+                    type:
+                    - string
+                    - 'null'
+                  status:
+                    type: string
+                    enum:
+                    - PENDING
+                    - CONFIRMED
+                    - EXPIRED
+                  scheme:
+                    type: string
+                    description: The kind of proxy, as the fraud adapter names a payee scheme.
+                    example: MOBILE
+                  value:
+                    type: string
+                    description: The proxy as the customer gave it.
+                  bankCode:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PROXY_LOOKUP_NOT_FOUND
   /api/v1/proxy-lookups/{lookupId}:confirm:
     post:
       operationId: confirmProxyLookup
@@ -5609,7 +5684,7 @@ paths:
       summary: List my alerts
       description: >-
         The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the
-        bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked.
+        bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked, except a biller.
       security:
       - oidc:
         - payments:read
@@ -7658,7 +7733,7 @@ components:
             type: string
     OpsPaymentHit:
       type: object
-      description: One search hit. Names are masked.
+      description: One search hit. Names are masked, except a biller.
       required:
       - paymentId
       - paymentType
@@ -7689,6 +7764,7 @@ components:
           type: string
         creditorName:
           type: string
+          description: The payee's name for staff. Masked (`Ben L***`), except a biller, which shows in full. Left out when the payment has no payee name.
         createdAt:
           type: string
           format: date-time
@@ -8172,7 +8248,7 @@ components:
           $ref: '#/components/schemas/Money'
         payeeName:
           type: string
-          description: The payee's name, masked.
+          description: The payee's name for the customer who paid. A person or company is masked (`Ben L***`); a biller shows in full, and a scanned QR shows the merchant's name as the customer confirmed it. Left out when the payment has no payee name.
         reference:
           type: string
         runsOn:
@@ -8324,7 +8400,8 @@ components:
           description: The amount of the payment.
         creditorNameMasked:
           type: string
-          description: The payee's name, masked for display. Left out when the payment has no payee name.
+          description: The payee's name, masked for display; a biller of the bank's list is a company and shows in full. For an account number it
+            is the name the customer typed, not a checked name. Left out when the payment has no payee name.
           example: Tan W*** M***
         paymentType:
           type: string
@@ -8372,6 +8449,7 @@ components:
           $ref: '#/components/schemas/Money'
         counterpartyNameMasked:
           type: string
+          description: The other party's name. Masked (`Ben L***`), except a biller, which shows in full. Left out when it is not known.
         reasonCode:
           type: string
         entryReference:
@@ -8413,6 +8491,7 @@ components:
           type: string
         payeeName:
           type: string
+          description: The payee's name for the customer who paid. A person or company is masked (`Ben L***`); a biller shows in full, and a scanned QR shows the merchant's name as the customer confirmed it. Left out when the payment has no payee name.
         reference:
           type: string
         endToEndId:
@@ -8460,6 +8539,7 @@ components:
           type: string
         counterpartyNameMasked:
           type: string
+          description: The other party's name. For the customer's own payment it is the payment's `payeeName`; otherwise the masked name the core sent.
         description:
           type: string
         payment:
@@ -8732,7 +8812,7 @@ components:
           $ref: '#/components/schemas/Money'
         payeeNameMasked:
           type: string
-          description: The payee name masked as D-099 says, for example `Ben L***`. Absent when no name was stored.
+          description: The payee name masked as D-099 says, for example `Ben L***`; a biller shows in full. Absent when no name was stored.
           example: Ben L***
         createdAt:
           type: string

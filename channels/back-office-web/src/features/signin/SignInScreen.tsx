@@ -3,6 +3,9 @@ import { useAuth, type SignInMessage } from '../../auth/AuthContext';
 import { appConfig } from '../../config';
 import { t, type MessageKey } from '../../i18n';
 
+// Keycloak may still hold the former person's session, and then asks for that person's password. Where that can happen, say what to choose.
+const MAY_SHOW_FORMER_NAME: readonly SignInMessage[] = ['expired', 'expiredTyped', 'pending', 'in', 'inTyped', 'signoutFailed'];
+
 export function SignInScreen({ message }: { message?: SignInMessage | undefined }) {
   const { signIn, config } = useAuth();
   const tenant = (config ?? appConfig()).tenantName;
@@ -34,6 +37,11 @@ export function SignInScreen({ message }: { message?: SignInMessage | undefined 
             <Icon name="lock" size="sm" />
             {t('signin.button')}
           </button>
+          {message && MAY_SHOW_FORMER_NAME.includes(message) ? (
+            <p className="hint" style={{ textAlign: 'center' }} data-testid="signin-hint">
+              {t('signin.restartHint')}
+            </p>
+          ) : null}
           <p className="hint" style={{ textAlign: 'center' }}>
             {t('signin.note')}
           </p>

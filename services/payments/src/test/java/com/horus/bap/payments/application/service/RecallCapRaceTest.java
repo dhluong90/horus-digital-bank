@@ -75,8 +75,8 @@ class RecallCapRaceTest {
         M4Properties.Recall props = new M4Properties.Recall(30, null, null, 105, true, "linked_customer_id", "NONE", 3, "RECALL_REQUEST", null, null);
         M4Properties.RecallSend retry = new M4Properties.RecallSend(true, Duration.ofSeconds(30), Duration.ofSeconds(30), 50,
                 Duration.ofSeconds(15), Duration.ofHours(24), Duration.ofMinutes(1), Duration.ofMinutes(30));
-        var service = new RecallService(store, orders, mock(HubRecalls.class), mock(M4Events.class), tx, Clock.fixed(NOW, ZoneOffset.UTC), props,
-                retry, mock(AlertService.class), rule, stepUp, ZoneOffset.UTC, burned::incrementAndGet);
+        var service = new RecallService(store, orders, new MaskedPayees(orders), mock(HubRecalls.class), mock(M4Events.class), tx,
+                Clock.fixed(NOW, ZoneOffset.UTC), props, retry, mock(AlertService.class), rule, stepUp, ZoneOffset.UTC, burned::incrementAndGet);
 
         assertThatThrownBy(() -> service.request(new RecallUseCase.Request(T, "C-1001", "pmt_1", "MISTAKE", null, "k1", "c1", "tok", "dev-1")))
                 .isInstanceOfSatisfying(ProblemException.class, e -> {

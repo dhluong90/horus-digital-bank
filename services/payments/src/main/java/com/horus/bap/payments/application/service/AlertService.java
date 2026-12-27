@@ -17,18 +17,21 @@ import java.util.List;
 /**
  * The customer's alerts (#320, #321). An alert is raised once per kind and source, in the transaction of the event that caused it,
  * with the outbox event that `payments-bff` turns into a push (D-051). Wording comes from {@link M4Properties.Alerts}; the payer is
- * masked here again whatever the hub sent, and the payer's note never reaches an alert (D-115).
+ * masked here again whatever the hub sent, and the payer's note never reaches an alert (D-115). An alert about a payment names its payee
+ * from {@link MaskedPayees}, never from the caller.
  */
 public class AlertService implements AlertUseCase {
 
     private final AlertStore store;
     private final M4Events events;
     private final M4Properties.Alerts props;
+    private final MaskedPayees payees;
 
-    public AlertService(AlertStore store, M4Events events, M4Properties.Alerts props) {
+    public AlertService(AlertStore store, M4Events events, M4Properties.Alerts props, MaskedPayees payees) {
         this.store = store;
         this.events = events;
         this.props = props;
+        this.payees = payees;
     }
 
     /** Money arrived on an account. Call inside a transaction. @return false when this credit was already alerted */
@@ -41,14 +44,14 @@ public class AlertService implements AlertUseCase {
     }
 
     /** A settled payment came back. Call inside a transaction. @return false when this return was already alerted */
-    public boolean paymentReturned(String tenantId, String partyId, String paymentId, String accountId, Money amount, String payeeMasked,
+    public boolean paymentReturned(String tenantId, String partyId, String paymentId, String accountId, Money amount,
                                    String reasonCode, boolean recalled, String returnReference, Instant at, String correlationId) {
         String why = recalled ? props.recalledText() : props.returnWording().getOrDefault(reasonCode == null ? "" : reasonCode,
                 props.defaultReturnText());
         String body = amount.currency().getCurrencyCode() + " " + format(amount) + " is back in your account. " + why;
         String code = recalled ? "RECALLED" : reasonCode;
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.PAYMENT_RETURNED, paymentId), partyId, Kind.PAYMENT_RETURNED, paymentId,
-                paymentId, accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), code, entryReference(returnReference),
+                paymentId, accountId, amount, payees.of(tenantId, paymentId), code, entryReference(returnReference),
                 props.returnTitle(), body, at, null), correlationId);
     }
 
@@ -57,16 +60,16 @@ public class AlertService implements AlertUseCase {
      * Call inside a transaction.
      */
     public boolean recallRequested(String tenantId, String partyId, String recallId, String paymentId, String accountId, Money amount,
-                                   String payeeMasked, String entryReference, Instant at, String correlationId) {
+                                   String entryReference, Instant at, String correlationId) {
         String body = amount.currency().getCurrencyCode() + " " + format(amount) + ". " + props.recallRequestedText();
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.RECALL_REQUESTED, recallId), partyId, Kind.RECALL_REQUESTED, recallId,
-                paymentId, accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), "RECALL_REQUESTED",
+                paymentId, accountId, amount, payees.of(tenantId, paymentId), "RECALL_REQUESTED",
                 entryReference(entryReference), props.recallRequestedTitle(), body, at, null), correlationId);
     }
 
     /** What a four-eyes repair decided about a payment whose outcome was unknown (#328). Once per case; call inside the transaction of the approval. */
     public boolean repairResolved(String tenantId, String partyId, String caseId, String paymentId, String accountId, Money amount,
-                                  String payeeMasked, RepairOutcome outcome, Instant at, String correlationId) {
+                                  RepairOutcome outcome, Instant at, String correlationId) {
         String why = switch (outcome) {
             case SETTLED -> props.repairSettledText();
             case FAILED -> props.repairFailedText();
@@ -74,7 +77,7 @@ public class AlertService implements AlertUseCase {
         };
         String body = amount.currency().getCurrencyCode() + " " + format(amount) + ". " + why;
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.REPAIR_RESOLVED, caseId), partyId, Kind.REPAIR_RESOLVED, caseId, paymentId,
-                accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), outcome.name(), null, props.repairTitle(), body, at,
+                accountId, amount, payees.of(tenantId, paymentId), outcome.name(), null, props.repairTitle(), body, at,
                 null), correlationId);
     }
 

@@ -1,8 +1,11 @@
 package com.horus.bap.payments.application.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.horus.bap.payments.application.port.in.TraceUseCase;
+import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.TraceStore;
 import com.horus.bap.payments.config.OpsProperties;
 import com.horus.bap.payments.domain.model.ops.OpsActor;
@@ -10,6 +13,7 @@ import com.horus.bap.payments.domain.model.ops.OpsRole;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -21,11 +25,24 @@ class TraceOrderTest {
     private static final Instant CREATED_AT = Instant.parse("2026-12-22T08:01:24.447412Z");
     private static final Instant AUDIT_AT = Instant.parse("2026-12-22T08:05:00Z");
 
+    private static final OrderV2Store ORDERS = mock(OrderV2Store.class);
+    private static final MaskedPayees PAYEES = new MaskedPayees(ORDERS);
+
+    @Test
+    void trace_names_the_payee_masked_whatever_the_order_row_holds() {
+        when(ORDERS.payeeNames("t1", List.of("pmt_1"))).thenReturn(Map.of("pmt_1", new OrderV2Store.PayeeName("Goh Ah Kow", false, null)));
+        TraceService service = new TraceService(new Fake(), new Direct(), null, Clock.systemUTC(), PAYEES);
+
+        TraceUseCase.Trace trace = service.trace("t1", "pmt_1", new OpsActor("op-1", "Operator", Set.of(OpsRole.VIEWER)));
+
+        assertThat(trace.steps().get(0).detail()).containsEntry("creditorName", "Goh A*** K***").containsEntry("debtorName", "Tan W*** M***");
+    }
+
     @Test
     void trace_keeps_the_stored_times_and_leads_with_the_order_created_step() {
         // Given an order stored 0.4 ms after its own first event, and an audit step that is also titled "Order created"
         TraceStore store = new Fake(List.of(new TraceStore.AuditRow("OPS", "Order created", "op-9", "VIEWER", null, AUDIT_AT)));
-        TraceService service = new TraceService(store, new Direct(), null, Clock.systemUTC());
+        TraceService service = new TraceService(store, new Direct(), null, Clock.systemUTC(), PAYEES);
         OpsActor actor = new OpsActor("op-1", "Operator", Set.of(OpsRole.VIEWER));
 
         // When the trace is built
@@ -44,7 +61,7 @@ class TraceOrderTest {
     void trace_does_not_fail_on_a_step_without_a_time() {
         // Given an audit row with no time
         TraceStore store = new Fake(List.of(new TraceStore.AuditRow("OPS", "Note added", "op-9", "VIEWER", null, null)));
-        TraceService service = new TraceService(store, new Direct(), null, Clock.systemUTC());
+        TraceService service = new TraceService(store, new Direct(), null, Clock.systemUTC(), PAYEES);
 
         // When the trace is built
         TraceUseCase.Trace trace = service.trace("t1", "pmt_1", new OpsActor("op-1", "Operator", Set.of(OpsRole.VIEWER)));
