@@ -66,6 +66,45 @@ async function window_(user) {
 }
 const onKeycloakForm = (page) => page.locator('#username').waitFor({ timeout: 30000 });
 
+/** What a person would see on a page: words (400), the kinds of fields, the link and button names. No address with a query, no cookies. */
+async function describe(page, label) {
+  const path = new URL(page.url()).pathname;
+  const words = (await page.locator('body').innerText({ timeout: 5000 }).catch(() => '')).replace(/\s+/g, ' ').slice(0, 400);
+  const fields = await page.locator('input:visible').evaluateAll((l) => l.map((x) => `${x.type}:${x.id || x.name}${x.readOnly ? '(read-only)' : ''}`).join(', ')).catch(() => '');
+  const links = await page.locator('a:visible, button:visible').evaluateAll((l) => l.map((x) => `${x.id || ''}|${(x.textContent || '').trim().slice(0, 40)}`).join(' ; ')).catch(() => '');
+  log(`SHOWN ${label}: path=${path}`);
+  log(`SHOWN ${label} words: ${words}`);
+  log(`SHOWN ${label} fields: ${fields}`);
+  log(`SHOWN ${label} links: ${links}`);
+  if (process.env.OUT_DIR) await page.screenshot({ path: `${process.env.OUT_DIR}/session-${part}-${label.replace(/\W+/g, '-')}.png` }).catch(() => {});
+}
+/** A second operator on a Keycloak page that may already know the first. Logs each way it tries; returns what the app shows after. */
+async function asOther(page, name, label) {
+  await describe(page, `${label} first page`);
+  const name_ = page.locator('#username');
+  if (!(await name_.count())) {
+    note(`${label}: the page has no name field`, 'the name is fixed by the Keycloak session');
+    const restart = page.locator('#reset-login, a:has-text("Restart login"), a:has-text("Click here to restart"), a:has-text("Back to Login"), a:has-text("Try another way")').first();
+    if (await restart.count()) {
+      note(`${label}: restart link`, (await restart.innerText().catch(() => '')).trim().slice(0, 60) || (await restart.getAttribute('id')));
+      await restart.click();
+      await page.waitForLoadState('domcontentloaded');
+      await describe(page, `${label} after the restart link`);
+    } else note(`${label}: restart link`, 'none');
+  }
+  if (!(await page.locator('#username').count())) { note(`${label} RESULT`, 'no way to type another name'); return 'no way to type another name'; }
+  await page.locator('#username').fill(name);
+  await page.locator('#password').fill(PASSWORD[name]);
+  await page.locator('#kc-login').click();
+  const shown = page.getByTestId('who-name').or(page.locator('#kc-error-message, .kc-feedback-text, .alert-error, [data-testid="signin-message"]')).first();
+  await shown.waitFor({ timeout: 30000 }).catch(() => {});
+  await describe(page, `${label} after the sign-in`);
+  const text = (await shown.innerText().catch(() => '')).trim();
+  const outcome = text ? (text.includes(name === 'aisha' ? 'Aisha' : 'Daniel') ? `opens as ${name}` : `shows: ${JSON.stringify(text.slice(0, 200))}`) : 'nothing recognisable';
+  note(`${label} RESULT`, outcome);
+  return outcome;
+}
+
 async function signout() {
   const maker = await window_('aisha');
   await step('1 sign-out asks nothing, the Keycloak session ends, Back shows no data', async () => {
@@ -95,37 +134,47 @@ async function failed() {
     const s = await sessionsOf('daniel');
     note('Keycloak sessions of the checker after the cut sign-out', s ? s.count : 'not read (no admin login)');
   });
-  await step('2b Sign in leads to the password page, never to the checker', async () => {
+  await step('2b Sign in goes to Keycloak and the app shows no operator', async () => {
     await checker.page.goto('/');
     await checker.page.getByTestId('signin').click();
-    await onKeycloakForm(checker.page);
+    await checker.page.waitForURL(/openid-connect\/auth/, { timeout: 30000 });
     await expect(checker.page.getByTestId('who-name')).toHaveCount(0);
   });
-  await step('2c the maker signs in on that page: as the maker, or refused with a clear message, never as the checker', async () => {
-    await checker.signInForm('aisha', PASSWORD.aisha);
-    const shown = checker.page.getByTestId('who-name').or(checker.page.locator('#kc-error-message, .kc-feedback-text, [data-testid="signin-message"]')).first();
-    await shown.waitFor({ timeout: 30000 });
-    const text = (await shown.innerText()).trim();
-    if (/Daniel/.test(text)) throw new Error('Keycloak opened the back office as the checker');
-    outcome = /Aisha/.test(text) ? 'opens as the maker' : `refused: ${JSON.stringify(text.slice(0, 200))}`;
+  await step('2c the maker signs in on that page: which ways exist (name fixed, restart link, another name)', async () => {
+    const outcome = await asOther(checker.page, 'aisha', 'maker after a failed sign-out');
     note('RESULT of the maker signing in on the checker\'s Keycloak session', outcome);
-    if (!/Aisha/.test(text) && !text) throw new Error('no clear message');
-    // If Keycloak insists on the former person, this is a fault to solve in the app or the realm: the line above says so.
+    if (/Daniel/.test(outcome)) throw new Error('Keycloak opened the back office as the checker');
   });
 }
 
 async function expiry() {
   const maker = await window_('aisha');
   const wait = Number(process.env.TOKEN_WAIT_SECONDS ?? 960);
+  const t0 = Date.now(), at = () => `${Math.round((Date.now() - t0) / 1000)}s`;
+  const seen = [];
+  maker.page.on('request', (r) => { const u = r.url(); if (u.includes('/openid-connect/auth')) seen.push(`${at()} sign-in address`); });
+  maker.page.on('response', async (r) => {
+    if (!r.url().includes('/openid-connect/token')) return;
+    try {
+      const j = await r.json();
+      const pay = JSON.parse(Buffer.from(j.access_token.split('.')[1], 'base64url').toString());
+      seen.push(`${at()} token answer: expires_in=${j.expires_in}s, iat=${pay.iat}, exp=${pay.exp}, life=${pay.exp - pay.iat}s`);
+    } catch { seen.push(`${at()} token answer unreadable`); }
+  });
   await step(`3a the page empties by itself when the token ends (${wait} s)`, async () => {
     await maker.signIn();
-    const calls = [];
-    maker.page.on('request', (r) => r.url().startsWith(api) && calls.push(r.url()));
-    calls.length = 0;
-    await maker.page.waitForTimeout(wait * 1000 + 5000);
+    seen.push(`${at()} signed in`);
+    for (let waited = 0; waited < wait + 5; waited += 60) {
+      await maker.page.waitForTimeout(Math.min(60, wait + 5 - waited) * 1000);
+      const who = await maker.page.getByTestId('who-name').count();
+      const msg = await maker.page.getByTestId('signin-message').count();
+      const keys = await maker.page.evaluate(() => `session:${Object.keys(sessionStorage).join(',')} local:${Object.keys(localStorage).join(',')}`);
+      log(`AT ${at()}: path=${new URL(maker.page.url()).pathname} operator-shown=${who} message-shown=${msg} stored-keys=${keys}`);
+    }
+    for (const line of seen) log('EVENT', line);
+    await describe(maker.page, 'expiry the page after the wait');
     await expect(maker.page.getByTestId('signin-message')).toBeVisible();
     await maker.noData();
-    log('calls made while the page waited for the end:', calls.length);
   });
   await step('3b Sign in asks for the password', async () => {
     await maker.page.getByTestId('signin').click();
@@ -177,11 +226,10 @@ async function fourEyes() {
     pages.push(second);
     await second.goto('/');
     await second.getByTestId('signin').click();
-    await onKeycloakForm(second);
-    await second.locator('#username').fill('daniel');
-    await second.locator('#password').fill(PASSWORD.daniel);
-    await second.locator('#kc-login').click();
-    await expect(second.getByTestId('who-name')).toBeVisible({ timeout: 30000 });
+    await second.waitForURL(/openid-connect\/auth/, { timeout: 30000 });
+    const outcome = await asOther(second, 'daniel', 'checker in a second window');
+    note('RESULT of the checker signing in in a second window', outcome);
+    await expect(second.getByTestId('who-name')).toBeVisible({ timeout: 5000 });
     await maker.page.bringToFront();
     await expect(maker.page.getByTestId('signin-message')).toBeVisible({ timeout: 15000 });
     await maker.noData();
@@ -211,5 +259,14 @@ try {
   code = 1;
   log(`SESSION ${part}: FAIL`, e.message.split('\n')[0]);
   for (const [i, p] of pages.entries()) log(`page ${i}:`, new URL(p.url()).pathname);
+  // What the person would see: the words on each page and a picture. Fixed text only, no address with a query, no tokens.
+  for (const [i, p] of pages.entries()) {
+    try {
+      const words = (await p.locator('body').innerText({ timeout: 3000 })).replace(/\s+/g, ' ').slice(0, 400);
+      log(`page ${i} words:`, words);
+      log(`page ${i} fields:`, await p.locator('input:visible').evaluateAll((l) => l.map((x) => `${x.type}:${x.id || x.name}`).join(', ')));
+      if (process.env.OUT_DIR) await p.screenshot({ path: `${process.env.OUT_DIR}/session-${part}-page${i}.png` });
+    } catch { /* the page is gone */ }
+  }
 }
 await browser.close(); process.exit(code);

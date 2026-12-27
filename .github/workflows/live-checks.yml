@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [session]
+        check: [session, session-expiry]
     defaults:
       run:
         shell: bash

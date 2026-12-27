@@ -31,7 +31,8 @@ case "${1:-}" in
     part family; (( rc == 0 )) || bad=1
     sleep 75   # the edge allows 10 commands a minute per customer
     part overseas; (( rc == 0 )) || bad=1 ;;
-  session) for p in signout failed reload fourEyes expiry; do part session "$p"; (( rc == 0 )) || bad=1; done ;;
+  session) for p in signout failed reload fourEyes; do part session "$p"; (( rc == 0 )) || bad=1; done ;;
+  session-expiry) part session expiry; (( rc == 0 )) || bad=1 ;;
   reopen) part reopen; (( rc == 0 )) || bad=1 ;;
   blocks)
     part office block; (( rc == 0 )) || bad=1
