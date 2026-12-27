@@ -119,18 +119,17 @@ class ScheduledPaymentFlowTest {
         return json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse().getContentAsString());
     }
 
-    private void awaitWaiting() {
+    /** The day is shown in the same transaction that arms the wait, once the step-up rule asked nothing (#740). */
+    private void awaitWaiting(String id) {
         await("the case waits for its day").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
-                .until(() -> downstream.calls.contains("createOrder"));
-        // the engine arms the catch a moment after the order is created
-        await("catch armed").pollDelay(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5)).until(() -> true);
+                .until(() -> read(id).hasNonNull("scheduledFor"));
     }
 
     /** The M3 demo: asked for on one day, refused on the day it runs because the limit changed in between. */
     @Test
     void aLimitLoweredBetweenTheRequestAndTheDayRefusesThePaymentWithTheUsualReason() throws Exception {
         String id = schedule("k-sched-limit", "\"requestedExecutionDate\":\"2027-01-04\"");
-        awaitWaiting();
+        awaitWaiting(id);
 
         JsonNode waiting = read(id);
         assertThat(waiting.get("status").asString()).isEqualTo("PENDING");
@@ -154,7 +153,7 @@ class ScheduledPaymentFlowTest {
     @Test
     void theDayComesAndTheSameChecksPassSoThePaymentIsSent() throws Exception {
         String id = schedule("k-sched-ok", "\"requestedExecutionDate\":\"2027-01-04\"");
-        awaitWaiting();
+        awaitWaiting(id);
         downstream.activate(id);
         send("payments.order.activated.v2", id);
 
@@ -166,7 +165,7 @@ class ScheduledPaymentFlowTest {
     @Test
     void cancellingBeforeTheDayEndsTheCaseAndNothingIsCheckedOrSent() throws Exception {
         String id = schedule("k-sched-cancel", "\"requestedExecutionDate\":\"2027-01-04\"");
-        awaitWaiting();
+        awaitWaiting(id);
         send("payments.order.cancelled.v2", id);
 
         processes.awaitEnded(id);
@@ -181,7 +180,7 @@ class ScheduledPaymentFlowTest {
     void aRecurringPaymentSendsItsRecurrenceWithTheFirstOrder() throws Exception {
         String id = schedule("k-sched-recur", "\"requestedExecutionDate\":\"2027-01-04\",\"schedule\":{\"recurrence\":"
                 + "{\"frequency\":\"MONTHLY\",\"interval\":1,\"count\":6}}");
-        awaitWaiting();
+        awaitWaiting(id);
         var s = downstream.orders.get(id).schedule();
         assertThat(s.frequency()).isEqualTo("MONTHLY");
         assertThat(s.interval()).isEqualTo(1);
