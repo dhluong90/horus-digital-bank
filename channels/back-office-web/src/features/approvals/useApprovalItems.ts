@@ -2,8 +2,8 @@ import { ApiError } from '../../api/client';
 import { useSession } from '../../auth/AuthContext';
 import { SCOPE } from '../../config';
 import { t } from '../../i18n';
-import { type ControlKind, type RepairCase, useControlNow, useKillSwitchChanges, useLimitChanges, usePaymentBlocks, useRepairCase, useRepairCases } from '../../api/queries';
-import { blockItem, killSwitchItem, limitItem, repairItem, sortOldestFirst, type ApprovalItem } from './model';
+import { type ControlKind, useControlNow, useKillSwitchChanges, useLimitChanges, usePaymentBlocks, useRepairCase, useRepairCases } from '../../api/queries';
+import { blockItem, killSwitchItem, lastSentBack, limitItem, repairItem, sortOldestFirst, type ApprovalItem, type Outcome } from './model';
 
 /** Every request waiting for a second person, from the four sources the caller's scopes open. */
 export function useApprovalItems(): { items: ApprovalItem[]; loading: boolean; error: unknown } {
@@ -31,7 +31,7 @@ interface NamedRequest {
   /** The request as it is now: waiting, or with how it ended. Missing with no error means there is no such request. */
   item: ApprovalItem | undefined;
   /** A repair that was sent back: it is in the repair queue again, so what was asked is gone. */
-  sentBack: RepairCase | undefined;
+  sentBack: (Outcome & { paymentId: string }) | undefined;
   loading: boolean;
   error: unknown;
 }
@@ -43,10 +43,11 @@ export function useNamedRequest(kind: string | undefined, id: string | undefined
   const repair = useRepairCase(enabled && kind === 'repair' ? id : undefined);
   const c = repair.data?.repairCase;
   const asked = c && c.status !== 'OPEN' ? repairItem(c) : undefined;
+  const back = repair.data && lastSentBack(repair.data);
   const error = now.error ?? repair.error;
   return {
     item: (now.limit && limitItem(now.limit)) ?? (now.killSwitch && killSwitchItem(now.killSwitch)) ?? (now.block && blockItem(now.block)) ?? (asked && (c?.preparedAction ? asked : { ...asked, title: t('approvals.repairOf', { ref: c?.paymentId ?? '' }) })),
-    sentBack: c?.status === 'OPEN' && c.rejectCount > 0 ? c : undefined,
+    sentBack: c && back ? { ...back, paymentId: c.paymentId } : undefined,
     loading: now.loading || repair.isLoading,
     error: error instanceof ApiError && error.status === 404 ? undefined : error,
   };

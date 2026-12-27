@@ -4860,7 +4860,7 @@ export interface components {
         KillSwitchChangeId: string;
         /** @description ETag version of the resource being modified (AP-09). */
         IfMatch: string;
-        /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided. */
+        /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided; an empty one is `428 PRECONDITION_REQUIRED`. */
         IfMatchRead: string;
         InstructionId: string;
         /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
@@ -8967,7 +8967,7 @@ export interface operations {
             header: {
                 /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-                /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided. */
+                /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided; an empty one is `428 PRECONDITION_REQUIRED`. */
                 "If-Match"?: components["parameters"]["IfMatchRead"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -9000,6 +9000,7 @@ export interface operations {
             409: components["responses"]["Problem409"];
             412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
+            428: components["responses"]["Problem428"];
             503: components["responses"]["Problem503"];
         };
     };
@@ -9009,7 +9010,7 @@ export interface operations {
             header: {
                 /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-                /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided. */
+                /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided; an empty one is `428 PRECONDITION_REQUIRED`. */
                 "If-Match"?: components["parameters"]["IfMatchRead"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -9042,6 +9043,7 @@ export interface operations {
             409: components["responses"]["Problem409"];
             412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
+            428: components["responses"]["Problem428"];
             503: components["responses"]["Problem503"];
         };
     };

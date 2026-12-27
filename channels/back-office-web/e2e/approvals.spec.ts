@@ -4,7 +4,7 @@ import { otherCheckerDecides, otherMakerAsksForSwitch, otherMakerPreparesRepair,
 test.beforeEach(reset);
 
 /** The person came too late: the same request, how it ended, and no way to decide it again. */
-async function staysOn(page: Page, title: string, ended: string): Promise<void> {
+async function staysOn(page: Page, title: string, ended: string, note = 'Nothing more for you to do.'): Promise<void> {
   await expect(page.getByTestId('decided-first')).toContainText('Your decision was not used.');
   await expect(page.getByTestId('decision-heading')).toHaveText('Already decided');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
@@ -12,7 +12,8 @@ async function staysOn(page: Page, title: string, ended: string): Promise<void> 
   await expect(page.getByTestId('approve')).toHaveCount(0);
   await expect(page.getByTestId('reject')).toHaveCount(0);
   await expect(page.getByTestId('reject-send')).toHaveCount(0);
-  await expect(page.getByText('Nothing more for you to do.')).toBeVisible();
+  await expect(page.getByTestId('decision-note')).toHaveText(note);
+  await expect(page.getByTestId('hub-evidence')).toHaveCount(0);
   await expect(page.getByText('Two people are needed')).toHaveCount(0);
 }
 
@@ -116,7 +117,7 @@ test('a repair prepared anew after a conflict: the ended one stays, and the new 
   await otherMakerPreparesRepair('rc_0042', 'Second proposal');
   await backToWindow(page);
   await expect(page.getByTestId('newer')).toContainText('A new request was prepared');
-  await staysOn(page, title, 'Omar Lee sent it back');
+  await staysOn(page, title, 'Omar Lee sent it back', 'This request is closed.');
   await expect(page.getByRole('main').getByText('First proposal')).toBeVisible();
   await expect(page.getByText('Second proposal')).toHaveCount(0);
 
@@ -186,8 +187,11 @@ test('an old link to a repair that went back to the queue says so', async ({ pag
   await otherCheckerDecides('repair-cases/rc_0042:reject', 'Ask the hub again');
   await signInAs(page, 'daniel', '/approvals/repair/rc_0042');
   await expect(page.getByText('This repair was sent back to the queue.')).toBeVisible();
+  await expect(page.getByText('Omar Lee')).toBeVisible();
   await expect(page.getByText('Ask the hub again')).toBeVisible();
   await expect(page.getByTestId('approve')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Open the repair queue' }).click();
+  await expect(page).toHaveURL(/\/repair$/);
 });
 
 for (const address of ['limit/lc_none', 'repair/rc_0048', 'other/lc_1']) {

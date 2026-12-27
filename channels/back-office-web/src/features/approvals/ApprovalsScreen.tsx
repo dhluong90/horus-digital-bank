@@ -154,10 +154,16 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
               <p>{t('approvals.sentBackToQueue')}</p>
             </div>
             <div className="card pad">
-              <Kv k={t('approvals.decisionReason')}>
-                {back.lastRejectReason ?? '—'}
-                {back.lastRejectedAt ? <small>{formatWhen(back.lastRejectedAt)}</small> : null}
+              <Kv k={t('approvals.sentBackBy')}>
+                {back.by ? personName(back.by, back.byName, me) : t('who.colleague')}
+                {back.at ? <small>{formatWhen(back.at)}</small> : null}
               </Kv>
+              <Kv k={t('approvals.decisionReason')}>{back.reason ?? '—'}</Kv>
+              <p style={{ marginTop: 16 }}>
+                <Link to="/repair" className="btn secondary">
+                  {t('approvals.openQueue')}
+                </Link>
+              </p>
             </div>
           </>
         ) : byId.error ? (
@@ -283,7 +289,7 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
         ? { state: 'wait', title: t('fe.checkerApproves'), sub: t('fe.waitingChecker') }
         : { state: 'wait', title: t(canDecide ? 'fe.youDecide' : 'fe.checkerApproves'), sub: canDecide ? t('fe.now') : t('fe.waiting') };
   const heading: [MessageKey, MessageKey] = settled
-    ? ['approvals.settled', 'approvals.settledSub']
+    ? ['approvals.settled', onOpenNewer ? 'approvals.closedSub' : 'approvals.settledSub']
     : own
       ? ['approvals.yourRequest', 'approvals.ownRequest']
       : canDecide
@@ -322,7 +328,7 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
       ) : null}
       <FourEyes preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }} second={second} ended={settled} />
       {outcome?.reason ? <Kv k={t('approvals.decisionReason')}>{outcome.reason}</Kv> : null}
-      {item.kind === 'repair' && hub ? (
+      {item.kind === 'repair' && hub && !settled ? (
         <div className="note" data-testid="hub-evidence">
           <Icon name="check" size="sm" />
           <span>{hubSentence(hub, hub.checkedAt)}</span>

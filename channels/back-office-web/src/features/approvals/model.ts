@@ -146,6 +146,13 @@ export function repairOutcome({ repairCase: c, audit }: Pick<RepairCaseDetail, '
   return { verb: 'approved', by: c.decidedBy, byName: c.decidedByName, at: c.decidedAt, reason: undefined };
 }
 
+/** Who last sent a repair back and why, for a repair that is in the queue again. */
+export function lastSentBack({ repairCase: c, audit }: Pick<RepairCaseDetail, 'repairCase' | 'audit'>): Outcome | undefined {
+  if (c.status !== 'OPEN' || c.rejectCount === 0) return undefined;
+  const last = audit.filter((a) => a.action === 'REJECTED').sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  return { verb: 'rejected', by: last?.actor, byName: last?.actorName, at: last?.at ?? c.lastRejectedAt, reason: last?.detail ?? c.lastRejectReason };
+}
+
 export function sortOldestFirst(items: readonly ApprovalItem[]): ApprovalItem[] {
   return [...items].sort((a, b) => a.preparedAt.localeCompare(b.preparedAt));
 }

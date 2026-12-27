@@ -347,6 +347,12 @@ class OpsApiTest {
         repair("daniel", "approve", "{}", read).andExpect(status().isPreconditionFailed()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
         repair("daniel", "reject", "{\"reason\":\"old window\"}", read).andExpect(status().isPreconditionFailed());
 
+        for (String verb : List.of("approve", "reject")) {
+            mvc.perform(post("/api/v1/repair-cases/" + caseId() + ":" + verb).with(daniel()).header("Idempotency-Key", "empty-" + verb)
+                    .header("If-Match", "").contentType(MediaType.APPLICATION_JSON).content(verb.equals("approve") ? "{}" : "{\"reason\":\"empty version\"}"))
+                    .andExpect(status().isPreconditionRequired()).andExpect(openApi().isValid(SPEC));
+        }
+
         // Nothing moved: the order, the case, the audit, the events and the customer's alerts.
         assertThat(orderStatus()).isEqualTo("UNKNOWN");
         assertThat(versionInList()).isEqualTo(anew);
