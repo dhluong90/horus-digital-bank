@@ -15,6 +15,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - **Step-up by rule.** "Confirm it's you" for a new payee or a large amount, single use. PRs #473, #410.
 - **Scam protection.** Repeat-payment warning, new-device cooling-off, scam score with call-back hold. PRs #482, #483, #486.
 - **Kill switch, block and screening.** Two operators switch off a type or a customer; true hits are blocked. Switches saved before #650 start to work after the update, and a bank with its own operator tool must read the new block field `orderPaymentType`: [read this first](../guides/payments/controls.md#stop-a-payment-type-or-one-customer). PRs #487, #652.
+- **Block one customer by number.** A maker sees the masked name first; only a checker approves or lifts the block. API only for now. Issue #666. [How](../guides/payments/controls.md#stop-a-payment-type-or-one-customer).
 - **Money Lock.** The customer locks funds as a lien in the core; unlock needs step-up and a wait. PR #470.
 
 ## Bills and pay later (M3)
@@ -27,6 +28,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 
 - **Always told.** Pending, returned and received are shown in plain words, with alerts. PRs #514, #516. [Guide](../guides/payments/status-and-after-payment.md).
 - **Recall, receipt and activity.** Ask for a settled payment back; read receipts and history from the core. PRs #514, #520.
+- **Answer a request for money back.** The operator's case now has the amount, masked payee and payment date. API only for now. Issue #683.
 - **Alerts for recall, repair and mandate events** reach the customer through `payment-process`. PRs #540, #541.
 
 ## Operations (M5)

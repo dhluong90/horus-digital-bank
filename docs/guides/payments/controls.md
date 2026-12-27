@@ -58,7 +58,7 @@ What a refused customer sees: the limit that refused, and the most they can send
 
 `POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type then answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. In the back office this is "Limits and switches", "Stop or resume", which offers each type a customer can send once. "Pay Anyone to an account" stops payments to an account at another bank; PayNow has its own switch.
 
-An operator block (`POST /api/v1/payment-blocks`) does the same for one customer, for one type or for all. It answers `422 PAYMENT_BLOCKED`. It works at once and lapses unless a second operator approves it.
+An operator block (`POST /api/v1/payment-blocks`) does the same for one customer, for one type or for all. It answers `422 PAYMENT_BLOCKED`. It works at once and lapses unless a checker approves it. To block one customer, a maker checks the number with `GET /api/v1/payment-blocks/customers/{partyId}` and then posts to the same path with `:block`; that route can never stop every customer. Only a checker approves or lifts a block, and a lift needs a reason.
 
 **In an incident, know what a stop does not reach.** The switch and the block are asked when an order is made, and not again:
 
