@@ -6,9 +6,9 @@ if (!s.ok) { console.log('sign-in did not answer:', s.status); process.exit(4); 
 const cookie = s.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
 const read = async (path) => { const r = await fetch(edge + path, { headers: { cookie } }); if (!r.ok) throw new Error(`${path} ${r.status}`); return r.json(); };
 const everyday = (await read('/v1/accounts')).data.find((a) => a.name === 'Everyday');
-const ids = [...new Set(JSON.stringify(await read(`/v1/payments/accounts/${everyday.accountId}/activity`)).match(/pmt_[A-Za-z0-9]+/g) ?? [])];
+const ids = [...new Set(JSON.stringify(await read(`/v1/payments/accounts/${everyday.accountId}/activity`)).match(/pmt_[A-Za-z0-9]+/g) ?? [])].filter((id) => !/SEED/.test(id)); // the sample payments of the stack are not this run's
 const today = [];
-for (const id of ids) { const p = await read(`/v1/payments/${id}`); if (!/SEED/.test(id)) today.push([p.amount?.amountMinor, p.status, p.channelType ?? p.type]); }
+for (const id of ids) { const p = await read(`/v1/payments/${id}`); today.push([p.amount?.amountMinor, p.status, p.channelType ?? p.type]); }
 today.sort((a, b) => b[0] - a[0]);
 console.log('payments:', JSON.stringify(today));
 console.log('Everyday:', everyday.balance.amountMinor, 'available', everyday.availableBalance.amountMinor);

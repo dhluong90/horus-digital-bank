@@ -42,7 +42,7 @@ case "${1:-}" in
     # The acceptance steps themselves: the code is asked for, the receipt, both the balance and the entries of the core.
     cp customer.spec.ts ../../channels/customer-web/e2e/live-customer.spec.ts
     spec() { # RUN PATTERN WANTED
-      ( cd ../../channels/customer-web && RUN="$1" SPACE=20000 E2E_BASE_URL=http://localhost:8080 SHOTS_DIR="$out/screens" \
+      ( cd ../../channels/customer-web && RUN="$1" SPACE=75000 E2E_BASE_URL=http://localhost:8080 SHOTS_DIR="$out/screens" \
           npx playwright test e2e/live-customer.spec.ts --project=phone --timeout=240000 -g "$2" --reporter=list ) >"$out/app-$1.log" 2>&1; rc=$?
       ./guard.sh "$out/app-$1.log" && cat "$out/app-$1.log"
       (( rc == 0 )) && grep -qE "^ *$3 passed" "$out/app-$1.log" && ! grep -qE '^ *[0-9]+ (failed|flaky|did not run)' "$out/app-$1.log" || bad=1
