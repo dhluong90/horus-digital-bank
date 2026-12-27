@@ -37,6 +37,8 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -60,7 +62,8 @@ import tools.jackson.databind.ObjectMapper;
  * entries and the core accounts replaced at their ports. Tan Wei Ming (C-1001) pays SGD 250.00 to account 0123456789.
  */
 @SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
-        "payments.recall.allowed-kinds.OWN_TRANSFER=ACCOUNT", "payments.recall.allowed-kinds.SG_FAST_ACCOUNT=ACCOUNT", "payments.recall.send-retry.enabled=false",
+        "payments.recall.allowed-kinds.OWN_TRANSFER=ACCOUNT", "payments.recall.allowed-kinds.SG_FAST_ACCOUNT=ACCOUNT",
+        "payments.recall.allowed-kinds.SG_P2P=PROXY", "payments.recall.send-retry.enabled=false",
         "payments.recall.send-retry.grace=PT0S"})
 @AutoConfigureMockMvc
 class M4ApiTest {
@@ -426,6 +429,8 @@ class M4ApiTest {
         assertPayee("BEN L***");
         creditor("{\"kind\":\"PROXY\",\"method\":\"SGQR\",\"proxyLookupId\":\"pxl_m4_qr\"}");
         assertPayee("Kopi H*** P***");
+        creditor("{\"kind\":\"BILLER\",\"billerCode\":\"SPSERV\",\"billReference\":\"8912345678\",\"name\":\"SP Services\"}");
+        assertPayee("SP Services");
         creditor("{\"kind\":\"OVERSEAS\",\"country\":\"US\",\"beneficiary\":{\"name\":\"J*** R**\"}}");
         assertPayee("J*** R***");
         for (String none : List.of("{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\"}", "{\"kind\":\"ACCOUNT\",\"name\":\" \"}",
@@ -680,6 +685,91 @@ class M4ApiTest {
                 .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].payment.payeeName").value("Siti R***"));
         mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.payment.payeeName").value("Siti R***"));
+    }
+
+    /** One payment as each kind keeps its payee, and how that payee reads; {@code never} is what no alert, event or audit may hold. */
+    private enum PayeeKind {
+        ACCOUNT("SG_FAST_ACCOUNT", "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"}", "Lim M*** L***", "Lim M*** L***", "Mei Ling"),
+        PAYNOW("SG_P2P", "{\"kind\":\"PROXY\",\"method\":\"PAYNOW_MOBILE\",\"proxyLookupId\":\"pxl_m4_paynow\"}", "BEN L***", "BEN L***", "L*M"),
+        QR("SG_P2P", "{\"kind\":\"PROXY\",\"method\":\"SGQR\",\"proxyLookupId\":\"pxl_m4_qr\"}", "Kopi House Pte", "Kopi H*** P***", "Kopi House"),
+        BILL("SG_BILL", "{\"kind\":\"BILLER\",\"billerCode\":\"SPSERV\",\"billReference\":\"8912345678\",\"name\":\"SP Services\"}", "SP Services", "SP Services", "Typed Name"),
+        NO_NAME("SG_FAST_ACCOUNT", "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\"}", null, null, "Mei Ling");
+
+        final String type;
+        final String creditor;
+        /** On the customer's own receipt and lists, as they confirmed it. */
+        final String confirmed;
+        /** For staff, alerts and events. */
+        final String masked;
+        final String never;
+
+        PayeeKind(String type, String creditor, String confirmed, String masked, String never) {
+            this.type = type;
+            this.creditor = creditor;
+            this.confirmed = confirmed;
+            this.masked = masked;
+            this.never = never;
+        }
+    }
+
+    private void paid(PayeeKind kind) throws Exception {
+        settled();
+        jdbc.sql("DELETE FROM pay_proxy_lookup WHERE lookup_id LIKE 'pxl_m4_%'").update();
+        lookup(TENANT, "pxl_m4_paynow", "BEN L*M", null);
+        lookup(TENANT, "pxl_m4_qr", null, "Kopi House Pte");
+        creditor(kind.creditor);
+        jdbc.sql("UPDATE pay_order SET payment_type = ?").param(kind.type).update();
+        if (kind == PayeeKind.BILL) { // a name sent with the validation never stands for the biller of the bank's list
+            jdbc.sql("UPDATE pay_order SET creditor_display_name = 'Typed Name'").update();
+        }
+    }
+
+    private static org.springframework.test.web.servlet.ResultMatcher named(String path, String masked) {
+        return masked == null ? jsonPath(path).doesNotExist() : jsonPath(path).value(masked);
+    }
+
+    /** #723: no kind of payment stores a checked name, so the receipt, the list and the entry read the payee where its kind keeps it. */
+    @ParameterizedTest
+    @EnumSource(PayeeKind.class)
+    void theReceiptTheListAndTheEntryNameThePayeeOfEveryKindOfPayment(PayeeKind kind) throws Exception {
+        paid(kind);
+        CoreEntries.Entry debit = new CoreEntries.Entry("ENT-000001", "100-200001-1", "DEBIT", Money.ofMinor("SGD", 25000), "PAYMENT",
+                LocalDate.now(), LocalDate.now(), Instant.now(), "HUB-77", E2E, null, null, null);
+        when(entries.list(eq(TENANT), eq("C-1001"), eq("100-200001-1"), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(Optional.of(new CoreEntries.Page(List.of(debit), null, false, null)));
+        mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(named("$.payment.payeeName", kind.confirmed));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(named("$.data[0].payment.payeeName", kind.confirmed));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity/entry").param("reference", "HUB-77").with(bffFor("C-1001")))
+                .andExpect(status().isOk()).andExpect(named("$.entry.payment.payeeName", kind.confirmed));
+        jdbc.sql("UPDATE pay_order SET status = 'ROUTED', settled_at = NULL").update();
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(named("$.inProgress[0].payeeName", kind.confirmed));
+    }
+
+    /** #723: the alerts for money asked back and money returned name the payee, masked; the full name is in no event and no audit row. */
+    @ParameterizedTest
+    @EnumSource(PayeeKind.class)
+    void theAlertsNameThePayeeOfEveryKindOfPaymentAndTheFullNameIsInNoEventOrAudit(PayeeKind kind) throws Exception {
+        paid(kind);
+        jdbc.sql("TRUNCATE pay_outbox").update();
+        boolean canAskBack = kind != PayeeKind.BILL; // a bill cannot be asked back, it can only come back
+        recall(P1, "k1", "C-1001", null).andExpect(canAskBack ? status().isCreated() : status().isUnprocessableEntity());
+        HubEventConsumer consumer = new HubEventConsumer(orders, advices, json);
+        assertThat(consumer.handle(hubEvent("evt-4", "RETURNED", 4, ",\"returnReference\":\"RTN-HUB-77\",\"reasonCode\":\"CREDITOR_ACCOUNT_CLOSED\"")))
+                .isTrue();
+        for (String alert : canAskBack ? List.of("RECALL_REQUESTED", "PAYMENT_RETURNED") : List.of("PAYMENT_RETURNED")) {
+            assertThat(jdbc.sql("SELECT coalesce(counterparty, '-') FROM pay_alert WHERE kind = ?").param(alert).query(String.class).single())
+                    .isEqualTo(kind.masked == null ? "-" : kind.masked);
+        }
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(named("$.data[0].counterpartyNameMasked", kind.masked));
+        assertThat(jdbc.sql("SELECT payload->'data'->>'counterpartyNameMasked' FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'")
+                .query((rs, n) -> String.valueOf(rs.getString(1))).list()).hasSize(canAskBack ? 2 : 1).containsOnly(String.valueOf(kind.masked));
+        assertThat(jdbc.sql("SELECT string_agg(payload::text, '') FROM pay_outbox WHERE event_type LIKE 'payments.alert.%' OR event_type LIKE 'payments.recall.%'")
+                .query(String.class).single()).doesNotContain(kind.never);
+        assertThat(jdbc.sql("SELECT coalesce(string_agg(to_jsonb(a)::text, ''), '') FROM pay_recall_audit a").query(String.class).single()).doesNotContain(kind.never);
     }
 
     /** An own transfer has no payee name; the entry names no account either. The order names both accounts, for the app to read as the customer's own. */

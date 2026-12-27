@@ -2,6 +2,7 @@ package com.horus.bap.payments.adapter.in.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.horus.bap.commons.web.Correlation;
 import com.horus.bap.commons.web.ProblemAdvice;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.payments.application.service.NameCheckRequired;
@@ -16,6 +17,7 @@ import com.horus.bap.payments.domain.model.qr.QrPayloadInvalid;
 import com.horus.bap.payments.domain.model.qr.QrPayloadInvalid.Reason;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 
@@ -23,8 +25,10 @@ import org.springframework.mock.web.MockHttpServletRequest;
 class ProxyLookupErrorsTest {
 
     /** What Satish typed or scanned, and the names the hub or the QR would know. None may come back. */
-    private static final List<String> INPUTS = List.of("+6591234567", "S8812345D", "201912345K", "000201010212",
-        "KOPI CORNER", "TAN WEI MING", "TAN W** M***", "MOBILE", "NRIC", "UEN", "VPA");
+    private static final List<String> VALUES = List.of("+6591234567", "S8812345D", "201912345K", "000201010212",
+        "KOPI CORNER", "TAN WEI MING", "TAN W** M***");
+    /** The kinds of proxy. Short enough to stand in a random id by chance, so the correlation id is checked on its own. */
+    private static final List<String> KINDS = List.of("MOBILE", "NRIC", "UEN", "VPA");
 
     private final ProxyLookupErrors errors = new ProxyLookupErrors(new ProblemAdvice());
     private final MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/proxy-lookups");
@@ -102,8 +106,26 @@ class ProxyLookupErrorsTest {
         assertNoEcho(nameCheck);
     }
 
+    /** The id of a request may spell a kind by chance: that is no echo. */
+    @Test
+    void aCorrelationIdThatSpellsAKindIsNotAnEcho() {
+        MDC.put(Correlation.MDC_KEY, "01MAWFERVDFF39VPAVWWTEDGJF");
+        try {
+            ResponseEntity<ProblemBody> answer = errors.proxyNotFound(new ProxyNotFound(), request);
+            assertThat(answer.getBody().correlationId()).isEqualTo("01MAWFERVDFF39VPAVWWTEDGJF");
+            assertNoEcho(answer);
+        } finally {
+            MDC.remove(Correlation.MDC_KEY);
+        }
+    }
+
+    /** Every field but the correlation id is free of every input; the correlation id is a generated ULID that holds no value of the input. */
     private static void assertNoEcho(ResponseEntity<ProblemBody> answer) {
-        String text = answer.getBody().toString();
-        assertThat(INPUTS).allSatisfy(input -> assertThat(text).doesNotContain(input));
+        ProblemBody b = answer.getBody();
+        String text = new ProblemBody(b.type(), b.title(), b.status(), b.code(), b.detail(), b.instance(), null, b.violations()).toString();
+        assertThat(VALUES).allSatisfy(input -> assertThat(text).doesNotContain(input));
+        assertThat(KINDS).allSatisfy(input -> assertThat(text).doesNotContain(input));
+        assertThat(b.correlationId()).matches("[0-9A-HJKMNP-TV-Z]{26}");
+        assertThat(VALUES).allSatisfy(input -> assertThat(b.correlationId()).doesNotContain(input));
     }
 }

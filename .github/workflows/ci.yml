@@ -45,6 +45,19 @@ jobs:
       - run: node --test
         working-directory: libs/adapter-sdk/mock-servers/core
 
+  mock-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: node --test
+        working-directory: libs/adapter-sdk/mock-servers/notify
+
   mock-screening:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -70,6 +83,50 @@ jobs:
           node-version: '22'
       - run: node --test
         working-directory: libs/adapter-sdk/mock-servers/fraud
+
+  # The web apps: type check, unit tests, build, and the browser tests against each app's own stand-in server (no stack).
+  # Picture-only tests stay skipped, because SHOTS, SHOTS57 and SHOTS642 are not set here.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [back-office-web, customer-web]
+    defaults:
+      run:
+        working-directory: channels/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: channels/${{ matrix.app }}/package-lock.json
+      - run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Build the bundle that the browser tests open
+        run: npm run build
+      - name: Install Chromium (the full browser and the headless shell)
+        run: npx playwright install --with-deps chromium
+      - name: Browser tests
+        run: npm run e2e -- --forbid-only --reporter=list,html
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
+      # The report holds only the stand-in server's made-up customers and payments. No service runs here, so there are no service logs.
+      - name: Upload the browser test report of a failed run
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-report-${{ matrix.app }}
+          path: channels/${{ matrix.app }}/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 3
 
   compose:
     runs-on: ubuntu-latest
