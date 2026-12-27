@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { delay, http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { customerApi } from './api/client';
+import { customerApi, paymentsApi } from './api/client';
 import { App } from './App';
 import { FakeEventSource } from './test/fakeEventSource';
 
@@ -66,6 +66,7 @@ afterEach(() => {
   vi.useRealTimers();
   cleanup();
   FakeEventSource.reset();
+  server.resetHandlers();
   vi.unstubAllGlobals();
 });
 
@@ -278,6 +279,85 @@ describe('the end of a session by its time, and late answers (#716)', () => {
     refuse = null;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Your session has ended. Please log in again to continue.')).toBeInTheDocument();
+  });
+
+  it('one 401 from a payments read: the bank closes the session before log-in is offered, and a reload stays on log-in', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    refuse = 503;
+    // The bank still has the session: only this one read is refused.
+    server.use(http.get('*/v1/payments/payees', () => problem(401, 'UNAUTHENTICATED'), { once: true }));
+    await act(async () => expect((await paymentsApi.GET('/v1/payments/payees')).response.status).toBe(401));
+    nothingShown();
+    expect(await screen.findByRole('heading', { name: NOT_YET })).toBeInTheDocument();
+    refuse = null;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Your session has ended. Please log in again to continue.')).toBeInTheDocument();
+    expect(who).toBeNull();
+
+    cleanup();
+    openApp();
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    nothingShownButLogIn();
+  });
+
+  it('a first visit goes to log-in without asking the bank to close anything', async () => {
+    openApp();
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument();
+    expect(screen.queryByText(/session has ended/i)).not.toBeInTheDocument();
+    expect(closes).toBe(0);
+  });
+
+  it('leaves the screen when the time is over, also when Home never loaded', async () => {
+    const user = userEvent.setup();
+    who = 'satish';
+    server.use(http.get('*/v1/home', () => problem(503, 'SERVICE_UNAVAILABLE')));
+    openApp();
+    await user.click(within(await screen.findByRole('navigation', { name: 'Main' })).getByRole('button', { name: 'Payees' }));
+    await screen.findAllByText(/Rohan/);
+    refuse = 'offline';
+    vi.useFakeTimers({ now: Date.now() + 40 * 60_000, toFake: ['Date'] });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    nothingShown();
+    expect(await screen.findByRole('heading', { name: NOT_YET })).toBeInTheDocument();
+  });
+
+  it('a tab that slept does not end the session that somebody opened since, by its time or by a late 401', async () => {
+    for (const wake of ['time', '401']) {
+      const user = userEvent.setup();
+      await firstCustomer(user);
+      // Logged in again in another tab; its message did not reach this one.
+      localStorage.setItem('session-started', String(Date.now() + 1));
+      if (wake === 'time') {
+        vi.useFakeTimers({ now: Date.now() + 31 * 60_000, toFake: ['Date'] });
+        act(() => void document.dispatchEvent(new Event('visibilitychange')));
+      } else {
+        server.use(http.get('*/v1/payments/payees', () => problem(401, 'UNAUTHENTICATED'), { once: true }));
+        await act(async () => void (await paymentsApi.GET('/v1/payments/payees')));
+      }
+      expect(await screen.findByRole('heading', { name: /Satish/ })).toBeInTheDocument();
+      expect(closes).toBe(0);
+      vi.useRealTimers();
+      cleanup();
+      FakeEventSource.reset();
+      localStorage.clear();
+      who = null;
+    }
+  });
+
+  it('a tab that slept during its log-out does not end the session that somebody opened since', async () => {
+    const user = userEvent.setup();
+    await firstCustomer(user);
+    refuse = 503;
+    await logOut(user);
+    await screen.findByRole('heading', { name: NOT_YET });
+    const asked = closes;
+    // Another tab finished the log-out and somebody logged in; no message reached this one.
+    refuse = null;
+    localStorage.removeItem('sign-out-wanted');
+    act(() => void window.dispatchEvent(new Event('online')));
+    expect(await screen.findByRole('heading', { name: /Satish/ })).toBeInTheDocument();
+    expect(closes).toBe(asked);
   });
 
   it('counts from the log-in, not from a reload', async () => {

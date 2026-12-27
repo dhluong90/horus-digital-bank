@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { pauseAfter } from './api/askAgain';
 import { nextSession, SESSION_CLOSED, SESSION_EXPIRED, sessionEvents } from './api/client';
 import { createQueryClient } from './api/queryClient';
 import { closePaymentStream } from './api/paymentStream';
-import { closeSession, keys } from './api/queries';
+import { closeSession } from './api/queries';
 import { SESSION_MINUTES } from './config';
 
 /** One signed-in customer, or a first look at whether there is one. */
@@ -54,6 +55,9 @@ const wanted = (): Why | null => {
   return v === null ? null : v === 'time' ? 'time' : 'asked';
 };
 
+/** The bank has answered with something of the customer, so the session was open. */
+const hasData = (s: Session): boolean => s.client.getQueryCache().getAll().some((q) => q.state.data !== undefined);
+
 export interface SessionState {
   session: Session | null;
   /** Everything is off the screen, but the bank has not ended the session yet. `failed`: it was asked, and could not. */
@@ -79,6 +83,7 @@ export function useSession(): SessionState {
   const lastId = useRef(0);
   const tabs = useRef<BroadcastChannel | null>(null);
   const opened = useRef(Date.now());
+  const startedAt = useRef(stored(STARTED));
   const attempt = useRef<() => Promise<void>>(() => Promise.resolve());
   const isLeaving = useRef(false);
   isLeaving.current = leaving !== null;
@@ -94,17 +99,23 @@ export function useSession(): SessionState {
     setExpired(false);
     setLeaving(null);
     opened.current = Date.now();
+    startedAt.current = stored(STARTED);
     replace(open(base, (lastId.current += 1)));
   }, [base, replace]);
   const leave = useCallback(
     (why: Why) => {
+      // This tab slept and did not hear that somebody logged in since: the cookie is of that session, which must not be ended for this one.
+      if (why === 'time' && !wanted() && stored(STARTED) !== startedAt.current) {
+        start();
+        return;
+      }
       store(LEAVING, why);
       setExpired(false);
       setFailed(false);
       setLeaving(why);
       replace(null);
     },
-    [replace],
+    [replace, start],
   );
 
   useEffect(() => {
@@ -115,19 +126,23 @@ export function useSession(): SessionState {
     };
     const end = () => {
       if (!current.current) return;
-      // Only a session that was open can end: a first visit's 401 is not an expiry.
-      const wasOpen = current.current.client.getQueryData(keys.home) !== undefined;
+      if (hasData(current.current)) {
+        // One service refused the call. Another may still know the session, and a reload would open the account: have it closed first.
+        leave('time');
+        tabs.current?.postMessage('ended' satisfies Message);
+        return;
+      }
+      // A first visit's 401 is not an expiry: there is nothing to close.
       store(STARTED, null);
-      setExpired(wasOpen);
+      setExpired(false);
       replace(null);
-      if (wasOpen) tabs.current?.postMessage('ended' satisfies Message);
     };
     // The browser kept the whole page and shows it again: ask the bank who is signed in now.
     const restored = (e: PageTransitionEvent) => {
       if (!e.persisted || !current.current) return;
       const why = wanted();
-      if (why) leave(why);
-      else start();
+      // Before the browser paints what it kept.
+      flushSync(() => (why ? leave(why) : start()));
     };
     sessionEvents.addEventListener(SESSION_EXPIRED, end);
     sessionEvents.addEventListener(SESSION_CLOSED, signOut);
@@ -167,7 +182,10 @@ export function useSession(): SessionState {
         timer = setTimeout(check, left);
         return;
       }
-      if (session.client.getQueryData(keys.home) === undefined) return;
+      if (!hasData(session)) {
+        timer = setTimeout(check, 60_000);
+        return;
+      }
       leave('time');
       tabs.current?.postMessage('ended' satisfies Message);
     };
@@ -186,9 +204,15 @@ export function useSession(): SessionState {
     let stopped = false;
     let busy: Promise<void> | null = null;
     let failures = 0;
+    const marked = wanted() !== null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = async () => {
       clearTimeout(timer);
+      // Another tab finished it while this one slept. The cookie may be of a new session by now.
+      if (marked && !wanted()) {
+        start();
+        return;
+      }
       const { ended, retryAfterSeconds } = await closeSession();
       if (stopped) return;
       if (!ended) {
@@ -218,7 +242,7 @@ export function useSession(): SessionState {
       clearTimeout(slow);
       window.removeEventListener('online', online);
     };
-  }, [leaving]);
+  }, [leaving, start]);
 
   const onSignedIn = () => {
     store(LEAVING, null);
