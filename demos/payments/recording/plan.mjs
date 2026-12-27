@@ -50,7 +50,7 @@ export const checks = [
     [/1 confirmed.*COMPLETED/, 'S$1,000.00 is approved with Face ID and sent'],
     [/2 expired.*STEP_UP_EXPIRED/, 'With no approval in time the payment ends and nothing is sent'] ] },
   { id: 'c-caps', log: 'm2', command: 'tools/demo-m2.sh', ids: 'AT-07', title: 'Limits by channel', caption: 'The same rules, checked at the bank’s own interface.', lines: [
-    [/the proposer cannot approve their own cap/, 'The person who asks for a limit cannot approve it'],
+    [/the proposer cannot approve their own cap|a maker cannot approve a cap/, 'The person who asks for a limit cannot approve it'],
     [/three caps in force after the second person approved/, 'Three limits work once a second person has approved them'],
     [/refused by the WEB cap on SG_FAST/, 'S$250.00 on the web is refused by the web limit'],
     [/the MOBILE S\$100\.00 cap does not apply to the web/, 'S$150.00 passes: the mobile limit does not count on the web'] ] },
@@ -67,7 +67,7 @@ export const checks = [
     [/the operator releases the hold/, 'An operator can release it'],
     [/an unanswered hold is cancelled by expiry/, 'With no answer the payment is cancelled'] ] },
   { id: 'c-screening', log: 'm2', command: 'tools/demo-m2.sh', ids: 'AT-11', title: 'Stop and check', caption: 'Every one of these changes is in the audit trail.', lines: [
-    [/the maker cannot approve their own change/, 'Nobody can stop a payment type alone'],
+    [/the maker cannot approve their own change|a maker cannot approve the change/, 'Nobody can stop a payment type alone'],
     [/switching it back on needs the second person too/, 'Switching it on again takes two people too'],
     [/a true screening hit is refused/, 'After a check, a payment can be refused'],
     [/a possible hit waits for review/, 'Or it waits until a person has looked'],
