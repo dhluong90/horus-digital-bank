@@ -130,10 +130,19 @@ class HeldPaymentDecisionApiTest {
         send("/api/v2/payment-orders/" + id + ":validate", SERVICE, "v-" + id, "{}").andExpect(status().isOk());
     }
 
+    /** Held by a process that waits for the decision, as the current process definition does. */
     private void held(String id) throws Exception {
         order(id);
-        send("/api/v2/payment-orders/" + id + ":hold-for-review", SERVICE, "h-" + id, "{\"reviewCaseId\":\"rc-1\"}").andExpect(status().isOk());
+        hold(id, "h-" + id, ",\"waitsForDecision\":true").andExpect(status().isOk());
         assertThat(state(id)).isEqualTo("PENDING_REVIEW");
+    }
+
+    private ResultActions hold(String id, String key, String more) throws Exception {
+        return send("/api/v2/payment-orders/" + id + ":hold-for-review", SERVICE, key, "{\"reviewCaseId\":\"rc-1\"" + more + "}");
+    }
+
+    private ResultActions block(String id, String key, String more) throws Exception {
+        return send("/api/v2/payment-orders/" + id + ":block", SERVICE, key, "{\"reasonCode\":\"BLOCKED_BY_BANK\"" + more + "}");
     }
 
     private ResultActions propose(RequestPostProcessor who, String key, String paymentId, String outcome) throws Exception {
@@ -185,7 +194,7 @@ class HeldPaymentDecisionApiTest {
 
     /** Moves the stored end of the hold to this many milliseconds from now; below 0 is in the past. */
     private void holdEndsIn(String id, long millis) {
-        jdbc.sql("UPDATE pay_held_payment SET held_at = clock_timestamp() - interval '24 hours', "
+        jdbc.sql("UPDATE pay_held_payment SET held_at = now() - interval '24 hours', waited_from = now() - interval '24 hours', "
                 + "ends_at = clock_timestamp() + ? * interval '1 millisecond' WHERE payment_id = ?").param(millis).param(id).update();
     }
 
@@ -215,7 +224,7 @@ class HeldPaymentDecisionApiTest {
         assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.screened.v2'").query(Integer.class).single())
                 .isEqualTo(1);
         assertThat(jdbc.sql("SELECT string_agg(o::text, ' ') FROM pay_outbox o WHERE event_type LIKE 'payments.held-payment-decision.%'")
-                .query(String.class).single()).doesNotContain("Papers seen").doesNotContain("C-1001").doesNotContain("partyId");
+                .query(String.class).single()).doesNotContain("Papers seen").doesNotContain("C-1001").doesNotContain("partyId").doesNotContain("holdEndsAt");
     }
 
     @Test
@@ -587,6 +596,133 @@ class HeldPaymentDecisionApiTest {
         assertThat(export).contains("APPROVED RELEASE").doesNotContain("Papers seen");
     }
 
+    // ---- a release needs somebody who sends the payment on --------------------------------------------------------------
+
+    private void assertOnlyRefusable(String id, String key) throws Exception {
+        propose(aisha(), key + "-r", id, "RELEASE").andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("HELD_PAYMENT_RELEASE_NOT_ALLOWED"));
+        String refusal = JsonPath.read(propose(aisha(), key + "-f", id, "REFUSE").andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString(), "$.decisionId");
+        approve(daniel(), key + "-a", refusal).andExpect(status().isOk());
+        assertThat(state(id)).isEqualTo("BLOCKED");
+    }
+
+    @Test
+    void aHoldThatNobodyWaitsForCanOnlyBeRefused() throws Exception {
+        order(pmt("W0"));
+        hold(pmt("W0"), "w0", "").andExpect(status().isOk());
+        assertOnlyRefusable(pmt("W0"), "w0");
+        order(pmt("W1"));
+        hold(pmt("W1"), "w1", ",\"waitsForDecision\":false").andExpect(status().isOk());
+        assertOnlyRefusable(pmt("W1"), "w1");
+    }
+
+    @Test
+    void aNewHoldOfTheSamePaymentStartsWithoutTheFlag() throws Exception {
+        held(pmt("W2"));
+        approve(daniel(), "w2", proposed(pmt("W2"), "RELEASE")).andExpect(status().isOk());
+        hold(pmt("W2"), "w2-again", "").andExpect(status().isOk());
+        assertOnlyRefusable(pmt("W2"), "w2");
+    }
+
+    /** A replica of the release before writes the hold without the flag: over an earlier hold that had it, and under a waiting proposal. */
+    @Test
+    void aHoldWrittenByAnOlderReplicaCanOnlyBeRefused() throws Exception {
+        held(pmt("W3"));
+        String release = proposed(pmt("W3"), "RELEASE");
+        jdbc.sql("INSERT INTO pay_held_payment (tenant_id, payment_id, held_at, ends_at) VALUES ('bank-a', ?, clock_timestamp(), "
+                + "clock_timestamp() + interval '24 hours') ON CONFLICT (tenant_id, payment_id) DO UPDATE SET held_at = EXCLUDED.held_at, "
+                + "ends_at = EXCLUDED.ends_at").param(pmt("W3")).update();
+        approve(daniel(), "w3", release).andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("HELD_PAYMENT_RELEASE_NOT_ALLOWED"));
+        assertThat(state(pmt("W3"))).isEqualTo("PENDING_REVIEW");
+        assertThat(decision(release)).isEqualTo("PENDING_APPROVAL");
+        reject(daniel(), "w3-r", release).andExpect(status().isOk());
+        assertOnlyRefusable(pmt("W3"), "w3");
+    }
+
+    // ---- one caller alone cannot refuse a held payment -----------------------------------------------------------------
+
+    @Test
+    void aHeldPaymentCannotBeBlockedBeforeItsEnd() throws Exception {
+        held(pmt("Y0"));
+        String id = proposed(pmt("Y0"), "REFUSE");
+        int n = 0;
+        // The last one names what only an approved decision may use: a request cannot choose it.
+        for (String more : List.of("", ",\"onlyIfHeld\":false", ",\"onlyIfHeld\":true", ",\"step\":\"REFUSE_HELD\",\"decisionId\":\"" + id + "\"")) {
+            block(pmt("Y0"), "y0-" + n++, more).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_STATE_CONFLICT"));
+        }
+        assertThat(state(pmt("Y0"))).isEqualTo("PENDING_REVIEW");
+        assertThat(decision(id)).isEqualTo("PENDING_APPROVAL");
+        approve(daniel(), "y0-a", id).andExpect(status().isOk());
+        assertThat(state(pmt("Y0"))).isEqualTo("BLOCKED");
+    }
+
+    @Test
+    void aBlockStillWorksBeforeAHoldAndAfterItsEnd() throws Exception {
+        order(pmt("Y1"));
+        block(pmt("Y1"), "y1", "").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+        assertThat(state(pmt("Y1"))).isEqualTo("BLOCKED");
+        held(pmt("Y2"));
+        String id = proposed(pmt("Y2"), "RELEASE");
+        endHold(pmt("Y2"));
+        block(pmt("Y2"), "y2", "").andExpect(status().isOk());
+        assertThat(state(pmt("Y2"))).isEqualTo("BLOCKED");
+        assertThat(decision(id)).isEqualTo("LAPSED");
+    }
+
+    @Test
+    void ofABlockAndAnApprovalAtOnceOneCounts() throws Exception {
+        for (int i = 0; i < 12; i++) {
+            String po = pmt("Z" + (char) ('A' + i));
+            boolean release = i % 2 == 0;
+            held(po);
+            String id = proposed(po, release ? "RELEASE" : "REFUSE");
+            if (i >= 4) {
+                holdEndsIn(po, (i - 4) * 6L); // the first rounds are well before the end: only the approval may count
+            }
+            List<Integer> answers = together(() -> approve(daniel(), "d-" + po, id).andReturn().getResponse().getStatus(),
+                    () -> block(po, "b-" + po, "").andReturn().getResponse().getStatus());
+            assertThat(answers.get(0)).isIn(200, 409, 412);
+            // A release that came first leaves the order VALIDATED, where a block is a new step of its own and still allowed.
+            assertThat(answers.get(1)).isIn(200, 409);
+            boolean approved = answers.get(0) == 200;
+            boolean blocked = answers.get(1) == 200;
+            if (i < 4) {
+                assertThat(approved).isTrue();
+            }
+            assertThat(decision(id)).isEqualTo(approved ? "APPROVED" : blocked ? "LAPSED" : "PENDING_APPROVAL");
+            assertThat(state(po)).isEqualTo(blocked || approved && !release ? "BLOCKED" : approved ? "VALIDATED" : "PENDING_REVIEW");
+            assertThat(approved && blocked).as("a refusal counts once").isIn(false, release);
+        }
+    }
+
+    // ---- refusals under load -------------------------------------------------------------------------------------------
+
+    /** More refused attempts at once than there are database connections: every one is answered and recorded. */
+    @Test
+    void manyRefusedAttemptsAtOnceAreAllRecorded() throws Exception {
+        held(pmt("V0"));
+        String id = proposed(pmt("V0"), "RELEASE");
+        int many = 24;
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<Integer>> answers = new ArrayList<>();
+        try (var pool = Executors.newFixedThreadPool(many)) {
+            for (int i = 0; i < many; i++) {
+                String key = "v" + i;
+                answers.add(pool.submit(() -> {
+                    go.await();
+                    return approve(operator("aisha", MAKER, CHECKER), key, id).andReturn().getResponse().getStatus();
+                }));
+            }
+            go.countDown();
+            for (Future<Integer> a : answers) {
+                assertThat(a.get(20, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(422);
+            }
+        }
+        assertThat(refused(pmt("V0"))).hasSize(many).containsOnly("APPROVE aisha FOUR_EYES_REQUIRED");
+    }
+
     // ---- the old service route ---------------------------------------------------------------------------------------
 
     static final RequestPostProcessor PROCESS = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("service-account-payment-process-svc"))
@@ -610,6 +746,8 @@ class HeldPaymentDecisionApiTest {
         clearReview(pmt("19"), "c2").andExpect(status().isConflict());
         assertThat(state(pmt("19"))).isEqualTo("PENDING_REVIEW");
         assertThat(refused(pmt("19"))).hasSize(2);
+        send("/api/v2/payment-orders/" + pmt("19") + ":clear-review", PROCESS, "c4", "{}").andExpect(status().isConflict());
+        assertThat(refused(pmt("19"))).as("a call without a case id is recorded too").hasSize(3);
         clearReview(pmt("NO"), "c3").andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
     }
 

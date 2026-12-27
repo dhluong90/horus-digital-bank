@@ -4,10 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.paymentprocess.adapter.in.process.OrderV2ProcessSteps;
+import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Done;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Refused;
 import com.sun.net.httpserver.HttpServer;
+import io.github.dhluong90.bpm.process.spi.AdapterCall;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -79,6 +84,24 @@ class HeldPaymentHttpTest {
         assertThat(orders.get("bank-a", "pmt_1").holdEndsAt()).isEqualTo(Instant.parse("2026-12-27T10:00:00Z"));
         answers.put("GET /api/v2/payment-orders/pmt_1", new Answer(200, "{\"paymentId\":\"pmt_1\",\"status\":\"VALIDATED\"}"));
         assertThat(orders.get("bank-a", "pmt_1").holdEndsAt()).isNull();
+    }
+
+    /** Only the input of the current definition says that the instance waits. An older instance runs the same handler without it. */
+    @Test
+    void onlyAnInstanceThatWaitsSaysSoWhenItHoldsTheOrder() {
+        answers.put("POST /api/v2/payment-orders/pmt_1:hold-for-review", new Answer(200, "{\"paymentId\":\"pmt_1\",\"status\":\"PENDING_REVIEW\"}"));
+        OrderV2Steps steps = (OrderV2Steps) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {OrderV2Steps.class},
+                (p, m, a) -> OrdersV2Gateway.class.getMethod(m.getName(), m.getParameterTypes()).invoke(orders, a));
+        var hold = OrderV2ProcessSteps.holdForReview(steps);
+
+        hold.execute(call(Map.of("paymentId", "pmt_1", "reviewCaseId", "rc-1", "waitsForDecision", "true")));
+        assertThat(JsonMapper.builder().build().readValue(body, Map.class)).isEqualTo(Map.of("reviewCaseId", "rc-1", "waitsForDecision", true));
+        hold.execute(call(Map.of("paymentId", "pmt_1", "reviewCaseId", "rc-1")));
+        assertThat(JsonMapper.builder().build().readValue(body, Map.class)).isEqualTo(Map.of("reviewCaseId", "rc-1"));
+    }
+
+    private static AdapterCall call(Map<String, Object> inputs) {
+        return new AdapterCall("bank-a", "inst-1", "hold-screening", "pmt_1", "job-1", "att-1", "tok-1", 1, Instant.now().plusSeconds(60), inputs);
     }
 
     @Test

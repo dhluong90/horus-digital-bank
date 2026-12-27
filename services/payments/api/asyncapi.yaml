@@ -2628,7 +2628,6 @@ components:
       - outcome
       - decisionStatus
       - proposedBy
-      - holdEndsAt
       - version
       properties:
         decisionId:
@@ -2652,9 +2651,6 @@ components:
         decidedBy:
           type: string
           description: Absent when the proposal waits or lapsed
-        holdEndsAt:
-          type: string
-          format: date-time
         version:
           type: integer
           format: int64

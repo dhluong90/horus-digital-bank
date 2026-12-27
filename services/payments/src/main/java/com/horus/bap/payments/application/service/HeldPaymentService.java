@@ -22,6 +22,7 @@ import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -67,7 +68,8 @@ public class HeldPaymentService implements HeldPaymentUseCase {
         ProblemException refusal = new ProblemException(403, "FORBIDDEN", "Forbidden", "The token does not allow this operation.");
         Attempt attempt = id == null ? null : attempt(tenantId, step, id, operator);
         if (attempt == null) {
-            LOG.warn("a {} on an unknown payment or decision was refused: the {} role is missing", step, role);
+            LOG.warn("tenant {}: a {} by {} on an unknown payment or decision was refused, the {} role is missing", tenantId, step,
+                    operator == null || operator.person() == null ? UNKNOWN.id() : operator.person().id(), role);
             throw refusal;
         }
         throw refused(attempt, "FORBIDDEN", refusal);
@@ -105,7 +107,7 @@ public class HeldPaymentService implements HeldPaymentUseCase {
     public View approve(Decide c) {
         Locked locked = lock(c, Step.APPROVE);
         Instant now = locked.now();
-        if (locked.decision().outcome() == Outcome.RELEASE && holds.findHold(c.tenantId(), locked.decision().paymentId()).isEmpty()) {
+        if (locked.decision().outcome() == Outcome.RELEASE && !holds.waitsForDecision(c.tenantId(), locked.decision().paymentId())) {
             throw releaseNotAllowed(locked.decision().paymentId());
         }
         HeldPaymentDecision approved = locked.decision().approved(personOf(c.checker().person()), now);
@@ -113,7 +115,7 @@ public class HeldPaymentService implements HeldPaymentUseCase {
         steps.record(approved, approved.decidedBy(), OpsRole.CHECKER.name(), approved.reason(), now, c.correlationId());
         // The decision is stored as APPROVED before the order moves, so the hook below finds no waiting proposal to lapse.
         Transition move = approved.outcome() == Outcome.RELEASE ? Transition.of(OrderV2UseCase.Step.CLEAR_REVIEW)
-                : new Transition(OrderV2UseCase.Step.BLOCK, REFUSED, null, null);
+                : new Transition(OrderV2UseCase.Step.REFUSE_HELD, REFUSED, null, null);
         transitions.transition(c.tenantId(), approved.paymentId(), move, c.correlationId());
         return view(approved, now);
     }
@@ -211,23 +213,50 @@ public class HeldPaymentService implements HeldPaymentUseCase {
         }
     }
 
-    /** Records the refusal in its own transaction and hands back the exception to throw. A failure to record does not hide the refusal. */
-    private RuntimeException refused(Attempt a, String code, RuntimeException refusal) {
-        Operator operator = a.operator();
-        OpsActor who = operator == null ? null : operator.person();
+    /** A refusal that must be recorded, on its way out of the command. Only {@link #recordingRefusals} may catch it. */
+    private static final class RefusedAttempt extends RuntimeException {
+        private final transient Attempt attempt;
+        private final String code;
+        private final transient RuntimeException refusal;
+
+        RefusedAttempt(Attempt attempt, String code, RuntimeException refusal) {
+            super(refusal);
+            this.attempt = attempt;
+            this.code = code;
+            this.refusal = refusal;
+        }
+    }
+
+    private static RuntimeException refused(Attempt a, String code, RuntimeException refusal) {
+        return new RefusedAttempt(a, code, refusal);
+    }
+
+    @Override
+    public <T> T recordingRefusals(Supplier<T> command) {
+        try {
+            return command.get();
+        } catch (RefusedAttempt r) {
+            record(r);
+            throw r.refusal;
+        }
+    }
+
+    /** One row, before the caller gets the refusal. A failure to record is logged and does not hide the refusal. */
+    private void record(RefusedAttempt r) {
+        Attempt a = r.attempt;
+        OpsActor who = a.operator() == null ? null : a.operator().person();
         try {
             store.refused(a.tenantId(), a.paymentId(), a.decisionId(), a.outcome() == null ? null : a.outcome().name(),
-                    who == null ? UNKNOWN : personOf(who), who == null ? "NONE" : who.roleName(), a.step(), code);
+                    who == null ? UNKNOWN : personOf(who), who == null ? "NONE" : who.roleName(), a.step(), r.code);
         } catch (RuntimeException e) {
-            LOG.error("payment {}: could not record a refused {} ({})", a.paymentId(), a.step(), code, e);
+            LOG.error("payment {}: could not record a refused {} ({})", a.paymentId(), a.step(), r.code, e);
         }
-        return refusal;
     }
 
     private HoldTime requireHeld(PaymentOrderV2 order, Instant now, Outcome outcome) {
         requireState(order);
-        if (outcome == Outcome.RELEASE && holds.findHold(order.tenantId(), order.paymentId()).isEmpty()) {
-            // Held before the times were stored: no process is waiting to send the payment on, so it can only be refused.
+        if (outcome == Outcome.RELEASE && !holds.waitsForDecision(order.tenantId(), order.paymentId())) {
+            // No process waits to send the payment on: letting it go would change the order and nothing else. It can only be refused.
             throw releaseNotAllowed(order.paymentId());
         }
         HoldTime hold = times.holdOf(order.tenantId(), order.paymentId(), order.updatedAt());
@@ -237,7 +266,7 @@ public class HeldPaymentService implements HeldPaymentUseCase {
 
     private static ProblemException releaseNotAllowed(String paymentId) {
         return ProblemException.conflict("HELD_PAYMENT_RELEASE_NOT_ALLOWED", "Payment " + paymentId
-                + " was held before decisions by two people existed. It can only be refused.");
+                + " has no process that waits for the decision and would send it on. It can only be refused.");
     }
 
     private static void requireState(PaymentOrderV2 order) {

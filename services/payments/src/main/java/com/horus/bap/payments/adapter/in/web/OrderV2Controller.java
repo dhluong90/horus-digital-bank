@@ -163,14 +163,14 @@ class OrderV2Controller {
     ResponseEntity<OrderV2Dto> holdForReview(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                              @RequestBody ReviewV2 b) {
         require(b != null && b.reviewCaseId() != null, "reviewCaseId");
-        return step(paymentId, key, "hold|" + b.reviewCaseId(), Transition.of(Step.HOLD_FOR_REVIEW));
+        boolean waits = Boolean.TRUE.equals(b.waitsForDecision());
+        return step(paymentId, key, "hold|" + b.reviewCaseId() + (waits ? "|waitsForDecision" : ""), Transition.hold(waits));
     }
 
     @PostMapping("/{paymentId}:clear-review")
     @PreAuthorize(WRITE)
-    ResponseEntity<OrderV2Dto> clearReview(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
-                                           @RequestBody ReviewV2 b) {
-        require(b != null && b.reviewCaseId() != null, "reviewCaseId");
+    ResponseEntity<OrderV2Dto> clearReview(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key) {
+        // The body is not read: whatever it holds, the answer is the same and the call is recorded.
         // A held payment is released only by two people (#676, D-149): this route changes nothing and answers 409, recorded and logged.
         Caller caller = Caller.current();
         heldDecisions.refuseOldRelease(caller.tenantId(), paymentId, caller.subject());
@@ -184,7 +184,7 @@ class OrderV2Controller {
         require(b != null && b.reasonCode() != null, "reasonCode");
         boolean onlyIfHeld = Boolean.TRUE.equals(b.onlyIfHeld());
         return step(paymentId, key, "block|" + b.reasonCode() + (onlyIfHeld ? "|onlyIfHeld" : ""),
-                new Transition(Step.BLOCK, b.reasonCode(), null, null, onlyIfHeld));
+                Transition.block(b.reasonCode(), onlyIfHeld));
     }
 
     @PostMapping("/{paymentId}:request-authorisation")

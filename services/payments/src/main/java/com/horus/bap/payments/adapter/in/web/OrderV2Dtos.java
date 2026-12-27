@@ -41,7 +41,7 @@ final class OrderV2Dtos {
     record ValidateV2(String creditorDisplayName) {
     }
 
-    record ReviewV2(String reviewCaseId) {
+    record ReviewV2(String reviewCaseId, Boolean waitsForDecision) {
     }
 
     record BlockV2(String reasonCode, String reviewCaseId, Boolean onlyIfHeld) {

@@ -91,7 +91,8 @@ The main path and the hub-driven transitions are those of ADR-0008. This ADR pla
 | `INITIATED`, `VALIDATED` | `:reject` | `REJECTED` | `rejected.v2` |
 | `VALIDATED` | `:hold-for-review` | `PENDING_REVIEW` | `screening-hold.v2` |
 | `PENDING_REVIEW` | an approved release by two people (D-149); `:clear-review` answers `409` since #676 | `VALIDATED` | `screened.v2` |
-| `VALIDATED`, `PENDING_REVIEW` | `:block`, or an approved refusal by two people (`PENDING_REVIEW` only, D-149) | `BLOCKED` | `blocked.v2` |
+| `VALIDATED` | `:block` | `BLOCKED` | `blocked.v2` |
+| `PENDING_REVIEW` | an approved refusal by two people before the end of the hold (D-149); `:block` from its end on, `409` before it since #676 | `BLOCKED` | `blocked.v2` |
 | `VALIDATED` | `:request-authorisation` | `PENDING_AUTH` | `pending-auth.v2` |
 | `PENDING_AUTH` | `:sign` | `VALIDATED` | `signed.v2` |
 | `PENDING_AUTH` | `:expire` | `EXPIRED` | `expired.v2` |

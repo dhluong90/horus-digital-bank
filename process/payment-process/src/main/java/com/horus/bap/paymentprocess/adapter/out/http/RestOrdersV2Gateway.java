@@ -206,8 +206,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
-    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
-        return post(BASE + "/" + paymentId + ":hold-for-review", tenantId, key, Map.of("reviewCaseId", reviewCaseId));
+    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision) {
+        return post(BASE + "/" + paymentId + ":hold-for-review", tenantId, key,
+                waitsForDecision ? Map.of("reviewCaseId", reviewCaseId, "waitsForDecision", true) : Map.of("reviewCaseId", reviewCaseId));
     }
 
     @Override

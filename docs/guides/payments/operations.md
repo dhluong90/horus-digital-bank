@@ -37,7 +37,7 @@ The hold ends 24 hours after it began (`HELD_PAYMENT_EXPIRY_HOURS`). A waiting p
 
 Who proposed, who decided, when, why and the outcome are in the decision itself and in the table `pay_held_payment_audit`, which can only be added to. The table also records refused attempts by a signed-in operator who holds the scope: a wrong role, the same person twice, the person's own payment or a missing `linked_customer_id`, with the person, the step and the code. A call without the scope is refused with `403` and is not recorded. The payment trace shows who and the outcome, never the reason, because a viewer reads it.
 
-A payment held before this release can only be refused (`409 HELD_PAYMENT_RELEASE_NOT_ALLOWED` for a release). The old service route `POST /api/v2/payment-orders/{paymentId}:clear-review` releases nothing any more: it answers `409 PAYMENT_STATE_CONFLICT`, is recorded with the calling client and logged as a warning. An integration that called it must use the decision routes.
+A payment that was started before this release can only be refused, because no process would send it on (`409 HELD_PAYMENT_RELEASE_NOT_ALLOWED` for a release). `POST /api/v2/payment-orders/{paymentId}:block` answers `409 PAYMENT_STATE_CONFLICT` for a held payment until its hold has ended: before that two people refuse it here. The old service route `POST /api/v2/payment-orders/{paymentId}:clear-review` releases nothing any more: it answers `409 PAYMENT_STATE_CONFLICT`, is recorded with the calling client and logged as a warning. An integration that called it must use the decision routes.
 
 ```mermaid
 sequenceDiagram

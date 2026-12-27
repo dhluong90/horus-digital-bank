@@ -350,7 +350,7 @@ export interface paths {
         put?: never;
         /**
          * Hold an order for a screening review
-         * @description VALIDATED to PENDING_REVIEW: the channel pre-check found a possible hit and a review case is open. Emits `payments.order.screening-hold.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
+         * @description VALIDATED to PENDING_REVIEW: the channel pre-check found a possible hit and a review case is open. Emits `payments.order.screening-hold.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`. A caller that waits for the decision and sends the payment on sends `waitsForDecision: true`. Without it the held payment can only be refused, not let go.
          */
         post: operations["holdPaymentOrderForReviewV2"];
         delete?: never;
@@ -391,7 +391,7 @@ export interface paths {
         put?: never;
         /**
          * Block an order
-         * @description VALIDATED or PENDING_REVIEW to BLOCKED: a true hit on the channel pre-check, or a kill switch or operator block. Customer text is always the generic `PAYMENT_BLOCKED`; the real reason stays internal. Emits `payments.order.blocked.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
+         * @description VALIDATED or PENDING_REVIEW to BLOCKED: a true hit on the channel pre-check, or a kill switch or operator block. Customer text is always the generic `PAYMENT_BLOCKED`; the real reason stays internal. Emits `payments.order.blocked.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`. Changed by #676 (D-149): an order that is PENDING_REVIEW is blocked only from the end of its hold on (`holdEndsAt`), with or without `onlyIfHeld`; before it the answer is `409 PAYMENT_STATE_CONFLICT` and nothing changes. Until then a held payment is refused only through `/api/v1/held-payment-decisions`, where two people decide. A VALIDATED order is blocked as before.
          */
         post: operations["blockPaymentOrderV2"];
         delete?: never;
@@ -1132,7 +1132,7 @@ export interface paths {
         put?: never;
         /**
          * Propose a decision on a held payment
-         * @description The maker proposes to release a payment held for a check, or to refuse it, and gives a reason. The payment does not move until a different person with the checker role approves. One proposal at most waits per payment (`409 HELD_PAYMENT_DECISION_WAITING`). The hold keeps running while a proposal waits: `holdEndsAt` is its end and `secondsLeft` the time left. After the end nothing can be proposed or decided (`409 HELD_PAYMENT_TIME_ENDED`). A payment held before decisions by two people existed can only be refused: a release answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`. An operator who is the paying customer is refused (`403 OPERATOR_IS_PARTY`), as is a token without the linked-customer claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Emits `payments.held-payment-decision.proposed.v1` and writes an audit row. An attempt on an existing payment by a signed-in operator who holds the scope but not the maker role, who is the paying customer, or whose token lacks the claim is refused and recorded too. A call without the scope is refused with `403` and not recorded.
+         * @description The maker proposes to release a payment held for a check, or to refuse it, and gives a reason. The payment does not move until a different person with the checker role approves. One proposal at most waits per payment (`409 HELD_PAYMENT_DECISION_WAITING`). The hold keeps running while a proposal waits: `holdEndsAt` is its end and `secondsLeft` the time left. After the end nothing can be proposed or decided (`409 HELD_PAYMENT_TIME_ENDED`). A payment whose hold was not made with `waitsForDecision` can only be refused: a release answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`. An operator who is the paying customer is refused (`403 OPERATOR_IS_PARTY`), as is a token without the linked-customer claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Emits `payments.held-payment-decision.proposed.v1` and writes an audit row. An attempt on an existing payment by a signed-in operator who holds the scope but not the maker role, who is the paying customer, or whose token lacks the claim is refused and recorded too. A call without the scope is refused with `403` and not recorded.
          */
         post: operations["proposeHeldPaymentDecision"];
         delete?: never;
@@ -1172,7 +1172,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposed decision on a held payment
-         * @description A different person with the checker role approves, and the payment moves in the same transaction: a release moves it to `VALIDATED` (`payments.order.screened.v2`), a refusal to `BLOCKED` (`payments.order.blocked.v2`). Of two approvals at once one succeeds; the other answers `412` or `409`. After `holdEndsAt` the answer is `409 HELD_PAYMENT_TIME_ENDED` and the payment does not move. Emits `payments.held-payment-decision.approved.v1` and writes an audit row with both people. The proposer, or anyone who holds a customer identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`. That refusal is recorded, as is one for a missing checker role (`403`); a call without the scope is refused with `403` and not recorded. A release of a payment held before decisions by two people existed answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`.
+         * @description A different person with the checker role approves, and the payment moves in the same transaction: a release moves it to `VALIDATED` (`payments.order.screened.v2`), a refusal to `BLOCKED` (`payments.order.blocked.v2`). Of two approvals at once one succeeds; the other answers `412` or `409`. After `holdEndsAt` the answer is `409 HELD_PAYMENT_TIME_ENDED` and the payment does not move. Emits `payments.held-payment-decision.approved.v1` and writes an audit row with both people. The proposer, or anyone who holds a customer identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`. That refusal is recorded, as is one for a missing checker role (`403`); a call without the scope is refused with `403` and not recorded. A release of a payment whose hold was not made with `waitsForDecision` answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`. An approval that reaches the end of the hold while it runs changes nothing and answers `409 PAYMENT_STATE_CONFLICT`.
          */
         post: operations["approveHeldPaymentDecision"];
         delete?: never;
@@ -4528,7 +4528,7 @@ export interface components {
             settledAt?: string;
             /**
              * Format: date-time
-             * @description When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the order is PENDING_REVIEW, and only for a service caller; a customer-scoped caller never gets it. After it, a step with `onlyIfHeld` may end the hold.
+             * @description When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the order is PENDING_REVIEW, and only for a caller with `svc:payments.read`; no other caller gets it. After it, a step with `onlyIfHeld` may end the hold, and `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`.
              */
             holdEndsAt?: string;
         };
@@ -4543,6 +4543,11 @@ export interface components {
         };
         ReviewOrderV2: {
             reviewCaseId: string;
+            /**
+             * @description Read by `:hold-for-review` only. True when the caller waits for the decision on the hold and sends the payment on once it is let go. When it is false or absent, nothing would send the payment on, so it can only be refused. Counts for this hold only.
+             * @default false
+             */
+            waitsForDecision: boolean;
         };
         BlockOrderV2: {
             /**
@@ -4552,7 +4557,7 @@ export interface components {
             reasonCode: string;
             reviewCaseId?: string;
             /**
-             * @description True when the step ends a hold for a check because its time ran out (#674, D-146): the order is blocked only while it is still PENDING_REVIEW and its hold has reached the end payments fixed, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came first then stands.
+             * @description True when the step ends a hold for a check because its time ran out (#674, D-146): the order is blocked only while it is still PENDING_REVIEW and its hold has reached the end payments fixed, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came first then stands. For an order that is PENDING_REVIEW the time rule applies without the field too.
              * @default false
              */
             onlyIfHeld: boolean;

@@ -7,8 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * {@code payments.held-payment-decision.<proposed|approved|rejected|lapsed>.v1}: ids, states and times only. The operators' reasons and the
- * customer id stay out, because the customer channel reads this topic too.
+ * {@code payments.held-payment-decision.<proposed|approved|rejected|lapsed>.v1}: ids and states only. The operators' reasons, the end of the
+ * hold and the customer id stay out, because the customer channel reads this topic too.
  */
 public class OutboxHeldPaymentEvents implements HeldPaymentEvents {
 
@@ -35,7 +35,6 @@ public class OutboxHeldPaymentEvents implements HeldPaymentEvents {
         if (d.decidedBy() != null) {
             data.put("decidedBy", d.decidedBy().id());
         }
-        data.put("holdEndsAt", d.holdEndsAt().toString());
         data.put("version", d.version());
         outbox.append(d.tenantId(), "payments.held-payment-decision." + verb + ".v1", d.paymentId(), correlationId, null, data);
     }

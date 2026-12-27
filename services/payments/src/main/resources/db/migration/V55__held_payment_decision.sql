@@ -1,5 +1,6 @@
--- Two people decide a payment held for a check (#676, D-148, D-149). Additive tables only, so replicas on the previous release keep working.
--- Rollback: DROP TABLE pay_held_payment_audit, pay_held_payment_decision; DROP FUNCTION pay_held_payment_audit_immutable().
+-- Two people decide a payment held for a check (#676, D-148, D-149). Additive only, so replicas on the previous release keep working.
+-- Rollback: DROP TABLE pay_held_payment_audit, pay_held_payment_decision; DROP FUNCTION pay_held_payment_audit_immutable();
+-- ALTER TABLE pay_held_payment DROP COLUMN waited_from.
 -- Export the audit first. A decision already approved has moved its order, which a drop does not undo.
 
 -- One row per proposal. Four eyes: the person who decides is never the one who proposed (CHECK below and the service).
@@ -67,3 +68,8 @@ CREATE TRIGGER pay_held_payment_audit_no_change BEFORE UPDATE OR DELETE ON pay_h
     FOR EACH ROW EXECUTE FUNCTION pay_held_payment_audit_immutable();
 CREATE TRIGGER pay_held_payment_audit_no_truncate BEFORE TRUNCATE ON pay_held_payment_audit
     FOR EACH STATEMENT EXECUTE FUNCTION pay_held_payment_audit_immutable();
+
+-- Set to held_at when the caller of the hold said that it waits for the decision and sends the payment on (waitsForDecision). The payment
+-- can be let go only while the two are equal. A yes/no column would keep an old yes when a replica on the previous release holds the same
+-- payment again: that replica moves held_at and does not know this column, so the two then differ. Null, the default, means no.
+ALTER TABLE pay_held_payment ADD COLUMN waited_from timestamptz;

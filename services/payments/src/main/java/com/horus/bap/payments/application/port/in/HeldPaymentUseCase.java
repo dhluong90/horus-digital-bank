@@ -5,6 +5,7 @@ import com.horus.bap.payments.domain.model.HeldPaymentDecision.Outcome;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision.Status;
 import com.horus.bap.payments.domain.model.ops.OpsActor;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /** A two-person decision on a payment held for a check (D-148, D-149). Every command runs in the caller's transaction. */
 public interface HeldPaymentUseCase {
@@ -32,6 +33,13 @@ public interface HeldPaymentUseCase {
      */
     record View(HeldPaymentDecision decision, Long secondsLeft, Boolean nameCheckEnded) {
     }
+
+    /**
+     * Runs a command, transaction included, and records a refused attempt after that transaction has ended, so the record needs no second
+     * database connection while the first holds the order. {@link #requireRole} and the three commands must run inside it: a refusal that
+     * is not recorded here reaches the caller as an error, never as a success.
+     */
+    <T> T recordingRefusals(Supplier<T> command);
 
     /**
      * Refuses with 403 a person without the role of the step, and records the attempt when the payment or decision exists. The commands

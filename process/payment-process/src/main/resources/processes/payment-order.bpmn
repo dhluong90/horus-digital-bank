@@ -320,6 +320,8 @@
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="reviewCaseId" value="${instance.screening.reviewCaseId}"/>
+        <!-- This definition waits below and sends the payment on. payments lets a held payment go only when its caller said so (#676). -->
+        <horus:input name="waitsForDecision" value="true"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <!-- The wait of a held order (#674). Both messages and the beat lead to the same read. -->

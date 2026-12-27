@@ -76,13 +76,15 @@ class HeldPaymentController {
     ResponseEntity<DecisionDto> propose(@RequestHeader("Idempotency-Key") String key, @RequestBody ProposeRequest b, Authentication auth) {
         String tenant = Caller.current().tenantId();
         Operator maker = operator(auth);
-        decisions.requireRole(tenant, Step.PROPOSE, b.paymentId(), maker);
-        String paymentId = text("paymentId", b.paymentId(), 64);
-        Outcome outcome = oneOf(Outcome.class, "outcome", text("outcome", b.outcome(), 64));
-        String reason = text("reason", b.reason(), MAX_REASON);
-        return answer(idempotent.execute(tenant, "proposeHeldPaymentDecision", key,
-                String.join("|", "propose", maker.person().id(), paymentId, outcome.name(), reason), 201, DecisionDto.class,
-                () -> DecisionDto.of(decisions.propose(new Propose(tenant, paymentId, outcome, reason, maker, Correlation.current())))));
+        return decisions.recordingRefusals(() -> {
+            decisions.requireRole(tenant, Step.PROPOSE, b.paymentId(), maker);
+            String paymentId = text("paymentId", b.paymentId(), 64);
+            Outcome outcome = oneOf(Outcome.class, "outcome", text("outcome", b.outcome(), 64));
+            String reason = text("reason", b.reason(), MAX_REASON);
+            return answer(idempotent.execute(tenant, "proposeHeldPaymentDecision", key,
+                    String.join("|", "propose", maker.person().id(), paymentId, outcome.name(), reason), 201, DecisionDto.class,
+                    () -> DecisionDto.of(decisions.propose(new Propose(tenant, paymentId, outcome, reason, maker, Correlation.current())))));
+        });
     }
 
     @GetMapping
@@ -110,11 +112,13 @@ class HeldPaymentController {
                                         @RequestHeader(value = "If-Match", required = false) String ifMatch, Authentication auth) {
         String tenant = Caller.current().tenantId();
         Operator checker = operator(auth);
-        decisions.requireRole(tenant, Step.APPROVE, decisionId, checker);
-        long expected = BlockVersion.parse(ifMatch);
-        return answer(idempotent.execute(tenant, "approveHeldPaymentDecision", key,
-                String.join("|", "approve", checker.person().id(), decisionId, String.valueOf(expected)), 200, DecisionDto.class,
-                () -> DecisionDto.of(decisions.approve(new Decide(tenant, decisionId, expected, null, checker, Correlation.current())))));
+        return decisions.recordingRefusals(() -> {
+            decisions.requireRole(tenant, Step.APPROVE, decisionId, checker);
+            long expected = BlockVersion.parse(ifMatch);
+            return answer(idempotent.execute(tenant, "approveHeldPaymentDecision", key,
+                    String.join("|", "approve", checker.person().id(), decisionId, String.valueOf(expected)), 200, DecisionDto.class,
+                    () -> DecisionDto.of(decisions.approve(new Decide(tenant, decisionId, expected, null, checker, Correlation.current())))));
+        });
     }
 
     @PostMapping("/{decisionId}:reject")
@@ -124,12 +128,14 @@ class HeldPaymentController {
                                        Authentication auth) {
         String tenant = Caller.current().tenantId();
         Operator checker = operator(auth);
-        decisions.requireRole(tenant, Step.REJECT, decisionId, checker);
-        long expected = BlockVersion.parse(ifMatch);
-        String reason = text("reason", b.reason(), MAX_REASON);
-        return answer(idempotent.execute(tenant, "rejectHeldPaymentDecision", key,
-                String.join("|", "reject", checker.person().id(), decisionId, String.valueOf(expected), reason), 200, DecisionDto.class,
-                () -> DecisionDto.of(decisions.reject(new Decide(tenant, decisionId, expected, reason, checker, Correlation.current())))));
+        return decisions.recordingRefusals(() -> {
+            decisions.requireRole(tenant, Step.REJECT, decisionId, checker);
+            long expected = BlockVersion.parse(ifMatch);
+            String reason = text("reason", b.reason(), MAX_REASON);
+            return answer(idempotent.execute(tenant, "rejectHeldPaymentDecision", key,
+                    String.join("|", "reject", checker.person().id(), decisionId, String.valueOf(expected), reason), 200, DecisionDto.class,
+                    () -> DecisionDto.of(decisions.reject(new Decide(tenant, decisionId, expected, reason, checker, Correlation.current())))));
+        });
     }
 
     /** The caller, whatever the role. {@code requireRole} runs before the request is checked and before a stored answer can be replayed. */

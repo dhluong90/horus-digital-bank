@@ -25,10 +25,10 @@ public class HeldPaymentTimesService implements HeldPaymentTimes, OrderHoldHooks
     }
 
     @Override
-    public void orderHeld(String tenantId, String paymentId, String correlationId) {
+    public void orderHeld(String tenantId, String paymentId, boolean waitsForDecision, String correlationId) {
         steps.lapseWaiting(tenantId, paymentId, correlationId); // left by a replica that did not know the decisions yet
         Instant now = store.now();
-        store.saveHold(tenantId, paymentId, new HoldTime(now, now.plus(holdTime)));
+        store.saveHold(tenantId, paymentId, new HoldTime(now, now.plus(holdTime)), waitsForDecision);
     }
 
     @Override
