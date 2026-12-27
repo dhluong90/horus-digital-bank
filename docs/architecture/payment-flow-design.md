@@ -420,6 +420,7 @@ flowchart TD
 | `422 PROXY_NOT_FOUND` | lookup | The directory does not know the proxy, or knows it but cannot name-check it; the caller cannot tell the two apart |
 | `429 PROXY_LOOKUP_RATE_LIMITED` | lookup | The party has used its lookup budget; retry after `Retry-After` |
 | `422 NAME_CHECK_REQUIRED` | order | The payment type has `nameCheck: REQUIRED` and the order has no confirmed `proxyLookupId` |
+| `422 PROXY_KIND_NOT_ALLOWED` | order | The kind of the name check (mobile number, NRIC, UEN or QR) is not in `methods` of the payment type in the bank profile (#695) |
 | `422 PROXY_LOOKUP_MISMATCH` | order | The lookup belongs to another party, or was not made from the same `qrPayload` or proxy as the order |
 | `422 QR_AMOUNT_MISMATCH`, `422 QR_REFERENCE_MISMATCH` | order | The QR fixes an amount or reference and the order sends another |
 

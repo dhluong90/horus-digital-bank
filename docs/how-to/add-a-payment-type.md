@@ -41,8 +41,10 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 3. Tell payments its service level and signature floor. The floor must not be above S$3,000, the step-up catch-all; `StepUpFloorContractTest` fails the build if it is.
 
    ```yaml
-   SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }
+   SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF, proxy-methods: [PAYNOW_MOBILE] }
    ```
+
+   `proxy-methods` lists the PayNow kinds the type takes (`PAYNOW_MOBILE`, `PAYNOW_NRIC`, `PAYNOW_UEN`, `SGQR`) and must equal the `methods` of the profile row; `ProxyKindsMatchProfileTest` fails the build if not. Leave it out and the type takes no PayNow payee; an empty list stops the service from starting. Payments gives the list on `GET /api/v2/payment-types` as `proxyMethods`.
 
 4. Offer it in the app. The first line is the channel type the app sends and the profile type behind it; the second marks it as paid like a PayNow proxy.
 

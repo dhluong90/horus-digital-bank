@@ -272,13 +272,15 @@ payments:
     # It mirrors the amount thresholds of the pay-step-up rule set (process/payment-process rules/pay-step-up.yaml); below
     # it, that rule set decides. StepUpFloorContractTest fails the build if a floor is above the rule set's threshold or
     # missing for a type that has one; the service refuses to start on a blank, non-positive or unknown-currency floor.
+    # proxy-methods: the PayNow kinds of the type's methods in the bank profile; a PROXY creditor of another kind is refused with
+    # PROXY_KIND_NOT_ALLOWED. ProxyKindsMatchProfileTest keeps it equal to the profile. Omitted, the type takes no PayNow payee.
     payment-types:
       OWN_TRANSFER: { service-level: INSTANT, schedule: RECURRING }
       INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD", schedule: RECURRING }
       SG_INTERNAL_OWN: { service-level: INSTANT, schedule: RECURRING }
       SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }
-      SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }
-      SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }   # #340
+      SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF, proxy-methods: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR] }
+      SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF, proxy-methods: [PAYNOW_MOBILE] }   # #340; proxy-methods is the PayNow part of methods in the bank profile (#695)
       SG_FAST: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
       SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD", schedule: RECURRING }
       SG_BILL: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }
