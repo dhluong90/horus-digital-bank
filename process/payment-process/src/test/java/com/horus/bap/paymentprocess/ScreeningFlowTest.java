@@ -163,7 +163,7 @@ class ScreeningFlowTest {
         assertThat(downstream.calls).contains("holdForReview").doesNotContain("submitToHub", "reserveLimit");
 
         // what follows a decision is in HeldPaymentFlowTest; here it only ends the case
-        downstream.refuse(id);
+        downstream.approveRefusal(id);
         org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10)).until(() -> events.handleMessage(
                 "{\"id\":\"evt-hold\",\"type\":\"payments.order.blocked.v2\",\"tenantid\":\"bank-a\",\"data\":{\"paymentId\":\"" + id + "\"}}")
                 == com.horus.bap.paymentprocess.application.service.OrderEventCorrelator.Result.CORRELATED);

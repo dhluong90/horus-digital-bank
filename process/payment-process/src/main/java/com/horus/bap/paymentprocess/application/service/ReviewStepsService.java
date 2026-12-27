@@ -34,7 +34,7 @@ public class ReviewStepsService implements ReviewSteps {
     }
 
     @Override
-    public Next look(String tenantId, String paymentId, Instant endsAt) {
+    public Next look(String tenantId, String paymentId) {
         OrdersV2Gateway.Order order;
         try {
             order = orders.get(tenantId, paymentId);
@@ -44,11 +44,20 @@ public class ReviewStepsService implements ReviewSteps {
             return Next.WAIT;
         }
         return switch (order.status()) {
-            case "PENDING_REVIEW" -> endsAt == null || clock.instant().isBefore(endsAt) ? Next.WAIT : Next.EXPIRE;
+            case "PENDING_REVIEW" -> stillHeld(order) ? Next.WAIT : Next.EXPIRE;
             case "VALIDATED" -> Next.RELEASED;
             case "BLOCKED" -> Next.REFUSED;
             default -> Next.REPAIR;
         };
+    }
+
+    /** Payments fixes the end of the hold; the process keeps no figure of its own (D-146). */
+    private boolean stillHeld(OrdersV2Gateway.Order order) {
+        if (order.holdEndsAt() == null) {
+            LOG.warn("held order {} came without the end of its hold, so only a decision ends it", order.paymentId());
+            return true;
+        }
+        return clock.instant().isBefore(order.holdEndsAt());
     }
 
     @Override

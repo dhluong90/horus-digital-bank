@@ -146,6 +146,7 @@ class HeldPaymentFlowTest {
     void reset() {
         TIME.ahead = Duration.ZERO;
         downstream.reset();
+        downstream.clock = TIME;
         downstream.screeningAnswer = ScreeningStatus.POSSIBLE_HIT;
         iam.boundAt = Instant.now().minus(Duration.ofDays(5));
         processes = new PaymentProcessDrain(cases, engine, json);
@@ -178,6 +179,11 @@ class HeldPaymentFlowTest {
         String id = json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
         await("order " + id + " held").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50))
                 .until(() -> "PENDING_REVIEW".equals(downstream.statusOf(id, "none")));
+        // The wait is armed, so the hold step is over: a test that moves the clock then never makes the engine repeat that step.
+        String instance = cases.find("bank-a", id).orElseThrow().instanceId();
+        await("wait of " + id).atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50)).until(() ->
+                jdbc.sql("select count(*) from pre_timer where instance_id = :i and node_id = 'review-tick' and status = 'DUE'")
+                        .param("i", instance).query(Integer.class).single() == 1);
         return id;
     }
 
@@ -235,7 +241,7 @@ class HeldPaymentFlowTest {
         assertThat(read(id).get("status").asString()).isEqualTo("PENDING");
         assertThat(downstream.calls).doesNotContain("submitToHub", "reserveLimit");
 
-        assertThat(downstream.release(id)).isTrue();
+        assertThat(downstream.approveRelease(id)).isTrue();
         await().atMost(Duration.ofSeconds(10)).until(() -> event(RELEASED, id) == OrderEventCorrelator.Result.CORRELATED);
 
         assertSentOnce(id);
@@ -244,7 +250,7 @@ class HeldPaymentFlowTest {
     @Test
     void aRefusedPaymentEndsAsANormalRefusal() throws Exception {
         String id = held("k-refused");
-        assertThat(downstream.refuse(id)).isTrue();
+        assertThat(downstream.approveRefusal(id)).isTrue();
         await().atMost(Duration.ofSeconds(10)).until(() -> event(BLOCKED, id) == OrderEventCorrelator.Result.CORRELATED);
 
         assertRefused(id, "PAYMENT_BLOCKED");
@@ -254,7 +260,7 @@ class HeldPaymentFlowTest {
 
     /** Lets the held payment go without any event; the process finds out on its next beat. */
     private void letGo(String id) {
-        assertThat(downstream.release(id)).isTrue();
+        assertThat(downstream.approveRelease(id)).isTrue();
         beat(id);
     }
 
@@ -278,8 +284,8 @@ class HeldPaymentFlowTest {
         assertRefused(id, "PAYMENT_BLOCKED");
         assertThat(read(id).get("reasonMessage").asString()).isEqualTo(REFUSAL);
         assertThat(downstream.internalReasons).containsEntry(id, "NOT_DECIDED_IN_TIME");
-        assertThat(downstream.release(id)).as("a decision after the end is refused").isFalse();
-        assertThat(downstream.refuse(id)).isFalse();
+        assertThat(downstream.approveRelease(id)).as("a decision after the end is refused").isFalse();
+        assertThat(downstream.approveRefusal(id)).isFalse();
     }
 
     /** Payments fixes the end when it holds the order, from the bank profile it runs with; the process has no figure of its own. */
@@ -313,7 +319,7 @@ class HeldPaymentFlowTest {
     void aReleaseJustBeforeTheEndCountsThoughTheProcessLooksAfterIt() throws Exception {
         String id = held("k-just-before");
         TIME.ahead = Duration.ofHours(24).minusSeconds(30);
-        assertThat(downstream.release(id)).isTrue();
+        assertThat(downstream.approveRelease(id)).isTrue();
         TIME.ahead = Duration.ofHours(24).plusMinutes(1);
         assertSentOnce(id);
         assertThat(downstream.calls).doesNotContain("endUndecided");
@@ -337,7 +343,7 @@ class HeldPaymentFlowTest {
         String id = held("k-outage");
         downstream.paymentsDown = true;
         beat(id);
-        downstream.release(id);
+        downstream.approveRelease(id);
         beat(id);
         downstream.paymentsDown = false;
         beat(id);
@@ -466,7 +472,7 @@ class HeldPaymentFlowTest {
     @Test
     void aReleaseWhoseEventWasMissedIsStillSentOnce() throws Exception {
         String id = held("k-released-no-event");
-        downstream.release(id);
+        downstream.approveRelease(id);
         beat(id);
         assertSentOnce(id);
     }
@@ -474,7 +480,7 @@ class HeldPaymentFlowTest {
     @Test
     void aRefusalWhoseEventWasMissedStillEndsAsARefusal() throws Exception {
         String id = held("k-refused-no-event");
-        downstream.refuse(id);
+        downstream.approveRefusal(id);
         beat(id);
         assertRefused(id, "PAYMENT_BLOCKED");
     }

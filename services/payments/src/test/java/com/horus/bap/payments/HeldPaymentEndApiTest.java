@@ -8,6 +8,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.out.Transactions;
 import com.jayway.jsonpath.JsonPath;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -76,6 +79,8 @@ class HeldPaymentEndApiTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired OrderV2UseCase orders;
+    @Autowired Transactions tx;
 
     @BeforeEach
     void clean() {
@@ -98,6 +103,11 @@ class HeldPaymentEndApiTest {
 
     private ResultActions endUndecided(String id, String key) throws Exception {
         return send(ORDERS + id + ":block", key, "{\"reasonCode\":\"NOT_DECIDED_IN_TIME\",\"onlyIfHeld\":true}");
+    }
+
+    /** What an approved decision does to the order: the order's own transition, in one transaction. No HTTP route is used for it. */
+    private void letGo(String id) {
+        tx.inTransaction(() -> orders.transition("bank-a", id, OrderV2UseCase.Transition.of(OrderV2UseCase.Step.CLEAR_REVIEW), "corr-" + id));
     }
 
     private String state(String id) {
@@ -154,7 +164,7 @@ class HeldPaymentEndApiTest {
         String id = pmt("D1");
         held(id);
         heldAgo(id, Duration.ofHours(7));
-        send(ORDERS + id + ":clear-review", "r-" + id, "{\"reviewCaseId\":\"rc-1\"}").andExpect(status().isOk());
+        letGo(id);
 
         endUndecided(id, "e-after").andExpect(status().isConflict());
 
@@ -181,7 +191,12 @@ class HeldPaymentEndApiTest {
             CountDownLatch start = new CountDownLatch(1);
             Callable<Integer> release = () -> {
                 start.await();
-                return send(ORDERS + id + ":clear-review", "r-" + id, "{\"reviewCaseId\":\"rc-1\"}").andReturn().getResponse().getStatus();
+                try {
+                    letGo(id);
+                    return 200;
+                } catch (ProblemException e) {
+                    return e.status();
+                }
             };
             Callable<Integer> end = () -> {
                 start.await();
