@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client';
 import { createQueryClient } from '../../api/queryClient';
@@ -10,18 +10,22 @@ vi.mock('../stepup/ConfirmItsYou', () => ({ ConfirmItsYou: () => <p>code</p>, de
 import { Booking } from './Booking';
 
 const none = () => undefined;
+const onBooked = vi.fn();
+const onReject = vi.fn();
 const open = () =>
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <Booking paymentId="p1" amount={{ currency: 'SGD', amountMinor: 100 }} who="Rohan" rows={[]} onBooked={none} onReject={none} onSeeUpcoming={none} onExit={none} />
+      <Booking paymentId="p1" amount={{ currency: 'SGD', amountMinor: 100 }} who="Rohan" rows={[]} onBooked={onBooked} onReject={onReject} onSeeUpcoming={none} onExit={none} />
     </QueryClientProvider>,
   );
 const minute = () => act(() => vi.advanceTimersByTimeAsync(60_000));
-beforeEach(() => void vi.useFakeTimers());
+beforeEach(() => void vi.useFakeTimers({ now: new Date('2026-12-28T03:00:00Z') }));
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   fetchPayment.mockReset();
+  onBooked.mockReset();
+  onReject.mockReset();
 });
 
 it('reads a few times a minute while the customer enters the code (#721)', async () => {
@@ -46,4 +50,46 @@ it('waits as long as the bank asks', async () => {
   open();
   await minute();
   expect(fetchPayment.mock.calls.length).toBeLessThanOrEqual(3);
+});
+
+const reads = (payment: object) => fetchPayment.mockResolvedValue({ payment: { paymentId: 'p1', amount: { currency: 'SGD', amountMinor: 100 }, ...payment }, retryAfterSeconds: null });
+const settle = () => act(() => vi.advanceTimersByTimeAsync(100));
+
+it('names the working day the bank moved the payment to', async () => {
+  reads({ status: 'PENDING', scheduledFor: '2027-01-02', runsOn: '2027-01-04' });
+  open();
+  await settle();
+  expect(screen.getByRole('heading', { name: 'Goes on Mon, 4 Jan' })).toBeInTheDocument();
+  expect(screen.getByText(/Sat, 2 Jan is not a working day/)).toBeInTheDocument();
+  expect(onBooked).toHaveBeenCalledExactlyOnceWith('2027-01-04');
+});
+
+it('does not call a plan that starts today scheduled: its first payment is on its way, then sent', async () => {
+  reads({ status: 'PENDING', scheduledFor: '2026-12-28' });
+  open();
+  await settle();
+  expect(screen.queryByText('Scheduled')).toBeNull();
+  expect(onBooked).not.toHaveBeenCalled();
+  reads({ status: 'COMPLETED', scheduledFor: '2026-12-28' });
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByRole('heading', { name: 'The first payment is sent' })).toBeInTheDocument();
+});
+
+it('shows the call-back hold and the repeat question of a first payment made today', async () => {
+  reads({ status: 'PENDING', scheduledFor: '2026-12-28', hold: { callBackBy: '2026-12-28T08:00:00Z', holdExpiresAt: '2026-12-29T08:00:00Z' } });
+  open();
+  await settle();
+  expect(screen.getByText('We will call you before sending this')).toBeInTheDocument();
+  cleanup();
+  reads({ status: 'PENDING', scheduledFor: '2026-12-28', duplicate: { earlier: { payeeNameMasked: 'Rohan N***', amount: { currency: 'SGD', amountMinor: 100 }, createdAt: '2026-12-28T02:56:00Z' } } });
+  open();
+  await settle();
+  expect(screen.getByRole('heading', { name: 'This looks like a payment you just made' })).toBeInTheDocument();
+});
+
+it('hands over a refusal with its limit', async () => {
+  reads({ status: 'REJECTED', reasonCode: 'STEP_UP_EXPIRED', reasonMessage: 'Not confirmed.' });
+  open();
+  await settle();
+  expect(onReject).toHaveBeenCalledWith(expect.objectContaining({ code: 'STEP_UP_EXPIRED' }));
 });

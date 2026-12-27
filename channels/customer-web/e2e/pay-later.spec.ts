@@ -1,0 +1,182 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+// Pay an account number on a later day, or every month, against the stand-in edge. The demo step-up code is 246810.
+// LATER_SHOTS=<folder> also writes each screen at 390x844.
+const out = process.env['LATER_SHOTS'];
+const code = process.env['E2E_STEP_UP_CODE'] ?? '246810';
+const edge = `http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}`;
+const SIZES = [[390, 844], [1440, 900], [1440, 1200]] as const;
+
+async function snap(page: Page, name: string) {
+  if (!out || page.viewportSize()?.width !== 390) return;
+  mkdirSync(out, { recursive: true });
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: resolve(out, `390x844-${name}.png`) });
+}
+async function signIn(page: Page) {
+  await page.request.post(`${edge}/__reset`);
+  await page.goto('/?hour=8');
+  await page.getByLabel('Username').fill('satish');
+  await page.getByLabel('Password').fill('Satish-demo-1');
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).waitFor();
+}
+const press = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' }).click();
+const type = async (page: Page, digits: string) => {
+  for (const d of digits) await press(page, d);
+};
+const confirm = async (page: Page) => {
+  await page.getByLabel('Code').fill(code);
+  await press(page, 'Confirm');
+};
+/** A saved payee: the amount screen is the first one. */
+async function payPayee(page: Page, name: RegExp) {
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Payees' }).click();
+  await page.getByRole('button', { name }).first().click();
+  await page.getByRole('button', { name: /^(Pay|Send)/ }).last().click();
+  await expect(page.getByText('Sent straight away')).toBeVisible();
+}
+/** Next month's calendar: the first day of the week asked for (0 is Monday), always a whole week away from day 1. */
+async function pickDay(page: Page, weekday: number): Promise<string> {
+  await press(page, /^Today/);
+  await page.getByRole('radio', { name: /On a date/ }).click();
+  await press(page, 'Later month');
+  const label = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][weekday];
+  const day = page.locator('.cal button.d', { has: page.locator('span') }).and(page.locator(`[aria-label^="${label}"]`)).nth(1);
+  const name = (await day.getAttribute('aria-label')) ?? '';
+  await day.click();
+  return name;
+}
+
+for (const [width, height] of SIZES) {
+  test.describe(`at ${width}x${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test('a saved payee is paid on a later day: moved off a weekend, seen under Upcoming, then cancelled', async ({ page }) => {
+      await signIn(page);
+      await payPayee(page, /Landlord/);
+      await type(page, '50');
+      await snap(page, '01-amount-today');
+      const saturday = await pickDay(page, 5);
+      await snap(page, '02-when');
+      await press(page, 'Done');
+      await snap(page, '03-amount-later');
+      await press(page, 'Review');
+      await expect(page.getByText('You are scheduling')).toBeVisible();
+      await expect(page.getByText(saturday)).toBeVisible();
+      await expect(page.getByText('in seconds')).toHaveCount(0);
+      await snap(page, '04-review-later');
+      await press(page, 'Schedule S$50.00');
+      await expect(page.getByRole('heading', { name: /^Goes on Mon/ })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText(`${saturday} is not a working day.`)).toBeVisible();
+      await expect(page.getByText(/\bSent\b/)).toHaveCount(0);
+      await snap(page, '05-scheduled');
+      // Signed in again, so nothing of this visit is left: the bank's own list shows it.
+      await page.reload();
+      await page.getByRole('navigation', { name: 'Main' }).waitFor();
+      await press(page, 'Pay');
+      await press(page, /^Upcoming payments/);
+      await snap(page, '06-upcoming');
+      await press(page, /Landlord/);
+      await snap(page, '07-one-payment');
+      await press(page, 'Cancel this payment');
+      await press(page, 'Cancel payment');
+      await expect(page.getByRole('heading', { name: 'This payment is cancelled' })).toBeVisible();
+      await press(page, 'See upcoming payments');
+      await expect(page.getByRole('button', { name: /Landlord/ })).toHaveCount(0);
+    });
+
+    test('a payee is paid every month: skip one, lower and raise the amount, then stop', async ({ page }) => {
+      await signIn(page);
+      await payPayee(page, /Landlord/);
+      await type(page, '50');
+      await pickDay(page, 2);
+      await press(page, /^Repeat/);
+      await page.getByRole('radio', { name: 'Every month' }).click();
+      await snap(page, '08-repeat');
+      await press(page, 'Done');
+      await press(page, 'Done');
+      await press(page, 'Review');
+      await expect(page.getByText('Every month, after 6 payments')).toBeVisible();
+      await snap(page, '09-review-monthly');
+      await press(page, 'Schedule S$50.00');
+      await expect(page.getByRole('heading', { name: /^Goes on Wed/ })).toBeVisible({ timeout: 15_000 });
+      await snap(page, '10-scheduled-monthly');
+      await press(page, 'See upcoming payments');
+      await snap(page, '11-upcoming-plan');
+      await press(page, /S\$50\.00/);
+      await snap(page, '12-plan');
+      await press(page, /^Skip /);
+      await press(page, 'Skip this payment');
+      await expect(page.getByRole('status')).toContainText('Skipped. Next payment');
+      await press(page, /^Change the amount/);
+      for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
+      await page.keyboard.type('40');
+      await snap(page, '13-change-amount');
+      await press(page, 'Save');
+      await expect(page.getByText('Saved. Each payment is now S$40.00.')).toBeVisible();
+      await press(page, /^Change the amount/);
+      for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
+      await page.keyboard.type('60');
+      await press(page, 'Save');
+      await confirm(page);
+      await expect(page.getByText('Saved. Each payment is now S$60.00.')).toBeVisible({ timeout: 15_000 });
+      await press(page, /^Stop all payments/);
+      await page.getByRole('button', { name: 'Stop all payments' }).last().click();
+      await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible();
+    });
+
+    test('a new payee: the code is asked for when it is scheduled', async ({ page }) => {
+      await signIn(page);
+      await payPayee(page, /Siti Rahman/);
+      await type(page, '20');
+      await pickDay(page, 1);
+      await press(page, 'Done');
+      await press(page, 'Review');
+      await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toBeVisible();
+      await press(page, 'Schedule S$20.00');
+      await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText('Scheduled', { exact: true })).toHaveCount(0);
+      await snap(page, '14-code-now');
+      await confirm(page);
+      await expect(page.getByRole('heading', { name: /^Goes on Tue/ })).toBeVisible({ timeout: 15_000 });
+      await press(page, 'See upcoming payments');
+      await expect(page.getByRole('button', { name: /Siti R\*\*\*/ })).toBeVisible();
+    });
+  });
+}
+
+test('an account number typed by hand can wait too, and a payment for today is sent as before', async ({ page }) => {
+  await signIn(page);
+  await press(page, 'Pay');
+  await press(page, /To an account number/);
+  await press(page, /Choose a bank/);
+  await press(page, /DBS/);
+  await page.getByLabel('Account number').fill('0123456781');
+  await press(page, 'Continue');
+  await page.getByLabel('Name').fill('Lim Mei Ling');
+  await press(page, 'Continue');
+  await type(page, '20');
+  await expect(page.getByRole('button', { name: /^Today/ })).toBeVisible();
+  await press(page, 'Review');
+  await press(page, 'Send S$20.00');
+  await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
+});
+
+test('a payment refused on its day is shown as not sent', async ({ page }) => {
+  await signIn(page);
+  await payPayee(page, /Landlord/);
+  await type(page, '50');
+  await pickDay(page, 1);
+  await press(page, 'Done');
+  await press(page, 'Review');
+  await press(page, 'Schedule S$50.00');
+  await expect(page.getByRole('heading', { name: /^Goes on/ })).toBeVisible({ timeout: 15_000 });
+  await page.request.post(`${edge}/__refuse-scheduled?reason=funds`);
+  await press(page, 'See upcoming payments');
+  await press(page, /Landlord/);
+  await expect(page.getByText('Nothing was sent. Your account did not have enough money.')).toBeVisible();
+  await snap(page, '15-not-sent');
+});

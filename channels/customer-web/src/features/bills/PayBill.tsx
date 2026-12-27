@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { checkBillReference, readBillerFigures, useBillers } from '../../api/billsApi';
 import { useCreatePayment } from '../../api/queries';
-import { useRememberScheduled } from '../../api/scheduledApi';
+import { useScheduleMade } from '../../api/scheduledApi';
 import type { Account, Biller, BillerFigures } from '../../api/types';
 import { AmountPad } from '../../components/AmountPad';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
@@ -54,7 +54,7 @@ export function PayBill({ accounts, again, onExit, onUpcoming, onOpenMoneyLock, 
   const [intentKey, setIntentKey] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
-  const remember = useRememberScheduled();
+  const made = useScheduleMade();
 
   const currency = from?.balance.currency ?? 'SGD';
   const minor = parseAmountInput(text, currency);
@@ -212,17 +212,15 @@ export function PayBill({ accounts, again, onExit, onUpcoming, onOpenMoneyLock, 
           paymentId={paymentId}
           amount={amount}
           who={biller.billerName}
+          biller
           rows={[
+            [t('sched.to'), biller.billerName],
             [t('sched.booked.from'), `${from.name} ••• ${from.maskedNumber}`],
-            [t('bill.row.when'), schedule.date ? formatDate(schedule.date) : ''],
             ...(schedule.repeat !== 'none' ? ([[t('bill.row.repeats'), repeatLine(schedule)]] as const) : []),
           ]}
-          onBooked={(day) => {
-            // A repeat is listed by the server; a single payment is remembered here until the contract lists them.
-            if (schedule.repeat === 'none') remember({ paymentId, who: biller.billerName, amount, scheduledFor: day });
-          }}
-          onReject={(code, message) => {
-            setRejection({ code, message, limit: null });
+          onBooked={(day) => made(schedule.repeat === 'none' ? { paymentId, who: biller.billerName, amount, day } : null)}
+          onReject={(r) => {
+            setRejection(r);
             setStep('refused');
           }}
           onSeeUpcoming={onUpcoming}

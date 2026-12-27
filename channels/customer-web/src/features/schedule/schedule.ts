@@ -1,6 +1,6 @@
 import { BANK_TIME_ZONE, now } from '../../clock';
 import { t } from '../../i18n';
-import type { PaymentRequest } from '../../api/types';
+import type { PaymentRequest, PaymentStatus } from '../../api/types';
 
 /** How a payment repeats. `none` is a single payment. The server owns every run date after the first. */
 export type Repeat = 'none' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
@@ -82,6 +82,16 @@ export function scheduleFields(s: Schedule): Pick<PaymentRequest, 'requestedExec
     requestedExecutionDate: date,
     recurrence: { frequency: s.repeat, ...(s.ends.by === 'count' ? { count: s.ends.count } : { endDate: s.ends.date }) },
   };
+}
+
+/**
+ * The working day a payment waits for, or null when it does not wait. `runsOn` is that day after the bank's calendar moved it. A plan that
+ * starts today also carries its day while its first payment is on its way, so a day that has come is not a wait.
+ */
+export function waitingDay(p: Pick<PaymentStatus, 'status' | 'scheduledFor' | 'runsOn'> | undefined): string | null {
+  if (p?.status !== 'PENDING' || !p.scheduledFor) return null;
+  const day = p.runsOn ?? p.scheduledFor;
+  return day > todayIso() ? day : null;
 }
 
 export const isLater = (s: Schedule): boolean => scheduleFields(s).requestedExecutionDate !== undefined;

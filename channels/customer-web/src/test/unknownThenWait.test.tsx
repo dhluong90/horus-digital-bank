@@ -62,6 +62,7 @@ const reads = [
   http.get('*/v1/payments/money-locks/availability', () => HttpResponse.json({ accountId: 'a1', balance: sgd(500000), availableBalance: sgd(500000) })),
   http.get('*/v1/payments/money-locks/policy', () => HttpResponse.json({ unlockWaitHours: 48 })),
   http.get('*/v1/payments/direct-debits', () => HttpResponse.json({ directDebits: mandates })),
+  http.get('*/v1/payments/scheduled', () => HttpResponse.json({ data: [], hasNext: false })),
   http.get('*/v1/payments/standing-instructions', () => HttpResponse.json({ data: [plan] })),
   http.get('*/v1/payments/:id/receipt', () => HttpResponse.json({ payment: { paymentId: 'pmt_1', amount: sgd(1000), payeeName: 'Mei L***', status: 'COMPLETED', createdAt: later(0) }, fromAccountId: 'a1' })),
   http.post('*/v1/payments/step-ups', () => HttpResponse.json(challenge(), { status: 201 })),
@@ -157,13 +158,14 @@ interface Case {
 const PAYMENT = /\/v1\/payments$/;
 const cases: Case[] = [
   { screen: 'move money', path: PAYMENT, look: 'Check Activity', send: 'Move S$5.00', retry: 'Try again', start: async () => { show(<TransferFlow accounts={accounts} onExit={nothing} />); await press('Continue'); await digits('5'); await press('Review'); } },
-  { screen: 'pay an account', path: PAYMENT, look: 'Check Activity', send: /^Send S\$5/, retry: 'Try again', start: async () => { show(<PayAccount accounts={accounts} payee={payee} onExit={nothing} />); await digits('5'); await press('Review'); } },
+  { screen: 'pay an account', path: PAYMENT, look: 'Check Activity', send: /^Send S\$5/, retry: 'Try again', start: async () => { show(<PayAccount accounts={accounts} payee={payee} onExit={nothing} onUpcoming={nothing} />); await digits('5'); await press('Review'); } },
   { screen: 'pay with PayNow', path: PAYMENT, look: 'Check Activity', send: /^(Send|Pay) S\$5/, retry: 'Try again', start: async () => { show(<PayProxy mode="proxy" accounts={accounts} payee={proxyPayee} onExit={nothing} />); await press('Continue'); await digits('5'); await press('Review'); } },
   { screen: 'pay a bill', path: PAYMENT, look: 'Check Activity', send: 'Pay S$5.00', retry: 'Try again', start: async () => { show(<PayBill accounts={accounts} onExit={nothing} onUpcoming={nothing} />); await press(/Sunrise/); await userEvent.type(await screen.findByLabelText('Account number'), '4821009317'); await press('Continue'); await digits('5'); await press('Review'); } },
   { screen: 'answer the repeat warning', path: /duplicate-answer$/, send: "Don't send it again", start: async () => { show(<DuplicateWarning paymentId="pmt_1" earlier={{ payeeNameMasked: 'Mei L***', amount: sgd(500), createdAt: later(-60_000) }} amount={sgd(500)} name="Mei Lin" onAnswered={nothing} />); } },
   { screen: 'ask for a payment back', path: /\/recall$/, send: 'Send request', start: async () => { show(<AskBack paymentId="pmt_1" onBack={nothing} onSent={nothing} onExisting={nothing} />); } },
-  { screen: 'skip a scheduled payment', path: /:skip$/, send: 'Skip this payment', start: async () => { show(<Upcoming accounts={accounts} onPay={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Skip/); } },
-  { screen: 'stop a scheduled plan', path: /:stop$/, send: 'Stop all payments', start: async () => { show(<Upcoming accounts={accounts} onPay={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Stop/); } },
+  { screen: 'skip a scheduled payment', path: /:skip$/, send: 'Skip this payment', start: async () => { show(<Upcoming accounts={accounts} onPayAccount={nothing} onPayBill={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Skip/); } },
+  { screen: 'stop a scheduled plan', path: /:stop$/, send: 'Stop all payments', start: async () => { show(<Upcoming accounts={accounts} onPayAccount={nothing} onPayBill={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Stop/); } },
+  { screen: 'lower the amount of a plan', path: /:change-amount$/, send: 'Save', start: async () => { show(<Upcoming accounts={accounts} onPayAccount={nothing} onPayBill={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Change the amount/); await userEvent.keyboard('{Backspace}'); } },
   { screen: 'lower a limit', path: /:set$/, send: 'Save limit', start: async () => { limit = { limitType: 'SG_P2P', currency: 'SGD', bankMaximum: sgd(500000), limit: sgd(200000), used: sgd(0) }; show(<Limits onExit={nothing} />); await press(/PayNow/); await digits('150'); } },
   { screen: 'lock money', path: /\/money-locks$/, send: 'Lock S$5.00', start: async () => { show(<MoneyLock accounts={accounts} onExit={nothing} />); await press('Lock money'); await digits('5'); } },
   { screen: 'keep money locked', path: /:cancel-unlock$/, send: 'Keep it locked', start: async () => { locks = [{ lockId: 'lck_1', accountId: 'a1', amount: sgd(300000), status: 'UNLOCKING', lockedAt: later(-1000), unlockAt: later(86_400_000), balance: sgd(500000), availableBalance: sgd(200000) }]; show(<MoneyLock accounts={accounts} onExit={nothing} />); } },
@@ -222,7 +224,7 @@ describe('an answer that never came, then too many tries', () => {
   it('a 503 is not proof that nothing was sent, whatever its text says', async () => {
     const seen = command(PAYMENT, [() => problem(503, 'SERVICE_UNAVAILABLE'), () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING' }, { status: 202 })]);
     server.use(http.get('*/v1/payments/pmt_1', () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING' })));
-    show(<PayAccount accounts={accounts} payee={payee} onExit={nothing} />);
+    show(<PayAccount accounts={accounts} payee={payee} onExit={nothing} onUpcoming={nothing} />);
     await digits('5');
     await press('Review');
     await press(/^Send S\$5/);
@@ -280,7 +282,7 @@ describe('leaving the code sheet', () => {
   const signed = /\/pmt_1\/step-up$/;
   /** Every screen that opens the sheet, up to the open sheet, and the command the code allows. */
   const sheets: Array<{ screen: string; path: RegExp; open: () => Promise<void> }> = [
-    { screen: 'a payment to a new payee', path: signed, open: async () => { server.use(http.post(PAYMENT, () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING' }, { status: 202 }))); show(<PayAccount accounts={accounts} payee={{ ...payee, newPayee: true }} onExit={nothing} />); await digits('5'); await press('Review'); await press(/^Send S\$5/); } },
+    { screen: 'a payment to a new payee', path: signed, open: async () => { server.use(http.post(PAYMENT, () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING' }, { status: 202 }))); show(<PayAccount accounts={accounts} payee={{ ...payee, newPayee: true }} onExit={nothing} onUpcoming={nothing} />); await digits('5'); await press('Review'); await press(/^Send S\$5/); } },
     { screen: 'a payment the bank wants approved', path: signed, open: async () => { server.use(http.get('*/v1/payments/pmt_1', waiting({ authentication: { kind: 'SIGNING' } }))); show(<Sending paymentId="pmt_1" amount={sgd(500)} name="Mei Lin" rows={[]} onReject={nothing} onExit={nothing} />); } },
     { screen: 'a scheduled payment', path: signed, open: async () => { server.use(http.get('*/v1/payments/pmt_1', waiting())); show(<Booking paymentId="pmt_1" amount={sgd(500)} who="Mei Lin" rows={[]} onBooked={nothing} onReject={nothing} onSeeUpcoming={nothing} onExit={nothing} />); } },
     { screen: 'a payment abroad', path: signed, open: async () => { server.use(http.get('*/v1/payments/pmt_1', waiting({ creditor: { country: 'US', nameMasked: 'M*** G***', caseVersion: 'v1' } }))); show(<Order paymentId="pmt_1" route="SWIFT" debit={sgd(500)} onNewRate={nothing} onTrack={nothing} onExit={nothing} />); await press('Confirm and pay'); } },
@@ -468,7 +470,7 @@ describe('a new payee whose payment ended before it was confirmed', () => {
       http.post('*/v1/payments', () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING' }, { status: 202 })),
       http.get('*/v1/payments/pmt_1', () => HttpResponse.json({ paymentId: 'pmt_1', status: 'REJECTED', amount: sgd(500), reasonCode: 'HUB_REJECTED', createdAt: later(0) })),
     );
-    show(<PayAccount accounts={accounts} payee={{ ...payee, newPayee: true }} onExit={nothing} />);
+    show(<PayAccount accounts={accounts} payee={{ ...payee, newPayee: true }} onExit={nothing} onUpcoming={nothing} />);
     await digits('5');
     await press('Review');
     await press(/^Send S\$5/);
@@ -496,7 +498,7 @@ describe('a new payee whose payment ended before it was confirmed', () => {
 });
 
 describe('skipping one payment of a plan', () => {
-  const upcoming = <Upcoming accounts={accounts} onPay={nothing} onExit={nothing} />;
+  const upcoming = <Upcoming accounts={accounts} onPayAccount={nothing} onPayBill={nothing} onExit={nothing} />;
   const openSkip = async () => {
     await press(/S\$50\.00/);
     await press(/^Skip/);

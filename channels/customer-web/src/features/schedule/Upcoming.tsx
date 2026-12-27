@@ -2,42 +2,45 @@ import { StaleNote } from '../../components/StaleNote';
 import { useRef, useState, type ReactNode } from 'react';
 import { ApiError, isTooMany, isUnknown } from '../../api/client';
 import { useBillers } from '../../api/billsApi';
-import { useCancelScheduled, useOnceScheduled, usePlanAction, useScheduledStatus, useSkipTries, useStandingInstructions, type OnceScheduled } from '../../api/scheduledApi';
+import { useCancelScheduled, useChangePlanAmount, useListedScheduled, useOnceScheduled, usePlanAction, useScheduledStatus, useSkipTries, useStandingInstructions, type OnceScheduled } from '../../api/scheduledApi';
 import type { Account, Money, StandingInstruction } from '../../api/types';
+import { AmountPad } from '../../components/AmountPad';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay, MoneyInline } from '../../components/Money';
 import { Outcome } from '../../components/Outcome';
 import { t } from '../../i18n';
-import { formatMoney } from '../../money';
+import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
 import { dailyLimitOf } from '../../api/types';
 import { Row } from '../payacct/Sent';
 import { FailureLine } from '../payacct/FailureLine';
 import { useAttempt, type Attempt } from '../payacct/useAttempt';
+import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 import { dateTile, formatDate, todayIso } from './schedule';
 import { planLine } from './plan';
 
-type Sel = { kind: 'plan'; id: string } | { kind: 'once'; id: string };
+type Sel = { kind: 'plan'; id: string } | { kind: 'once'; entry: OnceScheduled };
 type Screen = { name: 'list' } | { name: 'detail'; sel: Sel } | { name: 'stopped'; who: string } | { name: 'cancelled'; who: string };
 
 interface Props {
   accounts: ReadonlyArray<Account>;
-  onPay: () => void;
+  onPayAccount: () => void;
+  onPayBill: () => void;
   onExit: () => void;
 }
 
-/** Upcoming payments: repeating plans from the server, and single payments scheduled in this visit. */
-export function Upcoming({ accounts, onPay, onExit }: Props) {
+/** Upcoming payments: repeating plans and single payments, from the server. */
+export function Upcoming({ accounts, onPayAccount, onPayBill, onExit }: Props) {
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
   const toList = () => setScreen({ name: 'list' });
   switch (screen.name) {
     case 'list':
-      return <UpcomingList onOpen={(sel) => setScreen({ name: 'detail', sel })} onPay={onPay} onBack={onExit} />;
+      return <UpcomingList onOpen={(sel) => setScreen({ name: 'detail', sel })} onPayAccount={onPayAccount} onPayBill={onPayBill} onBack={onExit} />;
     case 'detail':
       return screen.sel.kind === 'plan' ? (
         <PlanDetail id={screen.sel.id} onBack={toList} onStopped={(who) => setScreen({ name: 'stopped', who })} />
       ) : (
-        <OnceDetail id={screen.sel.id} accounts={accounts} onBack={toList} onCancelled={(who) => setScreen({ name: 'cancelled', who })} onExit={onExit} />
+        <OnceDetail entry={screen.sel.entry} accounts={accounts} onBack={toList} onCancelled={(who) => setScreen({ name: 'cancelled', who })} onExit={onExit} />
       );
     case 'stopped':
       return (
@@ -83,10 +86,13 @@ function ResultDock({ onList, onDone }: { onList: () => void; onDone: () => void
   );
 }
 
-/** The plan's payee as a name: a biller's code becomes its name, an account stays the masked label the server sent. */
+/** The plan's payee: a biller's code becomes its name. For an account the server sends its last digits and no name. */
 function usePlanName() {
   const billers = useBillers();
-  return (p: StandingInstruction) => billers.data?.find((b) => b.billerCode === p.payeeLabel)?.billerName ?? p.payeeLabel ?? p.reference ?? '';
+  return (p: StandingInstruction) => {
+    if (p.payeeLabel?.startsWith('•')) return t('up.account', { label: p.payeeLabel });
+    return billers.data?.find((b) => b.billerCode === p.payeeLabel)?.billerName ?? p.payeeLabel ?? p.reference ?? '';
+  };
 }
 
 function DateTile({ iso, muted }: { iso: string; muted?: boolean }) {
@@ -116,27 +122,44 @@ function UpRow(props: { iso: string; title: string; sub: string; amount: Money; 
   );
 }
 
-function UpcomingList({ onOpen, onPay, onBack }: { onOpen: (s: Sel) => void; onPay: () => void; onBack: () => void }) {
+/** The two payments that can wait for a later day. */
+function PayDock({ onPayAccount, onPayBill, first }: { onPayAccount: () => void; onPayBill: () => void; first: 'primary' | 'outline' }) {
+  return (
+    <Dock>
+      <button type="button" className={`btn ${first}`} onClick={onPayAccount}>
+        {t('up.payAccount')}
+      </button>
+      <button type="button" className="btn quiet" onClick={onPayBill}>
+        {t('up.payBill')}
+      </button>
+    </Dock>
+  );
+}
+
+function UpcomingList({ onOpen, onPayAccount, onPayBill, onBack }: { onOpen: (s: Sel) => void; onPayAccount: () => void; onPayBill: () => void; onBack: () => void }) {
   const plans = useStandingInstructions();
+  const listed = useListedScheduled();
   const once = useOnceScheduled();
   const nameOf = usePlanName();
   const active = (plans.data ?? []).filter((p) => p.status === 'ACTIVE' && p.nextRun);
-  const singles = once.data ?? [];
+  const waiting = listed.data ?? [];
+  // Made in this visit and no longer waiting: how it went is still shown.
+  const past = (once.data ?? []).filter((o) => !waiting.some((w) => w.paymentId === o.paymentId));
 
-  if (plans.isLoadingError) {
+  if (plans.isLoadingError || listed.isLoadingError) {
     return (
       <div className="view">
         <AppBar title={t('up.title')} onBack={onBack} />
         <div className="content">
           <ErrorBanner>{t('up.loadFail')}</ErrorBanner>
-          <button type="button" className="btn quiet" onClick={() => void plans.refetch()}>
+          <button type="button" className="btn quiet" onClick={() => { void plans.refetch(); void listed.refetch(); }}>
             {t('common.retry')}
           </button>
         </div>
       </div>
     );
   }
-  if (plans.isPending) {
+  if (plans.isPending || listed.isPending) {
     return (
       <div className="view">
         <AppBar title={t('up.title')} onBack={onBack} />
@@ -146,7 +169,7 @@ function UpcomingList({ onOpen, onPay, onBack }: { onOpen: (s: Sel) => void; onP
       </div>
     );
   }
-  if (!active.length && !singles.length) {
+  if (!active.length && !waiting.length && !past.length) {
     return (
       <div className="view">
         <AppBar title={t('up.title')} onBack={onBack} />
@@ -160,11 +183,7 @@ function UpcomingList({ onOpen, onPay, onBack }: { onOpen: (s: Sel) => void; onP
             <p>{t('up.empty.body')}</p>
           </div>
         </div>
-        <Dock>
-          <button type="button" className="btn primary" onClick={onPay}>
-            {t('up.empty.action')}
-          </button>
-        </Dock>
+        <PayDock first="primary" onPayAccount={onPayAccount} onPayBill={onPayBill} />
       </div>
     );
   }
@@ -173,7 +192,8 @@ function UpcomingList({ onOpen, onPay, onBack }: { onOpen: (s: Sel) => void; onP
       iso: p.nextRun as string,
       node: <UpRow key={`p-${p.instructionId}`} iso={p.nextRun as string} title={nameOf(p)} sub={planLine(p)} amount={p.amount} onOpen={() => onOpen({ kind: 'plan', id: p.instructionId })} />,
     })),
-    ...singles.map((o) => ({ iso: o.scheduledFor, node: <OnceRow key={`o-${o.paymentId}`} entry={o} onOpen={() => onOpen({ kind: 'once', id: o.paymentId })} /> })),
+    ...waiting.map((o) => ({ iso: o.day, node: <UpRow key={`o-${o.paymentId}`} iso={o.day} title={o.who} sub={t('sched.checkDay')} amount={o.amount} onOpen={() => onOpen({ kind: 'once', entry: o })} /> })),
+    ...past.map((o) => ({ iso: o.day, node: <OnceRow key={`o-${o.paymentId}`} entry={o} onOpen={() => onOpen({ kind: 'once', entry: o })} /> })),
   ].sort((a, b) => a.iso.localeCompare(b.iso));
   return (
     <div className="view">
@@ -184,21 +204,17 @@ function UpcomingList({ onOpen, onPay, onBack }: { onOpen: (s: Sel) => void; onP
         <p className="pagesub">{t('up.line2')}</p>
         <ul className="arows">{rows.map((r) => r.node)}</ul>
       </div>
-      <Dock>
-        <button type="button" className="btn outline" onClick={onPay}>
-          {t('up.schedule')}
-        </button>
-      </Dock>
+      <PayDock first="outline" onPayAccount={onPayAccount} onPayBill={onPayBill} />
     </div>
   );
 }
 
-/** A single scheduled payment of this visit. One the customer cancelled is no longer upcoming and does not show. */
+/** A single payment made in this visit that the bank no longer lists as waiting. One the customer cancelled is no longer upcoming and does not show. */
 function OnceRow({ entry, onOpen }: { entry: OnceScheduled; onOpen: () => void }) {
   const q = useScheduledStatus(entry.paymentId);
   if (q.data?.status === 'REJECTED' && q.data.reasonCode === 'SCHEDULE_CANCELLED') return null;
   const sub = q.data?.status === 'REJECTED' ? t('up.day.kicker') : q.data?.status === 'COMPLETED' ? t('up.day.sent.kicker') : t('sched.checkDay');
-  return <UpRow iso={entry.scheduledFor} title={entry.who} sub={sub} amount={entry.amount} onOpen={onOpen} />;
+  return <UpRow iso={entry.day} title={entry.who} sub={sub} amount={entry.amount} onOpen={onOpen} />;
 }
 
 /** The sheet that asks once more before something that cannot be undone. It sits where the dock sits. */
@@ -234,6 +250,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
   const tries = useSkipTries();
   const asked = useRef<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const stopKey = useRef(crypto.randomUUID());
   const plan = plans.data?.find((p) => p.instructionId === id);
   if (!plan) {
@@ -247,6 +264,20 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
   const name = nameOf(plan);
   const live = plan.status === 'ACTIVE' && !!plan.nextRun;
   const next = plan.nextRun;
+
+  if (editing && live) {
+    return (
+      <PlanAmount
+        plan={plan}
+        who={name}
+        onBack={() => setEditing(false)}
+        onSaved={(amount) => {
+          setEditing(false);
+          setNote(t('up.amount.done', { amount: formatMoney(amount) }));
+        }}
+      />
+    );
+  }
 
   const openSkip = (date: string) => {
     if (asked.current === date) skipping.clear();
@@ -332,6 +363,16 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
                 </span>
                 <Icon name="chev" />
               </button>
+              <button type="button" className="lrow" onClick={() => { setNote(null); setEditing(true); }}>
+                <span className="tile">
+                  <Icon name="swap" />
+                </span>
+                <span className="tx">
+                  <b>{t('up.plan.change')}</b>
+                  <span>{t('up.plan.changeSub')}</span>
+                </span>
+                <Icon name="chev" />
+              </button>
               <button type="button" className="lrow" onClick={() => { stopping.fresh(); setNote(null); setSheet({ what: 'stop' }); }}>
                 <span className="tile">
                   <Icon name="x" />
@@ -356,15 +397,84 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
   );
 }
 
-function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string; accounts: ReadonlyArray<Account>; onBack: () => void; onCancelled: (who: string) => void; onExit: () => void }) {
-  const once = useOnceScheduled();
-  const entry = once.data?.find((o) => o.paymentId === id);
+/** A new amount for the payments still to come. Lowering is saved at once; the bank asks for a confirmation to raise it (D-122). */
+function PlanAmount({ plan, who, onBack, onSaved }: { plan: StandingInstruction; who: string; onBack: () => void; onSaved: (amount: Money) => void }) {
+  const { currency } = plan.amount;
+  const [text, setText] = useState(toAmountInput(plan.amount));
+  const [confirming, setConfirming] = useState(false);
+  const change = useChangePlanAmount();
+  const attempt = useAttempt('change');
+  const key = useRef(crypto.randomUUID());
+  const minor = parseAmountInput(text, currency);
+  const amount = minor === null ? null : { currency, amountMinor: minor };
+
+  const save = () => {
+    if (!amount) return;
+    if (amount.amountMinor > plan.amount.amountMinor) return setConfirming(true);
+    attempt.clear();
+    change.mutate(
+      { instructionId: plan.instructionId, amount, idempotencyKey: key.current },
+      {
+        onSuccess: () => onSaved(amount),
+        onError: (e) => {
+          // The plan's amount was lowered elsewhere in the meantime, so this one now raises it.
+          if (e.code === 'STEP_UP_REQUIRED') setConfirming(true);
+          else attempt.fail(e, refusal(e));
+        },
+      },
+    );
+  };
+
+  if (confirming && amount) {
+    return (
+      <ConfirmItsYou
+        action="STANDING_INSTRUCTION_AMOUNT_RAISE"
+        binding={{ instructionId: plan.instructionId, currency, amountMinor: String(amount.amountMinor) }}
+        onToken={async (stepUpToken, idempotencyKey) => {
+          await change.mutateAsync({ instructionId: plan.instructionId, amount, idempotencyKey, stepUpToken });
+          onSaved(amount);
+        }}
+        onCancel={() => setConfirming(false)}
+      />
+    );
+  }
+  return (
+    <div className="view">
+      <AppBar title={t('up.plan.change')} onBack={onBack} />
+      <div className="content amountwrap">
+        <div className="who">
+          <div className="caps">{t('sched.to')}</div>
+          <div className="n">{who}</div>
+        </div>
+        <div className="caps">{t('up.amount.caps')}</div>
+        <AmountPad
+          text={text}
+          currency={currency}
+          onChange={(v) => {
+            setText(v);
+            key.current = crypto.randomUUID();
+            attempt.fresh();
+          }}
+        />
+        <p className="hint">{t('up.amount.now', { amount: formatMoney(plan.amount) })}</p>
+        <FailureLine notice={attempt.notice} />
+      </div>
+      <Dock>
+        <button type="button" className="btn primary" disabled={!amount || amount.amountMinor === plan.amount.amountMinor || change.isPending || attempt.waiting} onClick={save}>
+          {change.isPending ? t('up.working') : t('up.amount.save')}
+        </button>
+      </Dock>
+    </div>
+  );
+}
+
+function OnceDetail({ entry, accounts, onBack, onCancelled, onExit }: { entry: OnceScheduled; accounts: ReadonlyArray<Account>; onBack: () => void; onCancelled: (who: string) => void; onExit: () => void }) {
+  const id = entry.paymentId;
   const q = useScheduledStatus(id);
   const cancel = useCancelScheduled();
   const [sheet, setSheet] = useState(false);
   const attempt = useAttempt('change');
   const key = useRef(crypto.randomUUID());
-  if (!entry) return null;
   const status = q.data;
   const from = accounts.find((a) => a.accountId === status?.fromAccountId);
 
@@ -390,7 +500,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
         sub={why}
         rows={[
           [t('up.day.payment'), `${formatMoney(entry.amount)} · ${entry.who}`],
-          [t('up.day.planned'), formatDate(entry.scheduledFor)],
+          [t('up.day.planned'), formatDate(entry.day)],
           [t('up.row.money'), t('up.row.notMoved')],
         ]}
         dock={
@@ -409,7 +519,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
         sub={t('up.day.sent.sub')}
         amount={entry.amount}
         rows={[
-          [t('up.day.planned'), formatDate(entry.scheduledFor)],
+          [t('up.day.planned'), formatDate(entry.day)],
           [t('up.day.checked'), t('up.day.checkedToday')],
         ]}
         dock={
@@ -435,7 +545,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
         <div className="paycard">
           <div className="who">
             {entry.who}
-            <small>{formatDate(entry.scheduledFor)}</small>
+            <small>{formatDate(entry.day)}</small>
           </div>
           <div className="a">
             <MoneyDisplay money={entry.amount} />
@@ -443,7 +553,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
         </div>
         <dl className="panelcard" style={{ padding: '4px 16px', marginTop: 16 }}>
           {from ? <Row k={t('up.row.from')} v={`${from.name} ••• ${from.maskedNumber}`} /> : null}
-          <Row k={t('up.row.when')} v={formatDate(entry.scheduledFor)} />
+          <Row k={t('up.row.when')} v={formatDate(entry.day)} />
           <Row k={t('up.row.repeats')} v={t('up.row.no')} />
         </dl>
         <p className="sline">
@@ -452,7 +562,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
         </p>
       </div>
       {sheet ? (
-        <ConfirmSheet id="cancel-h" title={t('up.cancel.title')} body={t('up.cancel.body', { name: entry.who, date: formatDate(entry.scheduledFor) })} doLabel={t('up.cancel.do')} keepLabel={t('up.cancel.keep')} pending={cancel.isPending} attempt={attempt} onDo={doCancel} onKeep={() => setSheet(false)} />
+        <ConfirmSheet id="cancel-h" title={t('up.cancel.title')} body={t('up.cancel.body', { name: entry.who, date: formatDate(entry.day) })} doLabel={t('up.cancel.do')} keepLabel={t('up.cancel.keep')} pending={cancel.isPending} attempt={attempt} onDo={doCancel} onKeep={() => setSheet(false)} />
       ) : (
         <Dock>
           <button type="button" className="btn outline" onClick={() => setSheet(true)}>

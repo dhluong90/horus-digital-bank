@@ -192,7 +192,7 @@ test('a scheduled payment refused on the day says nothing was sent', async ({ pa
   await phone(page, 'scheduled-payment-not-sent');
 });
 
-test('an empty Upcoming says so and offers to pay a bill', async ({ page }) => {
+test('an empty Upcoming says so and offers both payments that can wait', async ({ page }) => {
   await signIn(page);
   await openPay(page, /^Upcoming payments/);
   // The seeded plan is there after a reset; stopping it leaves the list empty.
@@ -201,6 +201,8 @@ test('an empty Upcoming says so and offers to pay a bill', async ({ page }) => {
   await page.getByRole('button', { name: 'Stop all payments' }).last().click();
   await page.getByRole('button', { name: 'See upcoming payments' }).click();
   await expect(page.getByRole('heading', { name: 'Nothing scheduled' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pay an account number' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pay a bill' })).toBeVisible();
   await snap(page, 's-13-empty');
 });
 
