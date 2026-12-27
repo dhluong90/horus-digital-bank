@@ -465,7 +465,7 @@ class OverseasAndReportTest {
                 .andExpect(jsonPath("$.dayStatus").value("CLOSED_PROVISIONAL"));
     }
 
-    /** #712: an order the hub does not list, sent in the last minutes before the cut-off, belongs to the next day: it is not an exception. */
+    /** #712: an order the hub does not list, sent in the last minutes before the cut-off, may be listed by the hub under the next day, so it is not an exception yet. */
     @Test
     void anOrderSentJustBeforeMidnightRollsToTheNextDay() throws Exception {
         mvc.perform(post("/hub/v1/simulator/scripts").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
@@ -474,6 +474,7 @@ class OverseasAndReportTest {
         submitSwift(quoteId(quote("USD", 100000, "SGD").andExpect(status().isOk())), "SHAR", 100000);
         report(today()).andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.oursOnly.count").value(1))
                 .andExpect(jsonPath("$.oursOnly.items[0].classification").value("ROLLS_TO_NEXT_DAY"));
+        advance(3600); // the hub clock is shared and moves forward only: leave it past midnight, so no later test crosses it
     }
 
     @Test

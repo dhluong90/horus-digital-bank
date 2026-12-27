@@ -62,6 +62,9 @@ class DemoSeedDayTest {
                     Instant to = day.plusDays(1).atStartOfDay(SG).toInstant();
                     for (String column : List.of("submitted_at", "created_at", "status_at")) {
                         Instant t = r.getTimestamp(column).toInstant();
+                        if (t.isAfter(at.toInstant())) {
+                            outside.add(r.getString("payment_id") + " " + column + " " + t + " is in the future");
+                        }
                         if (t.isBefore(from) || !t.isBefore(to)) {
                             outside.add(r.getString("payment_id") + " " + column + " " + t + " is outside " + day);
                         }
@@ -69,6 +72,6 @@ class DemoSeedDayTest {
                 }
             }
         }
-        assertThat(outside).as("sample orders outside their business day at %s", at).isEmpty();
+        assertThat(outside).as("sample orders outside their business day, or later than now, at %s", at).isEmpty();
     }
 }
