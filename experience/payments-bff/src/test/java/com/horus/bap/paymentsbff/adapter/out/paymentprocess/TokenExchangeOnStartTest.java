@@ -210,7 +210,7 @@ class TokenExchangeOnStartTest {
     void theHeldPaymentsReadCarriesOnlyTheExchangedTokenAndAsksForTheReadScopeOnly() throws IOException {
         var held = adapter(keycloakAnswering(200, "{\"access_token\":\"exchanged-60s\",\"expires_in\":60}")).listHeld("bank-a", "C-1001");
 
-        assertThat(held).isEmpty();
+        assertThat(held).isEqualTo(com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer.NONE);
         assertThat(processCalls).containsExactly("GET /process/v1/payments/held auth=Bearer exchanged-60s customer=null tenant=null");
         assertThat(exchangeForms.getFirst()).contains("audience=payment-process", "scope=svc%3Apayment.read+tenant")
                 .doesNotContain("svc%3Apayment.start", "duplicate-answer");

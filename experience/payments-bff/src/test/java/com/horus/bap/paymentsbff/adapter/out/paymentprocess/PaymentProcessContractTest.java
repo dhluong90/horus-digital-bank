@@ -182,7 +182,7 @@ class PaymentProcessContractTest {
 
     @Test
     void satishSeesOnlyHisOwnHeldPaymentWithTheTwoTimesAndNothingElse() {
-        var held = adapter().listHeld("bank-a", "C-1001");
+        var held = adapter().listHeld("bank-a", "C-1001").held();
         assertThat(held).hasSize(1);
         var h = held.getFirst();
         assertThat(h.paymentId()).isEqualTo("pmt_01JD00000000000000000000C8");

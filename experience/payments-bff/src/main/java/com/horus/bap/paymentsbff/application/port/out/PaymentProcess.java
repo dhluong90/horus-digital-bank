@@ -30,7 +30,7 @@ public interface PaymentProcess {
      * The customer's own payments that are held for a call-back, newest first (#304). Called with a token exchanged for the customer's
      * (ADR-0011); the customer is never named in a header. 503 SERVICE_UNAVAILABLE when the exchange fails: nothing is listed.
      */
-    java.util.List<com.horus.bap.paymentsbff.domain.model.HeldPayment> listHeld(String tenantId, String customerId);
+    com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer listHeld(String tenantId, String customerId);
 
     /** The creditor as payment-process stores it, unmasked. For the step-up binding only; never returned to the app. */
     record StoredCreditor(String accountNumber, String bankCode, String proxyLookupId, String creditorRef,

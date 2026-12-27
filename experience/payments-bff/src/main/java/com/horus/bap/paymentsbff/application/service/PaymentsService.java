@@ -42,7 +42,7 @@ public class PaymentsService implements PaymentsUseCase {
     }
 
     @Override
-    public java.util.List<com.horus.bap.paymentsbff.domain.model.HeldPayment> held(String tenantId, String customerId) {
+    public com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer held(String tenantId, String customerId) {
         return process.listHeld(tenantId, customerId);
     }
 

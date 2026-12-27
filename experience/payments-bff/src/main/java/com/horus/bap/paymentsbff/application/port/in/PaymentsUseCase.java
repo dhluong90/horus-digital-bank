@@ -18,5 +18,5 @@ public interface PaymentsUseCase {
     void answerDuplicate(String tenantId, String customerId, String idempotencyKey, String paymentId, boolean confirmed);
 
     /** The customer's own payments held for a call-back, newest first, for the Home banner and the Activity row. */
-    java.util.List<com.horus.bap.paymentsbff.domain.model.HeldPayment> held(String tenantId, String customerId);
+    com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer held(String tenantId, String customerId);
 }
