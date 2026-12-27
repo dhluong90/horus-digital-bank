@@ -128,8 +128,8 @@ public class OrderV2StepsService implements OrderV2Steps {
     }
 
     @Override
-    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
-        return orders.holdForReview(tenantId, key, paymentId, reviewCaseId);
+    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision) {
+        return orders.holdForReview(tenantId, key, paymentId, reviewCaseId, waitsForDecision);
     }
 
     @Override

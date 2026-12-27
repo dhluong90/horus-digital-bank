@@ -215,7 +215,26 @@ Every proposal, approval and rejection writes an append-only row in `pay_control
 
 - **One end per hold.** When an order moves to `PENDING_REVIEW`, payments stores when the hold began and when it ends in `pay_held_payment`, by the database clock and `HELD_PAYMENT_EXPIRY_HOURS`, in the same transaction. A payment held before this release has no row; its end counts from the order's last change.
 - **Who reads it.** `GET /api/v2/payment-orders/{paymentId}` returns `holdEndsAt` while the order is held, only to a caller with `svc:payments.read`. No other caller gets it, `payments:read` included. payment-process uses it and keeps no figure of its own.
-- **Ending a hold nobody decided.** payment-process sends `:block` with `onlyIfHeld: true` once `holdEndsAt` has passed. payments blocks the order only if it is still `PENDING_REVIEW` and its end has been reached by the database clock, otherwise `409 PAYMENT_STATE_CONFLICT`, so a decision that came first stands and a call that comes early changes nothing. From that end on, `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`: the payment can no longer be let go. The customer reads the normal refusal.
+- **Ending a hold nobody decided.** payment-process sends `:block` with `onlyIfHeld: true` once `holdEndsAt` has passed. payments blocks the order only if it is still `PENDING_REVIEW` and its end has been reached by the database clock, otherwise `409 PAYMENT_STATE_CONFLICT`, so a decision that came first stands and a call that comes early changes nothing. Without `onlyIfHeld` the same time rule holds for a `PENDING_REVIEW` order: before the end only two people refuse it, so `:block` answers `409` and changes nothing (#676). A `VALIDATED` order is blocked as before. From the end on the payment can no longer be let go. The customer reads the normal refusal.
+
+## Decide a payment held for a check (#676, D-148, D-149)
+Two people decide an order in `PENDING_REVIEW`. There is no screen yet; operators use the API.
+
+| Call | Who | What it does |
+| --- | --- | --- |
+| `POST /api/v1/held-payment-decisions` | maker | Proposes `RELEASE` or `REFUSE` with a reason. One proposal waits per payment (`409` for a second) |
+| `POST /api/v1/held-payment-decisions/{decisionId}:approve` | checker, not the proposer | `RELEASE` moves the order to `VALIDATED`, `REFUSE` to `BLOCKED`, in the same transaction |
+| `POST /api/v1/held-payment-decisions/{decisionId}:reject` | checker, not the proposer | Turns the proposal down with a reason. The payment stays held and can be proposed again |
+| `GET /api/v1/held-payment-decisions`, `GET .../{decisionId}` | maker or checker | Reads decisions, with `holdEndsAt`, the seconds left and `nameCheckEnded` (`true`: a release would be refused at submission, because the name check has ended) |
+
+- **Access.** Scope `svc:payments.held-decisions` and the maker or checker role, both checked by the API. The person who pays cannot decide their own payment (`linked_customer_id`). A command needs an `Idempotency-Key`, a decision also `If-Match`.
+- **Time.** The end is the stored one of the section above. A waiting proposal does not stop the clock. After the end nothing can be proposed or decided. A proposal still waiting when the order leaves the hold becomes `LAPSED`.
+- **Two logins of one customer are one person.** The proposer's linked customer ids are stored; a checker who holds one of them gets `422 FOUR_EYES_REQUIRED`.
+- **After a release.** An approved release ends the hold and the order is `VALIDATED` again; a service may still stop the payment afterwards with `:block`, which sends no money.
+- **Let go only if somebody waits.** The caller of `:hold-for-review` sends `waitsForDecision: true` when it waits for the decision and sends the payment on; the current payment process does. Without it (an older process instance, another caller, a payment held before this release) the payment can only be refused (`409 HELD_PAYMENT_RELEASE_NOT_ALLOWED` for a release). The flag counts for one hold: `pay_held_payment.waited_from` equals `held_at` only when the caller of this hold sent it.
+- **The old route.** `:clear-review` releases nothing: it answers `409 PAYMENT_STATE_CONFLICT`, records the calling client in the audit table and logs a warning. It is deprecated (sunset 2027-03-31). The approval uses the same internal step.
+- **One winner.** An approval and the end of an undecided hold lock the same order and read the same stored end by the same clock: the approval counts only before it, the end only from it.
+- **Record.** `pay_held_payment_audit` is append-only (triggers): who proposed, who decided, when, why and the outcome, and the refused attempts on an existing payment or decision: wrong role, same person, the person's own payment, missing `linked_customer_id` (person, step, code), each written in its own transaction so it outlives the rollback. A call without the scope is refused before the service and is not recorded. The payment trace shows who and the outcome, never the reason. Events: `payments.held-payment-decision.{proposed,approved,rejected,lapsed}.v1`, without the reason.
 
 ## Kill switch and operator block (#305, D-101)
 - **Kill switch per payment type.** `POST /api/v1/kill-switch-changes` proposes switching a payment type off or back on (maker); `POST /api/v1/kill-switch-changes/{changeId}:approve` and `:reject` decide it (checker, never the proposer: `422 FOUR_EYES_REQUIRED`). `GET /api/v1/kill-switches` lists the state and `GET /api/v1/kill-switch-changes` the requests. A decision needs `If-Match` (the version, `412` when stale) and an `Idempotency-Key`.
@@ -309,7 +328,7 @@ Back-office APIs for signed-in operators; a customer or service token never open
 | `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | approve or reject what another person prepared, clear a lapsed lease, export unmasked evidence with a reason; cannot claim |
 | `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace and the match, export masked evidence with a reason |
 
-Maker and checker also get `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve` (limits, switches, blocks, held payments, recalls). For these the service checks the scope and `payments.operator.role`, which a viewer has too, so the realm mapping is what keeps a viewer out (#665). The role itself is mapped on the client `payments-operator`; without that mapping no operator token carries it and every call answers `403`.
+Maker and checker also get `svc:payments.held-decisions`; there the service checks the maker or checker role itself. They also get `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve` (limits, switches, blocks, call-back holds, recalls). For these three the service checks the scope and `payments.operator.role`, which a viewer has too, so the realm mapping is what keeps a viewer out (#665). The role itself is mapped on the client `payments-operator`; without that mapping no operator token carries it and every call answers `403`.
 
 The demo realm seeds `aisha` (maker), `daniel` (checker) and `mei` (viewer) beside `op-maker` and `op-checker`; passwords come from `OPERATOR_AISHA_PASSWORD`, `OPERATOR_DANIEL_PASSWORD` and `OPERATOR_MEI_PASSWORD` (demo defaults only in the realm file).
 

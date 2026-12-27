@@ -2,6 +2,7 @@ package com.horus.bap.payments.config;
 
 import com.horus.bap.payments.adapter.out.persistence.JdbcHeldPaymentStore;
 import com.horus.bap.payments.application.port.out.HeldPaymentStore;
+import com.horus.bap.payments.application.service.HeldPaymentSteps;
 import com.horus.bap.payments.application.service.HeldPaymentTimesService;
 import java.time.Duration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -20,7 +21,7 @@ class HeldPaymentConfig {
     }
 
     @Bean
-    HeldPaymentTimesService heldPaymentTimes(HeldPaymentStore store, HeldPaymentProperties props) {
-        return new HeldPaymentTimesService(store, Duration.ofHours(props.expiryHours()));
+    HeldPaymentTimesService heldPaymentTimes(HeldPaymentStore store, HeldPaymentProperties props, HeldPaymentSteps steps) {
+        return new HeldPaymentTimesService(store, Duration.ofHours(props.expiryHours()), steps);
     }
 }

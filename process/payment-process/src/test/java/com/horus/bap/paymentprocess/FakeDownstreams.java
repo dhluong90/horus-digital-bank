@@ -48,6 +48,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     static final String SAVINGS = "100-200002-9";
 
     final List<String> calls = new ArrayList<>();
+    /** Orders held by a caller that said it waits for the decision (#676). */
+    final java.util.Set<String> waitingHolds = new java.util.HashSet<>();
     /** The rule decisions payments holds for the trace, one per payment and decision key (#329). */
     final Map<String, com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord> ruleDecisions = new java.util.LinkedHashMap<>();
     volatile boolean ruleDecisionsDown;
@@ -64,6 +66,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     synchronized void reset() {
         calls.clear();
+        waitingHolds.clear();
         ruleDecisions.clear();
         ruleDecisionsDown = false;
         orders.clear();
@@ -367,8 +370,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     }
 
     @Override
-    public synchronized OrdersV2Gateway.Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+    public synchronized OrdersV2Gateway.Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision) {
         calls.add("holdForReview");
+        if (waitsForDecision) {
+            waitingHolds.add(paymentId);
+        }
         V2 o = order(paymentId);
         move(key, o, "PENDING_REVIEW", "VALIDATED");
         if (o.holdEndsAt == null && holdFor != null) { // fixed once; a replay answers the same end

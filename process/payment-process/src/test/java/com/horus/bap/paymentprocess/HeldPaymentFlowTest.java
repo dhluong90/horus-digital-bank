@@ -181,6 +181,7 @@ class HeldPaymentFlowTest {
                 .until(() -> "PENDING_REVIEW".equals(downstream.statusOf(id, "none")));
         // The wait is armed, so the hold step is over: a test that moves the clock then never makes the engine repeat that step.
         awaitArmed(id, "review-tick");
+        assertThat(downstream.waitingHolds).as("this definition waits, so it says so when it holds the order").contains(id);
         return id;
     }
 

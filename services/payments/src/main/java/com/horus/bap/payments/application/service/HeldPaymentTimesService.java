@@ -8,26 +8,33 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
-/** Fixes the end of each hold for a check when it begins and answers it afterwards (#674, D-146). */
+/**
+ * Fixes the end of each hold for a check when it begins and answers it afterwards (#674, D-146). A proposed decision that still waits lapses
+ * when the payment leaves the hold (#676, D-149).
+ */
 public class HeldPaymentTimesService implements HeldPaymentTimes, OrderHoldHooks {
 
     private final HeldPaymentStore store;
     private final Duration holdTime;
+    private final HeldPaymentSteps steps;
 
-    public HeldPaymentTimesService(HeldPaymentStore store, Duration holdTime) {
+    public HeldPaymentTimesService(HeldPaymentStore store, Duration holdTime, HeldPaymentSteps steps) {
+        this.steps = Objects.requireNonNull(steps);
         this.store = Objects.requireNonNull(store);
         this.holdTime = Objects.requireNonNull(holdTime);
     }
 
     @Override
-    public void orderHeld(String tenantId, String paymentId, String correlationId) {
+    public void orderHeld(String tenantId, String paymentId, boolean waitsForDecision, String correlationId) {
+        steps.lapseWaiting(tenantId, paymentId, correlationId); // left by a replica that did not know the decisions yet
         Instant now = store.now();
-        store.saveHold(tenantId, paymentId, new HoldTime(now, now.plus(holdTime)));
+        store.saveHold(tenantId, paymentId, new HoldTime(now, now.plus(holdTime)), waitsForDecision);
     }
 
     @Override
     public void orderLeftHold(String tenantId, String paymentId, String correlationId) {
         // The row stays: it is what the hold was, and a later hold of the same payment replaces it.
+        steps.lapseWaiting(tenantId, paymentId, correlationId);
     }
 
     @Override

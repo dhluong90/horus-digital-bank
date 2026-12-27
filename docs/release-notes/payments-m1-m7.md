@@ -60,6 +60,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - **A payment held for a check now finishes** (#674). Update `payments` before `payment-process`; an older `payments` does not know the step that ends an undecided hold. [Details](../../process/payment-process/README.md).
   - With no decision, the payment ends as refused after `heldPayment.expiryHours` of the bank profile, 24 hours by default.
   - Payments started before the update do not get this. If one is held, it can only be refused, never let go.
+- **Payments held for a check** (#676). Update `payments` before `payment-process`; otherwise a retried hold can answer `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`. Finish the rollout on every replica before you rely on the decision by two people: older replicas still use the earlier rule. [Details](../../services/payments/README.md).
 
 ## Known limits
 

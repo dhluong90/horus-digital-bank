@@ -15,7 +15,7 @@ const READ = 'svc:payments.ops.read';
 const MAKE = 'svc:payments.ops.make';
 const CHECK = 'svc:payments.ops.check';
 // Limits, switches, blocks, held payments and recalls: the realm gives these to the maker and the checker, not the viewer (scopeMappings).
-const OPERATOR = ['payments:operator', 'svc:payments.callback-ops', 'svc:payments.recall-approve'];
+const OPERATOR = ['payments:operator', 'svc:payments.callback-ops', 'svc:payments.recall-approve', 'svc:payments.held-decisions'];
 // The realm role the API asks for on every call, whatever the scope.
 const SESSION = 'payments-operator';
 const USERS = {

@@ -66,15 +66,33 @@ public interface OrderV2UseCase {
     }
 
     /** A channel transition without contact to another system. Signing is not one: it spends the customer's step-up ({@link #sign}). */
-    enum Step { ACTIVATE, VALIDATE, HOLD_FOR_REVIEW, CLEAR_REVIEW, BLOCK, REQUEST_AUTHORISATION, EXPIRE, REJECT }
+    enum Step {
+        ACTIVATE, VALIDATE, HOLD_FOR_REVIEW,
+        /** A held order is let go by an approved decision (#676). No request leads here. */
+        CLEAR_REVIEW,
+        /** A held order is refused by an approved decision, before its end (#676). No request leads here. */
+        REFUSE_HELD,
+        /** Stops an order. One that is held for a check only once its hold has ended: before that two people decide (D-149). */
+        BLOCK, REQUEST_AUTHORISATION, EXPIRE, REJECT
+    }
 
     /**
      * {@code onlyIfHeld}: refuse unless the order is still held for a check and its hold has ended, so a step that ends a hold never
-     * undoes a decision on it and never comes early (#674).
+     * undoes a decision on it and never comes early (#674). {@code waitsForDecision}: the caller that holds the order waits and sends the
+     * payment on when it is let go; without it the held payment can only be refused (#676).
      */
-    record Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName, boolean onlyIfHeld) {
+    record Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName, boolean onlyIfHeld,
+                      boolean waitsForDecision) {
         public Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName) {
-            this(step, reasonCode, reasonMessage, creditorDisplayName, false);
+            this(step, reasonCode, reasonMessage, creditorDisplayName, false, false);
+        }
+
+        public static Transition hold(boolean waitsForDecision) {
+            return new Transition(Step.HOLD_FOR_REVIEW, null, null, null, false, waitsForDecision);
+        }
+
+        public static Transition block(String reasonCode, boolean onlyIfHeld) {
+            return new Transition(Step.BLOCK, reasonCode, null, null, onlyIfHeld, false);
         }
 
         public static Transition of(Step step) {

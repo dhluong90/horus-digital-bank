@@ -208,11 +208,15 @@ public final class OrderV2ProcessSteps {
         });
     }
 
-    /** Payments holds the order for a check (#305). */
+    /**
+     * Payments holds the order for a check (#305). Instances of an older definition run this handler too and do not wait: only the input
+     * {@code waitsForDecision} of the definition says that the instance does (#676).
+     */
     public static ServiceAdapter holdForReview(OrderV2Steps steps) {
         return new Remote("payments.holdOrderForReview", call -> {
             String paymentId = text(call.inputs(), "paymentId");
-            Order o = steps.holdForReview(tenantId(call), key(call, "hold-review", paymentId), paymentId, text(call.inputs(), "reviewCaseId"));
+            Order o = steps.holdForReview(tenantId(call), key(call, "hold-review", paymentId), paymentId, text(call.inputs(), "reviewCaseId"),
+                    "true".equals(text(call.inputs(), "waitsForDecision")));
             return AdapterResult.completed(Map.of("status", o.status()));
         });
     }

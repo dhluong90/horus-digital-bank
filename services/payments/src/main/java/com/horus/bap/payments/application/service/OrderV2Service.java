@@ -633,35 +633,33 @@ public class OrderV2Service implements OrderV2UseCase {
             case ACTIVATE -> o -> o.activated(now);
             case VALIDATE, CLEAR_REVIEW -> o -> o.validated(t.creditorDisplayName(), now);
             case HOLD_FOR_REVIEW -> o -> o.move(OrderStateV2.PENDING_REVIEW, "payments.order.screening-hold.v2", now);
-            case BLOCK -> o -> o.blocked(t.reasonCode(), now);
+            case BLOCK, REFUSE_HELD -> o -> o.blocked(t.reasonCode(), now);
             case REQUEST_AUTHORISATION -> o -> o.move(OrderStateV2.PENDING_AUTH, "payments.order.pending-auth.v2", now);
             case EXPIRE -> o -> o.expired(now);
             case REJECT -> o -> o.rejected(t.reasonCode(), t.reasonMessage(), now);
         };
-        if (t.step() == Step.CLEAR_REVIEW && order.status() != OrderStateV2.PENDING_REVIEW) {
+        boolean held = order.status() == OrderStateV2.PENDING_REVIEW;
+        boolean decided = t.step() == Step.CLEAR_REVIEW || t.step() == Step.REFUSE_HELD;
+        if ((decided || t.onlyIfHeld()) && !held) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
         }
-        if (t.onlyIfHeld() && order.status() != OrderStateV2.PENDING_REVIEW) {
-            throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
-        }
-        if (t.onlyIfHeld() || t.step() == Step.CLEAR_REVIEW) {
+        if (decided || held && t.step() == Step.BLOCK) {
             var times = holdTimes.get();
-            // Without the hold times nothing can say whether the hold has ended, so neither step is taken.
+            // Without the hold times nothing can say whether the hold has ended, so no step is taken.
             if (times == null) {
                 throw conflict("The hold of order " + paymentId + " cannot be read.");
             }
+            // Before the end two people decide, from the end on nobody does and the hold can only be closed (D-148, D-149).
             boolean ended = times.ended(tenantId, paymentId, order.updatedAt());
-            if (t.onlyIfHeld() && !ended) {
-                throw conflict("The hold of order " + paymentId + " has not ended.");
-            }
-            if (t.step() == Step.CLEAR_REVIEW && ended) {
-                throw conflict("The hold of order " + paymentId + " has ended.");
+            if (decided == ended) {
+                throw conflict("The hold of order " + paymentId + (ended ? " has ended." : " has not ended."));
             }
         }
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not INITIATED.");
         }
-        return view(commit(apply(order, step), correlationId));
+        // No channel transition settles or returns an order, so the return hooks of commit() have nothing to do here.
+        return view(commitOne(apply(order, step), correlationId, t.waitsForDecision()));
     }
 
     // ---- signing with the customer's step-up (#381) -----------------------------------------------------------------
@@ -1201,7 +1199,7 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     private PaymentOrderV2 commit(Change c, String correlationId, String eventId, HubUpdate cause) {
-        PaymentOrderV2 committed = commitOne(c, correlationId);
+        PaymentOrderV2 committed = commitOne(c, correlationId, false);
         OrderReturnHooks hooks = returnHooks;
         if (hooks == null || committed == null) {
             return committed;
@@ -1214,7 +1212,7 @@ public class OrderV2Service implements OrderV2UseCase {
             if (held.isPresent()) {
                 Change r = committed.applyHub(held.get(), clock.instant());
                 if (r.changed()) {
-                    PaymentOrderV2 returned = commitOne(r, correlationId);
+                    PaymentOrderV2 returned = commitOne(r, correlationId, false);
                     hooks.applied(returned, held.get(), eventId, clock.instant(), correlationId);
                     return returned;
                 }
@@ -1223,7 +1221,8 @@ public class OrderV2Service implements OrderV2UseCase {
         return committed;
     }
 
-    private PaymentOrderV2 commitOne(Change c, String correlationId) {
+    /** {@code waitsForDecision} counts only for a change that holds the order for a check. */
+    private PaymentOrderV2 commitOne(Change c, String correlationId, boolean waitsForDecision) {
         if (c.order() != null) {
             store.update(c.order());
             PaymentOrderV2 o = c.order();
@@ -1253,7 +1252,7 @@ public class OrderV2Service implements OrderV2UseCase {
             }
             var held = holdHooks.get();
             if (held != null && c.order().status() == OrderStateV2.PENDING_REVIEW) {
-                held.orderHeld(c.order().tenantId(), c.order().paymentId(), correlationId);
+                held.orderHeld(c.order().tenantId(), c.order().paymentId(), waitsForDecision, correlationId);
             } else if (held != null && c.previous() == OrderStateV2.PENDING_REVIEW) {
                 held.orderLeftHold(c.order().tenantId(), c.order().paymentId(), correlationId);
             }

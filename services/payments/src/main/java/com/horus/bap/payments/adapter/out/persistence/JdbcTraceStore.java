@@ -100,6 +100,10 @@ public class JdbcTraceStore implements TraceStore {
                   WHERE a.tenant_id = :t AND r.payment_id = :p
                 UNION ALL
                 SELECT 'ops', action, actor_name, actor_role, reason, at FROM pay_ops_audit WHERE tenant_id = :t AND payment_id = :p
+                UNION ALL
+                -- No reason here: a viewer reads the trace, and the decision routes keep the operators' reason from viewers.
+                SELECT 'held-decision', action || ' ' || outcome, actor_name, actor_role, NULL, at FROM pay_held_payment_audit
+                  WHERE tenant_id = :t AND payment_id = :p AND action <> 'REFUSED'
                 ORDER BY at""")
                 .param("t", tenantId).param("p", paymentId)
                 .query((rs, n) -> new AuditRow(rs.getString("source"), rs.getString("action"), rs.getString("actor"), rs.getString("role"),
