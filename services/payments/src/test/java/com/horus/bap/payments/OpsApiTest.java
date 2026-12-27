@@ -193,9 +193,16 @@ class OpsApiTest {
     }
 
     private ResultActions repair(String who, String verb, String body) throws Exception {
+        return repair(who, verb, body, null);
+    }
+
+    private ResultActions repair(String who, String verb, String body, Long readVersion) throws Exception {
         var req = post("/api/v1/repair-cases/" + caseId() + ":" + verb).header("Idempotency-Key", "r" + keys++);
         if (body != null) {
             req = req.contentType(MediaType.APPLICATION_JSON).content(body);
+        }
+        if (readVersion != null) {
+            req = req.header("If-Match", "\"" + readVersion + "\"");
         }
         return mvc.perform(req.with(switch (who) {
             case "aisha" -> aisha();
@@ -324,6 +331,55 @@ class OpsApiTest {
                     .andExpect(jsonPath("$.rejectCount").value(round)).andExpect(jsonPath("$.flaggedForSupervisor").value(round == 2));
         }
         assertThat(orderStatus()).isEqualTo("UNKNOWN");
+    }
+
+    @Test
+    void anApprovalCountsOnlyForTheProposalThatWasRead() throws Exception {
+        unknownOrder();
+        hubSays(HubStatus.ACSC, "HUB-77");
+        long read = prepareSettled();
+        repair("daniel", "reject", "{\"reason\":\"check the reference\"}", read).andExpect(status().isOk());
+        // Aisha prepares the same repair anew. Daniel's other window still shows the first proposal.
+        long anew = prepareSettled();
+        assertThat(anew).isGreaterThan(read);
+        assertThat(versionInList()).isEqualTo(anew);
+
+        repair("daniel", "approve", "{}", read).andExpect(status().isPreconditionFailed()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+        repair("daniel", "reject", "{\"reason\":\"old window\"}", read).andExpect(status().isPreconditionFailed());
+
+        for (String verb : List.of("approve", "reject")) {
+            mvc.perform(post("/api/v1/repair-cases/" + caseId() + ":" + verb).with(daniel()).header("Idempotency-Key", "empty-" + verb)
+                    .header("If-Match", "").contentType(MediaType.APPLICATION_JSON).content(verb.equals("approve") ? "{}" : "{\"reason\":\"empty version\"}"))
+                    .andExpect(status().isPreconditionRequired()).andExpect(jsonPath("$.code").value("PRECONDITION_REQUIRED"));
+        }
+
+        // Nothing moved: the order, the case, the audit, the events and the customer's alerts.
+        assertThat(orderStatus()).isEqualTo("UNKNOWN");
+        assertThat(versionInList()).isEqualTo(anew);
+        assertThat(jdbc.sql("SELECT status FROM pay_repair_case").query(String.class).single()).isEqualTo("AWAITING_APPROVAL");
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_repair_audit WHERE action = 'APPROVED'").query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_repair_audit WHERE action = 'REJECTED'").query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type IN ('payments.repair.approved.v1', 'payments.order.settled.v2')")
+                .query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_alert WHERE kind = 'REPAIR_RESOLVED'").query(Integer.class).single()).isZero();
+
+        repair("daniel", "approve", "{}", anew).andExpect(status().isOk()).andExpect(jsonPath("$.outcome").value("SETTLED"));
+        assertThat(orderStatus()).isEqualTo("SETTLED");
+    }
+
+    /** Aisha claims, asks the hub and prepares "settled". Answers the version of the case a checker then reads. */
+    private long prepareSettled() throws Exception {
+        repair("aisha", "claim", null).andExpect(status().isOk());
+        repair("aisha", "check-hub", null).andExpect(status().isOk());
+        String body = repair("aisha", "prepare", "{\"action\":\"RESOLVE_SETTLED\",\"hubCheckId\":\"" + latestCheck() + "\"}")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return ((Number) com.jayway.jsonpath.JsonPath.read(body, "$.version")).longValue();
+    }
+
+    private long versionInList() throws Exception {
+        String body = mvc.perform(get("/api/v1/repair-cases").param("status", "AWAITING_APPROVAL").with(daniel())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) com.jayway.jsonpath.JsonPath.read(body, "$.data[0].version")).longValue();
     }
 
     @Test

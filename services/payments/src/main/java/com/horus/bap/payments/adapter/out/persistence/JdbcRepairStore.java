@@ -67,14 +67,15 @@ public class JdbcRepairStore implements RepairStore {
     }
 
     @Override
-    public void update(RepairCase c) {
-        jdbc.sql("""
+    public RepairCase update(RepairCase c) {
+        return jdbc.sql("""
                 UPDATE pay_repair_case SET status = :s, claimed_by = :cb, claimed_by_name = :cbn, claimed_at = :ca, lease_until = :lu,
                     prepared_action = :pa, prepared_by = :pb, prepared_by_name = :pbn, prepared_at = :pat, prepared_reason_code = :prc,
                     prepared_note = :pn, prepared_check_id = :pc, decided_by = :db, decided_by_name = :dbn, decided_at = :dat, outcome = :o,
                     reject_count = :rc, last_reject_reason = :lrr, last_rejected_by = :lrb, last_rejected_at = :lra,
                     flagged_for_supervisor = :f, version = version + 1
-                WHERE tenant_id = :t AND case_id = :id""")
+                WHERE tenant_id = :t AND case_id = :id
+                RETURNING """ + " " + COLUMNS)
                 .param("t", c.tenantId()).param("id", c.caseId()).param("s", c.status().name()).param("cb", c.claimedBy())
                 .param("cbn", c.claimedByName()).param("ca", ts(c.claimedAt())).param("lu", ts(c.leaseUntil()))
                 .param("pa", c.preparedAction() == null ? null : c.preparedAction().name()).param("pb", c.preparedBy())
@@ -82,7 +83,7 @@ public class JdbcRepairStore implements RepairStore {
                 .param("pn", c.preparedNote()).param("pc", c.preparedCheckId()).param("db", c.decidedBy()).param("dbn", c.decidedByName())
                 .param("dat", ts(c.decidedAt())).param("o", c.outcome() == null ? null : c.outcome().name()).param("rc", c.rejectCount())
                 .param("lrr", c.lastRejectReason()).param("lrb", c.lastRejectedBy()).param("lra", ts(c.lastRejectedAt()))
-                .param("f", c.flaggedForSupervisor()).update();
+                .param("f", c.flaggedForSupervisor()).query(JdbcRepairStore::map).single();
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.horus.bap.payments.domain.model.ops;
 
+import static com.horus.bap.payments.domain.model.ops.RepairRefused.Type.OUT_OF_DATE;
 import static com.horus.bap.payments.domain.model.ops.RepairRefused.Type.CONFLICT;
 import static com.horus.bap.payments.domain.model.ops.RepairRefused.Type.FORBIDDEN;
 import static com.horus.bap.payments.domain.model.ops.RepairRefused.Type.UNPROCESSABLE;
@@ -104,6 +105,17 @@ public record RepairCase(String tenantId, String caseId, String paymentId, Strin
         b.preparedCheckId = checkId;
         b.claim(null, null, null, null);
         return b.build();
+    }
+
+    /**
+     * This case, when it is still the one the checker read: every change of a case gives it a new version, so a proposal prepared anew
+     * is never decided by someone who read the earlier one. A caller that names no version gets the case as it is.
+     */
+    public RepairCase asRead(Long readVersion) {
+        if (readVersion != null && readVersion != version) {
+            throw new RepairRefused(OUT_OF_DATE, "VERSION_CONFLICT", "Case " + caseId + " changed after it was read. Read it again before deciding.");
+        }
+        return this;
     }
 
     /** The second person approves: never the one who prepared (four eyes), and always a checker. */

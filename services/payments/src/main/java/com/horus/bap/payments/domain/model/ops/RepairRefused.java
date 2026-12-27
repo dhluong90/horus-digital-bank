@@ -3,7 +3,7 @@ package com.horus.bap.payments.domain.model.ops;
 /** A rule of the repair queue refused the call. {@code code} is the stable error code; the application layer maps {@code type} to the HTTP status. */
 public final class RepairRefused extends RuntimeException {
 
-    public enum Type { FORBIDDEN, CONFLICT, UNPROCESSABLE, VALIDATION, NOT_FOUND }
+    public enum Type { FORBIDDEN, CONFLICT, UNPROCESSABLE, VALIDATION, NOT_FOUND, OUT_OF_DATE }
 
     private final Type type;
     private final String code;

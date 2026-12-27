@@ -4,12 +4,12 @@ import { useDecideRecall, useIntentKey, useRecallCase } from '../../api/queries'
 import { useSession } from '../../auth/AuthContext';
 import { Icon } from '../../components/Icon';
 import { Panes } from '../../components/Shell';
-import { FocusTitle, FourEyes, Kv, ProblemNote, Skeleton, Status } from '../../components/parts';
+import { FocusTitle, FourEyes, Kv, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
 import { SCOPE } from '../../config';
 import { t } from '../../i18n';
 import { customerLabel, word } from '../../labels';
 import { navigate } from '../../router';
-import { formatWhen } from '../../time';
+import { formatWhen, formatWhenInline } from '../../time';
 import { recallAnswerSentence, recallPayee, recallPayment, type ApprovalItem } from './model';
 import type { OperatorRecall } from '../../api/queries';
 
@@ -35,7 +35,7 @@ function Asks({ r }: { r: OperatorRecall }) {
 }
 
 /** A request for money back: read it, approve it, or turn it down with a reason. The API decides who may and what follows. */
-export function RecallDetail({ item, own, list, onDecided }: { item: ApprovalItem; own: boolean; list: React.ReactNode; onDecided: (verb: 'approve' | 'reject', sentence: string) => void }) {
+export function RecallDetail({ item, own, unlisted, list, onDecided }: { item: ApprovalItem; own: boolean; /** Not in the list of what waits: read again by id. */ unlisted: boolean; list: React.ReactNode; onDecided: (verb: 'approve' | 'reject', sentence: string) => void }) {
   const me = useSession();
   const r = item.recall as OperatorRecall;
   const canDecide = me.scopes.has(item.decideScope) && me.scopes.has(SCOPE.recall);
@@ -45,7 +45,11 @@ export function RecallDetail({ item, own, list, onDecided }: { item: ApprovalIte
   const [reason, setReason] = useState('');
   const code = decide.error instanceof ApiError ? decide.error.code : undefined;
   const lost = code === 'RECALL_STATE_CONFLICT';
-  const again = useRecallCase(item.id, lost);
+  const again = useRecallCase(item.id, lost || unlisted);
+  // Read by id, a request can still wait although the list does not have it yet: then it is open for an answer. Until that is read, nobody can send one.
+  const answered = again.data && again.data.status !== 'REQUESTED' ? again.data : undefined;
+  const unread = unlisted && again.data === undefined;
+  const ended = lost || (unlisted && answered !== undefined);
   const payee = recallPayee(r);
   const ownRefused = code === 'FOUR_EYES_REQUIRED';
 
@@ -61,30 +65,39 @@ export function RecallDetail({ item, own, list, onDecided }: { item: ApprovalIte
     );
   };
 
-  if (lost) {
-    const now = again.data;
+  if (ended) {
+    const now = answered;
     const turnedDown = now?.status === 'REJECTED';
+    const byMe = now?.checkerId === me.subject;
     return (
       <Panes area="approvals" detail={item.typeLabel} list={list} side={<div />}>
         <div className="mh">
           <FocusTitle>{item.title}</FocusTitle>
-          <p role="status" data-testid="lost-race">
-            {t('recall.lostRace')}
+          <p role="status" data-testid={lost ? 'lost-race' : 'decision-note'}>
+            {t(lost ? 'recall.lostRace' : 'approvals.settled')}
           </p>
         </div>
-        {again.isLoading || !now ? (
+        {again.error ? (
+          <LoadError error={again.error} />
+        ) : !now ? (
           <Skeleton rows={2} />
         ) : (
           <>
             <div className="card pad">
               <FourEyes
+                ended
                 preparedBy={{ name: customerLabel(r.partyId), when: now.requestedAt ? formatWhen(now.requestedAt) : '' }}
                 preparedTitle={t('recall.asked')}
-                second={{ state: turnedDown ? 'bad' : 'done', title: t(turnedDown ? 'recall.colleagueTurnedDown' : 'recall.colleagueApproved'), sub: now.decidedAt ? formatWhen(now.decidedAt) : '' }}
+                second={{ state: turnedDown ? 'bad' : 'done', title: byMe ? t(turnedDown ? 'fe.turnedDownBy' : 'fe.approvedBy', { name: t('who.you') }) : t(turnedDown ? 'recall.colleagueTurnedDown' : 'recall.colleagueApproved'), sub: now.decidedAt ? formatWhen(now.decidedAt) : '' }}
               />
               {now.decisionReason ? (
                 <div style={{ marginTop: 16 }}>
                   <Kv k={t('recall.reasonGiven')}>{now.decisionReason}</Kv>
+                </div>
+              ) : null}
+              {turning && !byMe && reason.trim() !== '' ? (
+                <div data-testid="unsent-reason" style={{ marginTop: 16, whiteSpace: 'pre-wrap' }}>
+                  <Kv k={t('approvals.unsentReason')}>{reason.trim()}</Kv>
                 </div>
               ) : null}
               <p style={{ marginTop: 16 }}>
@@ -119,7 +132,7 @@ export function RecallDetail({ item, own, list, onDecided }: { item: ApprovalIte
       ) : null}
       {canDecide && !own && !turning ? (
         <div style={{ display: 'grid', gap: 12 }}>
-          <button type="button" className="btn primary block" disabled={decide.isPending} onClick={() => send('approve')} data-testid="approve">
+          <button type="button" className="btn primary block" disabled={decide.isPending || unread} onClick={() => send('approve')} data-testid="approve">
             <Icon name="check" size="sm" />
             {t('action.approve')}
           </button>
@@ -163,7 +176,7 @@ export function RecallDetail({ item, own, list, onDecided }: { item: ApprovalIte
               </span>
             </div>
           </div>
-          <button type="submit" className="btn reject block" disabled={decide.isPending || reason.trim() === ''} data-testid="reject-send">
+          <button type="submit" className="btn reject block" disabled={decide.isPending || unread || reason.trim() === ''} data-testid="reject-send">
             {t('recall.turnDown')}
           </button>
           <button type="button" className="btn ghost" onClick={() => setTurning(false)}>
@@ -171,6 +184,7 @@ export function RecallDetail({ item, own, list, onDecided }: { item: ApprovalIte
           </button>
         </form>
       ) : null}
+      {unread && again.error ? <LoadError error={again.error} /> : null}
       {code === 'FOUR_EYES_IDENTITY_UNKNOWN' ? (
         <div className="note stop" role="alert" data-testid="decision-problem">
           <Icon name="lock" />
@@ -186,7 +200,7 @@ export function RecallDetail({ item, own, list, onDecided }: { item: ApprovalIte
     <Panes area="approvals" detail={item.typeLabel} list={list} side={side}>
       <div className="mh">
         <h1>{item.title}</h1>
-        <p>{t('approvals.recallSub', { when: formatWhen(item.preparedAt) })}</p>
+        <p>{t('approvals.recallSub', { when: formatWhenInline(item.preparedAt) })}</p>
       </div>
       <Asks r={r} />
       {canDecide && !own ? (

@@ -2,7 +2,7 @@
 // Refusals and the tracking words come from the bank's servers and are shown as given; only the frame is here.
 export const overseasEn = {
   'pay.overseas': 'Overseas',
-  'pay.overseas.sub': 'Send money to another country.',
+  'pay.overseas.sub': 'Send money to another country',
   'os.title': 'Overseas',
   'os.where': 'Where is it going?',
   'os.where.sub': 'Pick a country. We show how it travels.',

@@ -77,7 +77,7 @@ export function Tracking({
         <div className="amtcard">
           <div>
             <b>{who}</b>
-            <span>{methodLabel(PAYMENT_TYPE[route])}</span>
+            <span>{methodLabel({ paymentType: PAYMENT_TYPE[route] })}</span>
           </div>
           {amount ? <MoneyDisplay money={amount} className="amtbig" /> : null}
         </div>

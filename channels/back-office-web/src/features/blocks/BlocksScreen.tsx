@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../../auth/AuthContext';
 import { opensArea } from '../../auth/token';
 import { ApiError } from '../../api/client';
@@ -20,6 +21,7 @@ type Panel = { kind: 'form' } | { kind: 'lift'; block: PaymentBlock; opener: HTM
 /** Customers who cannot pay now: the list, and beside it the form that starts a block (a maker) or lifts one (a checker). */
 export function BlocksScreen() {
   const me = useSession();
+  const qc = useQueryClient();
   const blocks = usePaymentBlocks(opensArea(me, 'blocks'), ['PENDING_APPROVAL', 'APPROVED']);
   const [panel, setPanel] = useState<Panel>({ kind: 'form' });
   const [started, setStarted] = useState<PaymentBlock | null>(null);
@@ -102,7 +104,7 @@ export function BlocksScreen() {
         {blocks.isLoading ? (
           <Skeleton rows={3} />
         ) : blocks.error ? (
-          <LoadError error={blocks.error} />
+          <LoadError error={blocks.error} onRetry={() => void blocks.refetch()} />
         ) : shown.length === 0 ? (
           <Empty title={t('blocks.emptyTitle')} text={t('blocks.emptyText')} />
         ) : (
@@ -151,7 +153,7 @@ export function BlocksScreen() {
                       <td>
                         {waiting ? (
                           <>
-                            <Link to={`/approvals/block/${encodeURIComponent(b.blockId)}`} className="btn ghost" aria-label={t('blocks.seeRequestFor', { who: who.main })}>
+                            <Link to={`/approvals/block/${encodeURIComponent(b.blockId)}`} className="btn ghost" aria-label={t('blocks.seeRequestFor', { who: who.main })} onFollow={() => void qc.invalidateQueries({ queryKey: ['blocks'] })}>
                               {t('blocks.seeRequest')}
                             </Link>
                             {b.createdBy === me.subject && !whyNotLift(b, me) ? liftButton(b, who.main) : null}
@@ -339,14 +341,16 @@ function StartedPane({ block, onAnother }: { block: PaymentBlock; onAnother: () 
 }
 
 function LiftPane({ block, blocks, onCancel, onLifted }: { block: PaymentBlock; blocks: readonly PaymentBlock[]; onCancel: () => void; onLifted: () => void }) {
+  const me = useSession();
   const [reason, setReason] = useState('');
   const decide = useDecideControl();
   const intent = useIntentKey();
   const heading = useRef<HTMLHeadingElement>(null);
   const conflict = decide.error instanceof ApiError && (decide.error.status === 409 || decide.error.status === 412);
   const again = usePaymentBlock(block.blockId, conflict);
-  const note = again.data ? changedNote(again.data, new Date()) : null;
-  const gone = again.data?.status === 'LIFTED' || again.data?.status === 'LAPSED';
+  const note = again.data ? changedNote(again.data, new Date(), me) : null;
+  // Nothing left for this person to lift: the block ended, or it was approved and they may not lift an approved one.
+  const gone = again.data !== undefined && (again.data.status === 'LIFTED' || again.data.status === 'LAPSED' || whyNotLift(again.data, me) !== null);
   const who = customerCell(block);
   useEffect(() => heading.current?.focus(), []);
 

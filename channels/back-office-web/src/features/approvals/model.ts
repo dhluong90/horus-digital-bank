@@ -1,9 +1,9 @@
-import type { BankLimitChange, KillSwitchChange, OperatorRecall, PaymentBlock, RepairCase } from '../../api/queries';
+import type { BankLimitChange, KillSwitchChange, OperatorRecall, PaymentBlock, RepairCase, RepairCaseDetail } from '../../api/queries';
 import type { Schemas } from '../../api/client';
+import { SCOPE } from '../../config';
 import { formatMoney } from '../../money';
 import { t, type MessageKey } from '../../i18n';
 import { customerLabel, limitTypeWord, word } from '../../labels';
-import { SCOPE } from '../../config';
 import { formatWhenInline } from '../../time';
 import type { DiffRowData } from '../../components/parts';
 
@@ -20,7 +20,7 @@ export interface ApprovalItem {
   preparedAt: string;
   /** What to call the preparer when the API sends an id and no name. */
   preparerFallback: string;
-  /** The scope the API wants from whoever decides. */
+  /** The scope that decides this kind. A person without it reads the request. */
   decideScope: string;
   version: number | undefined;
   repair?: RepairCase;
@@ -44,7 +44,7 @@ export function repairItem(c: RepairCase): ApprovalItem {
     preparedAt: c.preparedAt ?? c.openedAt,
     preparerFallback: t('who.maker'),
     decideScope: SCOPE.check,
-    version: undefined,
+    version: c.version,
     repair: c,
   };
 }
@@ -60,7 +60,7 @@ export function limitItem(c: BankLimitChange): ApprovalItem {
     preparedByName: undefined,
     preparedAt: c.proposedAt,
     preparerFallback: t('who.maker'),
-    decideScope: SCOPE.operator,
+    decideScope: SCOPE.check,
     version: c.version,
     limit: c,
   };
@@ -77,7 +77,7 @@ export function killSwitchItem(c: KillSwitchChange): ApprovalItem {
     preparedByName: undefined,
     preparedAt: c.proposedAt,
     preparerFallback: t('who.maker'),
-    decideScope: SCOPE.operator,
+    decideScope: SCOPE.check,
     version: c.version,
     killSwitch: c,
   };
@@ -96,7 +96,7 @@ export function blockedType(b: PaymentBlock): string | undefined {
 }
 
 export function blockItem(b: PaymentBlock): ApprovalItem {
-  const who = blockedCustomer(b);
+  const who = b.partyId ? blockedCustomer(b) : t('blocks.everyCustomerInline');
   const type = blockedType(b);
   return {
     key: `block:${b.blockId}`,
@@ -113,6 +113,57 @@ export function blockItem(b: PaymentBlock): ApprovalItem {
     block: b,
     partyId: b.partyId,
   };
+}
+
+/** How a request ended. `by` is missing when the API does not say who, `lapsed` when nobody decided. */
+export interface Outcome {
+  verb: 'approved' | 'rejected' | 'lifted' | 'lapsed' | 'endedByHub';
+  by: string | undefined;
+  byName: string | undefined;
+  at: string | undefined;
+  reason: string | undefined;
+}
+
+/** How a limit or switch change ended; undefined while it still waits. */
+export function changeOutcome(c: BankLimitChange | KillSwitchChange): Outcome | undefined {
+  if (c.status === 'PENDING_APPROVAL') return undefined;
+  return { verb: c.status === 'APPROVED' ? 'approved' : 'rejected', by: c.decidedBy, byName: undefined, at: c.decidedAt, reason: c.decisionReason };
+}
+
+export function blockOutcome(b: PaymentBlock): Outcome | undefined {
+  switch (b.status) {
+    case 'PENDING_APPROVAL':
+      return undefined;
+    case 'APPROVED':
+      return { verb: 'approved', by: b.approvedBy, byName: b.approvedByName, at: b.approvedAt, reason: undefined };
+    case 'LIFTED':
+      return { verb: 'lifted', by: b.liftedBy, byName: b.liftedByName, at: b.liftedAt, reason: b.liftedReason };
+    case 'LAPSED':
+      return { verb: 'lapsed', by: undefined, byName: undefined, at: b.expiresAt, reason: undefined };
+  }
+}
+
+/**
+ * How the proposal `asked` ended, read from the case as it is now. The case can hold a newer proposal already: then this one was sent
+ * back, and the first refusal after it was prepared is its own.
+ */
+export function repairOutcome({ repairCase: c, audit }: Pick<RepairCaseDetail, 'repairCase' | 'audit'>, asked: RepairCase): Outcome | undefined {
+  if (c.preparedAt !== asked.preparedAt || c.status === 'OPEN') {
+    const refused = audit
+      .filter((a) => a.action === 'REJECTED' && Date.parse(a.at) >= Date.parse(asked.preparedAt ?? asked.openedAt))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+    return { verb: 'rejected', by: refused?.actor, byName: refused?.actorName, at: refused?.at, reason: refused?.detail };
+  }
+  if (c.status === 'AWAITING_APPROVAL') return undefined;
+  if (c.outcome === 'SUPERSEDED') return { verb: 'endedByHub', by: undefined, byName: undefined, at: c.decidedAt, reason: undefined };
+  return { verb: 'approved', by: c.decidedBy, byName: c.decidedByName, at: c.decidedAt, reason: undefined };
+}
+
+/** Who last sent a repair back and why, for a repair that is in the queue again. */
+export function lastSentBack({ repairCase: c, audit }: Pick<RepairCaseDetail, 'repairCase' | 'audit'>): Outcome | undefined {
+  if (c.status !== 'OPEN' || c.rejectCount === 0) return undefined;
+  const last = audit.filter((a) => a.action === 'REJECTED').sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  return { verb: 'rejected', by: last?.actor, byName: last?.actorName, at: last?.at ?? c.lastRejectedAt, reason: last?.detail ?? c.lastRejectReason };
 }
 
 /** The payee for a sentence: the masked name, or "the payee" when the payment keeps no name. */
@@ -224,7 +275,7 @@ export function liftHint(block: PaymentBlock, blocks: readonly PaymentBlock[], n
   const active = (b: PaymentBlock) => b.status === 'APPROVED' || (b.status === 'PENDING_APPROVAL' && new Date(b.expiresAt) > now);
   const other = blocks.some((b) => b.blockId !== block.blockId && active(b) && meets(b.partyId, block.partyId) && meets(type(b), type(block)));
   if (other) return t('approvals.liftHintOther');
-  return t('approvals.liftHint');
+  return t(block.partyId ? 'approvals.liftHint' : 'approvals.liftHintEvery');
 }
 
 /** Whether approving stops payments: a switch off or a block. The approver is then told what keeps running. */

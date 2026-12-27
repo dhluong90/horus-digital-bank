@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.36.0
+  version: 0.37.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -2307,7 +2307,7 @@ paths:
       tags:
       - bank-limit-caps
       summary: Propose a new bank cap for a payment type
-      description: The maker proposes a daily and per-payment cap. Nothing changes until a different operator approves it.
+      description: The maker proposes a daily and per-payment cap. Nothing changes until a checker who is not the proposer approves it.
       security:
       - oidc:
         - payments:write
@@ -2401,7 +2401,7 @@ paths:
       tags:
       - bank-limit-caps
       summary: Approve a proposed bank cap change
-      description: A second operator approves the change. The cap applies to the next payment. The proposer cannot approve their own change.
+      description: A checker approves the change; any other caller gets 403. The cap applies to the next payment. The proposer cannot approve their own change.
       security:
       - oidc:
         - payments:write
@@ -2454,7 +2454,7 @@ paths:
       tags:
       - bank-limit-caps
       summary: Reject a proposed bank cap change
-      description: A second operator rejects the change with a reason. The current cap stays in force.
+      description: A checker who is not the proposer rejects the change with a reason; any other role gets 403. The current cap stays in force.
       security:
       - oidc:
         - payments:write
@@ -3193,8 +3193,8 @@ paths:
       - kill-switch
       summary: Propose switching a payment type off or on
       description: >-
-        The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a different operator
-        approves it. A payment type known by more than one name has one switch, kept under the name its orders are sent under: the
+        The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a checker who is not
+        the proposer approves it. A payment type known by more than one name has one switch, kept under the name its orders are sent under: the
         answer names it, whichever name was asked for. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is
         saved. Operator session only: a customer, exchanged or service token is refused with 403. Emits
         `payments.control.type-switch-proposed.v1` and writes an audit entry.
@@ -3289,7 +3289,7 @@ paths:
       - kill-switch
       summary: Approve a proposed kill switch change
       description: >-
-        A second operator approves the change; it applies to the next new order of the payment type, under any of its names. A stop
+        A checker approves the change; any other caller gets 403. It applies to the next new order of the payment type, under any of its names. A stop
         joins the stops already in force; resuming lifts them all. The proposer cannot approve their own change.
         A request to resume is refused with `KILL_SWITCH_CHANGED` when the stops in force are not the ones in its `liftsChangeIds`;
         reject it and propose a new one.
@@ -3346,7 +3346,7 @@ paths:
       tags:
       - kill-switch
       summary: Reject a proposed kill switch change
-      description: A second operator rejects the change with a reason. The current state stays in force. Operator session only.
+      description: A checker who is not the proposer rejects the change with a reason; any other role gets 403. The current state stays in force. Operator session only.
       security:
       - oidc:
         - payments:operator
@@ -6273,12 +6273,13 @@ paths:
       - repair-cases
       summary: Approve what another person prepared
       description: >-
-        A checker who is not the person who prepared (`422 FOUR_EYES_REQUIRED`, enforced in the service and by the table). If the stored hub answer is older than the profile limit (one hour by default), the hub is asked again first; if it no longer supports the action the approval is `409 REPAIR_EVIDENCE_CHANGED` and the checker rejects instead. Applies the action to the order and writes the audit (both people) and the events in one transaction. Nothing is ever resubmitted to the hub. Emits `payments.repair.approved.v1`.
+        A checker who is not the person who prepared (`422 FOUR_EYES_REQUIRED`, enforced in the service and by the table). If the stored hub answer is older than the profile limit (one hour by default), the hub is asked again first; if it no longer supports the action the approval is `409 REPAIR_EVIDENCE_CHANGED` and the checker rejects instead. Applies the action to the order and writes the audit (both people) and the events in one transaction. Nothing is ever resubmitted to the hub. Send `If-Match` with the `version` that was read: when the case changed since, for example because something new was prepared, the answer is `412 VERSION_CONFLICT` and nothing is applied. Emits `payments.repair.approved.v1`.
       security:
       - oidc:
         - svc:payments.ops.check
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatchRead'
       - $ref: '#/components/parameters/CorrelationId'
       requestBody:
         required: false
@@ -6309,6 +6310,10 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
@@ -6316,6 +6321,8 @@ paths:
       - REPAIR_CASE_NOT_FOUND
       - FOUR_EYES_REQUIRED
       - REPAIR_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
       - REPAIR_EVIDENCE_CHANGED
       - HUB_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
@@ -6334,12 +6341,13 @@ paths:
       - repair-cases
       summary: Send a prepared action back
       description: >-
-        A checker. The case returns to the queue unclaimed with the reason kept; after the profile count of rejections (two by default) it is flagged for a supervisor (D-125). A reason is required. Emits `payments.repair.rejected.v1`.
+        A checker. The case returns to the queue unclaimed with the reason kept; after the profile count of rejections (two by default) it is flagged for a supervisor (D-125). A reason is required. Send `If-Match` with the `version` that was read: when the case changed since, for example because something new was prepared, the answer is `412 VERSION_CONFLICT` and nothing is applied. Emits `payments.repair.rejected.v1`.
       security:
       - oidc:
         - svc:payments.ops.check
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatchRead'
       - $ref: '#/components/parameters/CorrelationId'
       requestBody:
         required: true
@@ -6370,12 +6378,18 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - REPAIR_CASE_NOT_FOUND
       - REPAIR_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE
@@ -7144,6 +7158,13 @@ components:
       description: ETag version of the resource being modified (AP-09).
       schema:
         type: string
+    IfMatchRead:
+      name: If-Match
+      in: header
+      required: false
+      description: The `version` of the resource the caller read, as an ETag. Without it the present state is decided; an empty one is `428 PRECONDITION_REQUIRED`.
+      schema:
+        type: string
     InstructionId:
       name: instructionId
       in: path
@@ -7392,6 +7413,10 @@ components:
           type: boolean
         ageing:
           $ref: '#/components/schemas/Ageing'
+        version:
+          type: integer
+          format: int64
+          description: Changes with every change of the case. Send it as `If-Match` when approving or refusing.
     Ageing:
       type: object
       description: How long a case has been open (until it was decided, when it was), when it is due and whether it is late. The queue lists the oldest first; the target of a repair case is set per kind in the bank profile, a money case is due at its `dueAt`.

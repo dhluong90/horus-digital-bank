@@ -47,9 +47,12 @@ public interface RepairUseCase {
 
     RepairCase prepare(String tenantId, String caseId, OpsActor actor, Prepare command, String correlationId);
 
-    /** A checker who is not the person who prepared. Applies the action to the order, in one transaction with the audit and the events. */
-    RepairCase approve(String tenantId, String caseId, OpsActor actor, String note, String correlationId);
+    /**
+     * A checker who is not the person who prepared. {@code readVersion} is the version of the case the checker read (null: not given): a case
+     * that changed since is refused with 412, under the same lock as the change. Applies the action to the order, in one transaction with the audit and the events.
+     */
+    RepairCase approve(String tenantId, String caseId, OpsActor actor, String note, Long readVersion, String correlationId);
 
-    /** Back to the queue, unclaimed, with the reason kept (D-125). */
-    RepairCase reject(String tenantId, String caseId, OpsActor actor, String reason, String correlationId);
+    /** Back to the queue, unclaimed, with the reason kept (D-125). {@code readVersion} as for an approval. */
+    RepairCase reject(String tenantId, String caseId, OpsActor actor, String reason, Long readVersion, String correlationId);
 }

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createM4 } from './mock-m4.mjs';
 import { createM6, XB_PROXIES } from './mock-m6.mjs';
-import { shippedMethods } from './shipped-methods.mjs';
+import { paymentTypeNames, shippedMethodList } from './shipped-methods.mjs';
 
 const PORT = Number(process.env.MOCK_PORT ?? 8099);
 const DAILY_LIMIT = 300000;
@@ -23,9 +23,17 @@ const ulid = () => randomBytes(13).toString('hex').toUpperCase().slice(0, 26);
 let accounts;
 // Pay anyone (#297): FAST banks as seeded in payments V8, payees, step-up. Step-up proof accepted: STEP_UP_CODE.
 const STEP_UP_CODE = '246810';
-// The ways to pay come from the shipped payments-bff configuration (#680), so this list cannot offer more than the bank does.
-const METHODS = shippedMethods(readFileSync(new URL('../../../experience/payments-bff/src/main/resources/application.yml', import.meta.url), 'utf8'))
-  .map((type) => ({ type, available: true }));
+// The ways to pay come from the shipped payments-bff configuration (#680), so this list cannot offer more than the bank does:
+// the names and the way to pay of the types the bank added (#682), and whether it offers direct debits (#681).
+const SHIPPED = readFileSync(new URL('../../../experience/payments-bff/src/main/resources/application.yml', import.meta.url), 'utf8');
+const PROFILE = readFileSync(new URL('../../../profiles/bank-a/profile.yaml', import.meta.url), 'utf8');
+const METHODS = shippedMethodList(SHIPPED, PROFILE);
+const NAMES = paymentTypeNames(SHIPPED);
+/** The channel types paid like PayNow, and the payment type payments runs each as. */
+const PAID_LIKE_PAYNOW = new Map(METHODS.data.filter((m) => m.paidLike === 'PAYNOW_PROXY').map((m) => [m.type, Object.keys(NAMES).find((k) => NAMES[k] === m.displayName)]));
+// The limits payments applies to them: the rows of process/payment-process rules/pay-limits.yaml (LIM-FAMILY-ALLOWANCE).
+const TYPE_LIMITS = { SG_FAMILY_ALLOWANCE: { perPayment: 50000, daily: 200000 } };
+const usedByType = new Map();
 // HORUSSGSG regex follows services/payments migration V12 (accepts the core format NNN-NNNNNN-N).
 const BANKS = [
   { bankCode: 'DBSSSGSG', bankName: 'DBS Bank Ltd', bic: 'DBSSSGSG', accountFormatRegex: '^[0-9][0-9-]{7,14}[0-9]$', minLength: 9, maxLength: 16, active: true },
@@ -34,7 +42,7 @@ const BANKS = [
 ];
 // PayNow and QR (#297 part 2). The stand-in answers like payments-bff: masked names, opaque lookup ids, no account data.
 const PROXIES = {
-  PAYNOW_MOBILE: { '+6587654321': ['LIM S** H**', '+65 ****4321'], '+6591111111': ['TAN A** B**', '+65 ****1111'] },
+  PAYNOW_MOBILE: { '+6587654321': ['LIM S** H**', '+65 ****4321'], '+6591111111': ['TAN A** B**', '+65 ****1111'], '+6591112222': ['NUR A** S**', '+65 ****2222'] },
   PAYNOW_NRIC: { S1234567D: ['BEN L*M', 'S****567D'] },
   PAYNOW_UEN: { '201912345K': ['MERLION CAFE PTE LTD', '2019****5K'] },
 };
@@ -56,7 +64,7 @@ const stepUpPaid = new Set();
 let usedToday = 0;
 // Customer limits (#308, screens 04 to 10): payments computes every figure; the stand-in only holds them. Raising needs a step-up token and waits.
 const RAISE_WAIT_HOURS = 24;
-const LIMIT_MAX = { SG_P2P: 500000, SG_FAST: 500000, BILL_PAYMENT: 200000 };
+const LIMIT_MAX = { SG_P2P: 500000, SG_FAMILY_ALLOWANCE: 200000, SG_FAST: 500000, BILL_PAYMENT: 200000 };
 let customerLimits = [];
 /** At or above this a payment is signed (the amount and payee shown); below it, and for a new payee, it is a plain step-up. */
 const SIGNING_FROM = 300000;
@@ -76,6 +84,8 @@ const BILLERS = [
 ];
 let instructions = [];
 let mandates = [];
+/** Direct-debit commands by Idempotency-Key: a replay answers what the first one did, as payments-bff does. */
+const mandateKeys = new Map();
 const addMonth = (iso) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + 1); return d.toISOString().slice(0, 10); };
 /** A payment for a later day waits PENDING with the day it was asked for; a repeat also starts a plan the server lists. */
 function markScheduled(p) {
@@ -98,8 +108,11 @@ function reset() {
     { accountId: '100-200002-9', name: 'Savings', maskedNumber: '0002', balance: { currency: 'SGD', amountMinor: 1000000 }, availableBalance: { currency: 'SGD', amountMinor: 1000000 } },
   ];
   usedToday = 0;
+  usedByType.clear();
+  mandateKeys.clear();
   customerLimits = [
     { limitType: 'SG_P2P', currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.SG_P2P), limit: sgd(200000), used: sgd(25000) },
+    { limitType: 'SG_FAMILY_ALLOWANCE', displayName: NAMES.SG_FAMILY_ALLOWANCE, currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.SG_FAMILY_ALLOWANCE), limit: sgd(200000), used: sgd(0) },
     { limitType: 'SG_FAST', currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.SG_FAST), limit: sgd(500000), used: sgd(0) },
     { limitType: 'BILL_PAYMENT', currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.BILL_PAYMENT), limit: sgd(50000), used: sgd(0) },
   ];
@@ -126,9 +139,9 @@ function reset() {
   mandates = [
     { mandateId: 'mdt_greatline', status: 'PENDING_APPROVAL', accountId: '100-200001-1', billerId: 'GREATLINE', billerName: 'Greatline Insurance', billerReference: 'Policy 8841 2207', requestedLimit: sgd(30000), requestedAt: '2026-12-14T09:00:00Z', requestExpiresAt: '2026-12-21T09:00:00Z', suspended: false, cancelling: false, recentDebits: [] },
     { mandateId: 'mdt_sunrise', status: 'ACTIVE', accountId: '100-200001-1', billerId: 'SUNRISE', billerName: 'Sunrise Utilities', billerReference: 'Account 4821 0093 17', requestedLimit: sgd(50000), perDebitLimit: sgd(50000), requestedAt: '2026-03-01T09:00:00Z', requestExpiresAt: '2026-03-08T09:00:00Z', decidedAt: '2026-03-03T09:00:00Z', suspended: false, cancelling: false, recentDebits: [
-      { debitId: 'dbt_3', amount: sgd(9215), outcome: 'ACCEPTED', advisedAt: '2026-12-02T01:00:00Z' },
-      { debitId: 'dbt_2', amount: sgd(8840), outcome: 'ACCEPTED', advisedAt: '2026-11-02T01:00:00Z' },
-      { debitId: 'dbt_1', amount: sgd(9005), outcome: 'ACCEPTED', advisedAt: '2026-10-02T01:00:00Z' },
+      { debitId: 'dbt_3', amount: sgd(9215), outcome: 'ACCEPTED', disputeClaim: false, advisedAt: '2026-12-02T01:00:00Z' },
+      { debitId: 'dbt_2', amount: sgd(8840), outcome: 'ACCEPTED', disputeClaim: false, advisedAt: '2026-11-02T01:00:00Z' },
+      { debitId: 'dbt_1', amount: sgd(9005), outcome: 'ACCEPTED', disputeClaim: false, advisedAt: '2026-10-02T01:00:00Z' },
     ] },
   ];
 }
@@ -234,12 +247,26 @@ createServer(async (req, res) => {
     if (prior) return json(res, 202, { paymentId: prior, status: 'PENDING' }, { Location: `/v1/payments/${prior}`, 'Idempotency-Replayed': 'true' });
     const paymentId = `pmt_${ulid()}`;
     keys.set(key, paymentId);
-    const proxied = b.type === 'PAYNOW_PROXY' || b.type === 'SGQR';
+    const proxied = b.type === 'PAYNOW_PROXY' || b.type === 'SGQR' || PAID_LIKE_PAYNOW.has(b.type);
     const lk = proxied ? lookups.get(b.lookupId) : null;
     if (proxied && !lk) { keys.delete(key); return problem(res, 409, 'PROXY_LOOKUP_EXPIRED', 'Lookup expired'); }
     const fast = b.type === 'SG_FAST_ACCOUNT' || proxied || b.type === 'BILL';
     const p = { paymentId, status: 'PENDING', type: b.type ?? 'OWN_TRANSFER', fromAccountId: b.fromAccountId, toAccountId: b.toAccountId, amount: b.amount, createdAt: new Date().toISOString(), ...(b.billerCode ? { billerCode: b.billerCode } : {}), ...(b.requestedExecutionDate ? { scheduledFor: b.requestedExecutionDate, recurrence: b.recurrence } : {}) };
     payments.set(paymentId, p);
+    const typeLimit = TYPE_LIMITS[PAID_LIKE_PAYNOW.get(b.type)];
+    if (typeLimit) {
+      // A type the bank added runs as PayNow with its own limits (pay-limits), refused before anything is sent.
+      Object.assign(p, { type: 'PAYNOW_PROXY', channelType: b.type, paymentType: PAID_LIKE_PAYNOW.get(b.type) });
+      const used = usedByType.get(p.paymentType) ?? 0;
+      const amount = b.amount.amountMinor;
+      const limit = { daily: sgd(typeLimit.daily), usedToday: sgd(used), remaining: sgd(typeLimit.daily - used), resetsAt: nextSgMidnight(), perPayment: sgd(typeLimit.perPayment), sendable: sgd(Math.min(typeLimit.perPayment, typeLimit.daily - used)) };
+      const refused = amount > typeLimit.perPayment ? 'PER_PAYMENT_LIMIT_EXCEEDED' : used + amount > typeLimit.daily ? 'LIMIT_EXCEEDED' : null;
+      if (refused) {
+        setTimeout(() => { Object.assign(p, { status: 'REJECTED', reasonCode: refused, reasonMessage: 'Over the limit for this type of payment.', limit }); push(p); }, 400);
+        return json(res, 202, { paymentId, status: 'PENDING' }, { Location: `/v1/payments/${paymentId}` });
+      }
+      usedByType.set(p.paymentType, used + amount);
+    }
     if (fast) {
       // The payee's first payment (or a large one) waits for "Confirm it's you"; the mock stands in for the step-up rule set.
       const payee = payees.find((x) => x.payeeId === b.payeeId);
@@ -286,7 +313,7 @@ createServer(async (req, res) => {
     const data = [...payments.values()].filter((p) => p.status === 'PENDING' && p.hold).reverse().map((p) => ({ paymentId: p.paymentId, status: p.status, type: p.type, amount: p.amount, createdAt: p.createdAt ?? new Date().toISOString(), hold: p.hold, title: 'A payment is on hold', notice: 'If we cannot reach you by {holdExpiresAt}, we will cancel it' }));
     return json(res, 200, { data });
   }
-  if (path === '/v1/payments/methods' && req.method === 'GET') return json(res, 200, { data: METHODS }, { 'Cache-Control': 'no-store' });
+  if (path === '/v1/payments/methods' && req.method === 'GET') return json(res, 200, METHODS, { 'Cache-Control': 'no-store' });
   if (path === '/v1/payments/fast-participants') return json(res, 200, { data: BANKS });
   const holder = path.match(/^\/v1\/payments\/own-bank-accounts\/([^/]+)\/holder-name$/);
   if (holder) {
@@ -537,6 +564,11 @@ createServer(async (req, res) => {
     const d = mandates.find((x) => x.mandateId === gm[1]);
     if (!d) return problem(res, 404, 'MANDATE_NOT_FOUND', 'Not found');
     if (req.method === 'GET') return json(res, 200, d);
+    // Like payments-bff: every command needs an Idempotency-Key, and a replay answers what the first one did.
+    const idem = req.headers['idempotency-key'];
+    if (!idem) return problem(res, 400, 'VALIDATION_FAILED', 'Idempotency-Key required');
+    const replay = mandateKeys.get(idem);
+    if (replay) return json(res, 200, replay, { 'Idempotency-Replayed': 'true' });
     const b = await body(req);
     const token = () => { if (!b.stepUpToken || !tokens.has(b.stepUpToken)) return false; tokens.delete(b.stepUpToken); return true; };
     const wantMinor = b.perDebitLimit?.amountMinor;
@@ -558,6 +590,7 @@ createServer(async (req, res) => {
       if (!token()) return problem(res, 400, 'VALIDATION_FAILED', 'Step-up needed');
       Object.assign(d, { status: 'CANCELLED', endedBy: 'CUSTOMER' });
     }
+    mandateKeys.set(idem, structuredClone(d));
     return json(res, 200, d);
   }
   problem(res, 404, 'NOT_FOUND', 'Not found');

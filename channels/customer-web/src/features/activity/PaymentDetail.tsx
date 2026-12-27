@@ -98,8 +98,8 @@ function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone }
         <StatusHead payment={p} />
         <div className="amtcard">
           <div>
-            <b>{p.payeeName ?? methodLabel(p.paymentType)}</b>
-            <span>{methodLabel(p.paymentType)}</span>
+            <b>{p.payeeName ?? methodLabel(p)}</b>
+            <span>{methodLabel(p)}</span>
           </div>
           {p.amount ? (
             <span className="amtbig">

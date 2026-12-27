@@ -34,9 +34,12 @@ export function groupByDay(entries: ActEntry[], from: Date = now()): Array<{ lab
 
 const KNOWN_TYPES = new Set(['SG_FAST', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_BILL', 'BILL_PAYMENT', 'OWN_TRANSFER', 'INTERNAL_TRANSFER', 'SG_INTERNAL_OWN', 'SG_INTERNAL_THIRD_PARTY', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW']);
 
-/** A type this app does not know reads as a plain "Payment" (D-107). */
-export const methodLabel = (type: string | undefined): string =>
-  type && KNOWN_TYPES.has(type) ? t(`activity.type.${type}` as MessageKey) : t('activity.type.other');
+/** The bank's name of a type it added (#682); else the app's words for a type it knows; else a plain "Payment" (D-107). */
+export function methodLabel(p: { paymentType?: string; paymentTypeName?: string } | undefined): string {
+  const type = p?.paymentType;
+  if (p?.paymentTypeName) return p.paymentTypeName;
+  return type && KNOWN_TYPES.has(type) ? t(`activity.type.${type}` as MessageKey) : t('activity.type.other');
+}
 
 /** "−S$250.00" out, "+S$50.00" in. Integer minor units only. */
 export function signed(money: Money, direction: 'DEBIT' | 'CREDIT'): string {
