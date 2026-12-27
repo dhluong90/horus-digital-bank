@@ -398,9 +398,19 @@ Expected: a SINGTEL bill with reference `SG20261234` is `COMPLETED`. The bank's 
 
 ### AT-14 Scheduled and recurring
 Capability: a scheduled payment re-checks everything on its day; a monthly plan makes orders and one can be skipped.
-Scene: terminal.
-Steps: in the same output read sections "4" to "8".
-Expected: a payment dated on a Saturday waits (`PENDING` with `scheduledFor`) and moves to a business day. On its day it is refused because the cap was lowered in between. The customer cancels a scheduled payment. A repeating plan makes a standing instruction and a first order; skip, lower the amount and stop all work. The cap is raised again, so the stack is left as found.
+Scene: terminal, then the customer app.
+Steps:
+1. In the same output read sections "4" to "8".
+2. In the app, open "Payees", choose a saved payee with an account number and press "Pay". Enter S$50.00.
+3. Press "Today", choose "On a date" and a day of next month. Press "Repeat", choose "Every month", and go back with "Done".
+4. Press "Review", then "Schedule S$50.00". Enter the code if the app asks for it.
+5. Press "See upcoming payments" and open the plan. Skip the next payment, then press "Stop all payments".
+
+Expected:
+- Step 1: a payment dated on a Saturday waits (`PENDING` with `scheduledFor`) and moves to a business day. On its day it is refused because the cap was lowered in between. The customer cancels a scheduled payment. A repeating plan makes a standing instruction and a first order; skip, lower the amount and stop all work. The cap is raised again, so the stack is left as found.
+- Step 4: the app says "Scheduled" and the day, never "Sent". A code is asked for a new payee and from S$1,000.00, now and not on the day.
+- Step 5: Upcoming shows the plan with the last digits of the account. After the skip it shows the day of the following month. After the stop the plan is gone.
+- PayNow, QR, own-account and overseas payments show no "Today" row: they cannot be scheduled in the app yet.
 
 ### AT-15 GIRO / eDDA
 Capability: the customer approves a direct debit with a limit, is alerted to a debit, and a debit after cancel is refused.

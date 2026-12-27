@@ -1,6 +1,6 @@
 # Payments guide
 
-For bank teams who configure, demo or integrate the HORUS Digital Bank payments. A Singapore retail customer pays, schedules, tracks and protects payments in the app. An operator repairs and traces every one of them. The bank's payment hub executes and settles; HORUS does not.
+For bank teams who configure, demo or integrate the HORUS Digital Bank payments. A Singapore retail customer pays, tracks and protects payments in the app, and schedules bills and payments to an account. An operator repairs and traces every one of them. The bank's payment hub executes and settles; HORUS does not.
 
 Every payment, whatever its type, runs through one process, one API (Payment Order v2) and one data object. The payment type is a code from the bank profile (`profiles/bank-a/profile.yaml`), so a new type is configuration (see [add a payment type](../../how-to/add-a-payment-type.md)).
 
@@ -10,7 +10,7 @@ Every payment, whatever its type, runs through one process, one API (Payment Ord
 |---|---|---|
 | [Pay anyone](pay-anyone.md) | Account, PayNow, SGQR, payees, own PayNow ID | M1 |
 | [Controls](controls.md) | Limits, step-up, scam protection, kill switch, Money Lock | M2 |
-| [Bills, pay later and direct debit](bills-and-pay-later.md) | Billers, scheduled and repeating payments, GIRO with eDDA | M3 |
+| [Bills, pay later and direct debit](bills-and-pay-later.md) | Billers, scheduled and repeating bills and payments to an account, GIRO with eDDA | M3 |
 | [Status and after payment](status-and-after-payment.md) | Pending words, recall, returns, alerts, receipts, activity | M4 |
 | [Operations](operations.md) | Repair queue, trace, evidence, match with the hub | M5 |
 | [Overseas](overseas.md) | Firm FX quote, PayNow cross-border, SWIFT, tracking | M6 |
