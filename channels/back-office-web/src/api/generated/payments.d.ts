@@ -653,7 +653,7 @@ export interface paths {
         put?: never;
         /**
          * Report an announced occurrence that could not be started
-         * @description The Process layer calls this when an occurrence it was told to pay cannot be started (the plan was stopped meanwhile, or the creditor cannot repeat). It writes an audit row and emits `payments.standing-instruction.occurrence-missed.v1`, which carries a mandatory customer alert. Repeating the same report changes nothing. An occurrence that was never announced, or already has a payment, answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+         * @description The Process layer calls this when an occurrence it was told to pay cannot be started (the plan was stopped meanwhile, or the creditor cannot repeat). It writes an audit row and emits `payments.standing-instruction.occurrence-missed.v1`, which carries a mandatory customer alert. Repeating the same report changes nothing. An occurrence that was never announced, or already has a payment, answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. The report is final: from then on an order for that occurrence is refused with `422 OCCURRENCE_REPORTED_MISSED`.
          */
         post: operations["reportMissedOccurrence"];
         delete?: never;

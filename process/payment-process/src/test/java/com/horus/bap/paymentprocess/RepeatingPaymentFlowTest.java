@@ -72,6 +72,9 @@ class RepeatingPaymentFlowTest {
 
     /** Payments as it answers a later payment: 422 unless the order names the plan's own date; the order is made for today, not scheduled. */
     static class PaymentsWithPlans extends FakeDownstreams {
+        /** The payment payments has stored as missed: it refuses the order for it, as {@code RestOrdersV2Gateway} reads that answer. */
+        volatile int storedAsMissed;
+
         @Override
         public synchronized OrdersV2Gateway.Order create(String tenantId, String key, OrdersV2Gateway.NewOrder o) {
             if (o.schedule() == null || o.schedule().occurrence() == null) {
@@ -80,6 +83,10 @@ class RepeatingPaymentFlowTest {
             if (!DUE.equals(o.schedule().executionDate())) {
                 throw HttpClientErrorException.create(HttpStatus.UNPROCESSABLE_ENTITY, "Payment does not match its plan", new HttpHeaders(),
                         "{\"code\":\"OCCURRENCE_MISMATCH\"}".getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+            }
+            if (o.schedule().occurrence() == storedAsMissed) {
+                return new OrdersV2Gateway.Order(o.paymentId(), "REFUSED", false, null, null, "OCCURRENCE_REPORTED_MISSED",
+                        "OCCURRENCE_REPORTED_MISSED", null, null);
             }
             super.create(tenantId, key, o);
             activate(o.paymentId());
@@ -92,6 +99,8 @@ class RepeatingPaymentFlowTest {
         volatile String debtor;
         /** The payment announced last. */
         volatile int announced;
+        /** The service stops right after payments stored the report, so it never marks the payment as not paid. */
+        volatile boolean diesAfterTheReport;
         final List<String> missed = new java.util.concurrent.CopyOnWriteArrayList<>();
 
         @Override
@@ -101,7 +110,7 @@ class RepeatingPaymentFlowTest {
             }
             return Optional.of(new Instruction(PLAN, "C-1001", "SG_FAST_ACCOUNT", "ACTIVE", debtor, Money.ofMinor("SGD", 50_000),
                     Map.of("kind", "ACCOUNT", "accountNumber", "0123456789", "bankCode", "DBSSSGSG", "name", "Tan Mei Ling"), "Rent",
-                    occurrence > announced ? null : new LastDue(occurrence, DUE, true)));
+                    occurrence > announced ? null : new LastDue(occurrence, DUE, missed.stream().noneMatch(m -> m.startsWith(occurrence + ":")))));
         }
 
         @Override
@@ -111,7 +120,12 @@ class RepeatingPaymentFlowTest {
 
         @Override
         public void reportMissed(String tenantId, String instructionId, String partyId, int occurrence, String reason) {
-            missed.add(occurrence + ":" + reason);
+            if (missed.stream().noneMatch(m -> m.startsWith(occurrence + ":"))) { // payments stores and tells once
+                missed.add(occurrence + ":" + reason);
+            }
+            if (diesAfterTheReport) {
+                throw new IllegalStateException("the service stopped");
+            }
         }
     }
 
@@ -155,6 +169,8 @@ class RepeatingPaymentFlowTest {
         downstream.reset();
         plans.debtor = FakeDownstreams.EVERYDAY;
         plans.missed.clear();
+        plans.diesAfterTheReport = false;
+        ((PaymentsWithPlans) downstream).storedAsMissed = 0;
         jdbc.sql("DELETE FROM prc_occurrence_start").update();
         processes = new PaymentProcessDrain(cases, engine, json);
     }
@@ -304,6 +320,35 @@ class RepeatingPaymentFlowTest {
         assertThat(paymentOf(8)).isEqualTo("-");
         assertThat(starts.unstarted()).isEmpty();
         assertThat(downstream.calls).doesNotContain("createOrder");
+    }
+
+    /** #740: stopped between the report and its own mark. When it is back the account is open again, but the customer was told: nothing is paid. */
+    @Test
+    void aPaymentReportedAsMissedIsNotPaidAfterARestart() {
+        plans.debtor = "100-999999-9";
+        plans.diesAfterTheReport = true;
+        assertThatThrownBy(() -> starter.handleMessage(due(17))).isInstanceOf(IllegalStateException.class);
+        assertThat(paymentOf(17)).isNull();
+
+        plans.debtor = FakeDownstreams.EVERYDAY;
+        plans.diesAfterTheReport = false;
+        jdbc.sql("UPDATE prc_occurrence_start SET claimed_at = now() - interval '10 minutes'").update();
+        assertThat(starter.recover(10)).isEqualTo(1);
+        assertThat(paymentOf(17)).isEqualTo("-");
+        assertThat(plans.missed).containsExactly("17:ACCOUNT_NOT_OWNED");
+        assertThat(downstream.calls).doesNotContain("createOrder", "submitToHub");
+    }
+
+    /** Another copy reported it after this one had read that it can be paid: payments refuses the order, and the case ends by itself. */
+    @Test
+    void aPaymentReportedAsMissedAfterItsProcessStartedEndsRejected() {
+        ((PaymentsWithPlans) downstream).storedAsMissed = 18;
+        assertThat(starter.handleMessage(due(18))).isEqualTo(OccurrenceStarter.Result.STARTED);
+        String id = paymentOf(18);
+        processes.awaitEnded(id);
+        assertThat(cases.find("bank-a", id).orElseThrow().status().name()).isEqualTo("REJECTED");
+        assertThat(cases.find("bank-a", id).orElseThrow().reasonCode()).isEqualTo("OCCURRENCE_REPORTED_MISSED");
+        assertThat(downstream.calls).doesNotContain("reserveLimit", "submitToHub");
     }
 
     /** The engine cannot start the process: the case is rolled back with it, the occurrence counts as not started, and the sweep pays it. */

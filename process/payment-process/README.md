@@ -178,6 +178,7 @@ Nobody is signed in when a later payment starts (#732). For the one call that st
 | The bank refuses it for good (`ACCOUNT_NOT_OWNED`, `PAYMENT_TYPE_INACTIVE` and so on), the plan was stopped, or the payee cannot repeat | Reported once to payments (`:miss` with the code) and not tried again. |
 | The customer never confirmed the plan and a confirmation was needed | The same, with `APPROVAL_MISSING`. |
 | It is past the catch-up days of payments | The same, with `START_PAST_CATCH_UP`. |
+| Payments has it stored as missed, also when that happens after its process started | It is not made. Payments refuses the order with `OCCURRENCE_REPORTED_MISSED` and the case ends `REJECTED`. |
 
 Every payment that was announced can still be made inside the catch-up days, also when the customer skipped the next one since, or when a weekend put several payments of a daily plan on one Monday. Each is made once.
 

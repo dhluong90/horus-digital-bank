@@ -1,5 +1,6 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.ControlGate;
@@ -11,7 +12,6 @@ import com.horus.bap.payments.application.port.out.BillReferenceProtector;
 import com.horus.bap.payments.application.port.out.BillerDirectory;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
-import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.domain.model.Biller;
 import com.horus.bap.payments.domain.model.BillerStatus;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
@@ -394,7 +394,13 @@ public class OrderV2Service implements OrderV2UseCase {
      * them), was reported as missed or is past the catch-up days is refused.
      */
     private LocalDate occurrenceDate(Create c, StandingInstruction plan, LocalDate today) {
-        LocalDate expected = scheduling.announced().find(plan, c.schedule().occurrence(), today)
+        int n = c.schedule().occurrence();
+        if (scheduling.instructions().reportedMissed(c.tenantId(), plan.instructionId(), n)) {
+            // The customer was told that nothing was sent and may have paid another way: that word is final (#740).
+            throw ProblemException.unprocessable("OCCURRENCE_REPORTED_MISSED", "Payment was reported as missed",
+                    "This payment was reported as missed, so it is not made any more.");
+        }
+        LocalDate expected = scheduling.announced().find(plan, n, today)
                 .filter(StandingInstructionUseCase.LastDue::payable).orElseThrow(OrderV2Service::occurrenceMismatch).executionDate();
         if (!expected.equals(c.requestedExecutionDate())) {
             throw occurrenceMismatch();

@@ -456,7 +456,8 @@ class ScheduledPaymentsApiTest {
         send(miss, "r2", "{\"partyId\":\"C-1001\",\"reason\":\"START_PAST_CATCH_UP\"}").andExpect(status().isOk());
         assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isEqualTo(1);
         read(sti, 2).andExpect(jsonPath("$.lastDue.payable").value(false));
-        create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", payment(sti, 2)).andExpect(status().isUnprocessableEntity());
+        create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", payment(sti, 2)).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("OCCURRENCE_REPORTED_MISSED"));
     }
 
     /** The customer's change is made but not yet committed when the order for the second payment arrives: the order waits, then sees it. */
@@ -484,6 +485,39 @@ class ScheduledPaymentsApiTest {
     @Test
     void aPlanStoppedWhileItsNextPaymentIsMadeMakesNoPayment() throws Exception {
         theOrderSees(sti -> instructions.stop("bank-a", sti, "C-1001", "c-stop"), "STANDING_INSTRUCTION_STOPPED");
+    }
+
+    /** The customer is told that nothing was sent, on one connection, while the order for the same date arrives on another. */
+    @Test
+    void aPaymentReportedAsMissedWhileItsOrderArrivesIsNotMade() throws Exception {
+        theOrderSees(sti -> instructions.missed("bank-a", sti, "C-1001", 2, "ACCOUNT_NOT_OWNED", "c-miss"), "OCCURRENCE_REPORTED_MISSED");
+        assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isEqualTo(1);
+    }
+
+    /** The other way round: the order is stored but not yet committed when the report arrives. The payment is made, the customer hears nothing. */
+    @Test
+    void aReportThatArrivesWhileTheOrderIsMadeIsRefused() throws Exception {
+        String sti = plan("2026-12-30", monthly(3));
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var report = tx.execute(s -> {
+                try {
+                    create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", payment(sti, 2)).andExpect(status().isCreated());
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                var waiting = pool.submit(() -> send("/api/v1/standing-instructions/" + sti + "/occurrences/2:miss", "late-report",
+                        "{\"partyId\":\"C-1001\",\"reason\":\"ACCOUNT_NOT_OWNED\"}").andReturn().getResponse());
+                org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20)).until(() -> waiting.isDone()
+                        || jdbc.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Integer.class).single() > 0);
+                assertThat(waiting.isDone()).as("the report was answered before the order was committed").isFalse();
+                return waiting;
+            }).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(report.getStatus()).isEqualTo(409);
+        }
+        assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_standing_instruction_order WHERE occurrence = 2").query(Integer.class).single()).isEqualTo(1);
     }
 
     @Test
