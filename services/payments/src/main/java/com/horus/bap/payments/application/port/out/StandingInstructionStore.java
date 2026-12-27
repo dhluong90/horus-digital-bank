@@ -29,6 +29,12 @@ public interface StandingInstructionStore {
     /** Records that a step-up (the iam authorisation reference) was spent for this plan; false when it was used before. */
     boolean useStepUp(String tenantId, String authorisationRef, String instructionId, Instant at);
 
+    /** The step-up the customer last confirmed a higher amount of this plan with, if any (D-122). */
+    Optional<RaiseApproval> raiseApproval(String tenantId, String instructionId);
+
+    record RaiseApproval(String authorisationRef, Instant at) {
+    }
+
     /**
      * Claims, oldest first, ACTIVE plans of every tenant whose next occurrence is due on or before {@code today}; another replica
      * holding a row skips it ({@code FOR UPDATE SKIP LOCKED}). Call inside a transaction.

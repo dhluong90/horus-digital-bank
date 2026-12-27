@@ -6,6 +6,7 @@ import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.MoneyV2;
+import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.StandingInstructionUseCase;
 import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.time.Instant;
@@ -72,17 +73,19 @@ class StandingInstructionController {
     }
 
     /** The payment announced last (#732); only on the read of one plan. */
-    record LastDueDto(int occurrence, LocalDate executionDate, boolean payable) {
+    record LastDueDto(int occurrence, LocalDate executionDate, boolean payable, boolean approvalMissing) {
     }
 
     record StandingInstructionListDto(List<StandingInstructionDto> data) {
     }
 
     private final StandingInstructionUseCase instructions;
+    private final OrderV2UseCase orders;
     private final IdempotentExecutor idempotent;
 
-    StandingInstructionController(StandingInstructionUseCase instructions, IdempotentExecutor idempotent) {
+    StandingInstructionController(StandingInstructionUseCase instructions, OrderV2UseCase orders, IdempotentExecutor idempotent) {
         this.instructions = instructions;
+        this.orders = orders;
         this.idempotent = idempotent;
     }
 
@@ -103,7 +106,7 @@ class StandingInstructionController {
         CustomerAccess.requireOwnParty(partyId);
         StandingInstruction plan = instructions.get(Caller.current().tenantId(), id(instructionId), partyId);
         return StandingInstructionDto.of(plan, instructions.lastDue(plan)
-                .map(d -> new LastDueDto(d.occurrence(), d.executionDate(), d.payable())).orElse(null));
+                .map(d -> new LastDueDto(d.occurrence(), d.executionDate(), d.payable(), orders.approvalMissing(plan))).orElse(null));
     }
 
     @PostMapping("/{instructionId}:skip")

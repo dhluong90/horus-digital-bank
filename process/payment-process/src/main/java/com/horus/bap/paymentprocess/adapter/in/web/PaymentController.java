@@ -371,6 +371,9 @@ class PaymentController {
                 ? duplicates.waiting(caller.tenantId(), paymentId).map(Dtos.DuplicateDto::of).orElse(null) : null;
         var hold = found.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
                 ? holds.find(caller.tenantId(), paymentId).filter(h -> "HELD".equals(h.status())).map(Dtos.HoldDto::of).orElse(null) : null;
-        return CaseDto.of(found, awaiting, requirement, duplicate, hold);
+        CaseDto view = CaseDto.of(found, awaiting, requirement, duplicate, hold);
+        boolean undecided = "PENDING".equals(view.status()) && view.scheduledFor() != null && found.schedule().occurrence() == null
+                && stepUps.stillToDecide(caller.tenantId(), paymentId, found.createdAt());
+        return undecided ? view.withoutScheduledFor() : view;
     }
 }

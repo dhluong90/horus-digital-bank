@@ -292,6 +292,14 @@ public final class OrderV2ProcessSteps {
         });
     }
 
+    /** Local step: the rule asked nothing of a payment for a later date (D-122). */
+    public static ServiceTaskHandler notNeededAhead(StepUpSteps steps) {
+        return new Local("case.stepUpNotNeededAhead", call -> {
+            steps.notNeededAhead(TenantGuard.of(call), text(call.inputs(), "paymentId"));
+            return HandlerResult.completed(Map.of());
+        });
+    }
+
     /** VALIDATED to PENDING_AUTH; the result carries when the wait for the customer began. */
     public static ServiceAdapter requestAuthorisation(StepUpSteps steps) {
         return new Remote("payments.requestAuthorisation", call -> {

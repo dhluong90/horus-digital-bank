@@ -256,6 +256,13 @@ class OccurrenceStarterTest {
         isReportedOnceAndNotTriedAgain("START_PAST_CATCH_UP");
     }
 
+    /** D-122: the customer approves a plan once. Nobody is there to confirm on the day, so a plan that was never approved pays nothing. */
+    @Test
+    void aPaymentOfAPlanTheCustomerNeverConfirmedIsReportedAsMissedAndNotStarted() {
+        instruction = with(new LastDue(3, LocalDate.parse("2027-03-01"), true, true));
+        isReportedOnceAndNotTriedAgain("APPROVAL_MISSING");
+    }
+
     @Test
     void aPaymentThatTheNextOneOvertookIsReportedAsMissed() {
         instruction = with(new LastDue(4, LocalDate.parse("2027-04-01"), true));

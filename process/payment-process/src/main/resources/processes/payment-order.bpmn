@@ -87,6 +87,27 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
+    <!-- The step-up rule runs once, when a payment for a later date is made (D-122): pay-approve-ahead-v1 asks the customer now, and the
+         approval stays with the order. On the day check-step-up asks nothing more. Not confirmed in time, the payment ends here. -->
+    <bpmn:callActivity id="call-approve-ahead" name="Confirm a payment for a later date" calledElement="pay-approve-ahead-v1">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="amount" value="${instance.amount}"/>
+        <horus:input name="payeeNew" value="${instance.payeeNew}"/>
+        <horus:input name="payeeAgeHours" value="${instance.payeeAgeHours}"/>
+        <horus:input name="scheduleOccurrence" value="${instance.scheduleOccurrence}"/>
+        <horus:output name="ahead" from="result"/>
+      </bpmn:extensionElements>
+    </bpmn:callActivity>
+    <bpmn:exclusiveGateway id="ahead-gw" name="Confirmed ahead?" default="ahead-default-repair"/>
+    <bpmn:serviceTask id="ahead-rejection" name="Not confirmed as the rejection" horus:handler="case.echo" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="reasonCode" value="${instance.ahead.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.ahead.reasonMessage}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
     <!-- A payment for a later date (#311, #312): payments holds the order SCHEDULED. The case waits for its day, or for the customer's cancel.
          On the day payments activates the order and the process reads it again and runs every check from eligibility on, exactly as a
          payment made now: a limit, a screening list or an account that changed in between is met here, not on the day it was asked for. -->
@@ -513,6 +534,7 @@
         <horus:input name="payeeNew" value="${instance.payeeNew}"/>
         <horus:input name="payeeAgeHours" value="${instance.payeeAgeHours}"/>
         <horus:input name="scheduleOccurrence" value="${instance.scheduleOccurrence}"/>
+        <horus:input name="ahead" value="${instance.ahead.outcome}"/>
         <horus:input name="scamHint" value="${instance.scamDecision.scamHint}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
@@ -791,9 +813,18 @@
     <bpmn:sequenceFlow id="create-refused" sourceRef="create-gw" targetRef="reject-create">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">order.status == 'REFUSED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="create-scheduled" sourceRef="create-gw" targetRef="sched-race">
+    <bpmn:sequenceFlow id="create-scheduled" sourceRef="create-gw" targetRef="call-approve-ahead">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">order.status == 'SCHEDULED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f-ahead-gw" sourceRef="call-approve-ahead" targetRef="ahead-gw"/>
+    <bpmn:sequenceFlow id="ahead-waits" sourceRef="ahead-gw" targetRef="sched-race">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">ahead.outcome in ['APPROVED', 'ASK_ON_THE_DAY']</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="ahead-expired" sourceRef="ahead-gw" targetRef="ahead-rejection">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">ahead.outcome == 'EXPIRED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="ahead-default-repair" sourceRef="ahead-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="f-ahead-rejection" sourceRef="ahead-rejection" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="f-sched-activated" sourceRef="sched-race" targetRef="catch-activated"/>
     <bpmn:sequenceFlow id="f-sched-cancelled" sourceRef="sched-race" targetRef="catch-cancelled"/>
     <bpmn:sequenceFlow id="f-activated-refresh" sourceRef="catch-activated" targetRef="refresh-order"/>

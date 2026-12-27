@@ -61,6 +61,13 @@ class BpmnSubprocessLinterTest {
     }
 
     @Test
+    void theConfirmAheadSubprocessKeepsTheSubprocessRules() throws Exception {
+        String xml = new org.springframework.core.io.ClassPathResource("processes/pay-approve-ahead-v1.bpmn")
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(linter.lintSubprocess(xml)).isEmpty();
+    }
+
+    @Test
     void invalidSubprocessKeyFailsWithLintKeyVersion() {
         String bad = CONFORMING_SUBPROCESS.replace("pay-sample-v1", "sample_process");
         List<Violation> violations = linter.lintSubprocess(bad);

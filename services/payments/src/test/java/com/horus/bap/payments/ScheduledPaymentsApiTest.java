@@ -483,6 +483,115 @@ class ScheduledPaymentsApiTest {
         assertThat(statusOf(routed)).isEqualTo("ROUTED");
     }
 
+    // ---- D-122: the customer confirms once, when the payment or the plan is made ----------------------------------------
+
+    private ResultActions order(String paymentId, String action, String body) throws Exception {
+        return send("/api/v2/payment-orders/" + paymentId + ":" + action, action + "-" + paymentId, body);
+    }
+
+    private void iamAccepts(String reference) {
+        when(stepUp.consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap()))
+                .thenReturn(new CustomerStepUp.Consumed(reference, "PASSKEY", Instant.parse("2026-12-16T02:01:00Z")));
+    }
+
+    private String referenceOf(String paymentId) {
+        return jdbc.sql("SELECT authorisation_ref FROM pay_order WHERE payment_id = ?").param(paymentId)
+                .query((rs, n) -> java.util.Optional.ofNullable(rs.getString(1))).single().orElse(null);
+    }
+
+    @Test
+    void aPaymentForALaterDateIsConfirmedWhenItIsMadeAndKeepsTheSignatureOnItsDay() throws Exception {
+        String p = pmt();
+        create(p, "SG_INTERNAL_OWN", "2026-12-30", null).andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("SCHEDULED"));
+        order(p, "request-authorisation", "").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        NOW.set(day("2026-12-30"));
+        assertThat(orders.activateDue(10)).isZero(); // not confirmed: it does not start, even on its day
+        NOW.set(day("2026-12-16"));
+
+        iamAccepts("chl-made");
+        order(p, "sign", "{\"stepUpToken\":\"tok-1\"}").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("SCHEDULED"));
+        assertThat(orders.activateDue(10)).isZero();
+
+        NOW.set(day("2026-12-30"));
+        assertThat(orders.activateDue(10)).isEqualTo(1);
+        assertThat(statusOf(p)).isEqualTo("INITIATED"); // every check of the day still runs
+        assertThat(referenceOf(p)).isEqualTo("chl-made");
+    }
+
+    /** Asked at 23:59, confirmed at 00:01: the order must not skip the checks of its day. */
+    @Test
+    void aConfirmationThatArrivesAfterMidnightStillLeavesTheOrderToStartWithAllChecks() throws Exception {
+        String p = pmt();
+        create(p, "SG_INTERNAL_OWN", "2026-12-17", null).andExpect(status().isCreated());
+        NOW.set(Instant.parse("2026-12-16T15:59:00Z"));
+        order(p, "request-authorisation", "").andExpect(status().isOk());
+        NOW.set(Instant.parse("2026-12-16T16:01:00Z"));
+        iamAccepts("chl-midnight");
+        order(p, "sign", "{\"stepUpToken\":\"tok-1\"}").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SCHEDULED"));
+        assertThat(orders.activateDue(10)).isEqualTo(1);
+        assertThat(statusOf(p)).isEqualTo("INITIATED");
+    }
+
+    @Test
+    void onItsDayAScheduledOrderIsNotAskedBeforeItIsChecked() throws Exception {
+        String p = pmt();
+        create(p, "SG_INTERNAL_OWN", "2026-12-17", null).andExpect(status().isCreated());
+        NOW.set(day("2026-12-17"));
+        order(p, "request-authorisation", "").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_STATE_CONFLICT"));
+        assertThat(statusOf(p)).isEqualTo("SCHEDULED");
+    }
+
+    @Test
+    void aLaterPaymentOfAPlanCarriesTheApprovalGivenForThePlan() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        order(first, "request-authorisation", "").andExpect(status().isOk());
+        iamAccepts("chl-plan");
+        order(first, "sign", "{\"stepUpToken\":\"tok-1\"}").andExpect(status().isOk());
+
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        mvc.perform(get("/api/v1/standing-instructions/" + sti).param("partyId", "C-1001").with(service())).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.lastDue.approvalMissing").value(false));
+        String second = pmt();
+        create(second, "SG_INTERNAL_OWN", "2027-02-01", "{\"standingInstructionId\":\"" + sti + "\",\"occurrence\":2}")
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC));
+        assertThat(referenceOf(second)).isEqualTo("chl-plan");
+    }
+
+    @Test
+    void aPlanWhoseFirstPaymentWasNeverConfirmedMakesNoLaterPayment() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        order(first, "request-authorisation", "").andExpect(status().isOk());
+
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        mvc.perform(get("/api/v1/standing-instructions/" + sti).param("partyId", "C-1001").with(service())).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.lastDue.approvalMissing").value(true));
+        create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", "{\"standingInstructionId\":\"" + sti + "\",\"occurrence\":2}")
+                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("APPROVAL_MISSING"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(1L);
+    }
+
+    @Test
+    void aFirstPaymentNotConfirmedInTimeStopsThePlanAndTheCustomerIsTold() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        order(first, "request-authorisation", "").andExpect(status().isOk());
+        order(first, "expire", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("EXPIRED"));
+
+        assertThat(jdbc.sql("SELECT status FROM pay_standing_instruction WHERE instruction_id = ?").param(sti).query(String.class).single())
+                .isEqualTo("STOPPED");
+        assertThat(audits(sti, "STOPPED")).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.standing-instruction.stopped.v1'")
+                .query(String.class).single()).contains("NOT_CONFIRMED").contains("\"customerAlert\": \"MANDATORY\"");
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isZero();
+    }
+
     // ---- D-122: change the amount of a plan ---------------------------------------------------------------------------
 
     private String planOf(String first) throws Exception {

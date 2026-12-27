@@ -48,6 +48,11 @@ public class StepUpStepsService implements StepUpSteps {
     }
 
     @Override
+    public void notNeededAhead(String tenantId, String paymentId) {
+        requirements.notNeeded(tenantId, paymentId);
+    }
+
+    @Override
     public Map<String, Object> requestAuthorisation(String tenantId, String key, String paymentId, String authKind, String reasonCode) {
         Outcome outcome = orders.requestAuthorisation(tenantId, key, paymentId);
         if (outcome instanceof Done) {

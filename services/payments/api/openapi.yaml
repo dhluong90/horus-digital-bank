@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.40.0
+  version: 0.41.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -992,7 +992,7 @@ paths:
       - payment-orders-v2
       summary: Ask the customer to sign with step-up
       description: >-
-        VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        VALIDATED to PENDING_AUTH, or SCHEDULED to PENDING_AUTH before the day of an order for a later date (D-122); from its day on that order answers `409 PAYMENT_STATE_CONFLICT` until it is validated. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
@@ -1029,7 +1029,7 @@ paths:
       - payment-orders-v2
       summary: Sign the order with the customer's step-up
       description: >-
-        PENDING_AUTH to VALIDATED with the customer's verified step-up (#381, ADR-0010). The caller sends only the one-time `stepUpToken`.
+        PENDING_AUTH to VALIDATED with the customer's verified step-up (#381, ADR-0010), or back to SCHEDULED for an order that was asked before its day: the signature stays on the order and is not asked for again (D-122). The caller sends only the one-time `stepUpToken`.
         `payments` rebuilds the binding from the stored order (paymentId, debtorAccountId, creditorRef, currency, amountMinor) and spends
         the token at iam `consumeStepUp` with its own service token (`svc:iam.step-up.consume`, the order's party on behalf). It records
         the `authorisationRef` and `authMethod` that iam answers; no caller supplies them. An `authorisationRef` signs one order once:
@@ -1084,7 +1084,7 @@ paths:
       - payment-orders-v2
       summary: Expire an unsigned order
       description: >-
-        PENDING_AUTH to EXPIRED when the step-up window passes. Emits `payments.order.expired.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        PENDING_AUTH to EXPIRED when the step-up window passes. A repeating payment whose first order expires is stopped with it (D-122). Emits `payments.order.expired.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
@@ -10937,6 +10937,9 @@ components:
         payable:
           type: boolean
           description: False once the date is further back than the catch-up window. The payment is then reported as missed and not made.
+        approvalMissing:
+          type: boolean
+          description: True when this payment needs an approval the customer never gave for the plan (D-122). No order can be made for it, `422 APPROVAL_MISSING`.
     StandingInstructionList:
       type: object
       required:

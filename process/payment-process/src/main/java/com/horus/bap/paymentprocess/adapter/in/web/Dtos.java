@@ -212,6 +212,12 @@ final class Dtos {
                    LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr,
                    AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate, HoldDto hold,
                    java.time.LocalDate scheduledFor, String standingInstructionId, OverseasCreditorView overseasCreditor) {
+        CaseDto withoutScheduledFor() {
+            return new CaseDto(paymentId, status, paymentType, debtorAccountId, creditorAccountId, creditorAccount, instructedAmount,
+                    remittanceInformation, reasonCode, reasonMessage, limitDecision, limit, uetr, createdAt, completedAt, scannedQr, authentication,
+                    opensAt, duplicate, hold, null, standingInstructionId, overseasCreditor);
+        }
+
         static CaseDto of(PaymentCase c) {
             return of(c, false, null);
         }

@@ -152,6 +152,9 @@ public class OccurrenceStarter {
             if (!last.payable()) {
                 return notPaid(tenant, id, party, occurrence, "START_PAST_CATCH_UP");
             }
+            if (Boolean.TRUE.equals(last.approvalMissing())) {
+                return notPaid(tenant, id, party, occurrence, "APPROVAL_MISSING"); // nobody is there to confirm it on the day (D-122)
+            }
             StartPayment start = startOf(tenant, i, last);
             if (start == null) {
                 return notPaid(tenant, id, party, occurrence, "CREDITOR_KIND_NOT_REPEATABLE");

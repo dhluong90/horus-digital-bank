@@ -89,6 +89,13 @@ public class JdbcStandingInstructionStore implements StandingInstructionStore {
     }
 
     @Override
+    public Optional<RaiseApproval> raiseApproval(String tenantId, String instructionId) {
+        return jdbc.sql("SELECT authorisation_ref, used_at FROM pay_step_up_use WHERE tenant_id = ? AND payment_id = ? "
+                        + "ORDER BY used_at DESC, authorisation_ref LIMIT 1").params(tenantId, instructionId)
+                .query((rs, n) -> new RaiseApproval(rs.getString("authorisation_ref"), rs.getTimestamp("used_at").toInstant())).optional();
+    }
+
+    @Override
     public List<StandingInstruction> claimDue(LocalDate today, int limit) {
         return jdbc.sql("SELECT * FROM pay_standing_instruction WHERE status = 'ACTIVE' AND next_run <= ? "
                         + "ORDER BY next_run, instruction_id LIMIT ? FOR UPDATE SKIP LOCKED")

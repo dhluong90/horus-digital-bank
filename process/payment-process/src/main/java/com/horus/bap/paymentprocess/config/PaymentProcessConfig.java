@@ -406,7 +406,8 @@ class PaymentProcessConfig {
     @Bean
     StepUpTokens stepUpTokens(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator,
                               StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock, StepUpRequirements requirements) {
-        return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX, requirements);
+        return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX, requirements,
+                stepUp::windowFor);
     }
 
     @Bean
@@ -444,6 +445,11 @@ class PaymentProcessConfig {
     @Bean
     ServiceAdapter expireOrderStep(StepUpSteps steps) {
         return OrderV2ProcessSteps.expireOrder(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler stepUpNotNeededAheadStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.notNeededAhead(steps);
     }
 
     @Bean

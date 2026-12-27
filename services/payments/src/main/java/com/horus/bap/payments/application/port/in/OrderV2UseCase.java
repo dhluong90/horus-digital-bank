@@ -137,6 +137,12 @@ public interface OrderV2UseCase {
     View transition(String tenantId, String paymentId, Transition transition, String correlationId);
 
     /**
+     * Whether the next order of a plan needs an approval the customer never gave (D-122): the first payment was never confirmed, or the
+     * amount or the payee asks for one and neither the first payment nor a raise of the amount carries it. Such an order is never made.
+     */
+    boolean approvalMissing(com.horus.bap.payments.domain.model.v2.StandingInstruction plan);
+
+    /**
      * PENDING_AUTH to VALIDATED with the customer's step-up (#381, ADR-0010). Spends {@code stepUpToken} at iam with the binding
      * rebuilt from the stored order, outside any transaction, then records the signature and the single use of the returned
      * {@code authorisationRef} in one. iam unreachable: 503 STEP_UP_UNAVAILABLE and the order is unchanged; token refused or

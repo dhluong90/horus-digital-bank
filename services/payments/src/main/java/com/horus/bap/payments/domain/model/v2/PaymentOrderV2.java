@@ -3,6 +3,7 @@ package com.horus.bap.payments.domain.model.v2;
 import com.horus.bap.commons.money.Money;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -83,8 +84,27 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
         return b.change(this, status == OrderStateV2.PENDING_REVIEW ? "payments.order.screened.v2" : "payments.order.validated.v2");
     }
 
-    public Change signed(String ref, String method, Instant signedAt, Instant now) {
-        Builder b = to(OrderStateV2.VALIDATED, now);
+    /**
+     * The customer was asked before the payment's day (D-122). Only an order still waiting for its day can be asked then, because an order
+     * is activated on its day or later, so no check of the day was made yet. {@code updatedAt} is when the order moved to PENDING_AUTH.
+     */
+    public boolean askedBeforeItsDay(ZoneId businessZone) {
+        return status == OrderStateV2.PENDING_AUTH && requestedExecutionDate != null
+                && updatedAt.atZone(businessZone).toLocalDate().isBefore(requestedExecutionDate);
+    }
+
+    /** A new order of a plan that carries the approval the customer gave for the whole plan (D-122). */
+    public PaymentOrderV2 approvedWith(String ref, String method, Instant at) {
+        Builder b = new Builder(this);
+        b.authorisationRef = ref;
+        b.authMethod = method;
+        b.signedAt = at;
+        return b.build();
+    }
+
+    /** The customer confirmed. An order asked before its day goes back to waiting for it, and every check still runs on the day. */
+    public Change signed(String ref, String method, Instant signedAt, ZoneId businessZone, Instant now) {
+        Builder b = to(askedBeforeItsDay(businessZone) ? OrderStateV2.SCHEDULED : OrderStateV2.VALIDATED, now);
         b.authorisationRef = ref;
         b.authMethod = method;
         b.signedAt = signedAt != null ? signedAt : now;

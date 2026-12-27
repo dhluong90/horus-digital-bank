@@ -9,7 +9,12 @@ public interface StepUpRequirements {
     record Requirement(String kind, String reasonCode) {
         public static final String STEP_UP = "STEP_UP";
         public static final String SIGNING = "SIGNING";
+        /** The rule asked nothing when a payment for a later date was made (D-122). */
+        public static final String NONE = "NONE";
     }
+
+    /** Notes that the rule asked nothing of a payment for a later date; an answer already kept stays. */
+    void notNeeded(String tenantId, String paymentId);
 
     /** Stores the requirement of a payment; a repeat for the same payment replaces it (a retried step). */
     void record(String tenantId, String paymentId, Requirement requirement);

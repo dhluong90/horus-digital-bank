@@ -12,7 +12,11 @@ public interface StandingInstructions {
      * The payment of the plan that payments announced last, with the plan's own date for it. An order for a later payment must name that
      * date, and payments takes one for this occurrence only. {@code payable} is false once it is past the catch-up window of payments.
      */
-    record LastDue(int occurrence, LocalDate executionDate, boolean payable) {
+    record LastDue(int occurrence, LocalDate executionDate, boolean payable, Boolean approvalMissing) {
+        public LastDue(int occurrence, LocalDate executionDate, boolean payable) {
+            this(occurrence, executionDate, payable, false);
+        }
+
     }
 
     /**

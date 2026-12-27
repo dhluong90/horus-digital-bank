@@ -24,4 +24,10 @@ public interface StepUpTokens {
 
     /** What the waiting customer is asked for: step-up or signing, with the generic reason code. Empty when nothing was recorded. */
     java.util.Optional<com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement> requirement(String tenantId, String paymentId);
+
+    /**
+     * Whether it is not known yet if a payment for a later date has to be confirmed (D-122). Until then the customer is not told that it
+     * waits for its day. The answer is kept a moment after the payment is made; past the time to confirm it is no longer waited for.
+     */
+    boolean stillToDecide(String tenantId, String paymentId, java.time.Instant createdAt);
 }

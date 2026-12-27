@@ -198,6 +198,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
                 overseas.swiftOut().minorUnits()));
         vars.put("payeeNew", c.payeeId() != null && !c.payeeId().isBlank()
                 && payees.isNew(c.tenantId(), c.customerId(), c.payeeId()));
+        vars.put("ahead", Map.of("outcome", ""));
         vars.put("payeeAgeHours", 100000);
         vars.put("scamHint", "NONE");
         vars.put("scamFacts", Map.of());
