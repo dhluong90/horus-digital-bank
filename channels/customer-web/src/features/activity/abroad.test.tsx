@@ -247,8 +247,8 @@ describe('an open page follows its payment abroad (#658)', () => {
   const REASON = 'The receiving bank refused it. No money moved.';
   beforeEach(() => vi.stubGlobal('EventSource', FakeEventSource));
   const live = () => FakeEventSource.instances.filter((s) => !s.closed);
-  /** As payments-bff pushes an overseas payment: a generic type, and nothing of the person it goes to. */
-  const push = (data: object, event?: string) => act(() => live().forEach((s) => s.emit({ paymentId: PMT, type: 'OWN_TRANSFER', ...data }, event)));
+  /** As payments-bff pushes an overseas payment: the type its read has, and nothing of the person it goes to. */
+  const push = (data: object, event?: string) => act(() => live().forEach((s) => s.emit({ paymentId: PMT, type: 'SG_FAST_ACCOUNT', ...data }, event)));
   const refocus = () => act(() => { window.dispatchEvent(new Event('visibilitychange')); });
 
   async function openTracking(row: RegExp) {
@@ -335,6 +335,16 @@ describe('an open page follows its payment abroad (#658)', () => {
     await screen.findByRole('heading', { name: 'With another bank' });
     state.tracking = { steps: [SENT, AT_BANK, CREDITED], late: false };
     push(data, event);
+    expect(await screen.findByRole('heading', { name: 'Credited' })).toBeInTheDocument();
+  });
+
+  it.each(['details', 'tracking'])('a new step reaches the open %s page', async (page) => {
+    if (page === 'details') await openDetails(/Overseas bank transfer/);
+    else await openTracking(/Overseas bank transfer/);
+    await screen.findByRole('heading', { name: 'With another bank' });
+    state.tracking = { steps: [SENT, AT_BANK, CREDITED], late: false };
+    // The event has the payment's id and nothing else (#659).
+    act(() => live().forEach((s) => s.emit({ paymentId: PMT }, 'payment.tracking')));
     expect(await screen.findByRole('heading', { name: 'Credited' })).toBeInTheDocument();
   });
 

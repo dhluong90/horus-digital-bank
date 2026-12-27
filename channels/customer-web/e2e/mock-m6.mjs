@@ -26,13 +26,17 @@ const CORRIDORS = [
   ] },
 ];
 
-export function createM6({ push: pushAll, tokens, challenges, ulid }) {
+/** A payment abroad reads back with the type of a payment to another bank (#338). */
+const READ_TYPE = 'SG_FAST_ACCOUNT';
+
+export function createM6({ push: pushAll, pushTracking, tokens, challenges, ulid }) {
   let quotes, orders, issued, holdSeconds, slowNetwork;
   /**
-   * What payments-bff pushes of a payment abroad: only that it waits for the customer, completed or was refused, with a generic type.
-   * A tracking step, a late payment and a return are not pushed (#659): an open page learns of them when it reads again.
+   * What payments-bff pushes of a payment abroad: that it waits for the customer, completed or was refused, with the type its read has,
+   * and `payment.tracking` with only the payment's id when it passed a step (#659). A late payment and a return are not pushed: an open
+   * page learns of them when it reads again.
    */
-  const push = (p) => pushAll({ ...p, type: 'OWN_TRANSFER' });
+  const push = (p) => pushAll({ ...p, type: READ_TYPE });
   function reset() {
     quotes = new Map();
     orders = new Map();
@@ -98,7 +102,7 @@ export function createM6({ push: pushAll, tokens, challenges, ulid }) {
     }, 400);
   }
 
-  const readable = (p, o) => ({ ...p, type: 'SG_FAST_ACCOUNT', creditor: view(o) });
+  const readable = (p, o) => ({ ...p, type: READ_TYPE, creditor: view(o) });
 
   /**
    * The same payments as services/payments tells them in activity and receipts: its own states (settled within seconds, long before the
@@ -198,7 +202,7 @@ export function createM6({ push: pushAll, tokens, challenges, ulid }) {
     if (m === 'POST' && path === '/__m6/hold') { holdSeconds = Number(url.searchParams.get('seconds')) || null; return json(res, 204, {}), true; }
     if (m === 'POST' && path === '/__m6/change') { for (const o of orders.values()) o.caseVersion = randomBytes(16).toString('hex'); return json(res, 204, {}), true; }
     if (m === 'POST' && path === '/__m6/advance') {
-      for (const o of orders.values()) { const next = o.steps.length === 1 ? 'AT_INTERMEDIARY' : o.steps.length === 2 ? 'CREDITED' : null; if (next) o.steps.push(next); }
+      for (const o of orders.values()) { const next = o.steps.length === 1 ? 'AT_INTERMEDIARY' : o.steps.length === 2 ? 'CREDITED' : null; if (next) { o.steps.push(next); pushTracking(o.paymentId); } }
       return json(res, 204, {}), true;
     }
     if (m === 'POST' && path === '/__m6/slow') { slowNetwork = true; return json(res, 204, {}), true; }

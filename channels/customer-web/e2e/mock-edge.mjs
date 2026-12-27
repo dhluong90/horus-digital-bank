@@ -92,7 +92,7 @@ function markScheduled(p) {
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
-const m6 = createM6({ push: (p) => push(p), tokens, challenges, ulid });
+const m6 = createM6({ push: (p) => push(p), pushTracking: (paymentId) => send('payment.tracking', { paymentId }), tokens, challenges, ulid });
 const m4 = createM4({ abroad: () => m6.asOrders(payments) });
 const sessions = new Set();
 function reset() {
@@ -153,8 +153,12 @@ const authed = (req) => /(^|;\s*)hb_session=([^;]+)/.test(req.headers.cookie ?? 
 function push(p) {
   // As on the real stream: status and reason only. The limit position is on GET /v1/payments/{id}.
   const { limit: _limit, opensAt: _opensAt, ...pushed } = p;
+  send('payment.status', pushed);
+}
+
+function send(event, data) {
   for (const s of streams) {
-    try { s.write(`event: payment.status\ndata: ${JSON.stringify(pushed)}\n\n`); } catch { streams.delete(s); }
+    try { s.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { streams.delete(s); }
   }
 }
 

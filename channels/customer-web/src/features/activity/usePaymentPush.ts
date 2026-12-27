@@ -26,6 +26,7 @@ export function usePaymentPush(paymentId: string, active: boolean): void {
     };
     source.onmessage = onFrame;
     source.addEventListener('payment.status', onFrame as EventListener);
+    source.addEventListener('payment.tracking', onFrame as EventListener);
     source.onopen = refresh;
     source.onerror = refresh;
     return () => source.close();
