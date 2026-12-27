@@ -102,11 +102,12 @@ API names are proposed. Kiến fixes the contract in the app issue.
 | Over the limit | That is over your India limit | You can send up to S$1,000.00 a day to India. |
 | PayNow arrived | Arrived | ₹31,860 reached Rahul S***. |
 | SWIFT sent | It should arrive in 1 to 3 working days | We will tell you at each step. |
-| With the intermediary | With the intermediary bank | It left us and is on its way. |
+| Sent | Sent | Your bank has sent the payment. |
+| With the intermediary | With another bank | The payment is with a bank on the way to the recipient. |
 | Credited | Credited | Maria's bank has the money. |
 | Past the deadline | We are looking into it | This is taking longer than usual. |
 
-Tracking wording is a configurable table (#336). The app never shows a hub status code or the word "repair".
+Tracking wording is a configurable table (#336); the clickable page still shows the first draft of the "Sent" and "With another bank" titles. The app never shows a hub status code or the word "repair".
 
 ## The quote
 

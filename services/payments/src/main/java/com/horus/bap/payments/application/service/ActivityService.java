@@ -93,7 +93,8 @@ public class ActivityService implements ActivityUseCase {
         String hubRef = o.submission() == null ? null : o.submission().hubReference();
         Brief b = masked(new Brief(o.paymentId(), o.paymentType(), o.status().name(), o.creditorDisplayName(),
                 o.creditorReference() != null ? o.creditorReference() : o.remittance(), hubRef, o.endToEndId(), o.debtorAccountId(),
-                o.amount(), o.createdAt(), o.settledAt(), o.uetr(), o.hubPending()));
+                o.amount(), o.createdAt(), o.settledAt(), o.uetr(), o.hubPending(),
+                "ACCOUNT".equals(o.creditorKind()) ? o.creditorField("accountNumber") : null));
         String entryId = null;
         LocalDate booked = null;
         if (hubRef != null) {
@@ -120,6 +121,7 @@ public class ActivityService implements ActivityUseCase {
     /** The payee name leaves as masked as the order keeps it (D-099); masking twice changes nothing. */
     private static Brief masked(Brief b) {
         return new Brief(b.paymentId(), b.paymentType(), b.status(), b.payeeName() == null ? null : HolderNameMask.mask(b.payeeName()),
-                b.reference(), b.hubReference(), b.endToEndId(), b.debtorAccountId(), b.amount(), b.createdAt(), b.settledAt(), b.uetr(), b.hubPending());
+                b.reference(), b.hubReference(), b.endToEndId(), b.debtorAccountId(), b.amount(), b.createdAt(), b.settledAt(), b.uetr(), b.hubPending(),
+                b.creditorAccountId());
     }
 }

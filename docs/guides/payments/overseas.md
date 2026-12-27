@@ -20,6 +20,7 @@ Satish sees a firm exchange rate and the fees before he confirms, then pays a Pa
 | `PAYMENTS_OVERSEAS_SWEEP_ENABLED`, `_INTERVAL` | `true` | Looks at overdue orders |
 | `PAYMENTS_CREDITOR_KEYS_FILE`, `PROCESS_CREDITOR_KEYS_FILE` | none | One key file, same keys in both services, readable by those two only. With no file an overseas order is refused `503 CREDITOR_BINDING_UNAVAILABLE` |
 | `PAYMENTS_BILL_REFERENCE_KEY`, `PROCESS_BILL_REFERENCE_KEY` | none | Seals the beneficiary at rest; it is dropped when the order ends |
+| `purposes` per corridor | profile | What the customer picks from, in the order listed: Family support first, Other last (D-154). A bank's own list is merged with the shipped one, so it must name every shipped code. A code it leaves out is still offered, after the bank's own and so after Other |
 | `purposeRequired` per corridor | profile | PayNow India asks no purpose; SWIFT asks for one (D-131) |
 
 `tools/gen-dev-creditor-keys.sh` writes dev keys and compose mounts them. Rotation is in the `payments` README, section "Creditor-binding keys".

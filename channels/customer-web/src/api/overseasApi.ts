@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, paymentsApi, toApiError } from './client';
 import type { components as P } from './generated/payments-bff';
+import type { PaymentStatus } from './types';
 
 export type Corridor = P['schemas']['OverseasCorridorList']['data'][number];
 export type CorridorRoute = Corridor['routes'][number];
@@ -11,6 +12,7 @@ export type OverseasCreditorView = P['schemas']['OverseasCreditorView'];
 
 export const overseasKeys = {
   corridors: ['overseas', 'corridors'] as const,
+  payment: (paymentId: string) => ['overseas', 'payment', paymentId] as const,
   tracking: (paymentId: string) => ['overseas', 'tracking', paymentId] as const,
 };
 
@@ -34,9 +36,24 @@ export async function requestFxQuote(body: FxQuoteRequest): Promise<FxQuote> {
   return data;
 }
 
+/** One payment abroad as the bank holds it: who gets it (masked), what they get, and the bank's words when it was refused. */
+export function useOverseasPayment(paymentId: string, enabled = true) {
+  return useQuery<PaymentStatus, ApiError>({
+    queryKey: overseasKeys.payment(paymentId),
+    enabled,
+    retry: false,
+    queryFn: async () => {
+      const { data, error, response } = await paymentsApi.GET('/v1/payments/{paymentId}', { params: { path: { paymentId } } });
+      if (!data) throw toApiError(error, response.status);
+      return data;
+    },
+  });
+}
+
 /** The steps a payment abroad has passed, in the bank's words. */
-export function useTracking(paymentId: string) {
+export function useTracking(paymentId: string, enabled = true) {
   return useQuery<OverseasTracking, ApiError>({
+    enabled,
     queryKey: overseasKeys.tracking(paymentId),
     queryFn: async () => {
       const { data, error, response } = await paymentsApi.GET('/v1/payments/{paymentId}/tracking', { params: { path: { paymentId } } });
