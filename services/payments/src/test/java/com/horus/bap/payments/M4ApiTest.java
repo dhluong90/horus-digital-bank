@@ -824,7 +824,7 @@ class M4ApiTest {
         ended(1, "REJECTED", "PAYMENT_BLOCKED", 10);
         ended(2, "BLOCKED", "SCREENING_HIT", 20);
         ended(3, "FAILED", null, 30);
-        ended(4, "REJECTED", "SCHEDULE_CANCELLED", 40);
+        ended(4, "REJECTED", "CANCELLED_BY_CUSTOMER", 40);
         ended(5, "REJECTED", "DUPLICATE_DECLINED", 50);
         ended(6, "EXPIRED", "STEP_UP_EXPIRED", 60);
         ended(7, "RETURNED", null, 70);
@@ -837,6 +837,27 @@ class M4ApiTest {
         assertThat(answer).doesNotContain("PAYMENT_BLOCKED").doesNotContain("SCREENING").doesNotContain("reason");
         mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1002"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.notSent[*].payment.paymentId").value(org.hamcrest.Matchers.contains(pid(8))));
+    }
+
+    private void endsWithoutARow(String waitingAs, String step, String body, String endsAs) throws Exception {
+        settled();
+        noEntries();
+        jdbc.sql("UPDATE pay_order SET status = ?, settled_at = NULL, hub_reference = NULL WHERE payment_id = ?").param(waitingAs).param(P1).update();
+        call(step, "end-1", body).andExpect(status().isOk()).andExpect(jsonPath("$.status").value(endsAs));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent").isEmpty()).andExpect(jsonPath("$.inProgress").isEmpty());
+    }
+
+    /** #752: the bank did not refuse it, so it must not read "Not sent". A skipped or stopped payment of a plan ends the same way. */
+    @Test
+    void aScheduledPaymentThatTheCustomerCancelledIsNotInTheActivity() throws Exception {
+        endsWithoutARow("SCHEDULED", ":cancel", "{\"partyId\":\"C-1001\"}", "REJECTED");
+    }
+
+    /** #752: left at the code step until its time ran out. The app shows it with the payments to confirm, not a second time here. */
+    @Test
+    void aPaymentNotConfirmedInTimeIsNotInTheActivity() throws Exception {
+        endsWithoutARow("PENDING_AUTH", ":expire", null, "EXPIRED");
     }
 
     @Test
@@ -857,7 +878,8 @@ class M4ApiTest {
             cursor = page.path("hasNext").asBoolean() ? page.path("nextCursor").asString() : null;
         } while (cursor != null && seen.size() < 10);
         assertThat(seen).containsExactly(pid(5), pid(4), pid(3), pid(2), pid(1));
-        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").param("cursor", "n1.broken").with(bffFor("C-1001"))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").param("cursor", "n1.broken").with(bffFor("C-1001")))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
     @Test

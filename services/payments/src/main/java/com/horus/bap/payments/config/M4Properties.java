@@ -153,7 +153,8 @@ public final class M4Properties {
     @ConfigurationProperties("payments.activity")
     public record Activity(@Min(1) @Max(100) @DefaultValue("20") int pageSize, @Min(1) @Max(100) @DefaultValue("50") int maxPageSize,
                            @Min(1) @Max(60) @DefaultValue("12") int lookbackMonths, @Min(0) @Max(20) @DefaultValue("5") int inProgress,
-                           @NotEmpty @DefaultValue({"SCHEDULE_CANCELLED", "DUPLICATE_DECLINED", "DUPLICATE_NOT_CONFIRMED"})
+                           @NotEmpty @DefaultValue({"CANCELLED_BY_CUSTOMER", "SCHEDULE_CANCELLED", "DUPLICATE_DECLINED",
+                               "DUPLICATE_NOT_CONFIRMED"})
                            Set<String> notConfirmedReasons) {
     }
 
