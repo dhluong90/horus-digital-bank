@@ -2389,7 +2389,7 @@ export interface paths {
         put?: never;
         /**
          * Approve what another person prepared
-         * @description A checker who is not the person who prepared (`422 FOUR_EYES_REQUIRED`, enforced in the service and by the table). If the stored hub answer is older than the profile limit (one hour by default), the hub is asked again first; if it no longer supports the action the approval is `409 REPAIR_EVIDENCE_CHANGED` and the checker rejects instead. Applies the action to the order and writes the audit (both people) and the events in one transaction. Nothing is ever resubmitted to the hub. Emits `payments.repair.approved.v1`.
+         * @description A checker who is not the person who prepared (`422 FOUR_EYES_REQUIRED`, enforced in the service and by the table). If the stored hub answer is older than the profile limit (one hour by default), the hub is asked again first; if it no longer supports the action the approval is `409 REPAIR_EVIDENCE_CHANGED` and the checker rejects instead. Applies the action to the order and writes the audit (both people) and the events in one transaction. Nothing is ever resubmitted to the hub. Send `If-Match` with the `version` that was read: when the case changed since, for example because something new was prepared, the answer is `412 VERSION_CONFLICT` and nothing is applied. Emits `payments.repair.approved.v1`.
          */
         post: operations["approveRepairAction"];
         delete?: never;
@@ -2411,7 +2411,7 @@ export interface paths {
         put?: never;
         /**
          * Send a prepared action back
-         * @description A checker. The case returns to the queue unclaimed with the reason kept; after the profile count of rejections (two by default) it is flagged for a supervisor (D-125). A reason is required. Emits `payments.repair.rejected.v1`.
+         * @description A checker. The case returns to the queue unclaimed with the reason kept; after the profile count of rejections (two by default) it is flagged for a supervisor (D-125). A reason is required. Send `If-Match` with the `version` that was read: when the case changed since, for example because something new was prepared, the answer is `412 VERSION_CONFLICT` and nothing is applied. Emits `payments.repair.rejected.v1`.
          */
         post: operations["rejectRepairAction"];
         delete?: never;
@@ -2686,6 +2686,11 @@ export interface components {
             lastRejectedAt?: string;
             flaggedForSupervisor: boolean;
             ageing?: components["schemas"]["Ageing"];
+            /**
+             * Format: int64
+             * @description Changes with every change of the case. Send it as `If-Match` when approving or refusing.
+             */
+            version?: number;
         };
         /** @description How long a case has been open (until it was decided, when it was), when it is due and whether it is late. The queue lists the oldest first; the target of a repair case is set per kind in the bank profile, a money case is due at its `dueAt`. */
         Ageing: {
@@ -4855,6 +4860,8 @@ export interface components {
         KillSwitchChangeId: string;
         /** @description ETag version of the resource being modified (AP-09). */
         IfMatch: string;
+        /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided. */
+        IfMatchRead: string;
         InstructionId: string;
         /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
         IdempotencyKey: string;
@@ -8960,6 +8967,8 @@ export interface operations {
             header: {
                 /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided. */
+                "If-Match"?: components["parameters"]["IfMatchRead"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
             };
@@ -8989,6 +8998,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
             503: components["responses"]["Problem503"];
         };
@@ -8999,6 +9009,8 @@ export interface operations {
             header: {
                 /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description The `version` of the resource the caller read, as an ETag. Without it the present state is decided. */
+                "If-Match"?: components["parameters"]["IfMatchRead"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
             };
@@ -9028,6 +9040,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
             503: components["responses"]["Problem503"];
         };

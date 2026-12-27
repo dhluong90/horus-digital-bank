@@ -108,9 +108,12 @@ const leaseLive = (c) => c.leaseUntil && Date.parse(c.leaseUntil) > Date.now();
 const view = (c) => {
   const { hubChecks, audit, ...rest } = c;
   void hubChecks; void audit;
-  return { ...rest, ageing: { ageSeconds: Math.floor((Date.now() - Date.parse(c.openedAt)) / 1000), dueAt: iso(Date.parse(c.openedAt) + 24 * HOUR), breached: false } };
+  return { version: 0, ...rest, ageing: { ageSeconds: Math.floor((Date.now() - Date.parse(c.openedAt)) / 1000), dueAt: iso(Date.parse(c.openedAt) + 24 * HOUR), breached: false } };
 };
-const logAudit = (c, action, u, role, detail) => c.audit.push({ action, actor: u.sub, actorName: u.name, actorRole: role, ...(detail ? { detail } : {}), at: iso(Date.now()) });
+const logAudit = (c, action, u, role, detail) => {
+  c.version = (c.version ?? 0) + 1;
+  c.audit.push({ action, actor: u.sub, actorName: u.name, actorRole: role, ...(detail ? { detail } : {}), at: iso(Date.now()) });
+};
 const roleOf = (u) => (u.scopes.has(CHECK) ? 'CHECKER' : 'MAKER');
 const need = (res, u, ...scopes) => {
   if (!u) { problem(res, 401, 'UNAUTHENTICATED', 'Sign in again', 'The token is missing or not valid.'); return false; }
@@ -188,6 +191,7 @@ async function api(req, res, url) {
       }
       if (verb === 'approve') {
         if (!need(res, u, CHECK)) return;
+        if (outOfDate(req, c)) return problem(res, 412, 'VERSION_CONFLICT', 'Out of date', 'The case changed after it was read.');
         if (c.status !== 'AWAITING_APPROVAL') return problem(res, 409, 'REPAIR_STATE_CONFLICT', 'Nothing to approve', 'This case is not waiting for approval.');
         if (c.preparedBy === u.sub) return fourEyes(res);
         const outcome = { RESOLVE_SETTLED: 'SETTLED', RESOLVE_FAILED: 'FAILED', RELEASE: 'RELEASED', RAISE_MONEY_CASE: 'MONEY_CASE_RAISED' }[c.preparedAction];
@@ -200,6 +204,8 @@ async function api(req, res, url) {
       if (verb === 'reject') {
         if (!need(res, u, CHECK)) return;
         if (!body.reason) return problem(res, 400, 'VALIDATION_FAILED', 'A reason is required', 'reason must not be empty');
+        if (outOfDate(req, c)) return problem(res, 412, 'VERSION_CONFLICT', 'Out of date', 'The case changed after it was read.');
+        if (c.status !== 'AWAITING_APPROVAL') return problem(res, 409, 'REPAIR_STATE_CONFLICT', 'Nothing to decide', 'This case is not waiting for approval.');
         if (c.preparedBy === u.sub) return fourEyes(res);
         Object.assign(c, { status: 'OPEN', rejectCount: c.rejectCount + 1, lastRejectReason: body.reason, lastRejectedAt: iso(Date.now()) });
         for (const k of ['preparedAction', 'preparedReasonCode', 'preparedBy', 'preparedByName', 'preparedAt', 'claimedBy', 'claimedByName', 'leaseUntil']) delete c[k];
@@ -341,6 +347,12 @@ async function api(req, res, url) {
     return json(res, 200, b, { ETag: `"${b.version}"` });
   }
   return problem(res, 404, 'NOT_FOUND', 'Not found', `${method} ${path} is not part of the stand-in.`);
+}
+
+/** A repair decision names the version that was read; without the header the present case is decided, as `payments` does. */
+function outOfDate(req, c) {
+  const im = req.headers['if-match'];
+  return im !== undefined && im !== `"${c.version ?? 0}"`;
 }
 
 function stopsOf(type) {

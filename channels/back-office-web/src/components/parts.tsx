@@ -89,16 +89,19 @@ export interface FourEyesProps {
   preparedBy?: { name: string; when: string } | undefined;
   /** What the second person's step says: waiting, done or rejected. */
   second: { state: 'wait' | 'done' | 'bad'; title: string; sub: string };
+  /** The request is over, so nobody is needed any more. */
+  ended?: boolean;
   firstTitle?: string;
   firstSub?: string;
 }
 
-export function FourEyes({ preparedBy, second, firstTitle, firstSub }: FourEyesProps) {
+export function FourEyes({ preparedBy, second, ended, firstTitle, firstSub }: FourEyesProps) {
+  const title = t(ended ? 'fe.ended' : 'fe.title');
   return (
-    <section aria-label={t('fe.title')}>
+    <section aria-label={title}>
       <div className="fe-h">
         <Icon name="shield" size="sm" />
-        {t('fe.title')}
+        {title}
       </div>
       <ol className="fe" style={{ listStyle: 'none', marginTop: 12 }}>
         <li className={`s ${preparedBy ? 'done' : 'wait'}`}>

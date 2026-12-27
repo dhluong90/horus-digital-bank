@@ -1,4 +1,4 @@
-import type { BankLimitChange, KillSwitchChange, PaymentBlock, RepairCase } from '../../api/queries';
+import type { BankLimitChange, KillSwitchChange, PaymentBlock, RepairCase, RepairCaseDetail } from '../../api/queries';
 import type { Schemas } from '../../api/client';
 import { formatMoney } from '../../money';
 import { t } from '../../i18n';
@@ -37,7 +37,7 @@ export function repairItem(c: RepairCase): ApprovalItem {
     preparedByName: c.preparedByName,
     preparedAt: c.preparedAt ?? c.openedAt,
     preparerFallback: t('who.maker'),
-    version: undefined,
+    version: c.version,
     repair: c,
   };
 }
@@ -104,7 +104,7 @@ export function blockItem(b: PaymentBlock): ApprovalItem {
 
 /** How a request ended. `by` is missing when the API does not say who, `lapsed` when nobody decided. */
 export interface Outcome {
-  verb: 'approved' | 'rejected' | 'lifted' | 'lapsed';
+  verb: 'approved' | 'rejected' | 'lifted' | 'lapsed' | 'endedByHub';
   by: string | undefined;
   byName: string | undefined;
   at: string | undefined;
@@ -130,11 +130,20 @@ export function blockOutcome(b: PaymentBlock): Outcome | undefined {
   }
 }
 
-/** A repair sent back returns to the queue as OPEN with the reason; an approved one is DONE. */
-export function repairOutcome(c: RepairCase): Outcome | undefined {
+/**
+ * How the proposal `asked` ended, read from the case as it is now. The case can hold a newer proposal already: then this one was sent
+ * back, and the first refusal after it was prepared is its own.
+ */
+export function repairOutcome({ repairCase: c, audit }: Pick<RepairCaseDetail, 'repairCase' | 'audit'>, asked: RepairCase): Outcome | undefined {
+  if (c.preparedAt !== asked.preparedAt || c.status === 'OPEN') {
+    const refused = audit
+      .filter((a) => a.action === 'REJECTED' && Date.parse(a.at) >= Date.parse(asked.preparedAt ?? asked.openedAt))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+    return { verb: 'rejected', by: refused?.actor, byName: refused?.actorName, at: refused?.at, reason: refused?.detail };
+  }
   if (c.status === 'AWAITING_APPROVAL') return undefined;
-  if (c.status === 'DONE') return { verb: 'approved', by: c.decidedBy, byName: c.decidedByName, at: c.decidedAt, reason: undefined };
-  return { verb: 'rejected', by: c.decidedBy, byName: c.decidedByName, at: c.lastRejectedAt, reason: c.lastRejectReason };
+  if (c.outcome === 'SUPERSEDED') return { verb: 'endedByHub', by: undefined, byName: undefined, at: c.decidedAt, reason: undefined };
+  return { verb: 'approved', by: c.decidedBy, byName: c.decidedByName, at: c.decidedAt, reason: undefined };
 }
 
 export function sortOldestFirst(items: readonly ApprovalItem[]): ApprovalItem[] {

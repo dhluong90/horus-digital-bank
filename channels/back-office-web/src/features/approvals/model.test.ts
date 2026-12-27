@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BankLimitChange, KillSwitchChange, PaymentBlock, RepairCase } from '../../api/queries';
+import type { BankLimitChange, KillSwitchChange, PaymentBlock, RepairCase, RepairCaseDetail } from '../../api/queries';
 import { blockDiff, blockItem, blockOutcome, changeOutcome, liftHint, repairOutcome, stopsChanged, stopsInForce, stopsPayments } from './model';
 import { word } from '../../labels';
 
@@ -76,10 +76,11 @@ describe('a request to resume a payment type', () => {
 });
 
 describe('how a request ended', () => {
+  const asked = { status: 'AWAITING_APPROVAL', preparedAt: '2026-12-24T01:00:00Z', rejectCount: 0 } as RepairCase;
   it('says nothing while a request waits', () => {
     expect(changeOutcome({ status: 'PENDING_APPROVAL' } as BankLimitChange)).toBeUndefined();
     expect(blockOutcome(block({}))).toBeUndefined();
-    expect(repairOutcome({ status: 'AWAITING_APPROVAL' } as RepairCase)).toBeUndefined();
+    expect(repairOutcome({ repairCase: asked, audit: [] }, asked)).toBeUndefined();
   });
 
   it('names who decided a limit or a switch, when and why', () => {
@@ -95,7 +96,15 @@ describe('how a request ended', () => {
   });
 
   it('reads a repair back in the queue as sent back', () => {
-    expect(repairOutcome({ status: 'OPEN', lastRejectReason: 'Check again' } as RepairCase)).toMatchObject({ verb: 'rejected', reason: 'Check again' });
-    expect(repairOutcome({ status: 'DONE', decidedByName: 'Daniel Koh' } as RepairCase)).toMatchObject({ verb: 'approved', byName: 'Daniel Koh' });
+    const refused = { action: 'REJECTED', actor: 'usr_b', actorName: 'Daniel Koh', at: '2026-12-24T02:00:00Z', detail: 'Check again' } as RepairCaseDetail['audit'][number];
+    const now = (c: Partial<RepairCase>, audit: RepairCaseDetail['audit'] = []) => ({ repairCase: { ...asked, ...c }, audit });
+    expect(repairOutcome(now({ status: 'OPEN', preparedAt: undefined as never }, [refused]), asked)).toMatchObject({ verb: 'rejected', byName: 'Daniel Koh', reason: 'Check again' });
+    expect(repairOutcome(now({ status: 'DONE', decidedByName: 'Daniel Koh' }), asked)).toMatchObject({ verb: 'approved', byName: 'Daniel Koh' });
+    expect(repairOutcome(now({ status: 'DONE', outcome: 'SUPERSEDED' }), asked)).toMatchObject({ verb: 'endedByHub', by: undefined });
+
+    // A newer proposal was approved, or sent back too: the earlier one keeps its own refusal, whatever the order of the entries.
+    const later = { ...refused, actorName: 'Omar Lee', at: '2026-12-24T04:00:00Z', detail: 'Second reason' };
+    expect(repairOutcome(now({ status: 'DONE', preparedAt: '2026-12-24T03:00:00Z', decidedByName: 'Omar Lee' }, [refused]), asked)).toMatchObject({ verb: 'rejected', byName: 'Daniel Koh' });
+    expect(repairOutcome(now({ status: 'OPEN' }, [later, refused]), asked)).toMatchObject({ verb: 'rejected', byName: 'Daniel Koh', reason: 'Check again' });
   });
 });

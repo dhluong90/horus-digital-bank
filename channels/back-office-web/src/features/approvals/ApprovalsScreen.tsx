@@ -13,7 +13,7 @@ import { navigate } from '../../router';
 import { formatWhen } from '../../time';
 import { useControlNow, useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, usePaymentBlocks, useRepairAction, useRepairCase } from '../../api/queries';
 import { blockDiff, blockOutcome, changeOutcome, killSwitchDiff, liftHint, limitDiff, repairDiff, repairOutcome, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind, type Outcome } from './model';
-import { useApprovalItems } from './useApprovalItems';
+import { useApprovalItems, useNamedRequest } from './useApprovalItems';
 import { hubSentence } from '../repair/words';
 import { formatMoney } from '../../money';
 
@@ -29,6 +29,7 @@ const ENDED: Record<Outcome['verb'], { state: 'done' | 'bad'; title: MessageKey 
   rejected: { state: 'bad', title: 'fe.rejectedBy' },
   lifted: { state: 'bad', title: 'fe.liftedBy' },
   lapsed: { state: 'bad', title: 'fe.lapsed' },
+  endedByHub: { state: 'done', title: 'fe.endedByHub' },
 };
 
 interface Decided {
@@ -48,11 +49,22 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
   const [decided, setDecided] = useState<Decided | null>(null);
   // The request on the screen stays there until the person chooses another, also when it leaves the list because someone else decided it.
   const [open, setOpen] = useState<ApprovalItem | null>(null);
-  const wanted = kind && id ? `${kind}:${id}` : open?.key;
+  const named = kind !== undefined && id !== undefined;
+  const wanted = named ? `${kind}:${id}` : open?.key;
   const listed = items.find((i) => i.key === wanted);
-  // A repair that was sent back and prepared again has the same key and a new time: that is a new request.
-  const showDecided = decided !== null && decided.key === wanted && (listed === undefined || listed.preparedAt === decided.preparedAt);
-  const selected = showDecided ? undefined : (listed ?? (open?.key === wanted ? open : undefined) ?? items[0]);
+  const showDecided = decided !== null && decided.key === wanted;
+  const held = !showDecided && open?.key === wanted ? open : undefined;
+  // A repair that was sent back and prepared again has the same key and a new time: that is a new request, and it opens on a click only.
+  const before = showDecided ? decided.preparedAt : held?.preparedAt;
+  const newer = listed && before !== undefined && listed.preparedAt !== before ? listed : undefined;
+  const shown = newer ? held : (listed ?? held);
+  const show = (i: ApprovalItem) => {
+    setDecided(null);
+    setOpen(i);
+  };
+  const byId = useNamedRequest(kind, id, named && !loading && !shown && !showDecided && opensArea(me, 'approvals'));
+  // The first request opens by itself only when the address names none, and once every list is here so that it cannot change.
+  const selected = showDecided ? undefined : (shown ?? (named ? byId.item : loading ? undefined : items[0]));
   if (selected && (selected.key !== open?.key || selected.version !== open.version)) setOpen(selected);
   const canDecide = me.scopes.has(SCOPE.check);
   const mine = (i: ApprovalItem) => i.preparedBy !== '' && i.preparedBy === me.subject;
@@ -70,7 +82,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
   }
 
   const row = (i: ApprovalItem) => (
-    <Link key={i.key} to={`/approvals/${i.kind}/${encodeURIComponent(i.id)}`} className={`row${selected?.key === i.key ? ' on' : ''}`} data-testid="approval-row">
+    <Link key={i.key} to={`/approvals/${i.kind}/${encodeURIComponent(i.id)}`} className={`row${selected?.key === i.key && !newer ? ' on' : ''}`} data-testid="approval-row" onFollow={() => show(i)}>
       <b>{i.title}</b>
       <span />
       <span className="sub">
@@ -116,9 +128,11 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
         </div>
         <div className="card pad">
           <FourEyes
+            ended
             preparedBy={{ name: decided.preparer, when: formatWhen(decided.preparedAt) }}
             second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : lifted ? 'fe.liftedBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
           />
+          {newer ? <Newer onOpen={() => show(newer)} /> : null}
           <p style={{ marginTop: 16 }}>
             <button type="button" className="btn secondary" onClick={() => { setDecided(null); setOpen(null); navigate('/approvals'); }}>
               {t('approvals.back')}
@@ -129,21 +143,53 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
     );
   }
 
+  if (!selected && named && !loading && !byId.loading) {
+    const back = byId.sentBack;
+    return (
+      <Panes area="approvals" list={list} side={<div />}>
+        {back ? (
+          <>
+            <div className="mh">
+              <h1>{t('approvals.repairOf', { ref: back.paymentId })}</h1>
+              <p>{t('approvals.sentBackToQueue')}</p>
+            </div>
+            <div className="card pad">
+              <Kv k={t('approvals.decisionReason')}>
+                {back.lastRejectReason ?? '—'}
+                {back.lastRejectedAt ? <small>{formatWhen(back.lastRejectedAt)}</small> : null}
+              </Kv>
+            </div>
+          </>
+        ) : byId.error ? (
+          <div data-testid="named-unread">
+            <LoadError error={byId.error} />
+          </div>
+        ) : (
+          <div className="mh">
+            <h1>{t('approvals.notFound')}</h1>
+            <p>{t('approvals.notFoundText')}</p>
+          </div>
+        )}
+      </Panes>
+    );
+  }
+
   if (!selected) {
     return (
       <Panes area="approvals" list={list} side={<div />}>
-        {loading ? <Skeleton /> : error ? null : <Empty title={t('approvals.emptyTitle')} text={t('approvals.emptyText')} />}
+        {loading || named ? <Skeleton /> : error ? null : <Empty title={t('approvals.emptyTitle')} text={t('approvals.emptyText')} />}
       </Panes>
     );
   }
 
   return (
     <Detail
-      key={selected.key}
+      key={`${selected.key}@${selected.preparedAt}`}
       item={selected}
       own={mine(selected)}
       canDecide={canDecide}
-      settled={!loading && !items.some((i) => i.key === selected.key)}
+      unlisted={!loading && !listed}
+      onOpenNewer={newer ? () => show(newer) : undefined}
       list={list}
       onDecided={(verb) => {
         const change = verb === 'approve' ? selected.killSwitch : undefined;
@@ -159,19 +205,33 @@ interface DetailProps {
   own: boolean;
   /** The person is a checker. The API asks for the role on every decision. */
   canDecide: boolean;
-  /** The request no longer waits: someone decided it while it was open here. */
-  settled: boolean;
+  /** The request is not in the lists of what waits. */
+  unlisted: boolean;
+  /** Opens the request that was prepared after this one ended, when there is one. */
+  onOpenNewer: (() => void) | undefined;
   list: React.ReactNode;
   onDecided: (verb: 'approve' | 'reject') => void;
 }
 
-function Detail({ item, own, canDecide, settled, list, onDecided }: DetailProps) {
+/** The same repair was prepared again. It is another request, so the person chooses to open it. */
+function Newer({ onOpen }: { onOpen: () => void }) {
+  return (
+    <div data-testid="newer" role="status" style={{ display: 'grid', gap: 12, marginTop: 16 }}>
+      <p>{t('approvals.newer')}</p>
+      <button type="button" className="btn secondary" onClick={onOpen}>
+        {t('approvals.openNewer')}
+      </button>
+    </div>
+  );
+}
+
+function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }: DetailProps) {
   const me = useSession();
   const caps = useLimitCaps(item.kind === 'limit');
   const switches = useKillSwitches(item.kind === 'killSwitch');
   const repair = useRepairCase(item.kind === 'repair' ? item.id : undefined);
   const blocks = usePaymentBlocks(item.kind === 'block');
-  const now = useControlNow(item.kind === 'repair' ? 'limit' : item.kind, item.id, settled && item.kind !== 'repair');
+  const now = useControlNow(item.kind === 'repair' ? 'limit' : item.kind, item.id, unlisted && item.kind !== 'repair');
   const control = useDecideControl();
   const repairAction = useRepairAction();
   const intent = useIntentKey();
@@ -202,16 +262,21 @@ function Detail({ item, own, canDecide, settled, list, onDecided }: DetailProps)
 
   const conflict = error instanceof ApiError && (error.status === 409 || error.status === 412);
   const change = now.limit ?? now.killSwitch;
+  // Read by id, a request can still wait although the lists do not have it yet: then it is open for a decision.
+  const caseNow = repair.data?.repairCase;
+  const waits =
+    item.kind === 'repair' ? caseNow?.status === 'AWAITING_APPROVAL' && caseNow.preparedAt === item.preparedAt : (now.block ?? change)?.status === 'PENDING_APPROVAL';
+  const settled = onOpenNewer !== undefined || (unlisted && (conflict || !waits));
   const outcome = !settled
     ? undefined
     : item.kind === 'repair'
-      ? repair.data && repairOutcome(repair.data.repairCase)
+      ? repair.data && item.repair && repairOutcome(repair.data, item.repair)
       : now.block
         ? blockOutcome(now.block)
         : change && changeOutcome(change);
   const mayDecide = canDecide && !own;
   const second: React.ComponentProps<typeof FourEyes>['second'] = outcome
-    ? { state: ENDED[outcome.verb].state, title: t(ENDED[outcome.verb].title, { name: personName(outcome.by, outcome.byName, me) }), sub: outcome.at ? formatWhen(outcome.at) : '' }
+    ? { state: ENDED[outcome.verb].state, title: t(ENDED[outcome.verb].title, { name: outcome.by ? personName(outcome.by, outcome.byName, me) : t('who.colleague') }), sub: outcome.at ? formatWhen(outcome.at) : '' }
     : settled
       ? { state: 'wait', title: t('fe.noLongerWaiting'), sub: '' }
       : own
@@ -232,7 +297,7 @@ function Detail({ item, own, canDecide, settled, list, onDecided }: DetailProps)
     };
     if (item.kind === 'repair') {
       repairAction.mutate(
-        { verb, caseId: item.id, key: intent.key(), ...(verb === 'reject' ? { reason: reason.trim() } : {}) },
+        { verb, caseId: item.id, version: item.version, key: intent.key(), ...(verb === 'reject' ? { reason: reason.trim() } : {}) },
         { onSuccess: done },
       );
     } else {
@@ -255,7 +320,7 @@ function Detail({ item, own, canDecide, settled, list, onDecided }: DetailProps)
           </div>
         </div>
       ) : null}
-      <FourEyes preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }} second={second} />
+      <FourEyes preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }} second={second} ended={settled} />
       {outcome?.reason ? <Kv k={t('approvals.decisionReason')}>{outcome.reason}</Kv> : null}
       {item.kind === 'repair' && hub ? (
         <div className="note" data-testid="hub-evidence">
@@ -280,29 +345,31 @@ function Detail({ item, own, canDecide, settled, list, onDecided }: DetailProps)
           </button>
         </div>
       ) : null}
-      {mayDecide && rejecting ? (
+      {settled && rejecting && reason.trim() !== '' && outcome?.by !== me.subject ? (
+        <div data-testid="unsent-reason" style={{ whiteSpace: 'pre-wrap' }}>
+          <Kv k={t('approvals.unsentReason')}>{reason.trim()}</Kv>
+        </div>
+      ) : null}
+      {onOpenNewer ? <Newer onOpen={onOpenNewer} /> : null}
+      {mayDecide && !settled && rejecting ? (
         <form
           style={{ display: 'grid', gap: 12 }}
           onSubmit={(e) => {
             e.preventDefault();
-            if (!settled) decide('reject');
+            decide('reject');
           }}
         >
           <div className="field">
             <label htmlFor="reject-reason">{t(item.block ? 'approvals.liftReason' : 'approvals.rejectReason')}</label>
-            <textarea id="reject-reason" className="input" value={reason} maxLength={200} readOnly={settled} onChange={(e) => setReason(e.target.value)} />
-            {settled ? null : <span className="hint">{item.block ? liftHint(item.block, blocks.data?.data ?? [], new Date()) : t('approvals.rejectHint')}</span>}
+            <textarea id="reject-reason" className="input" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
+            <span className="hint">{item.block ? liftHint(item.block, blocks.data?.data ?? [], new Date()) : t('approvals.rejectHint')}</span>
           </div>
-          {settled ? null : (
-            <>
-              <button type="submit" className="btn reject block" disabled={pending || reason.trim().length === 0} data-testid="reject-send">
-                {t(item.block ? 'action.lift' : 'action.sendBack')}
-              </button>
-              <button type="button" className="btn ghost" onClick={() => setRejecting(false)}>
-                {t('action.cancel')}
-              </button>
-            </>
-          )}
+          <button type="submit" className="btn reject block" disabled={pending || reason.trim().length === 0} data-testid="reject-send">
+            {t(item.block ? 'action.lift' : 'action.sendBack')}
+          </button>
+          <button type="button" className="btn ghost" onClick={() => setRejecting(false)}>
+            {t('action.cancel')}
+          </button>
         </form>
       ) : null}
       <ProblemNote error={settled && conflict ? null : error} testId="decision-problem" />

@@ -46,6 +46,8 @@ interface RepairVars {
   verb: RepairVerb;
   caseId: string;
   key: string;
+  /** The version of the case that was read. A decision counts for that one only. */
+  version?: number | undefined;
   prepare?: PrepareRepair;
   note?: string;
   reason?: string;
@@ -54,6 +56,7 @@ interface RepairVars {
 function runRepair(v: RepairVars): Promise<unknown> {
   const path = { caseId: v.caseId };
   const h = { 'Idempotency-Key': v.key };
+  const read = { ...h, ...(v.version === undefined ? {} : { 'If-Match': `"${v.version}"` }) };
   switch (v.verb) {
     case 'claim':
       return call(api().POST('/api/v1/repair-cases/{caseId}:claim', { params: { path, header: h } }));
@@ -64,9 +67,9 @@ function runRepair(v: RepairVars): Promise<unknown> {
     case 'prepare':
       return call(api().POST('/api/v1/repair-cases/{caseId}:prepare', { params: { path, header: h }, body: v.prepare as PrepareRepair }));
     case 'approve':
-      return call(api().POST('/api/v1/repair-cases/{caseId}:approve', { params: { path, header: h }, body: v.note ? { note: v.note } : {} }));
+      return call(api().POST('/api/v1/repair-cases/{caseId}:approve', { params: { path, header: read }, body: v.note ? { note: v.note } : {} }));
     case 'reject':
-      return call(api().POST('/api/v1/repair-cases/{caseId}:reject', { params: { path, header: h }, body: { reason: v.reason ?? '' } }));
+      return call(api().POST('/api/v1/repair-cases/{caseId}:reject', { params: { path, header: read }, body: { reason: v.reason ?? '' } }));
   }
 }
 
@@ -125,7 +128,8 @@ export function useControlNow(kind: ControlKind, id: string, enabled: boolean) {
     enabled: enabled && kind === 'block',
     queryFn: () => call(api().GET('/api/v1/payment-blocks/{blockId}', { params: { path: { blockId: id } } })),
   });
-  return { limit: limit.data, killSwitch: killSwitch.data, block: block.data };
+  const read = { limit, killSwitch, block }[kind];
+  return { limit: limit.data, killSwitch: killSwitch.data, block: block.data, loading: read.isLoading, error: read.error };
 }
 
 export function useProposeLimit() {
