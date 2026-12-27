@@ -27,7 +27,6 @@ import com.horus.bap.payments.domain.model.ControlEvaluation;
 import com.horus.bap.payments.domain.model.CustomerLookup;
 import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -52,7 +51,7 @@ import org.springframework.web.bind.annotation.RestController;
 class ControlController {
 
     private static final long DEFAULT_LAPSE_SECONDS = 86_400L;
-    private static final long MAX_LAPSE_SECONDS = 2_592_000L;
+    private static final long MAX_LAPSE_SECONDS = PaymentBlock.MAX_LAPSE.toSeconds();
     /** The limits of the contract: {@code reason} of a block and of a lift, and {@code CustomerNumber}. */
     private static final int MAX_REASON = 200;
     private static final Pattern CUSTOMER_NUMBER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
@@ -67,15 +66,12 @@ class ControlController {
     private final BlockCustomerUseCase blockCustomers;
     private final IdempotentExecutor idempotent;
     private final TransactionTemplate tx;
-    private final Clock clock;
 
-    ControlController(ControlUseCase controls, BlockCustomerUseCase blockCustomers, IdempotentExecutor idempotent, TransactionTemplate tx,
-                      Clock clock) {
+    ControlController(ControlUseCase controls, BlockCustomerUseCase blockCustomers, IdempotentExecutor idempotent, TransactionTemplate tx) {
         this.controls = controls;
         this.blockCustomers = blockCustomers;
         this.idempotent = idempotent;
         this.tx = tx;
-        this.clock = clock;
     }
 
     @GetMapping("/payment-controls/{partyId}")
@@ -168,7 +164,7 @@ class ControlController {
                     throw ProblemException.unprocessable("CUSTOMER_NOT_FOUND", "Unknown customer", NO_CUSTOMER);
                 }
                 return dto(controls.blockCustomer(new CreateBlock(caller.tenantId(), partyId, body.paymentType(), reason,
-                    clock.instant().plusSeconds(lapse), actor, Correlation.current(), operatorName(), customer.nameMasked())));
+                    null, actor, Correlation.current(), operatorName(), customer.nameMasked(), lapse)));
             });
         return answer(res);
     }
@@ -186,8 +182,7 @@ class ControlController {
         String request = blockRequest("createBlock", body.partyId(), body.paymentType(), body.lapseAfterSeconds(), body.expiresAt(), reason);
         Result<BlockDto> res = idempotent.execute(caller.tenantId(), "createBlock", key, request, 201, BlockDto.class,
             () -> dto(controls.createBlock(new CreateBlock(caller.tenantId(), body.partyId(), body.paymentType(), reason,
-                body.expiresAt() != null ? body.expiresAt() : clock.instant().plusSeconds(lapse), actor, Correlation.current(),
-                operatorName(), null))));
+                body.expiresAt(), actor, Correlation.current(), operatorName(), null, lapse))));
         return answer(res);
     }
 

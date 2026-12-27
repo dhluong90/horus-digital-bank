@@ -314,4 +314,40 @@ class BlockCustomerApiTest {
         assertThat(jdbc.sql("SELECT DISTINCT tenant_id FROM pay_customer_lookup_audit ORDER BY 1").query(String.class).list())
             .containsExactly("bank-a", "bank-b");
     }
+
+    /** One limit for both ways to give the end time, on both routes: later than now and at most 30 days away. */
+    @Test
+    void theEndTimeOfABlockIsLaterThanNowAndAtMostThirtyDaysAway() throws Exception {
+        java.time.Instant now = jdbc.sql("SELECT clock_timestamp()").query(java.sql.Timestamp.class).single().toInstant();
+        long limit = java.time.Duration.ofDays(30).toSeconds();
+        List<String> refused = List.of("\"lapseAfterSeconds\":0", "\"lapseAfterSeconds\":-1", "\"lapseAfterSeconds\":" + (limit + 1),
+            "\"expiresAt\":\"" + now.minusSeconds(1) + "\"", "\"expiresAt\":\"" + now.plusSeconds(limit + 600) + "\"",
+            "\"expiresAt\":\"2099-01-01T00:00:00Z\"");
+        int n = 0;
+        for (String end : refused) {
+            // A value outside the contract's own bounds is sent on purpose, so the contract check of the request is left out.
+            for (String partyId : List.of("", "\"partyId\":\"C-1001\",")) {
+                mvc.perform(post(BLOCKS).with(AISHA).header("Idempotency-Key", "old-" + n++).contentType(MediaType.APPLICATION_JSON)
+                    .content("{" + partyId + "\"reason\":\"Scam alert\"," + end + "}")).andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+            }
+            if (end.contains("lapse")) {
+                mvc.perform(post(BLOCKS + "/customers/C-1001:block").with(AISHA).header("Idempotency-Key", "new-" + n++)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Scam alert\"," + end + "}"))
+                    .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+            }
+        }
+        assertThat(rows("pay_payment_block")).isZero();
+
+        // The longest time is allowed both ways, and the customer route has no end time to send: it takes its 24 hours.
+        old("ok-1", "{\"partyId\":\"C-1002\",\"reason\":\"Scam alert\",\"lapseAfterSeconds\":" + limit + "}").andExpect(status().isCreated());
+        old("ok-2", "{\"partyId\":\"C-1002\",\"reason\":\"Scam alert\",\"expiresAt\":\"" + now.plusSeconds(limit) + "\"}")
+            .andExpect(status().isCreated());
+        block(AISHA, "C-1001", "ok-3", "{\"paymentType\":\"SG_P2P\",\"reason\":\"Scam alert\",\"lapseAfterSeconds\":" + limit + "}")
+            .andExpect(status().isCreated());
+        mvc.perform(post(BLOCKS + "/customers/C-1001:block").with(AISHA).header("Idempotency-Key", "ok-4").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"paymentType\":\"SG_FAST_ACCOUNT\",\"reason\":\"Scam alert\",\"expiresAt\":\"2099-01-01T00:00:00Z\"}"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_payment_block WHERE expires_at > created_at + interval '30 days'").query(Integer.class)
+            .single()).isZero();
+    }
 }

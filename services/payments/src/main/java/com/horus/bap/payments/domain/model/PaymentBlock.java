@@ -1,5 +1,6 @@
 package com.horus.bap.payments.domain.model;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -25,6 +26,9 @@ public record PaymentBlock(
     long version,
     BlockNames names
 ) {
+
+    /** The longest a block runs without approval, however its end time is given. The contract states it as {@code lapseAfterSeconds}. */
+    public static final Duration MAX_LAPSE = Duration.ofDays(30);
 
     public PaymentBlock {
         if (tenantId == null || tenantId.isBlank()) {
@@ -55,8 +59,8 @@ public record PaymentBlock(
         Instant now,
         Instant expiresAt
     ) {
-        if (!expiresAt.isAfter(now)) {
-            throw new IllegalArgumentException("expiresAt must be after creation time");
+        if (!expiresAt.isAfter(now) || expiresAt.isAfter(now.plus(MAX_LAPSE))) {
+            throw new IllegalArgumentException("a block must end later than now and within " + MAX_LAPSE.toDays() + " days");
         }
         return new PaymentBlock(
             tenantId,

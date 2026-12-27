@@ -106,10 +106,11 @@ public class ControlService implements ControlUseCase {
         if (!everyType) {
             types.requireSent(c.paymentType());
         }
-        Instant now = clock.instant();
+        Instant now = store.now();
+        Instant expiresAt = c.expiresAt() != null ? c.expiresAt() : now.plusSeconds(c.lapseAfterSeconds());
         String blockId = "blk_" + ids.get();
         PaymentBlock block = PaymentBlock.create(
-            c.tenantId(), blockId, c.partyId(), everyType ? null : types.canonical(c.paymentType()), c.reason(), c.actor(), now, c.expiresAt())
+            c.tenantId(), blockId, c.partyId(), everyType ? null : types.canonical(c.paymentType()), c.reason(), c.actor(), now, expiresAt)
             .withNames(new BlockNames(c.partyNameMasked(), c.actorName(), null, null));
         store.insertBlock(block);
         audit(c.tenantId(), ControlKind.OPERATOR_BLOCK, blockId, block.partyId(), "BLOCK_CREATED", c.actor(), c.reason(), now);

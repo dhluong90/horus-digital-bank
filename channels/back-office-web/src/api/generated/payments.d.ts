@@ -3356,7 +3356,10 @@ export interface components {
             reason: string;
             /** Format: int64 */
             lapseAfterSeconds?: number;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description The end time, instead of `lapseAfterSeconds`. Later than now and at most 30 days away, the same limit as `lapseAfterSeconds`; else `422 VALIDATION_FAILED`.
+             */
             expiresAt?: string;
         };
         /** @description The customer with this number, for an operator to check before asking for a block. */

@@ -58,6 +58,16 @@ class ControlServiceTest {
 
     private static final class InMemoryControlStore implements ControlStore {
         private final Map<String, PaymentControl> controls = new HashMap<>();
+        private final Clock databaseClock;
+
+        InMemoryControlStore(Clock databaseClock) {
+            this.databaseClock = databaseClock;
+        }
+
+        @Override
+        public Instant now() {
+            return databaseClock.instant();
+        }
         private final Map<String, PaymentBlock> blocks = new HashMap<>();
         private final List<ControlAuditEntry> audits = new ArrayList<>();
 
@@ -172,7 +182,7 @@ class ControlServiceTest {
     @Test
     void unapprovedBlockRefusesTargetTypeUntilLapseThenRestoresAccess() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-29T01:00:00Z"));
-        InMemoryControlStore store = new InMemoryControlStore();
+        InMemoryControlStore store = new InMemoryControlStore(clock);
         RecordingEvents events = new RecordingEvents();
         AtomicInteger seq = new AtomicInteger();
         ControlService service = new ControlService(store, events, clock, () -> String.format("%026d", seq.incrementAndGet()),
@@ -202,7 +212,7 @@ class ControlServiceTest {
     @Test
     void killSwitchRefusesAllPaymentTypesAndEnforcesFourEyesOnBlockApproval() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-29T01:00:00Z"));
-        InMemoryControlStore store = new InMemoryControlStore();
+        InMemoryControlStore store = new InMemoryControlStore(clock);
         RecordingEvents events = new RecordingEvents();
         AtomicInteger seq = new AtomicInteger();
         ControlService service = new ControlService(store, events, clock, () -> String.format("%026d", seq.incrementAndGet()),
@@ -223,5 +233,21 @@ class ControlServiceTest {
         ControlEvaluation stillBlocked = service.evaluate("bank-a", "C-1002", "SG_FAST", "corr-5");
         assertThat(stillBlocked.allowed()).isFalse();
         assertThat(stillBlocked.reasonCode()).isEqualTo("PAYMENT_BLOCKED");
+    }
+
+    @Test
+    void theEndOfABlockIsCountedByTheDatabaseClock() {
+        Instant database = Instant.parse("2026-11-29T01:00:00Z");
+        // This replica runs an hour ahead; the block does not.
+        ControlService service = new ControlService(new InMemoryControlStore(new MutableClock(database)), new RecordingEvents(),
+            new MutableClock(database.plusSeconds(3600)), () -> "1", new SwitchTypes(Set.of("SG_P2P"), Map.of(), Set.of()));
+
+        assertThat(service.createBlock(new CreateBlock("bank-a", "C-1001", null, "Lost phone", null, "op-maker", "c-1", null, null, 600L))
+            .expiresAt()).isEqualTo(database.plusSeconds(600));
+        assertThat(service.createBlock(new CreateBlock("bank-a", "C-1001", null, "Lost phone", database.plusSeconds(600), "op-maker", "c-2"))
+            .createdAt()).isEqualTo(database);
+        Instant late = database.plus(PaymentBlock.MAX_LAPSE).plusSeconds(1);
+        assertThatThrownBy(() -> service.createBlock(new CreateBlock("bank-a", "C-1001", null, "Lost phone", late, "op-maker", "c-3")))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 }

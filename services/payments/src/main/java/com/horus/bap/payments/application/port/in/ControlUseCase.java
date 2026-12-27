@@ -30,11 +30,12 @@ public interface ControlUseCase {
         String actor,
         String correlationId,
         String actorName,
-        String partyNameMasked
+        String partyNameMasked,
+        Long lapseAfterSeconds
     ) {
         public CreateBlock(String tenantId, String partyId, String paymentType, String reason, Instant expiresAt, String actor,
                            String correlationId) {
-            this(tenantId, partyId, paymentType, reason, expiresAt, actor, correlationId, null, null);
+            this(tenantId, partyId, paymentType, reason, expiresAt, actor, correlationId, null, null, null);
         }
     }
 
@@ -65,7 +66,10 @@ public interface ControlUseCase {
 
     PaymentControl setKillSwitch(SetKillSwitch command);
 
-    /** A block with no {@code partyId} is for every customer. */
+    /**
+     * A block with no {@code partyId} is for every customer. It ends at {@code expiresAt} or, without one, {@code lapseAfterSeconds} from
+     * now; either way later than now and at most {@code PaymentBlock.MAX_LAPSE} away, by the database clock.
+     */
     PaymentBlock createBlock(CreateBlock command);
 
     /**
