@@ -70,6 +70,7 @@ export function ProxyEntry(props: { title: string; methods: readonly ProxyMethod
             value={mobile ? group(draft.text) : draft.text}
             aria-describedby="proxy-hint"
             aria-invalid={tooShort ? true : undefined}
+            onFocus={() => setLeft(false)}
             onBlur={() => setLeft(true)}
             onChange={(e) => props.onDraft({ ...draft, text: mobile ? e.target.value.replace(/\D/g, '').slice(0, 8) : e.target.value.toUpperCase().replace(/\s/g, '') })}
           />

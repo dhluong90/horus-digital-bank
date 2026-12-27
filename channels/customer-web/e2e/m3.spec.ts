@@ -283,6 +283,7 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await expect(page.getByText('S$250.00').first()).toBeVisible();
   // The change says so, calmly, and a screen reader hears it.
   await expect(page.getByRole('status').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
+  await expect(page.locator('.sline').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
   // Raising it again asks for step-up.
   await page.getByRole('button', { name: 'Change the most each time' }).click();
   await retype(page, '300');

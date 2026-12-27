@@ -192,6 +192,7 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
             value={text}
             aria-invalid={tooShort ? true : undefined}
             aria-describedby={tooShort ? 'rg-value-bad' : undefined}
+            onFocus={() => setLeft(false)}
             onBlur={() => setLeft(true)}
             onChange={(e) => setText(kind === 'MOBILE' ? e.target.value.replace(/\D/g, '') : e.target.value.toUpperCase().replace(/\s/g, ''))}
           />
