@@ -10,7 +10,7 @@ import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** {@code pay_match_schedule} and {@code pay_match_timer} (V60). A claim takes the row with a lease inside one statement. */
-public class JdbcMatchScheduleStore implements MatchScheduleStore, MatchScheduleStore.Tenants {
+public class JdbcMatchScheduleStore implements MatchScheduleStore {
 
     private final JdbcClient jdbc;
 
@@ -91,11 +91,5 @@ public class JdbcMatchScheduleStore implements MatchScheduleStore, MatchSchedule
                 .param("t", tenantId).param("l", limit)
                 .query((rs, i) -> new Missed(rs.getString(1), rs.getObject(2, LocalDate.class), rs.getTimestamp(3).toInstant(), rs.getInt(4),
                         rs.getString(5), rs.getTimestamp(6).toInstant())).list();
-    }
-
-    /** The tenants that have orders: the same source the other background jobs read their tenant from, the stored rows. */
-    @Override
-    public List<String> tenants() {
-        return jdbc.sql("SELECT DISTINCT tenant_id FROM pay_order ORDER BY tenant_id").query(String.class).list();
     }
 }

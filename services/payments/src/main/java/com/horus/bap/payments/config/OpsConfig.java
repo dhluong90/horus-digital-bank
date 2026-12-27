@@ -119,7 +119,7 @@ class OpsConfig {
     @Bean
     @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(com.horus.bap.payments.application.port.out.MatchScheduleStore.Tenants.class)
     com.horus.bap.payments.application.port.out.MatchScheduleStore.Tenants matchTenants(JdbcClient jdbc) {
-        return new com.horus.bap.payments.adapter.out.persistence.JdbcMatchScheduleStore(jdbc);
+        return new com.horus.bap.payments.adapter.out.persistence.JdbcMatchTenants(jdbc);
     }
 
     @Bean
