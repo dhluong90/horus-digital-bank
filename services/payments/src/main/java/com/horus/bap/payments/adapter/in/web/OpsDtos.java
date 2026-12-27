@@ -35,14 +35,14 @@ final class OpsDtos {
                    Instant openedAt, String claimedBy, String claimedByName, Instant leaseUntil, String preparedAction, String preparedBy,
                    String preparedByName, Instant preparedAt, String preparedReasonCode, String preparedNote, String preparedCheckId,
                    String decidedBy, String decidedByName, Instant decidedAt, String outcome, int rejectCount, String lastRejectReason,
-                   Instant lastRejectedAt, boolean flaggedForSupervisor, Ageing ageing) {
+                   Instant lastRejectedAt, boolean flaggedForSupervisor, Ageing ageing, Long version) {
         static CaseDto of(RepairCase c, OpsSla sla) {
             return new CaseDto(c.caseId(), c.paymentId(), c.kind(), c.reasonCode(), c.reasonText(), c.status().name(),
                     new Money(c.currency(), c.amountMinor()), c.openedAt(), c.claimedBy(), c.claimedByName(), c.leaseUntil(),
                     c.preparedAction() == null ? null : c.preparedAction().name(), c.preparedBy(), c.preparedByName(), c.preparedAt(),
                     c.preparedReasonCode(), c.preparedNote(), c.preparedCheckId(), c.decidedBy(), c.decidedByName(), c.decidedAt(),
                     c.outcome() == null ? null : c.outcome().name(), c.rejectCount(), c.lastRejectReason(), c.lastRejectedAt(),
-                    c.flaggedForSupervisor(), Ageing.of(sla.repair(c)));
+                    c.flaggedForSupervisor(), Ageing.of(sla.repair(c)), c.version());
         }
     }
 

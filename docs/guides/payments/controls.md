@@ -73,6 +73,13 @@ An operator block (`POST /api/v1/payment-blocks`) does the same for one customer
 
 **Operators cannot stop a scheduled payment yet.** Only the customer can, by cancelling it in the app before its day; the back office has no screen for it. A payment held for a call-back or a review is sent only when it is released, so do not release it. Whether a stop should also hold scheduled payments is an open question ([#653](https://github.com/dhluong90/horus-digital-bank/issues/653)).
 
+**Before you update to the release with #669.** From then on only a checker approves or refuses a bank cap or a payment type switch:
+
+1. **Give the checker role to the people who approve.** The role name is `payments.ops.roles.checker`, shipped as `payments-ops-checker`. An operator without it gets `403`.
+2. **Have two checkers if a checker also asks for changes.** Nobody decides their own request.
+3. **Requests that still wait stay valid.** A checker decides them.
+4. **Change scripts that approve with a maker's token.** They need the token of a checker.
+
 **More than one stop.** A type can be stopped for two reasons at once, for example a fraud case and a maintenance window. `stops` on `GET /api/v1/kill-switches` lists each with its reason and approver, and the approval screen shows them all. Resuming lifts every one, and the audit row and the event name each in `replacedSwitches`. A request to resume lifts only the stops it was asked for: if another stop came in since, approval answers `409 KILL_SWITCH_CHANGED`. Send the request back and ask again. A block is lifted by itself; another block of the same customer stays.
 
 **Before you update to the release with #650.** The form saved "Pay Anyone" as `SG_FAST` while the app sends `SG_FAST_ACCOUNT`, so the switch stopped nothing. An operator block on such a name had the same fault. After the update:

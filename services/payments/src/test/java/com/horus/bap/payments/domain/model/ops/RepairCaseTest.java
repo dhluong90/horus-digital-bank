@@ -45,4 +45,15 @@ class RepairCaseTest {
         assertThat(done.status()).isEqualTo(RepairCase.Status.DONE);
         assertThat(done.decidedBy()).isEqualTo("daniel");
     }
+
+    @Test
+    void aDecisionCountsOnlyForTheVersionThatWasRead() {
+        RepairCase c = opened();
+        assertThat(c.asRead(null)).isSameAs(c);
+        assertThat(c.asRead(c.version())).isSameAs(c);
+        assertThatThrownBy(() -> c.asRead(c.version() + 1)).isInstanceOfSatisfying(RepairRefused.class, e -> {
+            assertThat(e.code()).isEqualTo("VERSION_CONFLICT");
+            assertThat(e.type()).isEqualTo(RepairRefused.Type.OUT_OF_DATE);
+        });
+    }
 }

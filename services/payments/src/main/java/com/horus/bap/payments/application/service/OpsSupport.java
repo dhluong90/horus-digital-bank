@@ -19,6 +19,7 @@ final class OpsSupport {
             case UNPROCESSABLE -> ProblemException.unprocessable(r.code(), "Unprocessable", r.getMessage());
             case VALIDATION -> ProblemException.validation("body", r.getMessage());
             case NOT_FOUND -> ProblemException.notFound(r.code(), r.getMessage());
+            case OUT_OF_DATE -> new ProblemException(412, r.code(), "Precondition failed", r.getMessage());
         };
     }
 
