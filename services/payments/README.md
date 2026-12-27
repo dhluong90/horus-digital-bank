@@ -222,8 +222,11 @@ Two people decide an order in `PENDING_REVIEW`. There is no screen yet; operator
 
 - **Access.** Scope `svc:payments.held-decisions` and the maker or checker role, both checked by the API. The person who pays cannot decide their own payment (`linked_customer_id`). A command needs an `Idempotency-Key`, a decision also `If-Match`.
 - **Time.** The hold ends `SCREENING_HOLD_EXPIRY_HOURS` after it began, and a waiting proposal does not stop the clock. After the end nothing can be proposed or decided. A proposal still waiting when the order leaves the hold becomes `LAPSED`.
+- **Two logins of one customer are one person.** The proposer's linked customer ids are stored; a checker who holds one of them gets `422 FOUR_EYES_REQUIRED`.
+- **Held before this release.** Such a payment has no hold row and no process waiting to send it on, so it can only be refused (`409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`).
+- **The old route.** `:clear-review` releases nothing: it answers `409 PAYMENT_STATE_CONFLICT`, records the calling client in the audit table and logs a warning. It is deprecated (sunset 2027-03-31). The approval uses the same internal step.
 - **One winner.** An approval and the expiry lock the same order. The caller that expires a hold sends `:block` with `onlyIfHeld: true`, which answers `409 PAYMENT_STATE_CONFLICT` when the payment is no longer held.
-- **Record.** `pay_held_payment_audit` is append-only (triggers): who proposed, who decided, when, why and the outcome. The payment trace shows the same steps. Events: `payments.held-payment-decision.{proposed,approved,rejected,lapsed}.v1`, without the reason.
+- **Record.** `pay_held_payment_audit` is append-only (triggers): who proposed, who decided, when, why and the outcome, and every refused attempt (person, step, code), written in its own transaction so it outlives the rollback. The payment trace shows who and the outcome, never the reason. Events: `payments.held-payment-decision.{proposed,approved,rejected,lapsed}.v1`, without the reason.
 
 ## Kill switch and operator block (#305, D-101)
 - **Kill switch per payment type.** `POST /api/v1/kill-switch-changes` proposes switching a payment type off or back on (maker); `POST /api/v1/kill-switch-changes/{changeId}:approve` and `:reject` decide it (checker, never the proposer: `422 FOUR_EYES_REQUIRED`). `GET /api/v1/kill-switches` lists the state and `GET /api/v1/kill-switch-changes` the requests. A decision needs `If-Match` (the version, `412` when stale) and an `Idempotency-Key`.

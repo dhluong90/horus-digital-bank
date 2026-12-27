@@ -31,9 +31,11 @@ The hold ends 24 hours after it began (`SCREENING_HOLD_EXPIRY_HOURS`). A waiting
 | `403` | The person is not a maker (propose) or a checker (decide), the token lacks the scope or the claim `linked_customer_id`, or it is the person's own payment |
 | `409` | Another proposal is waiting, the payment is no longer held, or the time has run out |
 | `412` | The proposal changed since it was read. Read it again |
-| `422 FOUR_EYES_REQUIRED` | The person who proposed cannot decide |
+| `422 FOUR_EYES_REQUIRED` | The person who proposed cannot decide, nor anyone who holds a customer id the proposer also holds |
 
-Who proposed, who decided, when, why and the outcome are in the payment trace and in the table `pay_held_payment_audit`, which can only be added to.
+Who proposed, who decided, when, why and the outcome are in the decision itself and in the table `pay_held_payment_audit`, which can only be added to. The table also records refused attempts: the person, the step and the code. The payment trace shows who and the outcome, never the reason, because a viewer reads it.
+
+A payment held before this release can only be refused (`409 HELD_PAYMENT_RELEASE_NOT_ALLOWED` for a release). The old service route `POST /api/v2/payment-orders/{paymentId}:clear-review` releases nothing any more: it answers `409 PAYMENT_STATE_CONFLICT`, is recorded with the calling client and logged as a warning. An integration that called it must use the decision routes.
 
 ```mermaid
 sequenceDiagram
