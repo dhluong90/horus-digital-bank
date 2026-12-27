@@ -3,7 +3,6 @@ import type { Schemas } from '../../api/client';
 import { formatMoney } from '../../money';
 import { t } from '../../i18n';
 import { customerLabel, limitTypeWord, word } from '../../labels';
-import { SCOPE } from '../../config';
 import { formatWhen } from '../../time';
 import type { DiffRowData } from '../../components/parts';
 
@@ -20,8 +19,6 @@ export interface ApprovalItem {
   preparedAt: string;
   /** What to call the preparer when the API sends an id and no name. */
   preparerFallback: string;
-  /** The scope the API wants from whoever decides. */
-  decideScope: string;
   version: number | undefined;
   repair?: RepairCase;
   limit?: BankLimitChange;
@@ -40,7 +37,6 @@ export function repairItem(c: RepairCase): ApprovalItem {
     preparedByName: c.preparedByName,
     preparedAt: c.preparedAt ?? c.openedAt,
     preparerFallback: t('who.maker'),
-    decideScope: SCOPE.check,
     version: undefined,
     repair: c,
   };
@@ -57,7 +53,6 @@ export function limitItem(c: BankLimitChange): ApprovalItem {
     preparedByName: undefined,
     preparedAt: c.proposedAt,
     preparerFallback: t('who.maker'),
-    decideScope: SCOPE.operator,
     version: c.version,
     limit: c,
   };
@@ -74,7 +69,6 @@ export function killSwitchItem(c: KillSwitchChange): ApprovalItem {
     preparedByName: undefined,
     preparedAt: c.proposedAt,
     preparerFallback: t('who.maker'),
-    decideScope: SCOPE.operator,
     version: c.version,
     killSwitch: c,
   };
@@ -103,10 +97,44 @@ export function blockItem(b: PaymentBlock): ApprovalItem {
     preparedByName: undefined,
     preparedAt: b.createdAt,
     preparerFallback: t('who.maker'),
-    decideScope: SCOPE.operator,
     version: b.version,
     block: b,
   };
+}
+
+/** How a request ended. `by` is missing when the API does not say who, `lapsed` when nobody decided. */
+export interface Outcome {
+  verb: 'approved' | 'rejected' | 'lifted' | 'lapsed';
+  by: string | undefined;
+  byName: string | undefined;
+  at: string | undefined;
+  reason: string | undefined;
+}
+
+/** How a limit or switch change ended; undefined while it still waits. */
+export function changeOutcome(c: BankLimitChange | KillSwitchChange): Outcome | undefined {
+  if (c.status === 'PENDING_APPROVAL') return undefined;
+  return { verb: c.status === 'APPROVED' ? 'approved' : 'rejected', by: c.decidedBy, byName: undefined, at: c.decidedAt, reason: c.decisionReason };
+}
+
+export function blockOutcome(b: PaymentBlock): Outcome | undefined {
+  switch (b.status) {
+    case 'PENDING_APPROVAL':
+      return undefined;
+    case 'APPROVED':
+      return { verb: 'approved', by: b.approvedBy, byName: undefined, at: b.approvedAt, reason: undefined };
+    case 'LIFTED':
+      return { verb: 'lifted', by: b.liftedBy, byName: undefined, at: b.liftedAt, reason: b.liftedReason };
+    case 'LAPSED':
+      return { verb: 'lapsed', by: undefined, byName: undefined, at: b.expiresAt, reason: undefined };
+  }
+}
+
+/** A repair sent back returns to the queue as OPEN with the reason; an approved one is DONE. */
+export function repairOutcome(c: RepairCase): Outcome | undefined {
+  if (c.status === 'AWAITING_APPROVAL') return undefined;
+  if (c.status === 'DONE') return { verb: 'approved', by: c.decidedBy, byName: c.decidedByName, at: c.decidedAt, reason: undefined };
+  return { verb: 'rejected', by: c.decidedBy, byName: c.decidedByName, at: c.lastRejectedAt, reason: c.lastRejectReason };
 }
 
 export function sortOldestFirst(items: readonly ApprovalItem[]): ApprovalItem[] {

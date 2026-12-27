@@ -117,6 +117,12 @@ const need = (res, u, ...scopes) => {
   if (!u.roles.includes(SESSION) || !scopes.some((s) => u.scopes.has(s))) { problem(res, 403, 'FORBIDDEN', 'Not allowed', 'Your role does not open this operation.'); return false; }
   return true;
 };
+// D-150: only a checker decides a limit, a switch or a block, whatever scope the token holds.
+const needChecker = (res, u) => {
+  if (u.roles.includes('payments-ops-checker')) return true;
+  problem(res, 403, 'FORBIDDEN', 'Forbidden', 'The token does not allow this operation.');
+  return false;
+};
 const fourEyes = (res) => problem(res, 422, 'FOUR_EYES_REQUIRED', 'A second person is required', 'The person who prepared this cannot approve it. Another operator must decide.');
 
 async function api(req, res, url) {
@@ -285,8 +291,13 @@ async function api(req, res, url) {
       S[list].push(c);
       return json(res, 201, c, { ETag: '"1"' });
     }
-    if ((m = new RegExp(`^/api/v1/${base}/([^/:]+):(approve|reject)$`).exec(path)) && method === 'POST') {
+    if ((m = new RegExp(`^/api/v1/${base}/([^/:]+)$`).exec(path)) && method === 'GET') {
       if (!need(res, u, scope)) return;
+      const c = S[list].find((x) => x[idKey] === m[1]);
+      return c ? json(res, 200, c, { ETag: `"${c.version}"` }) : problem(res, 404, 'NOT_FOUND', 'Not found', 'No such request.');
+    }
+    if ((m = new RegExp(`^/api/v1/${base}/([^/:]+):(approve|reject)$`).exec(path)) && method === 'POST') {
+      if (!need(res, u, scope) || !needChecker(res, u)) return;
       const c = S[list].find((x) => x[idKey] === m[1]);
       if (!c) return problem(res, 404, 'NOT_FOUND', 'Not found', 'No such request.');
       const im = req.headers['if-match'];
@@ -312,8 +323,13 @@ async function api(req, res, url) {
       return json(res, 200, c, { ETag: `"${c.version}"` });
     }
   }
-  if ((m = /^\/api\/v1\/payment-blocks\/([^/:]+):(approve|lift)$/.exec(path)) && method === 'POST') {
+  if ((m = /^\/api\/v1\/payment-blocks\/([^/:]+)$/.exec(path)) && method === 'GET') {
     if (!need(res, u, 'payments:operator')) return;
+    const b = S.blocks.find((x) => x.blockId === m[1]);
+    return b ? json(res, 200, b, { ETag: `"${b.version}"` }) : problem(res, 404, 'NOT_FOUND', 'Not found', 'No such block.');
+  }
+  if ((m = /^\/api\/v1\/payment-blocks\/([^/:]+):(approve|lift)$/.exec(path)) && method === 'POST') {
+    if (!need(res, u, 'payments:operator') || !needChecker(res, u)) return;
     const b = S.blocks.find((x) => x.blockId === m[1]);
     if (!b) return problem(res, 404, 'NOT_FOUND', 'Not found', 'No such block.');
     const im = req.headers['if-match'];

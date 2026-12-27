@@ -903,7 +903,7 @@ export interface paths {
         put?: never;
         /**
          * Propose a new bank cap for a payment type
-         * @description The maker proposes a daily and per-payment cap. Nothing changes until a different operator approves it.
+         * @description The maker proposes a daily and per-payment cap. Nothing changes until a checker who is not the proposer approves it.
          */
         post: operations["proposeBankLimitChange"];
         delete?: never;
@@ -943,7 +943,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposed bank cap change
-         * @description A second operator approves the change. The cap applies to the next payment. The proposer cannot approve their own change.
+         * @description A checker approves the change; any other caller gets 403. The cap applies to the next payment. The proposer cannot approve their own change.
          */
         post: operations["approveBankLimitChange"];
         delete?: never;
@@ -963,7 +963,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a proposed bank cap change
-         * @description A second operator rejects the change with a reason. The current cap stays in force.
+         * @description A checker who is not the proposer rejects the change with a reason; any other role gets 403. The current cap stays in force.
          */
         post: operations["rejectBankLimitChange"];
         delete?: never;
@@ -1131,7 +1131,7 @@ export interface paths {
         put?: never;
         /**
          * Propose switching a payment type off or on
-         * @description The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a different operator approves it. A payment type known by more than one name has one switch, kept under the name its orders are sent under: the answer names it, whichever name was asked for. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved. Operator session only: a customer, exchanged or service token is refused with 403. Emits `payments.control.type-switch-proposed.v1` and writes an audit entry.
+         * @description The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a checker who is not the proposer approves it. A payment type known by more than one name has one switch, kept under the name its orders are sent under: the answer names it, whichever name was asked for. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved. Operator session only: a customer, exchanged or service token is refused with 403. Emits `payments.control.type-switch-proposed.v1` and writes an audit entry.
          */
         post: operations["proposeKillSwitchChange"];
         delete?: never;
@@ -1171,7 +1171,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposed kill switch change
-         * @description A second operator approves the change; it applies to the next new order of the payment type, under any of its names. A stop joins the stops already in force; resuming lifts them all. The proposer cannot approve their own change. A request to resume is refused with `KILL_SWITCH_CHANGED` when the stops in force are not the ones in its `liftsChangeIds`; reject it and propose a new one. Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
+         * @description A checker approves the change; any other caller gets 403. It applies to the next new order of the payment type, under any of its names. A stop joins the stops already in force; resuming lifts them all. The proposer cannot approve their own change. A request to resume is refused with `KILL_SWITCH_CHANGED` when the stops in force are not the ones in its `liftsChangeIds`; reject it and propose a new one. Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
          */
         post: operations["approveKillSwitchChange"];
         delete?: never;
@@ -1191,7 +1191,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a proposed kill switch change
-         * @description A second operator rejects the change with a reason. The current state stays in force. Operator session only.
+         * @description A checker who is not the proposer rejects the change with a reason; any other role gets 403. The current state stays in force. Operator session only.
          */
         post: operations["rejectKillSwitchChange"];
         delete?: never;

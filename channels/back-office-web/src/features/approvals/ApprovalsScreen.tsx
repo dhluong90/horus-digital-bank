@@ -1,16 +1,18 @@
 import { useState } from 'react';
 import { useSession } from '../../auth/AuthContext';
 import { opensArea } from '../../auth/token';
+import { ApiError } from '../../api/client';
+import { SCOPE } from '../../config';
 import { Link } from '../../components/Link';
 import { Panes } from '../../components/Shell';
-import { Blocked, Diff, Empty, FourEyes, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
+import { Blocked, Diff, Empty, FourEyes, Kv, LoadError, ProblemNote, Skeleton } from '../../components/parts';
 import { Icon } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
 import { personName, word } from '../../labels';
 import { navigate } from '../../router';
 import { formatWhen } from '../../time';
-import { useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, usePaymentBlocks, useRepairAction, useRepairCase } from '../../api/queries';
-import { blockDiff, killSwitchDiff, liftHint, limitDiff, repairDiff, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind } from './model';
+import { useControlNow, useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, usePaymentBlocks, useRepairAction, useRepairCase } from '../../api/queries';
+import { blockDiff, blockOutcome, changeOutcome, killSwitchDiff, liftHint, limitDiff, repairDiff, repairOutcome, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind, type Outcome } from './model';
 import { useApprovalItems } from './useApprovalItems';
 import { hubSentence } from '../repair/words';
 import { formatMoney } from '../../money';
@@ -20,6 +22,13 @@ const AFTER_APPROVE: Record<ApprovalKind, readonly MessageKey[]> = {
   limit: ['after.limit.1', 'after.limit.2', 'after.limit.3'],
   killSwitch: ['after.switch.1', 'after.switch.2'],
   block: ['after.block.1', 'after.block.2'],
+};
+
+const ENDED: Record<Outcome['verb'], { state: 'done' | 'bad'; title: MessageKey }> = {
+  approved: { state: 'done', title: 'fe.approvedBy' },
+  rejected: { state: 'bad', title: 'fe.rejectedBy' },
+  lifted: { state: 'bad', title: 'fe.liftedBy' },
+  lapsed: { state: 'bad', title: 'fe.lapsed' },
 };
 
 interface Decided {
@@ -37,7 +46,15 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
   const me = useSession();
   const { items, loading, error } = useApprovalItems();
   const [decided, setDecided] = useState<Decided | null>(null);
-  const selected = items.find((i) => i.kind === kind && i.id === id) ?? (decided ? undefined : items[0]);
+  // The request on the screen stays there until the person chooses another, also when it leaves the list because someone else decided it.
+  const [open, setOpen] = useState<ApprovalItem | null>(null);
+  const wanted = kind && id ? `${kind}:${id}` : open?.key;
+  const listed = items.find((i) => i.key === wanted);
+  // A repair that was sent back and prepared again has the same key and a new time: that is a new request.
+  const showDecided = decided !== null && decided.key === wanted && (listed === undefined || listed.preparedAt === decided.preparedAt);
+  const selected = showDecided ? undefined : (listed ?? (open?.key === wanted ? open : undefined) ?? items[0]);
+  if (selected && (selected.key !== open?.key || selected.version !== open.version)) setOpen(selected);
+  const canDecide = me.scopes.has(SCOPE.check);
   const mine = (i: ApprovalItem) => i.preparedBy !== '' && i.preparedBy === me.subject;
   const forYou = items.filter((i) => !mine(i));
   const yours = items.filter(mine);
@@ -75,7 +92,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       {error ? <LoadError error={error} /> : null}
       {forYou.length > 0 ? (
         <>
-          <div className="group-h caps">{t('approvals.forYou')}</div>
+          <div className="group-h caps">{t(canDecide ? 'approvals.forYou' : 'approvals.forChecker')}</div>
           {forYou.map(row)}
         </>
       ) : null}
@@ -88,7 +105,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
     </>
   );
 
-  if (decided && !selected) {
+  if (decided && showDecided) {
     const lifted = decided.kind === 'block';
     return (
       <Panes area="approvals" detail={t('approvals.decidedCrumb')} list={list} side={<div />}>
@@ -103,7 +120,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
             second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : lifted ? 'fe.liftedBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
           />
           <p style={{ marginTop: 16 }}>
-            <button type="button" className="btn secondary" onClick={() => { setDecided(null); navigate('/approvals'); }}>
+            <button type="button" className="btn secondary" onClick={() => { setDecided(null); setOpen(null); navigate('/approvals'); }}>
               {t('approvals.back')}
             </button>
           </p>
@@ -125,6 +142,8 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       key={selected.key}
       item={selected}
       own={mine(selected)}
+      canDecide={canDecide}
+      settled={!loading && !items.some((i) => i.key === selected.key)}
       list={list}
       onDecided={(verb) => {
         const change = verb === 'approve' ? selected.killSwitch : undefined;
@@ -135,13 +154,24 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
   );
 }
 
-function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boolean; list: React.ReactNode; onDecided: (verb: 'approve' | 'reject') => void }) {
+interface DetailProps {
+  item: ApprovalItem;
+  own: boolean;
+  /** The person is a checker. The API asks for the role on every decision. */
+  canDecide: boolean;
+  /** The request no longer waits: someone decided it while it was open here. */
+  settled: boolean;
+  list: React.ReactNode;
+  onDecided: (verb: 'approve' | 'reject') => void;
+}
+
+function Detail({ item, own, canDecide, settled, list, onDecided }: DetailProps) {
   const me = useSession();
-  const canDecide = me.scopes.has(item.decideScope);
   const caps = useLimitCaps(item.kind === 'limit');
   const switches = useKillSwitches(item.kind === 'killSwitch');
   const repair = useRepairCase(item.kind === 'repair' ? item.id : undefined);
   const blocks = usePaymentBlocks(item.kind === 'block');
+  const now = useControlNow(item.kind === 'repair' ? 'limit' : item.kind, item.id, settled && item.kind !== 'repair');
   const control = useDecideControl();
   const repairAction = useRepairAction();
   const intent = useIntentKey();
@@ -170,6 +200,31 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
   const pending = control.isPending || repairAction.isPending;
   const error = control.error ?? repairAction.error;
 
+  const conflict = error instanceof ApiError && (error.status === 409 || error.status === 412);
+  const change = now.limit ?? now.killSwitch;
+  const outcome = !settled
+    ? undefined
+    : item.kind === 'repair'
+      ? repair.data && repairOutcome(repair.data.repairCase)
+      : now.block
+        ? blockOutcome(now.block)
+        : change && changeOutcome(change);
+  const mayDecide = canDecide && !own;
+  const second: React.ComponentProps<typeof FourEyes>['second'] = outcome
+    ? { state: ENDED[outcome.verb].state, title: t(ENDED[outcome.verb].title, { name: personName(outcome.by, outcome.byName, me) }), sub: outcome.at ? formatWhen(outcome.at) : '' }
+    : settled
+      ? { state: 'wait', title: t('fe.noLongerWaiting'), sub: '' }
+      : own
+        ? { state: 'wait', title: t('fe.checkerApproves'), sub: t('fe.waitingChecker') }
+        : { state: 'wait', title: t(canDecide ? 'fe.youDecide' : 'fe.checkerApproves'), sub: canDecide ? t('fe.now') : t('fe.waiting') };
+  const heading: [MessageKey, MessageKey] = settled
+    ? ['approvals.settled', 'approvals.settledSub']
+    : own
+      ? ['approvals.yourRequest', 'approvals.ownRequest']
+      : canDecide
+        ? ['approvals.yourDecision', 'approvals.yourDecisionSub']
+        : ['approvals.needsChecker', 'approvals.needsCheckerSub'];
+
   const decide = (verb: 'approve' | 'reject') => {
     const done = () => {
       intent.done();
@@ -188,34 +243,32 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
   const side = (
     <>
       <div>
-        <h2 className="sh">{t(own ? 'approvals.yourRequest' : 'approvals.yourDecision')}</h2>
-        {own ? null : <p className="hint">{t(canDecide ? 'approvals.yourDecisionSub' : 'approvals.readOnlySub')}</p>}
+        <h2 className="sh" data-testid="decision-heading">{t(heading[0])}</h2>
+        <p className="hint" data-testid={own && !settled ? 'own-note' : 'decision-note'}>{t(heading[1])}</p>
       </div>
-      <FourEyes
-        preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }}
-        second={
-          own
-            ? { state: 'wait', title: t('fe.checkerApproves'), sub: t('fe.waitingChecker') }
-            : { state: 'wait', title: t(canDecide ? 'fe.youDecide' : 'fe.checkerApproves'), sub: canDecide ? t('fe.now') : t('fe.waiting') }
-        }
-      />
+      {settled && conflict ? (
+        <div className="note stop" role="alert" data-testid="decided-first">
+          <Icon name="warn" />
+          <div>
+            <b>{t('approvals.firstTitle')}</b>
+            <div>{t('approvals.firstText')}</div>
+          </div>
+        </div>
+      ) : null}
+      <FourEyes preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }} second={second} />
+      {outcome?.reason ? <Kv k={t('approvals.decisionReason')}>{outcome.reason}</Kv> : null}
       {item.kind === 'repair' && hub ? (
         <div className="note" data-testid="hub-evidence">
           <Icon name="check" size="sm" />
           <span>{hubSentence(hub, hub.checkedAt)}</span>
         </div>
       ) : null}
-      {own ? (
-        <p className="hint" data-testid="own-note">
-          {t('approvals.ownRequest')}
-        </p>
-      ) : null}
-      {outdated && !error ? (
+      {outdated && !settled && !error ? (
         <p className="hint" role="status" data-testid="stops-changed">
           {t('approvals.stopsChanged')}
         </p>
       ) : null}
-      {canDecide && !own && !rejecting ? (
+      {mayDecide && !settled && !rejecting ? (
         <div style={{ display: 'grid', gap: 12 }}>
           <button type="button" className="btn primary block" disabled={pending || waiting || outdated} onClick={() => decide('approve')} data-testid="approve">
             <Icon name="check" size="sm" />
@@ -227,28 +280,32 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
           </button>
         </div>
       ) : null}
-      {canDecide && !own && rejecting ? (
+      {mayDecide && rejecting ? (
         <form
           style={{ display: 'grid', gap: 12 }}
           onSubmit={(e) => {
             e.preventDefault();
-            decide('reject');
+            if (!settled) decide('reject');
           }}
         >
           <div className="field">
             <label htmlFor="reject-reason">{t(item.block ? 'approvals.liftReason' : 'approvals.rejectReason')}</label>
-            <textarea id="reject-reason" className="input" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
-            <span className="hint">{item.block ? liftHint(item.block, blocks.data?.data ?? [], new Date()) : t('approvals.rejectHint')}</span>
+            <textarea id="reject-reason" className="input" value={reason} maxLength={200} readOnly={settled} onChange={(e) => setReason(e.target.value)} />
+            {settled ? null : <span className="hint">{item.block ? liftHint(item.block, blocks.data?.data ?? [], new Date()) : t('approvals.rejectHint')}</span>}
           </div>
-          <button type="submit" className="btn reject block" disabled={pending || reason.trim().length === 0} data-testid="reject-send">
-            {t(item.block ? 'action.lift' : 'action.sendBack')}
-          </button>
-          <button type="button" className="btn ghost" onClick={() => setRejecting(false)}>
-            {t('action.cancel')}
-          </button>
+          {settled ? null : (
+            <>
+              <button type="submit" className="btn reject block" disabled={pending || reason.trim().length === 0} data-testid="reject-send">
+                {t(item.block ? 'action.lift' : 'action.sendBack')}
+              </button>
+              <button type="button" className="btn ghost" onClick={() => setRejecting(false)}>
+                {t('action.cancel')}
+              </button>
+            </>
+          )}
         </form>
       ) : null}
-      <ProblemNote error={error} testId="decision-problem" />
+      <ProblemNote error={settled && conflict ? null : error} testId="decision-problem" />
     </>
   );
 
@@ -260,9 +317,9 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
       </div>
       <div className="card pad">
         <div className="caps" style={{ marginBottom: 12 }}>
-          {t('approvals.whatChanges')}
+          {t(settled ? 'approvals.wasAsked' : 'approvals.whatChanges')}
         </div>
-        {unread ? <LoadError error={unread} /> : waiting ? <Skeleton rows={3} /> : <Diff rows={rows} />}
+        {settled ? rows.map((r) => <Kv key={r.label} k={r.label}>{r.after}</Kv>) : unread ? <LoadError error={unread} /> : waiting ? <Skeleton rows={3} /> : <Diff rows={rows} />}
         <div style={{ marginTop: 16 }}>
           <div className="kv">
             <span className="k">{t('approvals.reason')}</span>
@@ -275,7 +332,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
               <small>{formatWhen(item.preparedAt)}</small>
             </span>
           </div>
-          {stops.map((s) => (
+          {(settled ? [] : stops).map((s) => (
             <div className="kv" key={s.changeId} data-testid="stop-in-force">
               <span className="k">{t(item.killSwitch?.killSwitch ? 'approvals.otherStop' : 'approvals.liftsStop')}</span>
               <span className="v">
@@ -292,7 +349,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
           ) : null}
         </div>
       </div>
-      {canDecide ? (
+      {canDecide && !settled ? (
         <div className="card pad">
           <div className="caps" style={{ marginBottom: 8 }}>
             {t('approvals.afterApprove')}
@@ -312,9 +369,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
             ) : null}
           </ul>
         </div>
-      ) : own ? null : (
-        <Status tone="idle">{t('approvals.readOnly')}</Status>
-      )}
+      ) : null}
     </Panes>
   );
 }

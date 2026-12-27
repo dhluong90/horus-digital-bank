@@ -108,6 +108,26 @@ export function usePaymentBlocks(enabled = true) {
   return useQuery({ queryKey: ['blocks'], enabled, queryFn: () => call(api().GET('/api/v1/payment-blocks', {})) });
 }
 
+/** One control as the API has it now. The lists above hold only what waits, so this is how a screen reads what was decided. */
+export function useControlNow(kind: ControlKind, id: string, enabled: boolean) {
+  const limit = useQuery({
+    queryKey: ['limits', 'change', id],
+    enabled: enabled && kind === 'limit',
+    queryFn: () => call(api().GET('/api/v1/bank-limit-changes/{changeId}', { params: { path: { changeId: id } } })),
+  });
+  const killSwitch = useQuery({
+    queryKey: ['switches', 'change', id],
+    enabled: enabled && kind === 'killSwitch',
+    queryFn: () => call(api().GET('/api/v1/kill-switch-changes/{changeId}', { params: { path: { changeId: id } } })),
+  });
+  const block = useQuery({
+    queryKey: ['blocks', 'one', id],
+    enabled: enabled && kind === 'block',
+    queryFn: () => call(api().GET('/api/v1/payment-blocks/{blockId}', { params: { path: { blockId: id } } })),
+  });
+  return { limit: limit.data, killSwitch: killSwitch.data, block: block.data };
+}
+
 export function useProposeLimit() {
   const qc = useQueryClient();
   return useMutation({

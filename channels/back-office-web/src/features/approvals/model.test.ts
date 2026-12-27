@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { KillSwitchChange, PaymentBlock } from '../../api/queries';
-import { blockDiff, blockItem, liftHint, stopsChanged, stopsInForce, stopsPayments } from './model';
+import type { BankLimitChange, KillSwitchChange, PaymentBlock, RepairCase } from '../../api/queries';
+import { blockDiff, blockItem, blockOutcome, changeOutcome, liftHint, repairOutcome, stopsChanged, stopsInForce, stopsPayments } from './model';
 import { word } from '../../labels';
 
 const block = (over: Partial<PaymentBlock>): PaymentBlock =>
@@ -72,5 +72,30 @@ describe('a request to resume a payment type', () => {
     expect(stopsChanged(resume(['b']), both)).toBe(true);
     expect(stopsChanged(resume(undefined), both)).toBe(true);
     expect(stopsChanged({ ...resume(), killSwitch: true }, both)).toBe(false);
+  });
+});
+
+describe('how a request ended', () => {
+  it('says nothing while a request waits', () => {
+    expect(changeOutcome({ status: 'PENDING_APPROVAL' } as BankLimitChange)).toBeUndefined();
+    expect(blockOutcome(block({}))).toBeUndefined();
+    expect(repairOutcome({ status: 'AWAITING_APPROVAL' } as RepairCase)).toBeUndefined();
+  });
+
+  it('names who decided a limit or a switch, when and why', () => {
+    const at = '2026-12-24T02:00:00Z';
+    expect(changeOutcome({ status: 'APPROVED', decidedBy: 'usr_b', decidedAt: at } as BankLimitChange)).toMatchObject({ verb: 'approved', by: 'usr_b', at });
+    expect(changeOutcome({ status: 'REJECTED', decidedBy: 'usr_b', decidedAt: at, decisionReason: 'Too tight' } as KillSwitchChange)).toMatchObject({ verb: 'rejected', reason: 'Too tight' });
+  });
+
+  it('tells a lifted block from one that ran out with nobody deciding', () => {
+    expect(blockOutcome(block({ status: 'APPROVED', approvedBy: 'usr_b' }))).toMatchObject({ verb: 'approved', by: 'usr_b' });
+    expect(blockOutcome(block({ status: 'LIFTED', liftedBy: 'usr_b', liftedReason: 'Phone found' }))).toMatchObject({ verb: 'lifted', by: 'usr_b', reason: 'Phone found' });
+    expect(blockOutcome(block({ status: 'LAPSED' }))).toMatchObject({ verb: 'lapsed', by: undefined, at: '2026-12-24T12:00:00Z' });
+  });
+
+  it('reads a repair back in the queue as sent back', () => {
+    expect(repairOutcome({ status: 'OPEN', lastRejectReason: 'Check again' } as RepairCase)).toMatchObject({ verb: 'rejected', reason: 'Check again' });
+    expect(repairOutcome({ status: 'DONE', decidedByName: 'Daniel Koh' } as RepairCase)).toMatchObject({ verb: 'approved', byName: 'Daniel Koh' });
   });
 });
