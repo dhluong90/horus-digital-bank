@@ -21,7 +21,7 @@ type Screen =
   | { name: 'request'; id: string }
   | { name: 'limit'; id: string }
   | { name: 'stepup'; id: string; what: 'approve' | 'raise' | 'cancel'; limit: Money }
-  | { name: 'detail'; id: string }
+  | { name: 'detail'; id: string; saved?: true }
   | { name: 'cancel'; id: string }
   | { name: 'approved'; who: string; limit: Money }
   | { name: 'declined'; who: string }
@@ -257,7 +257,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
             }
             const raise = m.amountMinor > (d.perDebitLimit?.amountMinor ?? 0);
             if (raise) return setScreen({ name: 'stepup', id: d.mandateId, what: 'raise', limit: m });
-            void run(keyFor(`limit-${d.mandateId}-${m.amountMinor}`), { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { limitChanged(d.mandateId); setChosen(null); setScreen({ name: 'detail', id: d.mandateId }); }, { name: 'detail', id: d.mandateId });
+            void run(keyFor(`limit-${d.mandateId}-${m.amountMinor}`), { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { limitChanged(d.mandateId); setChosen(null); setScreen({ name: 'detail', id: d.mandateId, saved: true }); }, { name: 'detail', id: d.mandateId });
           }}
         />
       );
@@ -288,7 +288,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
                 setChosen(null);
                 limitChanged(d.mandateId);
                 if (what === 'approve') setScreen({ name: 'approved', who: d.billerName, limit });
-                else if (what === 'raise') setScreen({ name: 'detail', id: d.mandateId });
+                else if (what === 'raise') setScreen({ name: 'detail', id: d.mandateId, saved: true });
                 else setScreen({ name: 'cancelled', who: d.billerName });
               },
               back,
@@ -315,6 +315,8 @@ export function DirectDebits({ accounts, onExit }: Props) {
               <b>{d.billerName}</b>
               {d.decidedAt ? <span>{t('giro.detail.since', { date: longDay(d.decidedAt) })}</span> : null}
             </div>
+            {/* The region is always there, so a screen reader hears the text when it arrives. */}
+            <div role="status">{screen.name === 'detail' && screen.saved ? <p className="hint calm">{t('giro.limit.saved')}</p> : null}</div>
             {d.suspended ? <ErrorBanner>{t('giro.detail.suspended')}</ErrorBanner> : null}
             {d.cancelling ? <p className="hint">{t('giro.detail.cancelling')}</p> : null}
             <dl className="panelcard" style={{ padding: '4px 16px' }}>

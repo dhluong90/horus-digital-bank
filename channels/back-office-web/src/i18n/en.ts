@@ -153,7 +153,6 @@ export const en = {
   'blocks.changedApproved': '{name} approved this block. You can still lift it.',
   'blocks.changedApprovedNotYou': '{name} approved this block.',
   'blocks.changedLapsed': 'This block has lapsed. The customer can pay.',
-  'blocks.thisCustomer': 'This customer',
   'problem.code.BLOCK_ALREADY_IN_FORCE': 'This customer is already blocked for this.',
   'problem.code.CUSTOMER_NOT_FOUND': 'No customer has this number. Check it again.',
   'problem.code.CUSTOMER_UNAVAILABLE': 'We could not check the name. Try again in a moment.',

@@ -278,6 +278,8 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
   await expect(page.getByText('S$250.00').first()).toBeVisible();
+  // The change says so, calmly, and a screen reader hears it.
+  await expect(page.getByRole('status').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
   // Raising it again asks for step-up.
   await page.getByRole('button', { name: 'Change the most each time' }).click();
   await retype(page, '300');
@@ -285,6 +287,7 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible();
   await confirm(page);
   await expect(page.getByText('S$300.00').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel direct debit' }).click();
   await snap(page, 'g-07-cancel');
   await page.getByRole('button', { name: 'Cancel with Face ID' }).click();
