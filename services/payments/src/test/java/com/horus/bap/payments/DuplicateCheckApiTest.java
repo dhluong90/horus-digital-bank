@@ -252,7 +252,7 @@ class DuplicateCheckApiTest {
         benLimToday(EARLIER_ID, "C-1002", EVERYDAY, 25_000, "SETTLED", Instant.now().minus(2, ChronoUnit.MINUTES));
         benLimToday(NOW_ID, "C-1002", EVERYDAY, 25_000, "VALIDATED", Instant.now());
         var customerA = jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001"))
-                .authorities(new SimpleGrantedAuthority("SCOPE_payments:read"), new SimpleGrantedAuthority("SCOPE_svc:payments.write"));
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"), new SimpleGrantedAuthority("SCOPE_svc:payments.write"));
 
         mvc.perform(get("/api/v2/payment-orders/" + NOW_ID + "/duplicate").with(customerA)).andExpect(status().isForbidden());
         mvc.perform(get("/api/v2/payment-orders/" + NOW_ID + "/duplicate").with(jwt().jwt(j -> j.claim("tenant_id", "bank-a"))))

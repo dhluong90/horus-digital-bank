@@ -14,11 +14,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
  */
 final class CustomerAccess {
 
-    static final String READ = "hasAnyAuthority('SCOPE_payments:read', 'SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')";
-    static final String WRITE = "hasAnyAuthority('SCOPE_payments:write', 'SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')";
+    static final String READ = "hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')";
+    static final String WRITE = "hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')";
 
-    private static final Set<String> PROCESS_SCOPES = Set.of("SCOPE_payments:read", "SCOPE_payments:write", "SCOPE_svc:payments.read",
-            "SCOPE_svc:payments.write");
+    private static final Set<String> PROCESS_SCOPES = Set.of("SCOPE_svc:payments.read", "SCOPE_svc:payments.write");
 
     private CustomerAccess() {
     }

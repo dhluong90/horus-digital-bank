@@ -104,7 +104,7 @@ class OrderController {
     }
 
     @PostMapping("/{paymentId}:authorise")
-    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_payments:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
     ResponseEntity<OrderDto> authorise(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                        @RequestBody(required = false) AuthoriseOrder b) {
         // #381 S3: the caller cannot name the customer's authorisation. Only payments records it, from what iam answers when

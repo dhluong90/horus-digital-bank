@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.31.0
+  version: 0.33.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -83,7 +83,7 @@ paths:
         '
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -138,7 +138,7 @@ paths:
       description: Returns the order of the caller's tenant. Another tenant's order answers `404`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -172,7 +172,7 @@ paths:
         COMPLETED order with the same key is a replay; completing a REJECTED order answers `409`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -219,7 +219,7 @@ paths:
       description: CREATED to REJECTED, with the reason. A rejected order no longer counts toward the daily total. Emits `payments.order.rejected.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -271,7 +271,7 @@ paths:
       description: Transitions a non-terminal payment order to PENDING_AUTH and emits payments.order.authorisation-requested.v1 once.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -320,7 +320,7 @@ paths:
         Payment Orders v2 and `:sign`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -387,7 +387,7 @@ paths:
         changed by a switch or a block.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -468,7 +468,7 @@ paths:
       description: Order history of one party in the caller's tenant, newest first, with cursor pagination (AP-11).
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: partyId
         in: query
@@ -536,7 +536,7 @@ paths:
         (`DIGITAL_PAYMENTS_FROZEN`, `PAYMENT_BLOCKED`). The answer is not cached. Read by `payments-bff` for `GET /v1/payments/methods` (#191).
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -567,7 +567,7 @@ paths:
         state is mapped (`CREATED` and `RESERVED` read as `INITIATED` and `AUTHORISED`, `COMPLETED` as `SETTLED`).
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -605,7 +605,7 @@ paths:
       x-horus-query: true
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       requestBody:
@@ -669,7 +669,7 @@ paths:
         what a SWIFT beneficiary must carry, and the proxy methods a PayNow link accepts (M6). Read from the profile; nothing is stored.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -698,7 +698,7 @@ paths:
         names repair or a hub step. The order must be the signed-in customer's own and an overseas one, otherwise `404`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - name: partyId
@@ -741,7 +741,7 @@ paths:
         masked as D-099 says, the amount and the time. No account number, proxy value or reference.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -774,7 +774,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -811,7 +811,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -854,7 +854,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -897,7 +897,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -940,7 +940,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -983,7 +983,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1029,7 +1029,7 @@ paths:
         with the same key answers the first result and does not call iam again.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1075,7 +1075,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1120,7 +1120,7 @@ paths:
         the violation field `STEP_UP`, even when `:request-authorisation` was never called (#381).
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1166,7 +1166,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1211,7 +1211,7 @@ paths:
         `payments.order.cancelled.v2`. A repeat with the same key is a replay.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1256,7 +1256,7 @@ paths:
         working day (D-111); the day the customer asked for is on the order. The payee name is masked. Page with `cursor` from `nextCursor`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: partyId
         in: query
@@ -1307,7 +1307,7 @@ paths:
       description: Newest first. `partyId` names the customer the caller acts for; only that customer's instructions are returned.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: partyId
         in: query
@@ -1353,7 +1353,7 @@ paths:
       description: Another customer's instruction answers the same `404` as one that does not exist.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/InstructionId'
       - name: partyId
@@ -1390,7 +1390,7 @@ paths:
         and writes an audit row.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/InstructionId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1438,7 +1438,7 @@ paths:
         A replay with the same key answers the first result.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/InstructionId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1486,7 +1486,7 @@ paths:
         `payments.standing-instruction.stopped.v1` and writes an audit row.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/InstructionId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1528,7 +1528,7 @@ paths:
         changes nothing. An occurrence that was never announced, or already has a payment, answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/InstructionId'
       - name: occurrence
@@ -1577,7 +1577,7 @@ paths:
         completes or passes `payments.scheduling.reference-retention`), the answer is `404`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/InstructionId'
       - name: partyId
@@ -1620,7 +1620,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1660,7 +1660,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1698,7 +1698,7 @@ paths:
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1777,7 +1777,7 @@ paths:
       description: Sweeps lapsed unapproved blocks and returns effective kill-switch and active block controls for the party.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/PartyId'
       - name: paymentType
@@ -1811,7 +1811,7 @@ paths:
       description: Updates the customer kill switch with optimistic locking via If-Match and emits an audit entry and control event.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PartyId'
       - $ref: '#/components/parameters/IfMatch'
@@ -1860,7 +1860,7 @@ paths:
       x-horus-query: true
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/PartyId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1898,7 +1898,7 @@ paths:
       description: Lists operator payment blocks for the tenant, optionally filtered by partyId.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: partyId
         in: query
@@ -1930,7 +1930,7 @@ paths:
         nothing is saved.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1989,7 +1989,7 @@ paths:
       description: Returns an operator payment block by id within the caller's tenant.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/BlockId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -2026,7 +2026,7 @@ paths:
         is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/BlockId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -2080,7 +2080,7 @@ paths:
         customer stays in force and in the list until it is lifted itself.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/BlockId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -2136,7 +2136,7 @@ paths:
       description: Lists cap changes of the caller's tenant, newest first; filter by status to see what waits for a second operator.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       - oidc:
         - payments:operator
       parameters:
@@ -2168,7 +2168,7 @@ paths:
       description: The maker proposes a daily and per-payment cap. Nothing changes until a different operator approves it.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       - oidc:
         - payments:operator
       parameters:
@@ -2225,7 +2225,7 @@ paths:
       description: Returns one cap change with who proposed and who decided it.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       - oidc:
         - payments:operator
       parameters:
@@ -2262,7 +2262,7 @@ paths:
       description: A second operator approves the change. The cap applies to the next payment. The proposer cannot approve their own change.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       - oidc:
         - payments:operator
       parameters:
@@ -2315,7 +2315,7 @@ paths:
       description: A second operator rejects the change with a reason. The current cap stays in force.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       - oidc:
         - payments:operator
       parameters:
@@ -2374,7 +2374,7 @@ paths:
       description: Lists the approved caps. A payment type with no approved cap is limited only by its rule set.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       - oidc:
         - payments:operator
       parameters:
@@ -2465,7 +2465,7 @@ paths:
         '
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -2598,7 +2598,7 @@ paths:
         '
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -2998,7 +2998,7 @@ paths:
       description: Returns control audit entries ordered newest-first for the caller's tenant.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: partyId
         in: query
@@ -3040,7 +3040,7 @@ paths:
         `DAILY_LIMIT_EXCEEDED`. When both refuse, the one that leaves the customer less is named.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3092,7 +3092,7 @@ paths:
       description: Returns a limit reservation and the current reserved daily total in the caller's tenant.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/ReservationId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3123,7 +3123,7 @@ paths:
       description: Releases an active limit reservation once by reservationId; repeated calls change nothing.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/ReservationId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -3165,7 +3165,7 @@ paths:
       description: Releases an active limit reservation once by reservationKey and returns NOOP if unknown or unchanged if already released.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3212,7 +3212,7 @@ paths:
         Another name of a limit is accepted and answered under the limit's own name (SG_BILL is BILL_PAYMENT).
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: partyId
         in: query
@@ -3283,7 +3283,7 @@ paths:
         proxy types the bank supports. See `CreateProxyLookupRequest`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       x-horus-required-scopes-record-mode:
       - payments:proxy-record
       parameters:
@@ -3351,7 +3351,7 @@ paths:
         resolve mode never returns the creditor's account number or bank code. An order may use a lookup only of its own `partyId`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/LookupId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3380,14 +3380,14 @@ paths:
       - proxy-lookups
       summary: Read the registered name of a resolved proxy lookup (service use)
       description: Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the
-        full name. The customer is only ever shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused
+        full name. The customer is only ever shown the masked name; this operation needs a service scope (`svc:payments.read` or `svc:payments.write`), and a customer token is refused
         (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails
         closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the name), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/LookupId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3449,7 +3449,7 @@ paths:
         (`422 PROXY_LOOKUP_MISMATCH`).
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/LookupId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -3502,7 +3502,7 @@ paths:
         neither iam nor the hub again. Only the masked proxy is returned and stored; emits `payments.proxy-registration.registered.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3572,7 +3572,7 @@ paths:
       description: The calling customer's active registrations, masked, oldest first. Another customer's are never listed. Not paged; a customer holds a handful.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -3604,7 +3604,7 @@ paths:
         again. Emits `payments.proxy-registration.removed.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - name: registrationId
         in: path
@@ -3651,7 +3651,7 @@ paths:
         customer's are never listed. A hub that cannot be reached answers `503 HUB_UNAVAILABLE`; there is no stale copy to show.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -3683,7 +3683,7 @@ paths:
       description: A direct debit of the calling customer. Another customer's, or an unknown id, answers the same `404 MANDATE_NOT_FOUND`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/MandateId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3726,7 +3726,7 @@ paths:
         direct debit and repeats the request with the same key. Emits `payments.mandate.approved.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/MandateId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -3789,7 +3789,7 @@ paths:
         same result; one that lapsed is `422 MANDATE_REQUEST_EXPIRED`. Emits `payments.mandate.rejected.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/MandateId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -3844,7 +3844,7 @@ paths:
         next collection. The same limit answers the current result. Emits `payments.mandate.limit-changed.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/MandateId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -3909,7 +3909,7 @@ paths:
         Emits `payments.mandate.cancelled.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/MandateId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -3974,7 +3974,7 @@ paths:
         feature off the answer is `404 FEATURE_NOT_ENABLED`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -4015,7 +4015,7 @@ paths:
         (the alert to the customer), and writes an audit row in the same transaction.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/CustomerLimitType'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -4074,7 +4074,7 @@ paths:
         `payments.customer-limit.raise-cancelled.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/CustomerLimitType'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -4125,7 +4125,7 @@ paths:
         With the `moneyLock` feature off the answer is `404 FEATURE_NOT_ENABLED`. Emits `payments.money-lock.locked.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -4193,7 +4193,7 @@ paths:
         not answer is `503 CORE_UNAVAILABLE` with no figures. Another customer's locks, and another tenant's, are never listed.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -4228,7 +4228,7 @@ paths:
         not answer is `503 CORE_UNAVAILABLE` with no figures.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: accountId
         in: query
@@ -4270,7 +4270,7 @@ paths:
         the app say how long the wait is before the customer asks.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -4303,7 +4303,7 @@ paths:
         It carries no balance figures. A lock still being placed, another customer's lock and an unknown id are all `404 MONEY_LOCK_NOT_FOUND`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/MoneyLockId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -4343,7 +4343,7 @@ paths:
         answers the first result. Emits `payments.money-lock.unlock-requested.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/MoneyLockId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -4401,7 +4401,7 @@ paths:
         `payments.money-lock.unlock-cancelled.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/MoneyLockId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -4446,7 +4446,7 @@ paths:
       description: Returns Singapore FAST participant banks and their account format rules, optionally filtered by active status.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: active
         in: query
@@ -4478,7 +4478,7 @@ paths:
       description: Returns the FAST participant bank and account format rules for bankCode, or 404 FAST_PARTICIPANT_NOT_FOUND if unknown.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/BankCode'
       - $ref: '#/components/parameters/CorrelationId'
@@ -4510,7 +4510,7 @@ paths:
         caller's tenant. Used by payment-process to validate the accounts of a payment. No balance is returned.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CoreAccountId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -4548,7 +4548,7 @@ paths:
         personal data: it is never logged, never put in an event and never cached (`Cache-Control: no-store`).
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CoreAccountId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -4657,7 +4657,7 @@ paths:
       description: Returns billers configured for the caller's tenant with their settlement mode and reference regex, optionally filtered by status.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: status
         in: query
@@ -4687,7 +4687,7 @@ paths:
       description: Returns the biller configuration and settlement mode for billerCode in the caller's tenant, or 404 BILLER_NOT_FOUND if unknown.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/BillerCode'
       - $ref: '#/components/parameters/CorrelationId'
@@ -4730,7 +4730,7 @@ paths:
         raises an alert in the same transaction.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/DeviceId'
@@ -4795,7 +4795,7 @@ paths:
         The calling customer's latest recall case for the payment, or `404 RECALL_NOT_FOUND`. Another customer's payment is `404` as well.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: paymentId
         in: query
@@ -4832,7 +4832,7 @@ paths:
         form applies. The app lists no code of its own.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -4864,7 +4864,7 @@ paths:
         The calling customer's case with its status. It shows no operator and no evidence. Another customer's case is `404 RECALL_NOT_FOUND`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       responses:
         '200':
           description: The case.
@@ -4897,10 +4897,10 @@ paths:
       - payment-recalls
       summary: Read a case for the process
       description: >-
-        For the process that drives the case: status and the times, without the customer. Service token with `payments:read`.
+        For the process that drives the case: status and the times, without the customer. Service token with `svc:payments.read`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       responses:
         '200':
           description: The state.
@@ -4946,7 +4946,7 @@ paths:
         `APPROVED`; a refusal moves it to `REFUSED`. Emits `payments.recall.sent.v1` or `.refused.v1`.
       security:
       - oidc:
-        - payments:write
+        - svc:payments.write
       responses:
         '200':
           description: The state after sending.
@@ -5176,7 +5176,7 @@ paths:
         bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: cursor
         in: query
@@ -5228,7 +5228,7 @@ paths:
         shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: cursor
         in: query
@@ -5283,7 +5283,7 @@ paths:
         no such entry.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - name: reference
         in: query
@@ -5332,7 +5332,7 @@ paths:
         Another customer's payment is `404 PAYMENT_NOT_FOUND`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/DeviceId'
       responses:
@@ -5370,7 +5370,7 @@ paths:
         card and loan processor, including the bank's own card and loan.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/BillerCode'
       - $ref: '#/components/parameters/CorrelationId'
@@ -5414,7 +5414,7 @@ paths:
         (`payments.billers.figures`); the next one answers `429 BILLER_LOOKUPS_LIMITED`.
       security:
       - oidc:
-        - payments:read
+        - svc:payments.read
       parameters:
       - $ref: '#/components/parameters/BillerCode'
       - $ref: '#/components/parameters/CorrelationId'
@@ -6558,8 +6558,7 @@ components:
           authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
           tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
           scopes:
-            payments:write: Create payments and drive their order and ledger steps
-            payments:read: Read payments and their status
+            svc:payments.read: Read payments and their status; the process layer's service scope
             payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
             payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
             payments:callback-ops: List, read, release and cancel call-back holds (D-101); held by no BFF client
@@ -6570,7 +6569,7 @@ components:
             svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
-            svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions
+            svc:payments.write: The process layer's service scope; create payments and drive their order and ledger steps, open repair cases and record rule decisions
             svc:payments.trace-write: Record rule decisions for the trace; held by the payment process only and grants nothing else (D-142)
   parameters:
     MandateId:

@@ -52,8 +52,8 @@ import tools.jackson.databind.ObjectMapper;
 @RequestMapping("/api/v2/payment-orders")
 class OrderV2Controller {
 
-    private static final String WRITE = "hasAnyAuthority('SCOPE_payments:write', 'SCOPE_svc:payments.write')";
-    private static final String READ = "hasAnyAuthority('SCOPE_payments:read', 'SCOPE_svc:payments.read')";
+    private static final String WRITE = "hasAuthority('SCOPE_svc:payments.write')";
+    private static final String READ = "hasAuthority('SCOPE_svc:payments.read')";
     /** The channel BFF's customer-facing scopes, with ownership enforced in the method (#317). */
     private static final String CUSTOMER_READ = CustomerAccess.READ;
     private static final String CUSTOMER_WRITE = CustomerAccess.WRITE;

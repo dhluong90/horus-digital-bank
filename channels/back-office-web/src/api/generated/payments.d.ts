@@ -1389,7 +1389,7 @@ export interface paths {
         };
         /**
          * Read the registered name of a resolved proxy lookup (service use)
-         * @description Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the full name. The customer is only ever shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the name), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
+         * @description Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the full name. The customer is only ever shown the masked name; this operation needs a service scope (`svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the name), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
          */
         get: operations["getProxyLookupRegisteredName"];
         put?: never;
@@ -1988,7 +1988,7 @@ export interface paths {
         };
         /**
          * Read a case for the process
-         * @description For the process that drives the case: status and the times, without the customer. Service token with `payments:read`.
+         * @description For the process that drives the case: status and the times, without the customer. Service token with `svc:payments.read`.
          */
         get: operations["getPaymentRecallState"];
         put?: never;

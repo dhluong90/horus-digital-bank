@@ -58,7 +58,7 @@ class ControlController {
     }
 
     @GetMapping("/payment-controls/{partyId}")
-    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_payments:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
     ResponseEntity<ControlsDto> getControls(
         @PathVariable String partyId,
         @RequestParam(required = false) String paymentType
@@ -91,7 +91,7 @@ class ControlController {
     }
 
     @PostMapping("/payment-controls/{partyId}:evaluate")
-    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_payments:read', 'SCOPE_svc:payments.write')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.write')")
     ResponseEntity<ControlsDto> evaluate(
         @PathVariable String partyId,
         @RequestBody(required = false) EvaluateControlRequest body
