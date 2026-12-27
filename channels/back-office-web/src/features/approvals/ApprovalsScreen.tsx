@@ -318,6 +318,8 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
         ? blockOutcome(now.block)
         : change && changeOutcome(change);
   const mayDecide = canDecide && !own;
+  // A block from a list that is being read again, or could not be, may be decided already: nobody decides it until the list is fresh.
+  const rereading = item.kind === 'block' && !unlisted && (blocks.isFetching || blocks.isError);
   const second: React.ComponentProps<typeof FourEyes>['second'] = outcome
     ? { state: ENDED[outcome.verb].state, title: t(ENDED[outcome.verb].title, { name: outcome.by ? personName(outcome.by, outcome.byName, me) : t('who.colleague') }), sub: outcome.at ? formatWhen(outcome.at) : '' }
     : settled
@@ -385,11 +387,11 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
       ) : null}
       {mayDecide && !settled && !rejecting ? (
         <div style={{ display: 'grid', gap: 12 }}>
-          <button type="button" className="btn primary block" disabled={pending || waiting || outdated} onClick={() => decide('approve')} data-testid="approve">
+          <button type="button" className="btn primary block" disabled={pending || waiting || outdated || rereading} onClick={() => decide('approve')} data-testid="approve">
             <Icon name="check" size="sm" />
             {t('action.approve')}
           </button>
-          <button type="button" className="btn reject block" disabled={pending} onClick={() => setRejecting(true)} data-testid="reject">
+          <button type="button" className="btn reject block" disabled={pending || rereading} onClick={() => setRejecting(true)} data-testid="reject">
             <Icon name="x" size="sm" />
             {t(item.kind === 'block' ? 'action.lift' : 'action.reject')}
           </button>
@@ -414,7 +416,7 @@ function Detail({ item, own, canDecide, unlisted, onOpenNewer, list, onDecided }
             <textarea id="reject-reason" className="input" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
             <span className="hint">{item.block ? liftHint(item.block, blocks.data?.data ?? [], new Date()) : t('approvals.rejectHint')}</span>
           </div>
-          <button type="submit" className="btn reject block" disabled={pending || reason.trim().length === 0} data-testid="reject-send">
+          <button type="submit" className="btn reject block" disabled={pending || rereading || reason.trim().length === 0} data-testid="reject-send">
             {t(item.block ? 'action.lift' : 'action.sendBack')}
           </button>
           <button type="button" className="btn ghost" onClick={() => setRejecting(false)}>

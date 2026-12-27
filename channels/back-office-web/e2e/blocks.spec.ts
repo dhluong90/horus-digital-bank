@@ -179,7 +179,18 @@ for (const [verb, reason, ended] of [
     const see = page.getByRole('link', { name: 'See the request to block Siti B** R***' });
     await expect(see).toBeVisible();
     await otherCheckerDecides('payment-blocks/pb_1:' + verb, reason);
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(/\/api\/v1\/payment-blocks(\?|$)/, async (route) => {
+      await held;
+      await route.continue();
+    });
     await see.click();
+    // The list the screen still has says the block waits. Until it is read again, nobody can decide from it.
+    await expect(page.getByTestId('decision-heading')).toHaveText('Your decision');
+    await expect(page.getByTestId('approve')).toBeDisabled();
+    await expect(page.getByTestId('reject')).toBeDisabled();
+    release();
     await expect(page.getByTestId('decision-heading')).toHaveText('Already decided');
     await expect(page).toHaveURL(/\/approvals\/block\/pb_1$/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Block payments from Siti B** R***');
