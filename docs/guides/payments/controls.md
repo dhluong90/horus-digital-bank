@@ -10,7 +10,7 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Whe
 | Customer's own lower limit | Customer | A lower value applies at once. A raise needs step-up and waits 24 hours; the old limit holds meanwhile |
 | Step-up or signing | Rule set `pay-step-up` | "Confirm it's you" for a new payee or a large amount; the order is signed with the single-use token |
 | New-device cooling-off | Profile switch | A new device gets a lower new-payee cap and step-up for a period |
-| Repeat-payment warning | Rule set `pay-duplicate-check` | Same payee, amount and type from the same account inside the window: the customer confirms or declines |
+| Repeat-payment warning | Rule set `pay-duplicate-check` | Same payee, amount and type from the same account inside the window: the customer confirms or declines. Not asked on the day of a payment approved ahead (D-122) |
 | Scam score and call-back hold | Rule set, then an operator | The payment is held; an operator releases it or it is cancelled at expiry. The customer is never told why |
 | Kill switch and operator block | Two operators | A payment type, or one customer, is refused with a plain message |
 | Screening | Rule set | A true hit blocks; a possible hit waits for review |

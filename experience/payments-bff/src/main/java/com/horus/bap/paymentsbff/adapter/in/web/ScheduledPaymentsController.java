@@ -72,10 +72,10 @@ class ScheduledPaymentsController {
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record PlanDto(String instructionId, String status, String paymentType, String fromAccountId, MoneyDto amount, String payeeLabel,
-                   String reference, String frequency, int interval, Integer count, LocalDate endDate, int nextOccurrence, LocalDate nextRun) {
+                   String payeeName, String reference, String frequency, int interval, Integer count, LocalDate endDate, int nextOccurrence, LocalDate nextRun) {
         static PlanDto of(StandingInstruction s) {
             return new PlanDto(s.instructionId(), s.status(), s.paymentType(), s.debtorAccountId(), MoneyDto.of(s.amount()), s.payeeLabel(),
-                    s.remittance(), s.frequency(), s.interval(), s.count(), s.endDate(), s.nextOccurrence(), s.nextRun());
+                    s.payeeName(), s.remittance(), s.frequency(), s.interval(), s.count(), s.endDate(), s.nextOccurrence(), s.nextRun());
         }
     }
 

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.27.0
+  version: 0.30.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -3375,7 +3375,7 @@ components:
           - MODIFIED_FOLLOWING
     StandingInstruction:
       type: object
-      description: A repeating payment of mine. The payee is a label only, the last four digits of an account or the biller's code.
+      description: A repeating payment of mine. The payee is a label, the last four digits of an account or the biller's code, and a masked name; never a full account number.
       required:
       - instructionId
       - status
@@ -3403,6 +3403,9 @@ components:
         payeeLabel:
           type: string
           example: "\u2022\u2022\u2022\u20226789"
+        payeeName:
+          type: string
+          description: 'The payee''s name as the customer confirmed it with the first payment. A person or company is masked (`Ben L***`); a biller shows in full. Left out when no name was stored.'
         reference:
           type: string
         frequency:

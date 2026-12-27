@@ -333,6 +333,11 @@ public class OrderV2Service implements OrderV2UseCase {
         return approvalOf(plan).missing();
     }
 
+    @Override
+    public java.util.Map<String, String> firstPayments(String tenantId, java.util.List<String> instructionIds) {
+        return scheduling.instructions().firstOrders(tenantId, instructionIds);
+    }
+
     /**
      * The customer approves a plan once, with its first payment, or again when the amount goes up (D-122). A plan whose first payment was
      * never confirmed has no approval at all. Where nothing was confirmed, the amount floor and the payee say whether something had to be.

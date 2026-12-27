@@ -4488,6 +4488,8 @@ export interface components {
             debtorAccount: components["schemas"]["DebtorAccount"];
             amount: components["schemas"]["Money"];
             creditor: components["schemas"]["Creditor"];
+            /** @description The payee's name as the customer confirmed it with the first payment, for "Upcoming": the same rule as `payeeName` of a scheduled payment. A person or company is masked (`Ben L***`); a biller shows in full. Left out when no name was stored. */
+            payeeName?: string;
             remittance?: string;
             recurrence: components["schemas"]["RecurrenceRule"];
             /**

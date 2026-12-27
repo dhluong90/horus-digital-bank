@@ -19,7 +19,7 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * Calls payments {@code POST /api/v2/payment-orders/{id}:cancel} and {@code /api/v1/standing-instructions}. The customer id is the
  * session's and is sent as {@code partyId}; payments answers 404 for anything that is not that customer's. Codes are mapped by
- * {@link UpstreamErrors}; the payee is shown as a label only.
+ * {@link UpstreamErrors}; the payee is shown as a label and the name payments masked.
  */
 public class RestScheduledPaymentsGateway implements ScheduledPaymentsGateway {
 
@@ -49,14 +49,15 @@ public class RestScheduledPaymentsGateway implements ScheduledPaymentsGateway {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record PlanDto(String instructionId, String status, String paymentType, DebtorDto debtorAccount, MoneyDto amount,
-                   Map<String, Object> creditor, String remittance, RecurrenceDto recurrence, int nextOccurrence, LocalDate nextRun) {
+                   Map<String, Object> creditor, String remittance, RecurrenceDto recurrence, int nextOccurrence, LocalDate nextRun,
+                   String payeeName) {
         StandingInstruction toDomain() {
             Map<String, Object> c = creditor == null ? Map.of() : creditor;
             String label = StandingInstruction.labelOf(String.valueOf(c.get("kind")),
                     c.get("accountNumber") == null ? null : c.get("accountNumber").toString(),
                     c.get("billerCode") == null ? null : c.get("billerCode").toString());
             return new StandingInstruction(instructionId, status, paymentType, debtorAccount == null ? null : debtorAccount.accountId(),
-                    amount == null ? null : Money.ofMinor(amount.currency(), amount.amountMinor()), label, remittance,
+                    amount == null ? null : Money.ofMinor(amount.currency(), amount.amountMinor()), label, payeeName, remittance,
                     recurrence == null ? null : recurrence.frequency(), recurrence == null || recurrence.interval() == null ? 1 : recurrence.interval(),
                     recurrence == null ? null : recurrence.count(), recurrence == null ? null : recurrence.endDate(), nextOccurrence, nextRun);
         }

@@ -14,7 +14,7 @@
      expires, the limit reservation is released and the customer is told it was rejected with STEP_UP_EXPIRED.
      Repeat warning (#303, DBK-F-045): before any limit is reserved, find-duplicate asks payments for an earlier payment of the same
      customer, from the same account, to the same payee for the same amount and type inside the bank's window; the rule set
-     pay-duplicate-check decides. A repeat waits for the message payment.duplicate.answer (confirmed or declined) or the answer window
+     pay-duplicate-check decides; a payment approved ahead is not asked about on its day (D-122). A repeat waits for the message payment.duplicate.answer (confirmed or declined) or the answer window
      (payment-process.duplicate.answer-timeout, on the same five-second beat). Confirmed carries on to the limit check; declined or no
      answer rejects the order (DUPLICATE_DECLINED, DUPLICATE_NOT_CONFIRMED) before anything is reserved or sent.
      Scam stage (#304, D-103, D-105): after the limit is reserved, scam.facts reads the device age, the customer's recent payments and the
@@ -196,6 +196,7 @@
       <bpmn:extensionElements>
         <horus:input name="paymentType" value="${instance.paymentType}"/>
         <horus:input name="duplicateFound" value="${instance.dupFind.duplicate}"/>
+        <horus:input name="ahead" value="${instance.ahead.outcome}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
     <bpmn:serviceTask id="report-check-duplicate" name="Record the duplicate check decision for the trace" horus:handler="case.reportRuleDecision">

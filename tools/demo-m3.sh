@@ -169,7 +169,7 @@ ide="$(pay_dbs "m3-$run-s4" $((100000 + c1)) ",\"requestedExecutionDate\":\"$day
 s="$(settled_to_wait "${ide:-x}")"
 expect "a large payment for $day2 asks for the code when it is made" "$(brief "$s")" PENDING_AUTH "${ide:-none}"
 sign "${ide:-x}"
-s="$(waitfor "${ide:-x}" 60 '.scheduledFor != null')"
+s="$(waitfor "${ide:-x}" 60 '.scheduledFor != null and .status != "PENDING_AUTH"')"
 expect "confirmed, it waits for its day" "$(waiting "$s")" "PENDING scheduledFor" "${ide:-none}"
 # The two days stay working days until the payment is sent, so this also runs on a weekend or a holiday.
 payments_in_zone "Asia/Singapore"; expect "payments is started again in the bank's zone" "$?" 0 "its day is $day2"

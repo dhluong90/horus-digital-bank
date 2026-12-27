@@ -5,6 +5,7 @@ import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** Standing instructions and their audit trail. Every query carries the tenant; every change writes its audit row in the same statement. */
@@ -58,6 +59,9 @@ public interface StandingInstructionStore {
 
     /** The order of this occurrence, if one was linked. */
     Optional<String> orderOf(String tenantId, String instructionId, int occurrence);
+
+    /** The first payment of each plan, by plan id, in one query. */
+    Map<String, String> firstOrders(String tenantId, List<String> instructionIds);
 
     /** Deletes the sealed bill reference of the plan. Returns whether one was there. */
     boolean purgeReference(String tenantId, String instructionId);

@@ -731,6 +731,33 @@ class ScheduledPaymentsApiTest {
                 .andExpect(jsonPath("$.data[1].payeeName").doesNotExist());
     }
 
+    /** A plan names its payee as the customer confirmed it with the first payment: a person masked, a biller in full, no name when none is stored. */
+    @Test
+    void aPlanNamesItsPayeeByTheSameRuleAsAScheduledPayment() throws Exception {
+        String toAPerson = pmt();
+        String person = planOf(toAPerson);
+        String toABiller = pmt();
+        String biller = planOf(toABiller);
+        String unnamed = planOf(pmt());
+        jdbc.sql("UPDATE pay_order SET creditor = creditor || '{\"name\":\"Lim Mei Ling\"}'::jsonb WHERE payment_id = ?").param(toAPerson).update();
+        jdbc.sql("UPDATE pay_order SET creditor = '{\"kind\":\"BILLER\",\"billerCode\":\"SP-SERVICES\",\"name\":\"SP Services\"}'::jsonb "
+                + "WHERE payment_id = ?").param(toABiller).update();
+
+        String list = mvc.perform(get("/api/v1/standing-instructions").param("partyId", "C-1001").with(service())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString();
+        assertThat(list).doesNotContain("Lim Mei Ling");
+        assertThat(nameIn(list, person)).containsExactly("Lim M*** L***");
+        assertThat(nameIn(list, biller)).containsExactly("SP Services");
+        assertThat(nameIn(list, unnamed)).isEmpty();
+
+        // the answer to a change carries the name too, so the app keeps it on the screen
+        change(person, "C-1001", "n1", "SGD", 40_000, null).andExpect(status().isOk()).andExpect(jsonPath("$.payeeName").value("Lim M*** L***"));
+    }
+
+    private static java.util.List<String> nameIn(String list, String sti) {
+        return com.jayway.jsonpath.JsonPath.read(list, "$.data[?(@.instructionId == '" + sti + "' && @.payeeName)].payeeName");
+    }
+
     @Test
     void theChannelBffWithOnlyTheCustomerScopesReachesItsOwnCustomersEndpointsAndNoOneElses() throws Exception {
         String id = pmt();

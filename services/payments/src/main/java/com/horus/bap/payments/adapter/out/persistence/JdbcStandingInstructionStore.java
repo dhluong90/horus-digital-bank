@@ -134,6 +134,19 @@ public class JdbcStandingInstructionStore implements StandingInstructionStore {
     }
 
     @Override
+    public Map<String, String> firstOrders(String tenantId, List<String> instructionIds) {
+        Map<String, String> first = new java.util.LinkedHashMap<>();
+        if (!instructionIds.isEmpty()) {
+            jdbc.sql("SELECT instruction_id, payment_id FROM pay_standing_instruction_order WHERE tenant_id = :tenant AND occurrence = 1 "
+                            + "AND instruction_id IN (:ids)").param("tenant", tenantId).param("ids", instructionIds)
+                    .query(rs -> {
+                        first.put(rs.getString("instruction_id"), rs.getString("payment_id"));
+                    });
+        }
+        return first;
+    }
+
+    @Override
     public boolean purgeReference(String tenantId, String instructionId) {
         return jdbc.sql("UPDATE pay_standing_instruction SET creditor = creditor - 'billReferenceEnc' WHERE tenant_id = ? "
                         + "AND instruction_id = ? AND jsonb_exists(creditor, 'billReferenceEnc')")

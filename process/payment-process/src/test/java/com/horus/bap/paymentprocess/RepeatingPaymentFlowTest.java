@@ -198,6 +198,17 @@ class RepeatingPaymentFlowTest {
     }
 
     @Test
+    void aLaterPaymentIsNotAskedAboutThoughTheCustomerJustPaidTheSame() {
+        downstream.duplicateOf = new com.horus.bap.paymentprocess.application.port.out.DuplicateLookup.Earlier("pay_earlier", "SG_FAST_ACCOUNT",
+                Money.ofMinor("SGD", 50_000), "Tan M***", java.time.Instant.now().minusSeconds(120));
+        assertThat(starter.handleMessage(due(7))).isEqualTo(OccurrenceStarter.Result.STARTED);
+        isPaidOnce(7);
+        String id = paymentOf(7);
+        assertThat(jdbc.sql("SELECT count(*) FROM prc_duplicate_audit WHERE payment_id = ?").param(id).query(Integer.class).single()).isZero();
+        assertThat(downstream.calls).contains("validateOrder", "reserveLimit");
+    }
+
+    @Test
     void theSecondPaymentIsSentByTheSweepAfterTheServiceStoppedBetweenTheClaimAndTheStart() {
         diedAfterClaiming(3);
         assertThat(starter.recover(10)).isEqualTo(1);

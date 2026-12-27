@@ -10970,6 +10970,9 @@ components:
           $ref: '#/components/schemas/Money'
         creditor:
           $ref: '#/components/schemas/Creditor'
+        payeeName:
+          type: string
+          description: 'The payee''s name as the customer confirmed it with the first payment, for "Upcoming": the same rule as `payeeName` of a scheduled payment. A person or company is masked (`Ben L***`); a biller shows in full. Left out when no name was stored.'
         remittance:
           type: string
           maxLength: 140

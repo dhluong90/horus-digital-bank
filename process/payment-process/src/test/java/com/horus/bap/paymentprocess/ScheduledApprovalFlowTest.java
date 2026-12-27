@@ -184,4 +184,22 @@ class ScheduledApprovalFlowTest {
         assertThat(read(id).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.calls).doesNotContain("requestAuthorisation", "sign");
     }
+
+    @Test
+    void aPaymentForALaterDateIsNotAskedAboutAsARepeatOnItsDay() throws Exception {
+        String id = schedule("k-ahead-repeat", 20_000, null);
+        waitsForItsDay(id);
+        // Satish paid the same payee the same amount by hand on that morning
+        downstream.duplicateOf = new com.horus.bap.paymentprocess.application.port.out.DuplicateLookup.Earlier("pay_earlier", "SG_FAST_ACCOUNT",
+                com.horus.bap.commons.money.Money.ofMinor("SGD", 20_000), "Lim M***", java.time.Instant.now().minusSeconds(120));
+        theDayComes(id);
+
+        processes.awaitEnded(id);
+        assertThat(read(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).contains("validateOrder", "reserveLimit").containsOnlyOnce("submitToHub");
+        // the trace says why he was not asked
+        await("the decision reaches the trace").atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(downstream.ruleDecisionsOf(id))
+                .filteredOn(d -> d.stage().equals("DUPLICATE_CHECK")).singleElement()
+                .satisfies(d -> assertThat(d.ruleId()).isEqualTo("DUP-APPROVED-AHEAD")));
+    }
 }

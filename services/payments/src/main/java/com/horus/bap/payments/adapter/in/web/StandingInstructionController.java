@@ -8,6 +8,7 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.MoneyV2;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.StandingInstructionUseCase;
+import com.horus.bap.payments.application.service.MaskedPayees;
 import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -58,17 +59,13 @@ class StandingInstructionController {
     record StandingInstructionDto(String instructionId, String partyId, String paymentType, String status,
                                   Map<String, String> debtorAccount, MoneyV2 amount, Map<String, Object> creditor, String remittance,
                                   RecurrenceDto recurrence, LocalDate firstDate, int nextOccurrence, LocalDate nextRun,
-                                  Instant createdAt, Instant updatedAt, LastDueDto lastDue) {
-        static StandingInstructionDto of(StandingInstruction s) {
-            return of(s, null);
-        }
-
-        static StandingInstructionDto of(StandingInstruction s, LastDueDto lastDue) {
+                                  Instant createdAt, Instant updatedAt, LastDueDto lastDue, String payeeName) {
+        static StandingInstructionDto of(StandingInstruction s, LastDueDto lastDue, String payeeName) {
             var r = s.recurrence();
             return new StandingInstructionDto(s.instructionId(), s.partyId(), s.paymentType(), s.status().name(),
                     Map.of("accountId", s.debtorAccountId()), MoneyV2.of(s.amount()), OrderV2Dtos.visible(s.creditor()), s.remittance(),
                     new RecurrenceDto(r.frequency().name(), r.interval(), r.count(), r.endDate(), r.rule().name()), s.firstDate(),
-                    s.nextOccurrence(), s.nextRun(), s.createdAt(), s.updatedAt(), lastDue);
+                    s.nextOccurrence(), s.nextRun(), s.createdAt(), s.updatedAt(), lastDue, payeeName);
         }
     }
 
@@ -81,12 +78,32 @@ class StandingInstructionController {
 
     private final StandingInstructionUseCase instructions;
     private final OrderV2UseCase orders;
+    private final MaskedPayees payees;
     private final IdempotentExecutor idempotent;
 
-    StandingInstructionController(StandingInstructionUseCase instructions, OrderV2UseCase orders, IdempotentExecutor idempotent) {
+    StandingInstructionController(StandingInstructionUseCase instructions, OrderV2UseCase orders, MaskedPayees payees,
+                                  IdempotentExecutor idempotent) {
         this.instructions = instructions;
         this.orders = orders;
+        this.payees = payees;
         this.idempotent = idempotent;
+    }
+
+    /** The payee of each plan as the customer confirmed it with the first payment, by plan id. A plan without a stored name is left out. */
+    private Map<String, String> payeeNames(String tenantId, List<StandingInstruction> plans) {
+        Map<String, String> first = orders.firstPayments(tenantId, plans.stream().map(StandingInstruction::instructionId).toList());
+        Map<String, String> names = payees.asConfirmed(tenantId, List.copyOf(first.values()));
+        first.values().retainAll(names.keySet());
+        first.replaceAll((plan, paymentId) -> names.get(paymentId));
+        return first;
+    }
+
+    private StandingInstructionDto named(StandingInstruction plan) {
+        return named(plan, null);
+    }
+
+    private StandingInstructionDto named(StandingInstruction plan, LastDueDto lastDue) {
+        return StandingInstructionDto.of(plan, lastDue, payeeNames(plan.tenantId(), List.of(plan)).get(plan.instructionId()));
     }
 
     @GetMapping
@@ -96,8 +113,11 @@ class StandingInstructionController {
             throw ProblemException.validation("limit", "must be between 1 and 100");
         }
         CustomerAccess.requireOwnParty(partyId);
-        return new StandingInstructionListDto(instructions.list(Caller.current().tenantId(), partyId, limit).stream()
-                .map(StandingInstructionDto::of).toList());
+        String tenant = Caller.current().tenantId();
+        List<StandingInstruction> plans = instructions.list(tenant, partyId, limit);
+        Map<String, String> names = payeeNames(tenant, plans);
+        return new StandingInstructionListDto(plans.stream().map(p -> StandingInstructionDto.of(p, null, names.get(p.instructionId())))
+                .toList());
     }
 
     @GetMapping("/{instructionId}")
@@ -105,7 +125,7 @@ class StandingInstructionController {
     StandingInstructionDto get(@PathVariable String instructionId, @RequestParam String partyId) {
         CustomerAccess.requireOwnParty(partyId);
         StandingInstruction plan = instructions.get(Caller.current().tenantId(), id(instructionId), partyId);
-        return StandingInstructionDto.of(plan, instructions.lastDue(plan)
+        return named(plan, instructions.lastDue(plan)
                 .map(d -> new LastDueDto(d.occurrence(), d.executionDate(), d.payable(), orders.approvalMissing(plan))).orElse(null));
     }
 
@@ -117,7 +137,7 @@ class StandingInstructionController {
         Caller caller = Caller.current();
         return answer(idempotent.execute(caller.tenantId(), "skipStandingInstruction", key, "skip|" + instructionId + "|" + party, 200,
                 StandingInstructionDto.class,
-                () -> StandingInstructionDto.of(instructions.skip(caller.tenantId(), id(instructionId), party, Correlation.current()))));
+                () -> named(instructions.skip(caller.tenantId(), id(instructionId), party, Correlation.current()))));
     }
 
     @PostMapping("/{instructionId}:stop")
@@ -128,7 +148,7 @@ class StandingInstructionController {
         Caller caller = Caller.current();
         return answer(idempotent.execute(caller.tenantId(), "stopStandingInstruction", key, "stop|" + instructionId + "|" + party, 200,
                 StandingInstructionDto.class,
-                () -> StandingInstructionDto.of(instructions.stop(caller.tenantId(), id(instructionId), party, Correlation.current()))));
+                () -> named(instructions.stop(caller.tenantId(), id(instructionId), party, Correlation.current()))));
     }
 
     /** Changes the amount of the payments still to come (D-122). Lowering needs no step-up; raising follows the payment's step-up rule. */
@@ -155,7 +175,7 @@ class StandingInstructionController {
         return answer(idempotent.execute(caller.tenantId(), "changeStandingInstructionAmount", key,
                 "change-amount|" + instructionId + "|" + b.partyId() + "|" + b.amount().currency() + "|" + b.amount().amountMinor(), 200,
                 StandingInstructionDto.class,
-                () -> StandingInstructionDto.of(instructions.changeAmount(caller.tenantId(), id(instructionId), b.partyId(), amount,
+                () -> named(instructions.changeAmount(caller.tenantId(), id(instructionId), b.partyId(), amount,
                         b.stepUpToken(), key, Correlation.current()))));
     }
 
@@ -173,7 +193,7 @@ class StandingInstructionController {
         Caller caller = Caller.current();
         return answer(idempotent.execute(caller.tenantId(), "missStandingInstruction", key,
                 "miss|" + instructionId + "|" + occurrence + "|" + b.partyId() + "|" + b.reason(), 200, StandingInstructionDto.class,
-                () -> StandingInstructionDto.of(instructions.missed(caller.tenantId(), id(instructionId), b.partyId(), occurrence,
+                () -> named(instructions.missed(caller.tenantId(), id(instructionId), b.partyId(), occurrence,
                         b.reason(), Correlation.current()))));
     }
 

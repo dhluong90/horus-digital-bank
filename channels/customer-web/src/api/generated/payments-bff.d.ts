@@ -1189,7 +1189,7 @@ export interface components {
             endDate?: string;
             businessDayRule?: string;
         };
-        /** @description A repeating payment of mine. The payee is a label only, the last four digits of an account or the biller's code. */
+        /** @description A repeating payment of mine. The payee is a label, the last four digits of an account or the biller's code, and a masked name; never a full account number. */
         StandingInstruction: {
             instructionId: string;
             status: string;
@@ -1198,6 +1198,8 @@ export interface components {
             amount: components["schemas"]["Money"];
             /** @example ••••6789 */
             payeeLabel?: string;
+            /** @description The payee's name as the customer confirmed it with the first payment. A person or company is masked (`Ben L***`); a biller shows in full. Left out when no name was stored. */
+            payeeName?: string;
             reference?: string;
             frequency: string;
             /** Format: int32 */

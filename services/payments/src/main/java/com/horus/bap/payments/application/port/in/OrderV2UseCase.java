@@ -142,6 +142,9 @@ public interface OrderV2UseCase {
      */
     boolean approvalMissing(com.horus.bap.payments.domain.model.v2.StandingInstruction plan);
 
+    /** The first payment of each plan, by plan id: the one the customer confirmed the payee with. */
+    java.util.Map<String, String> firstPayments(String tenantId, java.util.List<String> instructionIds);
+
     /**
      * PENDING_AUTH to VALIDATED with the customer's step-up (#381, ADR-0010). Spends {@code stepUpToken} at iam with the binding
      * rebuilt from the stored order, outside any transaction, then records the signature and the single use of the returned
