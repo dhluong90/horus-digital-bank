@@ -108,6 +108,10 @@ public class ScamService implements ScamSteps {
             }
             return fraud.assessPayee(tenantId, key, customerId, "BILLER", code.trim(), null, amount);
         }
+        if (creditorAccountId == null || creditorAccountId.isBlank()) {
+            // An unmatched kind never goes out as an account with an empty value.
+            throw new DownstreamUnavailableException("the payee of the payment cannot be read for the fraud assessment", null);
+        }
         return fraud.assess(tenantId, key, customerId, creditorAccountId, bankCode, amount);
     }
 

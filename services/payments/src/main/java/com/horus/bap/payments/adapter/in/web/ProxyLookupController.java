@@ -210,10 +210,10 @@ class ProxyLookupController {
         try {
             l = lookups.get(caller.tenantId(), lookupId);
         } catch (ProxyLookupNotFound e) {
-            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant()); // a probe for an unknown lookup is on the trail too
+            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant(), RegisteredNameReadAudit.REGISTERED_NAME); // a probe for an unknown lookup is on the trail too
             throw e;
         }
-        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant()); // who, tenant, lookup, time; never the name
+        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant(), RegisteredNameReadAudit.REGISTERED_NAME); // who, tenant, lookup, time; never the name
         // Never cached by a client or an intermediary: the body is personal data.
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(new RegisteredNameDto(l.lookupId(), l.tenantId(), l.partyId(), l.status().name(), l.expiresAt(), l.payeeNameRegistered()));
@@ -243,10 +243,10 @@ class ProxyLookupController {
         try {
             l = lookups.get(caller.tenantId(), lookupId);
         } catch (ProxyLookupNotFound e) {
-            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant());
+            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant(), RegisteredNameReadAudit.PAYEE);
             throw e;
         }
-        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant());
+        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant(), RegisteredNameReadAudit.PAYEE);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(new PayeeDto(l.lookupId(), l.tenantId(), l.partyId(), l.status().name(), l.proxyType(), l.proxyValue(), l.bankCode()));
     }

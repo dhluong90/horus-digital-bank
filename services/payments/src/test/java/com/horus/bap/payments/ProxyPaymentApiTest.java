@@ -214,9 +214,16 @@ class ProxyPaymentApiTest {
         mvc.perform(get("/api/v1/proxy-lookups/" + id + "/payee")
                 .with(jwt().jwt(j -> j.claim("tenant_id", "bank-b")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"))))
                 .andExpect(status().isNotFound());
-        // The read is on the audit trail without the value.
-        assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit WHERE lookup_id = :l").param("l", id).query(Long.class).single())
-                .isGreaterThanOrEqualTo(1L);
+        // The read is on the audit trail as a payee read, not a name read, and the unknown lookup is there too with found false; never the value.
+        var reader = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payment-process")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+        mvc.perform(get("/api/v1/proxy-lookups/pxl_unknown/payee").with(reader)).andExpect(status().isNotFound());
+        var rows = jdbc.sql("SELECT kind, found, caller FROM pay_registered_name_read_audit WHERE lookup_id IN (:l, 'pxl_unknown') AND kind = 'PAYEE' ORDER BY found")
+                .param("l", id).query().listOfRows();
+        assertThat(rows).extracting(r -> r.get("found")).containsExactly(false, true);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit WHERE lookup_id = :l AND kind = 'REGISTERED_NAME'").param("l", id)
+                .query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit x WHERE x::text LIKE :v").param("v", "%" + MOBILE + "%")
+                .query(Long.class).single()).isZero();
     }
 
     /** #548: every read of the registered name is audited with the caller, tenant, lookup and time, and never the name; an unknown lookup too. */
