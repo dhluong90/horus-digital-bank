@@ -59,8 +59,9 @@ for (const scene of picked) {
     for (const [k, a] of stage.actors) await a.page.screenshot({ path: resolve(out, `${scene.id}-failed-${k}.png`) }).catch(() => {});
     const why = String(e instanceof Error ? e.message : e).split('\n').slice(0, 4).join(' ');
     if (!mock) await sleep(60_000); // a late answer tells a slow step from one that never ends
-    writeFileSync(resolve(out, `${scene.id}-failed.txt`), [why, ...stage.answers.slice(-60)].join('\n'));
+    writeFileSync(resolve(out, `${scene.id}-failed.txt`), why);
     console.log(`${scene.optional ? 'skip' : 'FAIL'} ${scene.id.padEnd(18)} ${why}`);
+    for (const c of stage.answers) console.log(`call ${c.at}${c.times > 1 ? ` to ${c.to}, ${c.times} times,` : ''} ${c.line}`);
     if (!scene.optional) { failed += 1; if (!mock) break; }
   }
   if (mock) await stage.close();
