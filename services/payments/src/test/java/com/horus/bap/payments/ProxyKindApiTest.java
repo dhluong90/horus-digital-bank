@@ -171,6 +171,7 @@ class ProxyKindApiTest {
         String id = lookup("PAYNOW_MOBILE", MOBILE);
         order("SG_FAST", "PAYNOW_MOBILE", MOBILE, id).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value(CODE));
+        order("SG_FAST_ACCOUNT", "PAYNOW_MOBILE", MOBILE, id).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value(CODE));
         order("INTERNAL_TRANSFER", "PAYNOW_MOBILE", MOBILE, id).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value(CODE));
         assertThat(orders()).isZero();

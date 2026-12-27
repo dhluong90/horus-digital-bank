@@ -9507,6 +9507,14 @@ components:
         available:
           type: boolean
           description: False when the profile or an operator kill switch has the type off.
+        proxyMethods:
+          type: array
+          items:
+            type: string
+            enum: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR]
+          description: |
+            The kinds of PayNow payee the type takes, set by `payments.v2.payment-types.<type>.proxy-methods`. Left out for a type that
+            takes none. A creditor of another kind is refused with `422 PROXY_KIND_NOT_ALLOWED`.
     FastParticipantList:
       type: object
       required:

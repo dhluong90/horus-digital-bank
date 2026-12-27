@@ -88,6 +88,17 @@ class PaymentTypesApiTest {
                 .andExpect(jsonPath("$.data[?(@.paymentType=='SG_P2P')].available").value(true));
     }
 
+    /** #695: payments owns the PayNow kinds of a type; a type with no list shows none. */
+    @Test
+    void theListGivesThePayNowKindsOfATypeAndNoneForATypeWithoutThem() throws Exception {
+        mvc.perform(get("/api/v2/payment-types").with(service("bank-a", "SCOPE_svc:payments.read")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid("api/openapi.yaml"))
+                .andExpect(jsonPath("$.data[?(@.paymentType=='SG_FAMILY_ALLOWANCE')].proxyMethods[*]").value(org.hamcrest.Matchers.contains("PAYNOW_MOBILE")))
+                .andExpect(jsonPath("$.data[?(@.paymentType=='SG_P2P')].proxyMethods[*]")
+                        .value(org.hamcrest.Matchers.contains("PAYNOW_MOBILE", "PAYNOW_NRIC", "PAYNOW_UEN", "SGQR")))
+                .andExpect(jsonPath("$.data[?(@.paymentType=='SG_FAST_ACCOUNT')].proxyMethods").isEmpty());
+    }
+
     @Test
     void aSwitchUnderOneNameShowsEveryNameOfThatTypeAsUnavailable() throws Exception {
         switches.upsertSwitch(new TypeKillSwitch("bank-a", "SG_FAST", true, "scheme outage", "chg_1", "op1", "op2", Instant.now()));
