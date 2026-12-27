@@ -134,11 +134,25 @@ public interface OrdersV2Gateway {
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
+    /**
+     * An order held for a check.
+     *
+     * @param endsAt when the wait for a decision ends, as payments fixed it at the hold; null when payments does not say
+     */
+    record Held(String status, Instant endsAt) {
+    }
+
     /** VALIDATED to PENDING_REVIEW: the screening answered a possible hit, so compliance looks at the order (#305). */
-    Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
+    Held holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
 
     /** VALIDATED to BLOCKED: the screening answered a true hit (#305). The customer is only ever told the generic text. */
     Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId);
+
+    /**
+     * PENDING_REVIEW to BLOCKED because nobody decided in time (#674). Payments does it only while the order is still held: an
+     * order somebody decided on first is left as it is and comes back as {@link Refused}.
+     */
+    Outcome endUndecided(String tenantId, String key, String paymentId, String reasonCode);
 
     /** VALIDATED to PENDING_AUTH ({@code requestPaymentOrderAuthorisationV2}); a state the order is not in comes back as {@link Refused}. */
     Outcome requestAuthorisation(String tenantId, String key, String paymentId);

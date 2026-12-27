@@ -4,6 +4,7 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
 import com.horus.bap.paymentprocess.application.port.in.StepUpSteps;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Held;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
 import com.horus.bap.paymentprocess.application.port.out.QrPayloadVault;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
@@ -208,12 +209,12 @@ public final class OrderV2ProcessSteps {
         });
     }
 
-    /** The screening answered a possible hit: payments parks the order for compliance (#305). */
+    /** Payments holds the order for a check (#305); {@code endsAt} is when it ends the wait for a decision (#674), empty when it does not say. */
     public static ServiceAdapter holdForReview(OrderV2Steps steps) {
         return new Remote("payments.holdOrderForReview", call -> {
             String paymentId = text(call.inputs(), "paymentId");
-            Order o = steps.holdForReview(tenantId(call), key(call, "hold-review", paymentId), paymentId, text(call.inputs(), "reviewCaseId"));
-            return AdapterResult.completed(Map.of("status", o.status()));
+            Held o = steps.holdForReview(tenantId(call), key(call, "hold-review", paymentId), paymentId, text(call.inputs(), "reviewCaseId"));
+            return AdapterResult.completed(Map.of("status", o.status(), "endsAt", o.endsAt() == null ? "" : o.endsAt().toString()));
         });
     }
 

@@ -54,6 +54,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         }
     }
 
+    record HeldReply(String status, Instant holdEndsAt) {
+    }
+
     record ReservationReply(String reservationId) {
     }
 
@@ -206,13 +209,31 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
-    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
-        return post(BASE + "/" + paymentId + ":hold-for-review", tenantId, key, Map.of("reviewCaseId", reviewCaseId));
+    public Held holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+        HeldReply r;
+        try {
+            r = HttpSupport.call("payments", () -> client.post().uri(BASE + "/" + paymentId + ":hold-for-review")
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key)).body(Map.of("reviewCaseId", reviewCaseId))
+                    .retrieve().body(HeldReply.class));
+        } catch (RestClientResponseException e) {
+            throw busyOr(e, problem(e));
+        }
+        require(r);
+        if (r.holdEndsAt() == null) {
+            // The time belongs to payments; none is made up here. The payment still ends when the bank decides.
+            log.warn("payments held order {} without saying when the hold ends, so it will not end on its own", paymentId);
+        }
+        return new Held(r.status(), r.holdEndsAt());
     }
 
     @Override
     public Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId) {
         return post(BASE + "/" + paymentId + ":block", tenantId, key, Map.of("reasonCode", reasonCode, "reviewCaseId", reviewCaseId));
+    }
+
+    @Override
+    public Outcome endUndecided(String tenantId, String key, String paymentId, String reasonCode) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":block", tenantId, key, Map.of("reasonCode", reasonCode, "onlyIfHeld", true)));
     }
 
     @Override
