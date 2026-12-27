@@ -3969,7 +3969,8 @@ export interface components {
          *     `422 NAME_CHECK_REQUIRED`; a record-mode lookup never counts as a name check. The lookup must belong to the order's `partyId` and,
          *     for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`. The kind of the lookup (`PAYNOW_MOBILE`,
          *     `PAYNOW_NRIC`, `PAYNOW_UEN`, and `SGQR` with the method that resolved it) must be one of the PayNow `methods` the bank profile gives the
-         *     payment type, else `422 PROXY_KIND_NOT_ALLOWED` with a fixed text and no number or name. A type with no PayNow list takes no PayNow payee. The check
+         *     payment type, else `422 PROXY_KIND_NOT_ALLOWED` with a fixed text and no number or name. A type with no PayNow list takes no PayNow payee, and a recorded (record-mode) lookup, which stores no kind, is refused for every type. A bank
+         *     that added its own PayNow type must list its kinds before upgrading. The check
          *     runs when the order is created, before any hold or hub call.
          *     When the QR payload fixes an amount or a reference, they are not editable: the order's `amount` must equal the QR amount and the
          *     reference (`remittance.creditorReference`) the QR reference, else `422 QR_AMOUNT_MISMATCH` or `422 QR_REFERENCE_MISMATCH`.
