@@ -1857,7 +1857,7 @@ export interface components {
              */
             unlockWaitHours: number;
         };
-        /** @description A payments answer passed through. Each payment in it carries progress with headline and detail, and paymentTypeName, the bank's own name, when the bank added its payment type by configuration. An activity page also lists in `notSent` the payments that were not sent, each with the time it stands at. Fields are those of payments openapi 0.40.0. */
+        /** @description A payments answer passed through. Each payment in it carries progress with headline and detail, and paymentTypeName, the bank's own name, when the bank added its payment type by configuration. An activity page also lists in `notSent` the payments that were not sent, each with the time it stands at. Fields are those of payments openapi 0.45.0. */
         ActivityResult: {
             [key: string]: unknown;
         };
