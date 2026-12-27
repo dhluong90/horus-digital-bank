@@ -13,6 +13,8 @@ POC scope: sign in, home with balances, transfer between own accounts with the r
     npm run e2e        # Playwright; starts a stand-in edge (e2e/mock-edge.mjs) unless E2E_BASE_URL is set
     npm run shots      # screenshots at 390x844 and 1440x900 into design/pwa-build/
 
+Every pull request runs the type check, the unit tests, the build and the browser tests in the `web` job of `ci.yml`. A failed run keeps the Playwright report for 3 days. The picture tests (`SHOTS`, `SHOTS57`, `SHOTS642`) are skipped there.
+
 Against the real stack: `E2E_BASE_URL=http://localhost:8080 npm run e2e`.
 
 ## API client
