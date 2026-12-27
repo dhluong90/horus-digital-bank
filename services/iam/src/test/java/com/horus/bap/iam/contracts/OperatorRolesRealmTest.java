@@ -23,7 +23,7 @@ class OperatorRolesRealmTest {
 
     private static final Pattern ROLE = Pattern.compile("- name: (payments-ops-[a-z]+)\\s+scopes: \\[([^\\]]*)]");
 
-    private static Map<String, List<String>> catalogue() throws Exception {
+    static Map<String, List<String>> catalogue() throws Exception {
         String yaml = Files.readString(Path.of("api/openapi.yaml"));
         Map<String, List<String>> out = new LinkedHashMap<>();
         Matcher m = ROLE.matcher(yaml);
@@ -47,6 +47,9 @@ class OperatorRolesRealmTest {
         realm.get("clientScopes").forEach(s -> clientScopes.add(s.get("name").asString()));
         Map<String, TreeSet<String>> mapped = new LinkedHashMap<>();
         realm.get("scopeMappings").forEach(sm -> {
+            if (!sm.has("clientScope")) {
+                return; // a role mapped on a client itself opens no scope
+            }
             TreeSet<String> rs = new TreeSet<>();
             sm.get("roles").forEach(r -> rs.add(r.asString()));
             mapped.put(sm.get("clientScope").asString(), rs);
