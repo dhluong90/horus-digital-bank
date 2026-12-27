@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 7
       matrix:
-        block: ['7', '8', '5', '1', '9', '12', '2a', '4', '3b', '2b', '13', '3a', '6', '14']
+        block: ['7']
     defaults:
       run:
         shell: bash

@@ -28,6 +28,10 @@ for dir in "$OUT/block-$n-"*/; do
   grep -q 'FAIL  reset' "$public/run.txt" && cp "$dir/00-reset.log" "$public/"
 done
 echo "pictures kept back: $withheld" | tee -a "$public/run.txt"
+for f in "$public"/*.log; do   # lines with wording for bank staff are left out and counted
+  words='scam|fraud|mule|sanction|screening|watch-?list|risk|signal|score|velocity|HELD_'
+  echo "$(basename "$f"): $(grep -Eic "$words" "$f") lines left out"; grep -Eiv "$words" "$f" >"$f.new"; mv "$f.new" "$f"
+done | tee -a "$public/run.txt"
 logs=("$public"/*.log "$public/run.txt")
 "$here/guard.sh" "${logs[@]}" || true
 exit "$rc"

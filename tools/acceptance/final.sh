@@ -115,7 +115,7 @@ block() {
     6) bank_stack || return
        for s in no-answer hub-reject return-after-settle inbound-credit edda-request fx-expiry; do step "scene-$s" tools/demo-payments.sh scene "$s"; done
        rest; ui R4 "" ;;
-    7) bank_stack || return; ui APP 75000; ui APP-offered ""; bo menu ;;
+    7) bank_stack || return; ui APP 75000 -g "FAST to another bank"; rest; bo menu ;;
     8) bank_stack || return; ui FAMILY 75000; rest; step scene-config-change tools/demo-payments.sh scene config-change; rest
        ui BACK-ASK 75000; bo money-back; rest; ui BACK-READ 75000 ;;
     12) bank_stack || return; ui X-bills 80000; rest; sh_ tools/demo-step-up.sh ;;
