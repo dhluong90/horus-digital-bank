@@ -307,8 +307,8 @@ class NameCheckRenewalApiTest {
         submit("s1").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
 
         assertThat(renewals()).containsExactly("REFUSED TRIES_USED HUB-OLD -");
-        // one when the customer looked the name up, one while stubbing, three for the renewal
-        verify(hub, times(5)).lookupProxy("bank-a", "MOBILE", MOBILE);
+        // one when the customer looked the name up, three for the renewal
+        verify(hub, times(4)).lookupProxy("bank-a", "MOBILE", MOBILE);
         verify(hub, never()).submit(anyString(), any());
     }
 
