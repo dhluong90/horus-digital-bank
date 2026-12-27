@@ -10,7 +10,7 @@ import java.util.Map;
 public interface OrderReferences {
 
     /**
-     * What the customer sees of one order beside a core entry. {@code payeeName} is the masked payee, which
+     * What the customer sees of one order beside a core entry. {@code payeeName} is the payee, which
      * this port never fills: the reader adds it from {@code MaskedPayees}. {@code creditorAccountId} is the account number of an
      * ACCOUNT creditor.
      */
@@ -18,8 +18,8 @@ public interface OrderReferences {
                  String endToEndId, String debtorAccountId, Money amount, Instant createdAt, Instant settledAt, String uetr, boolean hubPending,
                  String creditorAccountId) {
 
-        public Brief withPayee(String maskedName) {
-            return new Brief(paymentId, paymentType, status, maskedName, reference, hubReference, endToEndId, debtorAccountId, amount, createdAt,
+        public Brief withPayee(String payee) {
+            return new Brief(paymentId, paymentType, status, payee, reference, hubReference, endToEndId, debtorAccountId, amount, createdAt,
                     settledAt, uetr, hubPending, creditorAccountId);
         }
     }

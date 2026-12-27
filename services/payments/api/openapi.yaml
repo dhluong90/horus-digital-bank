@@ -8299,8 +8299,8 @@ components:
           description: The amount of the payment.
         creditorNameMasked:
           type: string
-          description: The payee's name, masked for display. For an account number it is the name the customer typed, not a checked name. Left
-            out when the payment has no payee name.
+          description: The payee's name, masked for display; a biller of the bank's list is a company and shows in full. For an account number it
+            is the name the customer typed, not a checked name. Left out when the payment has no payee name.
           example: Tan W*** M***
         paymentType:
           type: string

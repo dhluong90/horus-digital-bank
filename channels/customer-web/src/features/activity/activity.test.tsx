@@ -124,8 +124,8 @@ describe('who was paid', () => {
   };
 
   it('the details name the payee and, once, the kind of payment', async () => {
-    const card = await open({ payeeName: 'SP S***', paymentType: 'SG_P2P' });
-    expect(card.querySelector('b')).toHaveTextContent('SP S***');
+    const card = await open({ payeeName: 'SP Services', paymentType: 'SG_P2P' });
+    expect(card.querySelector('b')).toHaveTextContent('SP Services');
     expect(card.children).toHaveLength(2);
   });
 

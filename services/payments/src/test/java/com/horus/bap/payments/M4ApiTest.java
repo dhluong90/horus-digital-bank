@@ -430,7 +430,7 @@ class M4ApiTest {
         creditor("{\"kind\":\"PROXY\",\"method\":\"SGQR\",\"proxyLookupId\":\"pxl_m4_qr\"}");
         assertPayee("Kopi H*** P***");
         creditor("{\"kind\":\"BILLER\",\"billerCode\":\"SPSERV\",\"billReference\":\"8912345678\",\"name\":\"SP Services\"}");
-        assertPayee("SP S***");
+        assertPayee("SP Services");
         creditor("{\"kind\":\"OVERSEAS\",\"country\":\"US\",\"beneficiary\":{\"name\":\"J*** R**\"}}");
         assertPayee("J*** R***");
         for (String none : List.of("{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\"}", "{\"kind\":\"ACCOUNT\",\"name\":\" \"}",
@@ -687,22 +687,26 @@ class M4ApiTest {
                 .andExpect(jsonPath("$.payment.payeeName").value("Siti R***"));
     }
 
-    /** One payment as each kind keeps its payee, and how the customer reads that payee; the full name of a kind is never shown. */
+    /** One payment as each kind keeps its payee, and how that payee reads; {@code never} is what no alert, event or audit may hold. */
     private enum PayeeKind {
-        ACCOUNT("SG_FAST_ACCOUNT", "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"}", "Lim M*** L***", "Mei Ling"),
-        PAYNOW("SG_P2P", "{\"kind\":\"PROXY\",\"method\":\"PAYNOW_MOBILE\",\"proxyLookupId\":\"pxl_m4_paynow\"}", "BEN L***", "L*M"),
-        QR("SG_P2P", "{\"kind\":\"PROXY\",\"method\":\"SGQR\",\"proxyLookupId\":\"pxl_m4_qr\"}", "Kopi H*** P***", "Kopi House"),
-        BILL("SG_BILL", "{\"kind\":\"BILLER\",\"billerCode\":\"SPSERV\",\"billReference\":\"8912345678\",\"name\":\"SP Services\"}", "SP S***", "SP Services"),
-        NO_NAME("SG_FAST_ACCOUNT", "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\"}", null, "Mei Ling");
+        ACCOUNT("SG_FAST_ACCOUNT", "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"}", "Lim M*** L***", "Lim M*** L***", "Mei Ling"),
+        PAYNOW("SG_P2P", "{\"kind\":\"PROXY\",\"method\":\"PAYNOW_MOBILE\",\"proxyLookupId\":\"pxl_m4_paynow\"}", "BEN L***", "BEN L***", "L*M"),
+        QR("SG_P2P", "{\"kind\":\"PROXY\",\"method\":\"SGQR\",\"proxyLookupId\":\"pxl_m4_qr\"}", "Kopi House Pte", "Kopi H*** P***", "Kopi House"),
+        BILL("SG_BILL", "{\"kind\":\"BILLER\",\"billerCode\":\"SPSERV\",\"billReference\":\"8912345678\",\"name\":\"SP Services\"}", "SP Services", "SP Services", "Typed Name"),
+        NO_NAME("SG_FAST_ACCOUNT", "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\"}", null, null, "Mei Ling");
 
         final String type;
         final String creditor;
+        /** On the customer's own receipt and lists, as they confirmed it. */
+        final String confirmed;
+        /** For staff, alerts and events. */
         final String masked;
         final String never;
 
-        PayeeKind(String type, String creditor, String masked, String never) {
+        PayeeKind(String type, String creditor, String confirmed, String masked, String never) {
             this.type = type;
             this.creditor = creditor;
+            this.confirmed = confirmed;
             this.masked = masked;
             this.never = never;
         }
@@ -715,6 +719,9 @@ class M4ApiTest {
         lookup(TENANT, "pxl_m4_qr", null, "Kopi House Pte");
         creditor(kind.creditor);
         jdbc.sql("UPDATE pay_order SET payment_type = ?").param(kind.type).update();
+        if (kind == PayeeKind.BILL) { // a name sent with the validation never stands for the biller of the bank's list
+            jdbc.sql("UPDATE pay_order SET creditor_display_name = 'Typed Name'").update();
+        }
     }
 
     private static org.springframework.test.web.servlet.ResultMatcher named(String path, String masked) {
@@ -731,14 +738,14 @@ class M4ApiTest {
         when(entries.list(eq(TENANT), eq("C-1001"), eq("100-200001-1"), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
                 .thenReturn(Optional.of(new CoreEntries.Page(List.of(debit), null, false, null)));
         mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
-                .andExpect(openApi().isValid(SPEC)).andExpect(named("$.payment.payeeName", kind.masked));
+                .andExpect(openApi().isValid(SPEC)).andExpect(named("$.payment.payeeName", kind.confirmed));
         mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
-                .andExpect(openApi().isValid(SPEC)).andExpect(named("$.data[0].payment.payeeName", kind.masked));
+                .andExpect(openApi().isValid(SPEC)).andExpect(named("$.data[0].payment.payeeName", kind.confirmed));
         mvc.perform(get("/api/v1/accounts/100-200001-1/activity/entry").param("reference", "HUB-77").with(bffFor("C-1001")))
-                .andExpect(status().isOk()).andExpect(named("$.entry.payment.payeeName", kind.masked));
+                .andExpect(status().isOk()).andExpect(named("$.entry.payment.payeeName", kind.confirmed));
         jdbc.sql("UPDATE pay_order SET status = 'ROUTED', settled_at = NULL").update();
         mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
-                .andExpect(named("$.inProgress[0].payeeName", kind.masked));
+                .andExpect(named("$.inProgress[0].payeeName", kind.confirmed));
     }
 
     /** #723: the alerts for money asked back and money returned name the payee, masked; the full name is in no event and no audit row. */

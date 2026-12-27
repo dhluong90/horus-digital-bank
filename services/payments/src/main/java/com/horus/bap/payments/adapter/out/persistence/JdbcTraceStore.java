@@ -16,8 +16,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /** Search and trace reads over the order and its trails (V46). Every statement carries the tenant. */
 public class JdbcTraceStore implements TraceStore {
 
-    // A bill payment names no person, so its order keeps no display name: the biller is the name stored in its creditor. It is read
-    // only for a BILLER creditor and masked by the service like any payee; an account payee's name is read from the display name alone.
+    // The payee's name here serves the unmasked evidence export only: the checked name, or the biller. Search and trace name the payee through
+    // MaskedPayees, and the export falls back to that when no checked name is stored, so a typed name never leaves in full.
     private static final String ORDER = """
             SELECT o.payment_id, o.payment_type, o.party_id, o.status, o.currency, o.amount_minor, o.end_to_end_id, o.uetr, o.hub_reference,
                    o.hub_status, o.debtor_name,

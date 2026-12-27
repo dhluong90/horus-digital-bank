@@ -67,7 +67,7 @@ public class ActivityService implements ActivityUseCase {
         Map<String, Brief> joined = references.byReference(tenantId, partyId, refs);
         List<Brief> inProgress = cursor == null && props.inProgress() > 0
                 ? references.inProgress(tenantId, partyId, accountId, props.inProgress()) : List.of();
-        Map<String, String> names = payees.of(tenantId, Stream.concat(joined.values().stream(), inProgress.stream())
+        Map<String, String> names = payees.asConfirmed(tenantId, Stream.concat(joined.values().stream(), inProgress.stream())
                 .map(Brief::paymentId).distinct().toList());
         List<Item> items = new ArrayList<>();
         for (Entry e : page.data()) {
@@ -88,7 +88,7 @@ public class ActivityService implements ActivityUseCase {
         }
         Entry e = page.data().get(0);
         Brief b = references.byReference(tenantId, partyId, List.of(reference)).get(reference);
-        return Optional.of(new Detail(item(e, b == null ? null : b.withPayee(payees.of(tenantId, b.paymentId()))), e.payerNote()));
+        return Optional.of(new Detail(item(e, b == null ? null : b.withPayee(payees.asConfirmed(tenantId, b.paymentId()))), e.payerNote()));
     }
 
     @Override
@@ -96,7 +96,7 @@ public class ActivityService implements ActivityUseCase {
         PaymentOrderV2 o = orders.find(tenantId, paymentId).filter(x -> x.partyId().equals(partyId))
                 .orElseThrow(() -> ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment order " + paymentId + " not found."));
         String hubRef = o.submission() == null ? null : o.submission().hubReference();
-        Brief b = new Brief(o.paymentId(), o.paymentType(), o.status().name(), payees.of(tenantId, paymentId),
+        Brief b = new Brief(o.paymentId(), o.paymentType(), o.status().name(), payees.asConfirmed(tenantId, paymentId),
                 o.creditorReference() != null ? o.creditorReference() : o.remittance(), hubRef, o.endToEndId(), o.debtorAccountId(),
                 o.amount(), o.createdAt(), o.settledAt(), o.uetr(), o.hubPending(),
                 "ACCOUNT".equals(o.creditorKind()) ? o.creditorField("accountNumber") : null);
