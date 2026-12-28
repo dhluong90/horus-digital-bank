@@ -94,6 +94,10 @@ test('pay a PayNow NRIC that is not saved: the code is asked for a small amount 
   await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toBeVisible();
   await page.getByRole('button', { name: 'Send S$20.00' }).click();
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
+  // A small payment shows what the code is for: amount and payee, and why it is asked.
+  await expect(page.locator('dl.jrows')).toContainText('S$20.00');
+  await expect(page.locator('dl.jrows')).toContainText('BEN L*M');
+  await expect(page.getByText('First payment to this person.')).toBeVisible();
   await confirm(page);
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Done' }).click();
