@@ -46,7 +46,7 @@ r6() {
   "$here/block-customer.sh"; pause 60
   film --run R6 --group block
 }
-r7() { log m2 tools/demo-m2.sh; pause 60; film --run R7; }
+r7() { tools/gen-dev-creditor-keys.sh >/dev/null; tools/gen-dev-mtls-certs.sh >/dev/null; log m2 tools/demo-m2.sh; pause 60; film --run R7; }
 r8() { reset; log scenes "$here/faults.sh"; pause 60; film --run R8; }
 r9() {
   reset
