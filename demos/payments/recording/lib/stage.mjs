@@ -184,7 +184,7 @@ export class Stage {
       if (await known.page.getByLabel('Password').or(known.page.getByTestId('signin')).first().isVisible().catch(() => false)) { await this.#signIn(known); if (path) await known.open(path); }
       return known;
     }
-    const ctx = await this.browser.newContext({ viewport: VIEW, deviceScaleFactor: Number(process.env['DSF'] ?? 1), locale: 'en-SG', timezoneId: 'Asia/Singapore' });
+    const ctx = await this.browser.newContext({ viewport: VIEW, deviceScaleFactor: Number(process.env['DSF'] ?? 2), locale: 'en-SG', timezoneId: 'Asia/Singapore' });
     await ctx.addInitScript(pointer);
     if (process.env['SKY'] !== 'real') await ctx.addInitScript(daySky);
     if (setup) await ctx.addInitScript(setup);

@@ -1,6 +1,10 @@
 // @ts-check
 // Pages drawn by the kit itself: the cards, the caption strip and the check pages. Colours and type are those of the product.
-import { VIEW, STRIP } from './env.mjs';
+import { execFileSync } from 'node:child_process';
+import { VIEW, STRIP, ffmpeg } from './env.mjs';
+
+/** Pages are drawn at twice the size and scaled down, so that small text keeps its spaces (a one-to-one render on Linux joins words). */
+const SCALE = 2;
 
 const C = { ground: '#F6FAF7', surface: '#FFFFFF', line: '#E3ECE6', mint: '#CDE8D9', ink: '#0D2A1E', soft: '#355043', quiet: '#566D61', green: '#0F6B47', amber: '#8F4A0E' };
 /** @param {string} s */
@@ -46,7 +50,7 @@ export class Printer {
   }
   /** @param {string} html @param {string} file @param {number} height */
   async print(html, file, height) {
-    this.page ??= await this.browser.newPage({ viewport: { width: VIEW.width, height } });
+    this.page ??= await this.browser.newPage({ viewport: { width: VIEW.width, height }, deviceScaleFactor: SCALE });
     const p = this.page;
     await p.setViewportSize({ width: VIEW.width, height });
     await p.setContent(html, { waitUntil: 'load' });
@@ -57,6 +61,8 @@ export class Printer {
     if (!ready) throw new Error('the typeface Plus Jakarta Sans did not load: the cards need the internet');
     const spill = await p.evaluate(() => { const t = document.querySelector('.t, main'); const i = document.querySelector('.i, .ids, footer'); if (!t || !i) return false; const a = t.getBoundingClientRect(); const b = i.getBoundingClientRect(); return t.matches('.t') ? a.right + 20 > b.left : [...document.querySelectorAll('main > *, li')].some((e) => e.getBoundingClientRect().bottom > b.top - 10); });
     if (spill) throw new Error(`text does not fit on ${file}`);
-    await p.screenshot({ path: file, ...(file.endsWith('.jpg') ? { quality: 92 } : {}) });
+    const big = file.replace(/(\.\w+)$/, '-big$1');
+    await p.screenshot({ path: big, ...(file.endsWith('.jpg') ? { quality: 92 } : {}) });
+    execFileSync(ffmpeg, ['-hide_banner', '-v', 'error', '-y', '-i', big, '-vf', `scale=${VIEW.width}:-2:flags=lanczos`, file]);
   }
 }
