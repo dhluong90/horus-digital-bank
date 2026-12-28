@@ -14,8 +14,16 @@ public class RequestKeyReadService implements RequestKeyReads {
     @Override
     public Answer read(String tenantId, String customerId, String requestKey) {
         return requests.find(tenantId, START_OPERATION + customerId, requestKey)
-                .map(kept -> !kept.answered() ? new Answer(State.IN_PROGRESS, null)
-                        : kept.paymentId() == null ? new Answer(State.NONE, null) : new Answer(State.STARTED, kept.paymentId()))
+                .map(kept -> {
+                    if (!kept.answered()) {
+                        return new Answer(State.IN_PROGRESS, null);
+                    }
+                    if (kept.paymentId() == null) {
+                        // The key was answered but the answer names no payment: "nothing" would be the unsafe reading, so it is an error.
+                        throw new IllegalStateException("the stored answer of a request key names no payment");
+                    }
+                    return new Answer(State.STARTED, kept.paymentId());
+                })
                 .orElseGet(() -> new Answer(State.NONE, null));
     }
 }

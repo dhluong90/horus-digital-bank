@@ -133,4 +133,12 @@ class RequestKeyReadApiTest {
         mvc.perform(get("/process/v1/payments/requests/k-5").with(ExchangedTokens.jwt("bank-a", "C-1001"))).andExpect(status().isForbidden());
         mvc.perform(get("/process/v1/payments/requests/k-5")).andExpect(status().isUnauthorized());
     }
+
+    @Test
+    void anAnswerThatNamesNoPaymentIsAnErrorNotNone() throws Exception {
+        keys.claim("bank-a", "startPayment:C-1001", "k-6", Idempotency.hash("transfer"));
+        keys.complete("bank-a", "startPayment:C-1001", "k-6", 202, "{\"status\":\"PENDING\"}");
+
+        read("bank-a", "C-1001", "k-6").andExpect(status().is5xxServerError());
+    }
 }

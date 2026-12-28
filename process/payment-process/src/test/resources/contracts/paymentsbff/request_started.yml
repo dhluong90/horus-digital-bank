@@ -1,5 +1,5 @@
 name: request_started
-description: The key made a payment: the app is told which one
+description: "The key made a payment: the app is told which one"
 request:
   method: GET
   url: /process/v1/payments/requests/k-contract-started

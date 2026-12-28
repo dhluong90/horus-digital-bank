@@ -1,5 +1,5 @@
 name: request_in_progress
-description: The first request with the key is still running
+description: "The first request with the key is still running"
 request:
   method: GET
   url: /process/v1/payments/requests/k-contract-running

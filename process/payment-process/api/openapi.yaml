@@ -182,11 +182,12 @@ paths:
       - payments
       summary: What became of a request key
       description: >-
-        For an app that lost the answer to a start: what became of the `Idempotency-Key` it sent to `POST /process/v1/payments`. `STARTED`
-        carries the payment id, `IN_PROGRESS` means the first request is still running, `NONE` means the key was never used by this customer.
+        For an app that lost the answer to a start: what became of the `Idempotency-Key` it sent to `POST /process/v1/payments`.
+        `STARTED`: a payment exists under the key and the answer carries its id; it may since have been refused, so read the payment for
+        the result. `IN_PROGRESS`: the first request with the key is still running, or it stopped on the way; the state stays until the
+        same request is repeated. `NONE`: no payment has been made under this key so far; a request still on its way can change that. It is also the answer after a start that was refused before anything was stored.
         Always 200 and never cached. The customer and the tenant come from the token only, so another customer's key, or the same key in
-        another tenant, is `NONE`. It changes nothing: it never frees or takes over a key. Called with the scope `svc:payment.read`
-        and the customer named in the verified header, like the case read.
+        another tenant, is `NONE`. It changes nothing: it never frees or takes over a key. Called with the scope `svc:payment.read` and the customer named in the verified header, like the case read.
       security:
       - oidc:
         - payments:read

@@ -200,11 +200,12 @@ paths:
       - payments
       summary: What became of a request key
       description: >-
-        For an app that lost the answer to `POST /v1/payments`: what became of the `Idempotency-Key` it sent. `STARTED` carries the
-        payment id (then read `GET /v1/payments/{paymentId}`), `IN_PROGRESS` means the first request is still running, `NONE` means no
-        request with this key reached the bank for this customer. Always 200 and never cached. The customer and the tenant come from the
-        token only, so another customer's key is `NONE`. An error means the answer is not known yet; the app asks again and does not send
-        the payment again under a new key.
+        For an app that lost the answer to a start: what became of the `Idempotency-Key` it sent to `POST /v1/payments`.
+        `STARTED`: a payment exists under the key and the answer carries its id; it may since have been refused, so read the payment for
+        the result. `IN_PROGRESS`: the first request with the key is still running, or it stopped on the way; the state stays until the
+        same request is repeated. `NONE`: no payment has been made under this key so far; a request still on its way can change that. It is also the answer after a start that was refused before anything was stored.
+        Always 200 and never cached. The customer and the tenant come from the token only, so another customer's key, or the same key in
+        another tenant, is `NONE`. It changes nothing: it never frees or takes over a key. An error means the answer is not known yet: the app asks again and does not send the payment again under a new key.
       security:
       - oidc:
         - payments:read

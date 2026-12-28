@@ -276,6 +276,9 @@ public class RestPaymentProcess implements PaymentProcess {
             } catch (IllegalArgumentException unknown) {
                 throw new Unavailable("payment-process answered an unknown request key state", null);
             }
+            if (state == RequestKeyState.STARTED && (r.paymentId() == null || r.paymentId().isBlank())) {
+                throw new Unavailable("payment-process answered STARTED without a payment id", null);
+            }
             return new RequestKeyRead(state, state == RequestKeyState.STARTED ? r.paymentId() : null);
         } catch (RestClientResponseException e) {
             throw refused(e);
