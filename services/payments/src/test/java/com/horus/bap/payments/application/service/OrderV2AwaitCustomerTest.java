@@ -92,7 +92,7 @@ class OrderV2AwaitCustomerTest {
         validated();
         service.transition(TENANT, P1, Transition.requestAuthorisation(LIM), "corr-1");
         PaymentOrderV2 waiting = store.find(TENANT, P1).orElseThrow();
-        store.update(waiting.signed("auth-1", "BIOMETRIC", OrderV2SubmitCrashTest.T0, OrderV2SubmitCrashTest.T0).order());
+        store.update(waiting.signed("auth-1", "BIOMETRIC", OrderV2SubmitCrashTest.T0, ZoneOffset.UTC, OrderV2SubmitCrashTest.T0).order());
 
         service.transition(TENANT, P1, new Transition(Step.REJECT, "PAYMENT_BLOCKED", "PAYMENT_BLOCKED", null), "corr-1");
         assertThat(limits.calls).containsExactly("pin " + LIM, "release " + LIM);

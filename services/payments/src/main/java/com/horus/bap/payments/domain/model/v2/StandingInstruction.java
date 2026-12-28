@@ -45,6 +45,15 @@ public record StandingInstruction(String tenantId, String instructionId, String 
                 createdAt, now);
     }
 
+    /**
+     * The plan as its customer sees it while its first payment, set for a later day, has not started: that payment is the next one, and the
+     * plan is ACTIVE even when no other follows. Never stored; the count, the dates and the end do not change.
+     */
+    public StandingInstruction waitingForFirst(LocalDate day) {
+        return new StandingInstruction(tenantId, instructionId, partyId, paymentType, debtorAccountId, amount, creditor, remittance,
+                creditorReference, recurrence, firstDate, Status.ACTIVE, 1, day, createdAt, updatedAt);
+    }
+
     public StandingInstruction stopped(Instant now) {
         return new StandingInstruction(tenantId, instructionId, partyId, paymentType, debtorAccountId, amount, creditor, remittance,
                 creditorReference, recurrence, firstDate, Status.STOPPED, nextOccurrence, null, createdAt, now);

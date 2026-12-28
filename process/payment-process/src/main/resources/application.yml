@@ -70,6 +70,7 @@ horus:
           - classpath:processes/pay-eligibility-v1.bpmn
           - classpath:processes/pay-last-check-v1.bpmn
           - classpath:processes/pay-account-validation-v1.bpmn
+          - classpath:processes/pay-approve-ahead-v1.bpmn
           - classpath:processes/pay-hub-submit-v1.bpmn
           - classpath:processes/pay-notify-v1.bpmn
       security:
@@ -78,6 +79,8 @@ horus:
           ROLE_PAYMENT_CHANNEL: [processes:start, processes:read]
           ROLE_PAYMENT_OPS: [processes:read, processes:incident:manage]
           ROLE_PAYMENT_CORRELATOR: [processes:message:correlate]
+          # A later payment of a repeating plan starts on its day with nobody signed in (#732). Only the service itself takes this role.
+          ROLE_PAYMENT_PLAN_START: [processes:start]
     rules:
       security:
         role-permissions:
@@ -233,8 +236,9 @@ payment-process:
     occurrence-sweep-interval: ${OCCURRENCE_SWEEP_INTERVAL:1m}
     retry-backoffs: [500ms, 1500ms, 3000ms]
   alert-notify:
-    # Tells the customer the alerts payments raises (payments.alert.raised.v1, #313, #314) that GET /v1/payments/alerts does not list. Needs
-    # ORDER_EVENTS_CONSUMER_ENABLED=true. The words are the alert's own title and body; here are the channel and template of each kind.
+    # Tells the customer the alerts payments raises (payments.alert.raised.v1, #313, #314). Needs
+    # ORDER_EVENTS_CONSUMER_ENABLED=true. A kind with a `text` sends that general text and neither amount nor payee
+    # (they are in the app); one without it sends the alert's own title and body.
     # A kind left out, or with enabled: false, is not sent. CREDIT_RECEIVED and PAYMENT_RETURNED are on the alert list and pushed by the BFF.
     group-id: ${ALERT_EVENTS_GROUP_ID:payment-process-alerts}
     # Waits between tries when the customer or notify service is down, answers 5xx or times out. When they run out, or the event is bad
@@ -245,5 +249,16 @@ payment-process:
       REPAIR_RESOLVED: { channel: PUSH, template: PAYMENT_REPAIR_RESOLVED }
       MANDATE_DEBIT: { channel: PUSH, template: MANDATE_DEBIT }
       MANDATE_ENDED: { channel: PUSH_AND_EMAIL, template: MANDATE_ENDED }
+      PLAN_PAYMENT_MISSED:
+        channel: PUSH_AND_EMAIL
+        text: "We did not make a repeating payment. Nothing was sent. Open Alerts in the app to see which one."
+      LIMIT_RAISED:
+        channel: PUSH_AND_EMAIL
+        text: "Your higher limit has started. If you did not ask for this, open the app and contact us."
+      MONEY_LOCK_RELEASED:
+        channel: PUSH_AND_EMAIL
+        text: "Your locked money is available again. If you did not ask for this, open the app and contact us."
+      # The process of the payment has told this one already (pay-notify-v1); it is raised for the alert list only.
+      PLAN_PAYMENT_FAILED: { enabled: false, channel: PUSH }
       CREDIT_RECEIVED: { enabled: false, channel: PUSH }
       PAYMENT_RETURNED: { enabled: false, channel: PUSH }

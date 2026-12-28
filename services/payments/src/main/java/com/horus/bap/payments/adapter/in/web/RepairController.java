@@ -79,7 +79,7 @@ class RepairController {
     }
 
     @GetMapping
-    @PreAuthorize(OpsAuth.READ)
+    @PreAuthorize(OpsAuth.CASE_READ)
     Page<CaseDto> list(@RequestParam(required = false) String status, @RequestParam(required = false) String kind,
                        @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "25") int limit) {
         RepairCase.Status s = null;
@@ -97,7 +97,7 @@ class RepairController {
     }
 
     @GetMapping("/{caseId}")
-    @PreAuthorize(OpsAuth.READ)
+    @PreAuthorize(OpsAuth.CASE_READ)
     CaseDetailDto get(@PathVariable String caseId) {
         RepairUseCase.Detail d = repair.detail(Caller.current().tenantId(), caseId);
         return new CaseDetailDto(CaseDto.of(d.repairCase(), sla), d.hubChecks().stream().map(HubCheckDto::of).toList(),

@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 class OccurrenceSweepTest {
 
     private final OccurrenceStarter starter = mock(OccurrenceStarter.class);
-    private final OccurrenceSweep sweep = new OccurrenceSweep(starter, Duration.ofMinutes(1));
+    private final OccurrenceSweep sweep = new OccurrenceSweep(starter, Duration.ofMinutes(1), mock(UnstartedOccurrencesGauge.class));
 
     @Test
     void oneRunGoesOnWhilePaymentsStart() {

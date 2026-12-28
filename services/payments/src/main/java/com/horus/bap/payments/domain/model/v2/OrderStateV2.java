@@ -31,11 +31,12 @@ public enum OrderStateV2 {
 
     private static Map<OrderStateV2, Set<OrderStateV2>> table() {
         Map<OrderStateV2, Set<OrderStateV2>> m = new EnumMap<>(OrderStateV2.class);
-        m.put(SCHEDULED, EnumSet.of(INITIATED, REJECTED));
+        // The customer confirms a payment for a later date when it is made; it then goes on waiting for its day (D-122).
+        m.put(SCHEDULED, EnumSet.of(INITIATED, PENDING_AUTH, REJECTED));
         m.put(INITIATED, EnumSet.of(VALIDATED, REJECTED));
         m.put(VALIDATED, EnumSet.of(PENDING_REVIEW, BLOCKED, PENDING_AUTH, AUTHORISED, REJECTED));
         m.put(PENDING_REVIEW, EnumSet.of(VALIDATED, BLOCKED));
-        m.put(PENDING_AUTH, EnumSet.of(VALIDATED, EXPIRED));
+        m.put(PENDING_AUTH, EnumSet.of(VALIDATED, SCHEDULED, EXPIRED));
         // A hub status may skip ACCP (ACSP or ACSC first); the ranking applies the highest one seen.
         m.put(AUTHORISED, EnumSet.of(ROUTED, SENT, SETTLED, FAILED, UNKNOWN));
         m.put(ROUTED, EnumSet.of(SENT, SETTLED, FAILED, UNKNOWN));

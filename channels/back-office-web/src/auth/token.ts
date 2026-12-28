@@ -2,8 +2,6 @@ import { appConfig, type AppConfig, type AreaId } from '../config';
 
 /** What the screens read from the access token. The API reads the same token and decides; this only shapes the screen. */
 export interface Session {
-  accessToken: string;
-  expiresAt: number;
   subject: string;
   name: string;
   roleLabel: string;
@@ -41,8 +39,6 @@ export function sessionFromToken(accessToken: string, cfg: AppConfig): Session {
   const roles = claims.realm_access?.roles ?? [];
   const role = cfg.roles.find((r) => roles.includes(r.id));
   return {
-    accessToken,
-    expiresAt: (claims.exp ?? 0) * 1000,
     subject: claims.sub ?? '',
     name: claims.name ?? claims.preferred_username ?? claims.sub ?? '',
     roleLabel: role?.label ?? '',
@@ -58,4 +54,11 @@ export function hasAnyScope(session: Session, anyScope: readonly string[]): bool
 /** Whether the person may read an area; without it a count or an empty list would be untrue. */
 export function opensArea(session: Session, id: AreaId): boolean {
   return hasAnyScope(session, appConfig().areas.find((a) => a.id === id)?.anyScope ?? []);
+}
+
+/** Seconds left in a token by its own `exp`, for a sign-in answer that does not say `expires_in`. */
+export function lifeFromToken(accessToken: string, nowMs: number = Date.now()): number {
+  const [, payload] = accessToken.split('.');
+  const exp = payload ? (JSON.parse(decodeBase64Url(payload)) as Claims).exp : undefined;
+  return exp ? Math.max(0, exp - nowMs / 1000) : 0;
 }

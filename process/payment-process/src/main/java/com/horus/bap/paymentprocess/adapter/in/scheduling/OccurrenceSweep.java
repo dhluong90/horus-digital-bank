@@ -16,9 +16,11 @@ public class OccurrenceSweep {
 
     private final OccurrenceStarter starter;
     private final Duration interval;
+    private final UnstartedOccurrencesGauge gauge;
     private ScheduledExecutorService executor;
 
-    public OccurrenceSweep(OccurrenceStarter starter, Duration interval) {
+    public OccurrenceSweep(OccurrenceStarter starter, Duration interval, UnstartedOccurrencesGauge gauge) {
+        this.gauge = gauge;
         this.starter = starter;
         this.interval = interval;
     }
@@ -51,6 +53,7 @@ public class OccurrenceSweep {
             if (n > 0) {
                 LOG.info("recovered {} occurrence(s) whose start had died", n);
             }
+            gauge.refresh();
         } catch (RuntimeException e) {
             LOG.warn("occurrence sweep failed, it will run again: {}", e.toString());
         }

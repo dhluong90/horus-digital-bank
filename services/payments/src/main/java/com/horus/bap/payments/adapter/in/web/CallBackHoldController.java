@@ -34,6 +34,7 @@ class CallBackHoldController {
 
     private static final String PROCESS = "hasAuthority('SCOPE_svc:payments.write')";
     private static final String OPERATOR = "hasAuthority('SCOPE_svc:payments.callback-ops') and @operatorSession.allows(authentication)";
+    private static final String OPERATOR_READ = "hasAuthority('SCOPE_svc:payments.callback-ops')" + OpsAuth.BY_MAKER_OR_CHECKER;
     private static final int MAX_LIST = 200;
     private static final int MAX_REASON = 500;
 
@@ -119,7 +120,7 @@ class CallBackHoldController {
     }
 
     @GetMapping
-    @PreAuthorize(OPERATOR)
+    @PreAuthorize(OPERATOR_READ)
     HoldList list(@RequestParam(required = false) CallBackHold.Status status, @RequestParam(defaultValue = "50") int limit) {
         if (limit < 1 || limit > MAX_LIST) {
             throw ProblemException.validation("limit", "limit must be 1 to " + MAX_LIST);
@@ -128,7 +129,7 @@ class CallBackHoldController {
     }
 
     @GetMapping("/{paymentId}")
-    @PreAuthorize(OPERATOR)
+    @PreAuthorize(OPERATOR_READ)
     HoldDetail get(@PathVariable String paymentId) {
         return HoldDetail.of(holds.get(Caller.current().tenantId(), paymentId));
     }

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.DeviceGateway;
+import com.horus.bap.paymentprocess.application.service.OrderEventCorrelator;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import java.time.Duration;
 import java.time.Instant;
@@ -67,13 +68,20 @@ class NewDeviceCoolingOffFlowTest {
     /** iam stood in: the new phone was bound two hours ago, the old one five days ago. */
     static final class FakeIam implements DeviceGateway {
         // PostgreSQL keeps microseconds; Linux clocks give nanoseconds, so the value is cut to microseconds up front.
+        volatile boolean oldPhoneKnown = true;
         volatile Instant newPhoneBoundAt = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.MICROS);
+        /** What happens elsewhere while iam has not answered yet; it runs once. */
+        final java.util.concurrent.atomic.AtomicReference<Runnable> meanwhile = new java.util.concurrent.atomic.AtomicReference<>();
 
         @Override
         public Optional<DeviceFacts> deviceFacts(String tenantId, String partyId, String deviceId) {
+            Runnable first = meanwhile.getAndSet(null);
+            if (first != null) {
+                first.run();
+            }
             return switch (deviceId) {
                 case NEW_PHONE -> Optional.of(new DeviceFacts(deviceId, "ACTIVE", newPhoneBoundAt));
-                case OLD_PHONE -> Optional.of(new DeviceFacts(deviceId, "ACTIVE", Instant.now().minus(Duration.ofDays(5))));
+                case OLD_PHONE -> !oldPhoneKnown ? Optional.empty() : Optional.of(new DeviceFacts(deviceId, "ACTIVE", Instant.now().minus(Duration.ofDays(5))));
                 default -> Optional.empty();
             };
         }
@@ -104,6 +112,7 @@ class NewDeviceCoolingOffFlowTest {
     @Autowired MockMvc mvc;
     @Autowired FakeDownstreams downstream;
     @Autowired FakeIam iam;
+    @Autowired OrderEventCorrelator events;
     @Autowired ObjectMapper json;
     @Autowired CaseStore cases;
     @Autowired ProcessEngine engine;
@@ -114,6 +123,8 @@ class NewDeviceCoolingOffFlowTest {
     @BeforeEach
     void reset() {
         downstream.reset();
+        iam.oldPhoneKnown = true;
+        iam.meanwhile.set(null);
         iam.newPhoneBoundAt = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.MICROS);
         processes = new PaymentProcessDrain(cases, engine, json);
         // Each test starts with no earlier payment of Satish's, so the total it reads is its own.
@@ -138,6 +149,20 @@ class NewDeviceCoolingOffFlowTest {
         return "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\",\"payeeId\":\"" + PAYEE
                 + "\",\"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Lim Mei Ling\"},"
                 + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":" + minor + "}}";
+    }
+
+    /** The same payment for 4 January 2027. */
+    private String schedule(String key, String device, long minor) throws Exception {
+        String body = toSavedPayee(minor).replaceFirst("\\{", "{\"requestedExecutionDate\":\"2027-01-04\",");
+        MvcResult accepted = processes.track(mvc.perform(post("/process/v1/payments").with(satishOn(device)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+        assertThat(accepted.getResponse().getStatus()).isEqualTo(202);
+        return json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+    }
+
+    private JsonNode read(String id) throws Exception {
+        return json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satishOn(OLD_PHONE))).andReturn().getResponse()
+                .getContentAsString());
     }
 
     private JsonNode pay(String key, String device, long minor) throws Exception {
@@ -194,6 +219,86 @@ class NewDeviceCoolingOffFlowTest {
     @Test
     void CO_302_theOldPhoneIsNotHeld() throws Exception {
         assertThat(pay("k-old", OLD_PHONE, 50_000).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
+    /** D-122: the device is judged when the payment is made. On its day the phone may be gone, and the payment is still sent. */
+    @Test
+    void aPaymentMadeAheadOnTheOldPhoneIsSentOnItsDayWithoutAskingForTheDeviceAgain() throws Exception {
+        String id = schedule("k-ahead-old", OLD_PHONE, 50_000);
+        org.awaitility.Awaitility.await("waits for its day").atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(100))
+                .until(() -> read(id).has("scheduledFor"));
+        processes.awaitListening(jdbc, id);
+        iam.oldPhoneKnown = false;
+        downstream.activate(id);
+        assertThat(events.handleMessage("{\"specversion\":\"1.0\",\"id\":\"evt-day-" + id + "\",\"type\":\"payments.order.activated.v2\","
+                + "\"tenantid\":\"bank-a\",\"data\":{\"paymentId\":\"" + id + "\"}}")).isEqualTo(OrderEventCorrelator.Result.CORRELATED);
+
+        processes.awaitEnded(id);
+        assertThat(read(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).containsSubsequence("validateOrder", "reserveLimit", "submitToHub");
+    }
+
+    /** A payment for a later date is refused when it is made, on the new phone or on none. */
+    @Test
+    void aPaymentMadeAheadOnTheNewPhoneOrOnNoneIsRefusedAtOnce() throws Exception {
+        for (String device : new String[] {NEW_PHONE, null}) {
+            String id = schedule("k-ahead-" + device, device, 50_000);
+            processes.awaitEnded(id);
+            JsonNode done = read(id);
+            assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+            assertThat(done.get("reasonCode").asString()).isEqualTo("COOLING_OFF_ACTIVE");
+            assertThat(done.has("opensAt")).isTrue();
+        }
+        assertThat(downstream.calls).contains("rejectOrder").doesNotContain("requestAuthorisation", "validateOrder", "submitToHub");
+    }
+
+    private String onlyOrder() {
+        return downstream.orders.keySet().iterator().next();
+    }
+
+    /**
+     * iam answers so late that the day comes first. The event finds no waiting case and is dropped after its retries, so none is sent here:
+     * the case reads the order itself and pays it.
+     */
+    @Test
+    void aDayThatComesWhileTheDeviceIsStillReadIsNotMissed() throws Exception {
+        iam.meanwhile.set(() -> downstream.activate(onlyOrder()));
+        String id = schedule("k-ahead-late-day", OLD_PHONE, 50_000);
+        processes.awaitEnded(id);
+        assertThat(read(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).containsSubsequence("validateOrder", "reserveLimit", "submitToHub");
+    }
+
+    @Test
+    void aCancelWhileTheDeviceIsStillReadEndsTheCase() throws Exception {
+        iam.meanwhile.set(() -> downstream.cancel(onlyOrder()));
+        String id = schedule("k-ahead-late-cancel", OLD_PHONE, 50_000);
+        processes.awaitEnded(id);
+        JsonNode done = read(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("SCHEDULE_CANCELLED");
+        assertThat(downstream.calls).doesNotContain("validateOrder", "reserveLimit", "submitToHub");
+    }
+
+    /** The new phone would refuse it, but the customer cancelled it first: it ends as cancelled, and nobody has to repair it. */
+    @Test
+    void aPaymentCancelledBeforeTheNewPhoneIsRefusedEndsAsCancelled() throws Exception {
+        iam.meanwhile.set(() -> downstream.cancel(onlyOrder()));
+        String id = schedule("k-ahead-cancel-refused", NEW_PHONE, 50_000);
+        processes.awaitEnded(id);
+        JsonNode done = read(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("SCHEDULE_CANCELLED");
+    }
+
+    /** The new phone refuses it although its day came while iam was read. */
+    @Test
+    void aPaymentWhoseDayCameIsStillRefusedForTheNewPhone() throws Exception {
+        iam.meanwhile.set(() -> downstream.activate(onlyOrder()));
+        String id = schedule("k-ahead-day-refused", NEW_PHONE, 50_000);
+        processes.awaitEnded(id);
+        assertThat(read(id).get("reasonCode").asString()).isEqualTo("COOLING_OFF_ACTIVE");
+        assertThat(downstream.statusOf(id, "none")).isEqualTo("REJECTED");
     }
 
     /** Fail closed: a token that names no device, or a device iam does not know, is treated as bound now. */

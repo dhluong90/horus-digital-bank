@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Payment Order v2 (ADR-0008, ADR-0009). The tenant always comes from the caller's token. */
-public interface OrderV2UseCase {
+public interface OrderV2UseCase extends FirstPayments {
 
     record Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
                   String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
@@ -143,6 +143,15 @@ public interface OrderV2UseCase {
     Page scheduledOneOffs(String tenantId, String partyId, String cursor, int limit);
 
     View transition(String tenantId, String paymentId, Transition transition, String correlationId);
+
+    /**
+     * Whether the next order of a plan needs an approval the customer never gave (D-122): the first payment was never confirmed, or the
+     * amount or the payee asks for one and neither the first payment nor a raise of the amount carries it. Such an order is never made.
+     */
+    boolean approvalMissing(com.horus.bap.payments.domain.model.v2.StandingInstruction plan);
+
+    /** The first payment of each plan, by plan id: the one the customer confirmed the payee with. */
+    java.util.Map<String, String> firstPayments(String tenantId, java.util.List<String> instructionIds);
 
     /**
      * PENDING_AUTH to VALIDATED with the customer's step-up (#381, ADR-0010). Spends {@code stepUpToken} at iam with the binding

@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.16.0
+  version: 0.17.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -252,7 +252,7 @@ components:
     AlertRaised:
       name: payments.alert.raised.v1
       title: A customer alert was raised
-      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation). Consumed by payments-bff, which pushes the title and body to the customer (D-051), and by payment-process, which tells the customer the kinds the alert list does not show (RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED) through customer and the notification adapter, once per event id (#313, #314); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
+      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation, a payment of a repeating plan not made, a raised limit started, a Money Lock ended). Consumed by payments-bff, which pushes the title and body to the customer (D-051), and by payment-process, which tells the customer RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED, PLAN_PAYMENT_MISSED, LIMIT_RAISED and MONEY_LOCK_RELEASED (the last three as a general text, without amount or payee) through customer and the notification adapter, once per event id (#313, #314); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeAlertRaised'
@@ -1630,7 +1630,7 @@ components:
           type: integer
         nextOccurrence:
           type: integer
-          description: The number of the next occurrence that has not started, after the change.
+          description: The number of the next occurrence that has not started, after the change; 1 while the first payment waits for its day.
         nextRun:
           type: string
           format: date
@@ -1658,7 +1658,7 @@ components:
           description: On occurrence-due, true when the occurrence is announced after its run day, inside the catch-up window (`payments.scheduling.catch-up-days`).
         reason:
           type: string
-          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED`. Consumers must tolerate codes they do not know yet.
+          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED` and `APPROVAL_MISSING`. On stopped, `NOT_CONFIRMED` when the first payment was not confirmed in time or was refused for a new device, so the customer did not stop the plan. Consumers must tolerate codes they do not know yet.
         customerAlert:
           type: string
           enum:
@@ -2204,6 +2204,12 @@ components:
           - REPAIR_RESOLVED
           - MANDATE_DEBIT
           - MANDATE_ENDED
+          description: An alert with a `topic` has the kind `PAYMENT_RETURNED`, for a consumer that does not read `topic`.
+        topic:
+          type: string
+          description: >-
+            What the alert is about when `kind` has no value for it (PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED);
+            absent otherwise. When present it is used instead of `kind` (D-144). More values may come.
         paymentId:
           type: string
         accountId:

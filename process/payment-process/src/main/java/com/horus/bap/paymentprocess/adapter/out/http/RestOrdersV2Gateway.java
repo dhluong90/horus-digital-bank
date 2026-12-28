@@ -30,6 +30,7 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
             "QR_PAYLOAD_INVALID", "QR_PROXY_TYPE_UNSUPPORTED", "PROXY_LOOKUP_MISMATCH", "NAME_CHECK_REQUIRED", "PROXY_LOOKUP_EXPIRED",
             "PROXY_LOOKUP_NOT_FOUND", "PAYMENT_TYPE_SUSPENDED", "DIGITAL_PAYMENTS_FROZEN", "PAYMENT_BLOCKED",
             "SCHEDULE_NOT_ALLOWED", "EXECUTION_DATE_IN_PAST", "EXECUTION_DATE_TOO_FAR", "STANDING_INSTRUCTION_STOPPED",
+            "OCCURRENCE_REPORTED_MISSED", "OCCURRENCE_MISMATCH", "APPROVAL_MISSING",
             "BILLER_REFERENCE_INVALID", "PROXY_KIND_NOT_ALLOWED");
     static final String REFUSED = "REFUSED";
 
@@ -45,12 +46,14 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     record OrderReply(String paymentId, String status, Boolean hubPending, SubmissionReply submission, String reasonCode,
-                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil, Instant holdEndsAt) {
+                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil, Instant holdEndsAt,
+                      MoneyDto amount) {
         Order toOrder() {
             return new Order(paymentId, status, Boolean.TRUE.equals(hubPending), submission == null ? null : submission.state(),
                     submission == null ? null : submission.submittedAt(), reasonCode, reasonMessage, isoReasonCode,
                     projectedDailyTotal == null ? null : projectedDailyTotal.toMoney(),
-                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil(), holdEndsAt);
+                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil(), holdEndsAt,
+                    amount == null ? null : amount.toMoney());
         }
     }
 
@@ -206,6 +209,11 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     @Override
     public Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
         return post(BASE + "/" + paymentId + ":reject", tenantId, key, Map.of("reasonCode", reasonCode, "reasonMessage", reasonMessage));
+    }
+
+    @Override
+    public Outcome rejectIfOpen(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+        return refusable(() -> reject(tenantId, key, paymentId, reasonCode, reasonMessage));
     }
 
     @Override
