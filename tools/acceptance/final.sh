@@ -6,7 +6,7 @@ LOCK="${ACCEPT_LOCK:?}"
 REPO=dhluong90/horus-digital-bank
 WITH_PRS=(742 733 743 745 748 750 751 755 758 763 766 767 769 754 761)
 PRS+=(737 764)     # the ones above are built on these two
-export ACCEPT_WITH="${ACCEPT_WITH:-}"
+export ACCEPT_WITH="${ACCEPT_WITH:-${WITH_PRS[*]}}"
 BLOCKS=(1 2a 2b 3a 3b 4 5 6 7 8 10 11 12 13 14 15 16 17 18 9)    # 9 moves the hub clock and is always last
 cd "$W" || exit 1
 SHA="$(git rev-parse HEAD)"; OUT="$R/${SHA:0:8}"
