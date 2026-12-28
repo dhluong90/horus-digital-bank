@@ -1,13 +1,16 @@
 package com.horus.bap.paymentprocess.adapter.out.process;
 
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
+import com.horus.bap.paymentprocess.domain.model.CreditorKind;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.api.StartRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,13 +51,13 @@ public class EngineProcessLauncher implements ProcessLauncher {
     }
 
     public EngineProcessLauncher(ProcessEngine engine, StageToggleProperties stages, PaymentTypeCatalog types) {
-        this(engine, stages, types, (tenantId, customerId, payeeId) -> false);
+        this(engine, stages, types, c -> false);
     }
 
-    /** Whether the payee the payment names has not yet been paid with step-up (the customer record decides). */
+    /** Whether the payee a payment names is new: not the one it pays, or not yet paid with a confirmation. */
     @FunctionalInterface
     public interface PayeeNewness {
-        boolean isNew(String tenantId, String customerId, String payeeId);
+        boolean isNew(PaymentCase payment);
     }
 
     public EngineProcessLauncher(ProcessEngine engine, StageToggleProperties stages, PaymentTypeCatalog types, PayeeNewness payees) {
@@ -71,26 +74,59 @@ public class EngineProcessLauncher implements ProcessLauncher {
     }
 
     /**
-     * Reads newness from the customer record. Fails strict: a payee customer does not know, or cannot be asked about, counts as new, as
-     * payments treats it at :authorise.
+     * Reads newness from the customer record. The payee id is only a claim: the payee must be the paying customer's own and its saved
+     * destination the one this payment goes to, as payments checks it at :authorise. Fails strict: a payee customer does not know, or a
+     * destination that cannot be read, counts as new.
      */
-    public static PayeeNewness payeeNewness(CustomerGateway customers) {
-        return (tenantId, customerId, payeeId) -> {
+    public static PayeeNewness payeeNewness(CustomerGateway customers, PaymentsGateway payments) {
+        return c -> {
             try {
-                // A payee that is not the paying customer's own (or has no owner in the answer) counts as new.
-                return customers.payeeFacts(tenantId, customerId, payeeId)
-                        .map(f -> !customerId.equals(f.partyId()) || f.newPayee())
-                        .orElse(true);
+                return customers.payeeFacts(c.tenantId(), c.customerId(), c.payeeId())
+                        .filter(f -> c.customerId().equals(f.partyId()) && !f.newPayee() && pays(c, f, payments)).isEmpty();
             } catch (RuntimeException e) {
-                LOG.warn("payee lookup failed, counting payee {} as new: {}", payeeId, e.getClass().getSimpleName());
+                LOG.warn("payee lookup failed, counting payee {} as new: {}", c.payeeId(), e.getClass().getSimpleName());
                 return true;
             }
         };
     }
 
+    /** The payment goes to the saved destination: the same account at the same bank, or the PayNow value its name check was made for. */
+    private static boolean pays(PaymentCase c, CustomerGateway.PayeeFacts saved, PaymentsGateway payments) {
+        if (c.qrRef() != null) {
+            return false; // a QR code is new each time, whoever it names
+        }
+        if (c.proxyLookupId() != null) {
+            return !blank(saved.proxyValue()) && payments.proxyPayee(c.tenantId(), c.proxyLookupId())
+                    .filter(p -> c.tenantId().equals(p.tenantId()) && c.customerId().equals(p.partyId()))
+                    .filter(p -> saved.proxyValue().equals(p.value())).isPresent();
+        }
+        return blank(saved.proxyValue()) && !blank(saved.accountId()) && saved.accountId().equals(c.creditorAccountId())
+                && bank(saved.bankCode()).equals(bank(c.creditorBankCode()));
+    }
+
+    private static String bank(String code) {
+        return blank(code) ? "" : code.toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean blank(String v) {
+        return v == null || v.isBlank();
+    }
+
+    /**
+     * A payee is known when the customer has saved it and already confirmed a payment to it; every other payee is new (D-165). Own accounts
+     * (their owner was read when the case was opened) and billers from the bank's list are not new payees; a later payment of a plan uses
+     * the approval given when the plan was made.
+     */
     @Override
     public boolean payeeNew(PaymentCase c) {
-        return c.payeeId() != null && !c.payeeId().isBlank() && payees.isNew(c.tenantId(), c.customerId(), c.payeeId());
+        if (c.payeeId() != null && !c.payeeId().isBlank()) {
+            return payees.isNew(c);
+        }
+        if (laterPaymentOfAPlan(c)) {
+            return false;
+        }
+        return types.find(c.paymentType()).map(PaymentTypeCatalog.Settings::creditor)
+                .map(k -> k != CreditorKind.OWN_ACCOUNT && k != CreditorKind.BILLER).orElse(true);
     }
 
     @Override

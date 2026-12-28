@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, isTooMany, isUnknown, NotSentError } from '../../api/client';
 import { sendPaymentStepUp, startStepUp, verifyStepUp } from '../../api/payeesApi';
-import type { Money, StepUpChallenge } from '../../api/types';
+import type { StepUpChallenge } from '../../api/types';
 import { MoneyInline } from '../../components/Money';
 import { formatMoney } from '../../money';
 import { Dock, JRow, JourneyView } from '../../components/Chrome';
 import { t } from '../../i18n';
 import type { Doing } from '../payacct/problems';
 import { useAttempt } from '../payacct/useAttempt';
+import { coverRows, type Cover } from '../confirm/cover';
 import { canUseFaceId, faceIdProof } from './proof';
 
 interface Props {
@@ -16,7 +17,9 @@ interface Props {
   /** What is confirmed, in place of the general sentence. */
   line?: string;
   /** Set when the server asked for signing: the sheet then shows what the approval covers. Never says why it was asked. */
-  signing?: { amount: Money; to: string; account?: string; /** A plan: its first day and how it repeats, as the customer read them on Review. */ firstDay?: string; repeats?: string };
+  signing?: Cover;
+  /** Any other code on a payment: the same rows under the plain title, so the customer sees what the code is for. */
+  cover?: Cover;
   /** What the guarded request does, for the words when it fails. */
   doing?: Exclude<Doing, 'check'>;
   /**
@@ -75,7 +78,7 @@ export async function deliverToPayment(paymentId: string, token: string, idempot
 }
 
 /** "Confirm it's you" (screens 22, 43, 48). The server decided it is needed; this screen only gets the proof. */
-export function ConfirmItsYou({ action, binding, line, signing, doing = 'change', onToken, onCancel, onCaseChanged, onNotPending, onPhoneTooNew }: Props) {
+export function ConfirmItsYou({ action, binding, line, signing, cover, doing = 'change', onToken, onCancel, onCaseChanged, onNotPending, onPhoneTooNew }: Props) {
   const [phase, setPhase] = useState<Phase>('starting');
   const [challenge, setChallenge] = useState<StepUpChallenge | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -259,6 +262,8 @@ export function ConfirmItsYou({ action, binding, line, signing, doing = 'change'
       </Dock>
   );
 
+  const shown = signing ?? cover;
+
   return (
     <JourneyView
       title={t(signing ? 'stepup.sign.title' : 'stepup.title')}
@@ -267,17 +272,19 @@ export function ConfirmItsYou({ action, binding, line, signing, doing = 'change'
       after={dock}
     >
         {signing || !confirmed ? <p className="steplead">{signing ? t('stepup.sign.line') : (line ?? t('stepup.line'))}</p> : null}
-        {signing ? (
-          <dl className="jrows" aria-label={formatMoney(signing.amount)}>
+        {shown ? (
+          <dl className="jrows" aria-label={formatMoney(shown.amount)}>
             <JRow label={t('stepup.sign.amount')}>
-              <MoneyInline money={signing.amount} />
+              <MoneyInline money={shown.amount} />
             </JRow>
-            <JRow label={t('stepup.sign.to')}>{signing.to}</JRow>
-            {signing.account ? <JRow label={t('stepup.sign.account')}>{signing.account}</JRow> : null}
-            {signing.firstDay ? <JRow label={t('stepup.sign.when')}>{signing.firstDay}</JRow> : null}
-            {signing.repeats ? <JRow label={t('stepup.sign.repeats')}>{signing.repeats}</JRow> : null}
+            {coverRows(shown).map((r) => (
+              <JRow key={r.key} label={t(`stepup.sign.${r.key === 'firstDay' ? 'when' : r.key}`)}>
+                {r.value}
+              </JRow>
+            ))}
           </dl>
         ) : null}
+        {shown?.first ? <p className="hint">{t('stepup.firstPayment')}</p> : null}
         {notice ? (
           <div className="stepnote" role="alert">
             {notice.title ? <h2>{notice.title}</h2> : null}

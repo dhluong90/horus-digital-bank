@@ -104,7 +104,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         if (stored != null) { // the same occurrence started again after a crash: one case, launched now if the crash came before that
             if (stored.instanceId() == null) {
                 // Newness was read for the payee of p; it says nothing about another one.
-                launch(stored, p.channel(), p.payeeNew() || !Objects.equals(stored.payeeId(), payment.payeeId()));
+                launch(stored, p.channel(), p.payeeNew() || !samePayee(stored, payment));
             }
             return stored;
         }
@@ -115,6 +115,12 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         cases.insert(payment);
         launch(payment, p.channel(), p.payeeNew());
         return payment;
+    }
+
+    /** The same saved payee and the same destination: newness is read for both together (D-165). */
+    private static boolean samePayee(PaymentCase a, PaymentCase b) {
+        return Objects.equals(a.payeeId(), b.payeeId()) && Objects.equals(a.creditorAccountId(), b.creditorAccountId())
+                && Objects.equals(a.creditorBankCode(), b.creditorBankCode()) && Objects.equals(a.proxyLookupId(), b.proxyLookupId());
     }
 
     private void launch(PaymentCase payment, String channel, boolean payeeNew) {
@@ -196,8 +202,10 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         if (isBlank(c.proxyLookupId()) || c.creditorAccountId() != null || c.creditorAccount() != null) {
             throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays a PayNow proxy or QR: send proxyLookupId and no account.");
         }
+        // A QR code is a new payee each time, so a saved payee named with one is not kept. Its reference is set when the payload is stored.
+        String payeeId = isBlank(c.qrPayload()) ? c.payeeId() : null;
         return PaymentCase.openProxy(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(),
-                c.proxyLookupId().trim(), null, c.amount(), c.remittanceInformation(),
+                c.proxyLookupId().trim(), null, payeeId, c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 

@@ -244,6 +244,7 @@ export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, again
           amount={amount}
           reference={qr?.reference}
           lookup={lookup}
+          payee={mode === 'qr' ? null : (payee ?? null)}
           qrPayload={qrText.trim()}
           intentKey={intentKey}
           onBack={() => setStep(fixed ? 'name' : 'amount')}
@@ -270,6 +271,7 @@ export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, again
           paymentId={paymentId}
           amount={amount}
           name={shownName}
+          firstPayment={!payee || payee.newPayee === true}
           rows={[
             ...(configured ? [[t('pn.rowType'), configured.name] as const] : []),
             [t(mode === 'qr' ? 'qr.rowFor' : 'pn.rowTo'), lookup?.proxyValueMasked ?? ''],
@@ -318,6 +320,8 @@ function Review(props: {
   amount: { currency: string; amountMinor: number };
   reference: string | undefined;
   lookup: ProxyLookup;
+  /** The saved payee being paid. A scanned code never names one, so it is a new payee each time. */
+  payee: Payee | null;
   qrPayload: string;
   intentKey: { current: string | null };
   onBack: () => void;
@@ -325,7 +329,7 @@ function Review(props: {
   onGone: (e: ApiError) => void;
   onAccepted: (paymentId: string) => void;
 }) {
-  const { from, amount, lookup } = props;
+  const { from, amount, lookup, payee } = props;
   const create = useCreatePayment();
   const [busy, setBusy] = useState(false);
   const attempt = useAttempt('payment');
@@ -346,6 +350,7 @@ function Review(props: {
           fromAccountId: from.accountId,
           lookupId: lookup.lookupId,
           amount,
+          ...(payee ? { payeeId: payee.payeeId } : {}),
           ...(props.mode === 'qr' ? { qrPayload: props.qrPayload } : {}),
           ...(props.reference ? { reference: props.reference } : {}),
         },
@@ -386,6 +391,7 @@ function Review(props: {
           <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
           <Row k={t('acct.arrives')} v={t('acct.instantly')} />
         </dl>
+        {!payee || payee.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
         <FailureLine notice={attempt.notice} />
     </JourneyView>
   );

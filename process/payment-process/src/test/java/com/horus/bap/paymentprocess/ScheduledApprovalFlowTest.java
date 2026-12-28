@@ -138,7 +138,7 @@ class ScheduledApprovalFlowTest {
 
     @Test
     void fromS1000TheCodeIsAskedWhenThePaymentIsMadeAndNotOnItsDay() throws Exception {
-        String id = schedule("k-ahead-1000", 100_000, null);
+        String id = schedule("k-ahead-1000", 100_000, FakeDownstreams.SAVED_PAYEE);
         askedNow(id);
         assertThat(downstream.calls).doesNotContain("validateOrder", "reserveLimit", "submitToHub");
         confirm(id);
@@ -180,7 +180,7 @@ class ScheduledApprovalFlowTest {
     /** #653: a scheduled payment that needed no code is not checked against a later stop, as before. */
     @Test
     void aSmallScheduledPaymentIsSentAsBeforeWhenTheBankBlocksTheCustomerMeanwhile() throws Exception {
-        String id = schedule("k-ahead-small-stop", 20_000, null);
+        String id = schedule("k-ahead-small-stop", 20_000, FakeDownstreams.SAVED_PAYEE);
         waitsForItsDay(id);
         downstream.partyStop = "PAYMENT_BLOCKED";
         theDayComes(id);
@@ -193,7 +193,7 @@ class ScheduledApprovalFlowTest {
     /** #740: a first payment that needed no code when it was made, raised with one while it waited, is a confirmed one. */
     @Test
     void aSmallPaymentRaisedWhileItWaitedIsNotSentWhenTheBankBlockedTheCustomer() throws Exception {
-        String id = schedule("k-ahead-raised-stop", 20_000, null);
+        String id = schedule("k-ahead-raised-stop", 20_000, FakeDownstreams.SAVED_PAYEE);
         waitsForItsDay(id);
         downstream.changeAmount(id, com.horus.bap.commons.money.Money.ofMinor("SGD", 30_000));
         downstream.partyStop = "PAYMENT_BLOCKED";
@@ -218,6 +218,21 @@ class ScheduledApprovalFlowTest {
         assertThat(downstream.calls).containsOnlyOnce("requestAuthorisation", "sign", "submitToHub");
     }
 
+    /** One cent to a payee that is not saved: the code is asked for when the payment is made, once, and not on its day (#762). */
+    @Test
+    void oneCentToAPayeeThatIsNotSavedIsConfirmedWhenItIsMadeAndNotOnItsDay() throws Exception {
+        String id = schedule("k-ahead-cent", 1, null);
+        askedNow(id);
+        assertThat(downstream.calls).doesNotContain("validateOrder", "reserveLimit", "submitToHub");
+        confirm(id);
+        waitsForItsDay(id);
+        theDayComes(id);
+
+        processes.awaitEnded(id);
+        assertThat(read(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).containsOnlyOnce("requestAuthorisation", "sign", "submitToHub");
+    }
+
     @Test
     void aPaymentNobodyConfirmedEndsThenAndNeverReachesItsDay() throws Exception {
         String id = schedule("k-ahead-none", 100_000, null);
@@ -232,7 +247,7 @@ class ScheduledApprovalFlowTest {
 
     @Test
     void aSmallPaymentToAKnownPayeeIsNeverAskedForACode() throws Exception {
-        String id = schedule("k-ahead-small", 20_000, null);
+        String id = schedule("k-ahead-small", 20_000, FakeDownstreams.SAVED_PAYEE);
         waitsForItsDay(id);
         theDayComes(id);
 
@@ -243,7 +258,7 @@ class ScheduledApprovalFlowTest {
 
     @Test
     void aPaymentForALaterDateIsNotAskedAboutAsARepeatOnItsDay() throws Exception {
-        String id = schedule("k-ahead-repeat", 20_000, null);
+        String id = schedule("k-ahead-repeat", 20_000, FakeDownstreams.SAVED_PAYEE);
         waitsForItsDay(id);
         // Satish paid the same payee the same amount by hand on that morning
         downstream.duplicateOf = new com.horus.bap.paymentprocess.application.port.out.DuplicateLookup.Earlier("pay_earlier", "SG_FAST_ACCOUNT",

@@ -276,7 +276,7 @@ class PaymentsV2Config {
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.HeldPaymentTimes> holdTimes,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.OverseasOrders> overseas,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.PlanAlerts> planAlerts,
-                                  com.horus.bap.payments.application.service.NameCheckRenewal nameCheckRenewal) {
+                                  com.horus.bap.payments.application.service.NameCheckRenewal nameCheckRenewal, CoreAccounts accounts) {
         OrderV2Service service = new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
                 v2.stepUp().orderSignAction(), lookups, payees, gate, billers, references, scheduling);
         returnHooks.ifAvailable(service::useReturnHooks);
@@ -285,6 +285,7 @@ class PaymentsV2Config {
         service.useHoldHooks(holdHooks::getIfAvailable, holdTimes::getIfAvailable);
         overseas.ifAvailable(service::useOverseas);
         service.useNameCheckRenewal(nameCheckRenewal);
+        service.useAccounts(accounts);
         return service;
     }
 

@@ -957,7 +957,7 @@ components:
         payeeId:
           type: string
           maxLength: 64
-          description: The customer's saved payee this payment goes to (`SG_FAST_ACCOUNT` only). Passed on to payments, which applies the first-payment step-up.
+          description: The customer's saved payee this payment goes to (`SG_FAST_ACCOUNT` and the PayNow types; ignored with a scanned QR). A payment without one goes to a new payee, and the customer confirms it whatever the amount. Passed on to payments, which applies the same rule.
         proxyLookupId:
           type: string
           maxLength: 64

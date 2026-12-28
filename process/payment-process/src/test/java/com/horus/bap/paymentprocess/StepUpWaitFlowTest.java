@@ -296,6 +296,25 @@ class StepUpWaitFlowTest {
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
     }
 
+    /** The saved payee is an established one, but the money goes to another account or another PayNow number. */
+    @Test
+    void anEstablishedPayeeNamedForAnotherDestinationIsAskedToConfirm() throws Exception {
+        downstream.payeeAccounts.put(FakeDownstreams.SAVED_PAYEE, java.util.List.of("9876543210", "DBSSSGSG"));
+        String account = startPayment("k-other-account", 1, FakeDownstreams.SAVED_PAYEE);
+        assertThat(sendTokenWhenWaiting(account, "t-other-account", "sut_valid_faceid")).isEqualTo(202);
+        assertThat(awaitFinished(account).get("status").asString()).isEqualTo("COMPLETED");
+
+        downstream.savedProxyValue = "+6598765432";
+        String body = "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYNOW_PAYEE + "\",\"debtorAccountId\":\""
+                + FakeDownstreams.EVERYDAY + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\","
+                + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":1}}";
+        MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-other-number")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+        String payNow = json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
+        assertThat(sendTokenWhenWaiting(payNow, "t-other-number", "sut_valid_faceid")).isEqualTo(202);
+        assertThat(awaitFinished(payNow).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
     @Test
     void aS30PaymentToAnEstablishedPayeeIsNotAskedToStepUp() throws Exception {
         String id = startPayment("k-old-payee", 3_000, "pye_01JD0000000000000000000002");
@@ -306,11 +325,28 @@ class StepUpWaitFlowTest {
 
     @Test
     void aPaymentBelowTheThresholdIsNeverAskedToStepUp() throws Exception {
-        String id = startPayment("k-999", 99_900);
+        String id = startPayment("k-999", 99_900, FakeDownstreams.SAVED_PAYEE);
 
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.sendChecks).as("a payment that never waited is not checked twice").isEmpty();
         assertThat(downstream.calls).doesNotContain("requestAuthorisation", "sign", "expire");
+    }
+
+    /** D-122: a payee that is not saved is new each time, whatever the amount and however it is paid. */
+    @Test
+    void oneCentToAPayeeThatIsNotSavedAsksForTheCodeEachTime() throws Exception {
+        String payNow = "{\"paymentType\":\"SG_P2P\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
+                + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":1}}";
+        int n = 0;
+        for (String body : java.util.List.of(toDbs(1), toDbs(1), payNow)) {
+            downstream.calls.clear();
+            String key = "k-cent-" + n++;
+            MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+            String id = json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
+            assertThat(sendTokenWhenWaiting(id, "t-" + key, "sut_valid_faceid")).isEqualTo(202);
+            assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        }
     }
 
     @Test

@@ -40,7 +40,7 @@ The MVP demo steps are D1 to D5 in the roadmap; every MVP feature below is check
 | DBK-F-011 | Payments: Send Through the FAST Simulator | A payment reaches another bank through FAST and waits for the scheme answer, never resending. |
 | DBK-F-013 | Payments: Pay a Bill over FAST or On-Us | Satish pays a utility bill to a validated biller, over FAST or inside the bank (D-062). |
 | DBK-F-017 | Customer: Save and Reuse Beneficiaries | Satish saves payees once and pays them again in two taps. |
-| DBK-F-010 | Payments: Confirm a New Payee with Step-Up | A new payee or large amount needs a passkey tap bound to amount and payee. |
+| DBK-F-010 | Payments: Confirm a New Payee with Step-Up | Every payment to a new payee, and every large amount, needs a passkey tap bound to amount and payee. |
 | DBK-F-028 | Payments: Confirm the Payee Name Before Paying | The customer sees who will receive the money before approving, which stops wrong-payee and scam payments. |
 | DBK-F-020 | Customer: Get a Payment Alert and Receipt | Every outgoing third-party payment sends a real-time alert and a receipt. |
 | DBK-F-034 | Payments: Receive PayNow and FAST Credits | Satish gets an alert when PayNow or FAST money arrives. The bank's hub and core credit it, and return money that fits no account (D-063, D-076). |
@@ -194,14 +194,14 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-007 | A completed payment shows one balanced sub-ledger journal with the core journal id stored; Rohan's `40000` against `30000` available is rejected with no hold and no posting (PAY-R-026) |
 | DBK-F-008 | One command starts the stack and loads the seed; the demo script runs from a fresh clone with the documented output |
 | DBK-F-009 | PayNow `50000` to +65 9123 4567 shows the masked name BEN L**, completes with fee `0` and a push alert; +65 9000 0000 is rejected `PROXY_NOT_FOUND` with no hold (PAY-R-001, 011, 025) |
-| DBK-F-010 | A new payee, or an amount at or above `100000`, requires a passkey step-up bound to amount and payee; no answer in 300 s ends `EXPIRED` with nothing reserved (PAY-R-007, 029) |
+| DBK-F-010 | A payment to a new payee, whatever the amount (a payee not saved is new each time, D-165), or an amount at or above `100000`, requires a passkey step-up bound to amount and payee; no answer in 300 s ends `EXPIRED` with nothing reserved (PAY-R-007, 029) |
 | DBK-F-011 | A payment goes through the FAST simulator and waits for the acceptance message; no answer in 20 s triggers a status enquiry and never a resend (PAY-R-020) |
 | DBK-F-012 | When the simulator rejects `50000`, the hold is released, the order ends `FAILED`, no posting exists and the customer is told "your money was not moved" (PAY-R-028) |
 | DBK-F-013 | A bill of `8540` to Sunrise Utilities completes through FAST to the collection account; reference `12345` is rejected `BILL_REF_INVALID` (PAY-R-023, 024) |
 | DBK-F-014 | A maker adds biller Island Telco; it takes effect only after a different checker approves, with no deploy, and then appears in the PWA list at once (PAY-R-032) |
 | DBK-F-015 | A maker lowers the PayNow daily limit from `500000` to `300000`; the change is active only after a different checker approves and applies to the next payment (PAY-R-032) |
 | DBK-F-016 | `ops.maker` and `ops.checker` sign in to the back office; a maker cannot approve their own change |
-| DBK-F-017 | Satish saves Ben Lim as a payee; a newly added payee is flagged new until first paid and needs step-up (PAY-R-033) |
+| DBK-F-017 | Satish saves Ben Lim as a payee; a newly added payee is flagged new until its first confirmed payment, and that payment needs step-up (PAY-R-033) |
 | DBK-F-018 | Satish sets his own daily PayNow limit at or below the bank maximum and can pause his payments; the next payment obeys it |
 | DBK-F-019 | The operator blocks PayNow for Rohan; his next PayNow is rejected `PAYMENT_BLOCKED`; unblocking restores it (PAY-R-031) |
 | DBK-F-020 | A completed third-party payment sends an alert and shows a receipt with reference and time; an own-account move sends no alert (PAY-R-008) |

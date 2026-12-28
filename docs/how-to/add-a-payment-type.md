@@ -23,7 +23,7 @@ Six files. The first five are configuration that ships with the service it belon
 
 Every control rule set lists payment types by name: `pay-eligibility` (KYC overdue, basic-only, junior account), `pay-account-validation` (SGD account), `pay-cooling-off` (new-payee cap and step-up), `pay-step-up`, `pay-screening`, and the customer self-limit list `payments.customer-limits.limit-types`. Add the new type to every list that names `SG_P2P`, or the type skips that control. `PaymentTypeControlParityTest` (`process/payment-process`) fails the build when a proxy type of any profile in `profiles/` is missing from one of them, and when a profile has a type with no classification. The scam rule sets have no type condition and apply to every type.
 
-The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (a confirmation for a new payee, a signature from S$3,000). A type left out of that file always asks for a confirmation, which is the safe default.
+The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (a confirmation for a new payee whatever the amount, which payments enforces too, a signature from S$3,000). A type left out of that file always asks for a confirmation, which is the safe default.
 
 ## Steps
 

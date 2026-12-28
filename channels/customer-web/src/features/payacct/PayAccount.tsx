@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { fetchHolderName, useBanks } from '../../api/payeesApi';
-import { useCreatePayment, useRefreshBalances } from '../../api/queries';
+import { useQuery } from '@tanstack/react-query';
+import { fetchPayment, useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { useScheduleMade } from '../../api/scheduledApi';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
 import { duplicateOf, holdOf } from '../../api/types';
@@ -17,6 +18,7 @@ import { OWN_BANK_CODE } from '../../config';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
 import type { Again } from '../confirm/again';
+import { coverOf } from '../confirm/cover';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { FailureLine } from './FailureLine';
 import { useAttempt } from './useAttempt';
@@ -51,6 +53,8 @@ export function PayAccount({ accounts, payee, again, onExit, onUpcoming, onOpenM
   const [from, setFrom] = useSource(accounts, again?.fromAccountId);
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>(payee ? 'amount' : 'to');
+  /** What Review tells: the payee is new to the customer. */
+  const firstPayment = !payee || payee.newPayee === true;
   const [bank, setBank] = useState<Participant | null>(null);
   const [number, setNumber] = useState('');
   const [name, setName] = useState(payee?.name ?? '');
@@ -196,16 +200,12 @@ export function PayAccount({ accounts, payee, again, onExit, onUpcoming, onOpenM
       ) : null;
     case 'stepup':
       return paymentId && amount ? (
-        <ConfirmItsYou
-          action="PAYMENT_ORDER_SIGN"
-          binding={{ paymentId }}
-          doing="payment"
-          onToken={async (token, key, left) => {
-            await deliverToPayment(paymentId, token, key, left);
-            setStep('sending');
-          }}
+        <FirstCode
+          paymentId={paymentId}
+          to={name}
+          account={maskAccount(accountNumber)}
           // It may have ended before it asked for this. The next step shows how it stands, and asks again if it still has to.
-          onNotPending={() => setStep('sending')}
+          onDone={() => setStep('sending')}
           onCancel={onExit}
         />
       ) : null;
@@ -215,6 +215,7 @@ export function PayAccount({ accounts, payee, again, onExit, onUpcoming, onOpenM
           paymentId={paymentId}
           amount={amount}
           name={name}
+          firstPayment={firstPayment}
           rows={[
             [t('acct.rowBank'), bankName],
             [t('acct.rowAccount'), maskAccount(accountNumber)],
@@ -234,6 +235,7 @@ export function PayAccount({ accounts, payee, again, onExit, onUpcoming, onOpenM
           paymentId={paymentId}
           amount={amount}
           who={name}
+          firstPayment={firstPayment}
           account={maskAccount(accountNumber)}
           yearly={schedule.repeat === 'YEARLY'}
           plan={schedule.repeat !== 'none' ? { firstDay: firstDayOf(schedule, intentDay ?? todayIso()) ?? '', repeats: repeatLine(schedule) } : undefined}
@@ -573,9 +575,29 @@ function ReviewStep(props: {
       {day ? <AlreadyScheduled to={{ name: props.name, accountNumber: props.accountNumber }} amount={amount} day={day} /> : null}
       {review.moved ? <p className="hint" role="status">{t('sched.dayMoved')}</p> : null}
       {later ? <p className="hint">{t('sched.shift')}</p> : null}
-      {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
+      {!payee || payee.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
       <FailureLine notice={attempt.notice} />
     </JourneyView>
+  );
+}
+
+/** The code the bank asks for before the payment is sent, over the payment it is for. */
+function FirstCode(props: { paymentId: string; to: string; account: string; onDone: () => void; onCancel: () => void }) {
+  const { paymentId } = props;
+  const read = useQuery({ queryKey: ['payment-auth', paymentId], retry: false, queryFn: async () => (await fetchPayment(paymentId)).payment });
+  return (
+    <ConfirmItsYou
+      action="PAYMENT_ORDER_SIGN"
+      binding={{ paymentId }}
+      {...coverOf(read.data, { to: props.to, account: props.account, first: true })}
+      doing="payment"
+      onToken={async (token, key, left) => {
+        await deliverToPayment(paymentId, token, key, left);
+        props.onDone();
+      }}
+      onNotPending={props.onDone}
+      onCancel={props.onCancel}
+    />
   );
 }
 
@@ -585,6 +607,8 @@ export function Sending(props: {
   name: string;
   /** The payee is a biller of the bank's list, so its name is never masked. */
   biller?: boolean | undefined;
+  /** Review said the payee is new to the customer: the code sheet says so in one line. */
+  firstPayment?: boolean | undefined;
   /** What the result lists under the amount: where it went and where it came from. */
   rows: Rows;
   savePayee?: SavePayee | undefined;
@@ -619,7 +643,7 @@ export function Sending(props: {
       <ConfirmItsYou
         action="PAYMENT_ORDER_SIGN"
         binding={{ paymentId }}
-        {...(status?.authentication?.kind === 'SIGNING' ? { signing: { amount: status.amount, to: name, ...(signAccount ? { account: signAccount } : {}) } } : {})}
+        {...coverOf(status, { to: name, account: signAccount, first: props.firstPayment })}
         doing="payment"
         onToken={async (token, key, left) => {
           await deliverToPayment(paymentId, token, key, left);

@@ -70,7 +70,7 @@ public abstract class PaymentprocessBase extends ContractBase {
         plans.update(plan.afterOccurrence(calendar, then), "OCCURRENCE_DUE", "system:standing-instructions", "occurrence 2", then);
     }
 
-    /** Every plan starts with a payment; the approval of the later ones is read from it (D-122). */
+    /** Every plan starts with a payment the customer confirmed; the approval of the later ones is read from it (D-122). */
     private void givenTheFirstPaymentWasSentInJune() throws Exception {
         MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build().perform(post("/api/v2/payment-orders").with(callerToken())
                 .header("Idempotency-Key", "c-" + FIRST).contentType(MediaType.APPLICATION_JSON).content("""
@@ -79,7 +79,8 @@ public abstract class PaymentprocessBase extends ContractBase {
                          "creditor":{"kind":"ACCOUNT","accountNumber":"0123456789","bankCode":"DBSSSGSG","name":"Tan Mei Ling"},
                          "remittance":{"unstructured":"Rent"},"uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae9","endToEndId":"E2EPLANFIRST"}"""
                         .formatted(FIRST))).andExpect(status().isCreated());
-        jdbc.sql("UPDATE pay_order SET status = 'SETTLED', business_date = '2026-06-01', created_at = '2026-06-01T01:00:00Z' "
+        jdbc.sql("UPDATE pay_order SET status = 'SETTLED', business_date = '2026-06-01', created_at = '2026-06-01T01:00:00Z', "
+                + "authorisation_ref = 'chl-plan', auth_method = 'PASSKEY', signed_at = '2026-06-01T01:00:00Z', authorised_at = '2026-06-01T01:00:00Z' "
                 + "WHERE payment_id = ?").params(FIRST).update();
         jdbc.sql("INSERT INTO pay_standing_instruction_order (tenant_id, instruction_id, occurrence, payment_id, linked_at) "
                 + "VALUES ('bank-a', ?, 1, ?, '2026-06-01T01:00:00Z')").params(PLAN, FIRST).update();

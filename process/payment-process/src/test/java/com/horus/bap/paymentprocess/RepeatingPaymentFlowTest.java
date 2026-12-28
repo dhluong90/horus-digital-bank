@@ -218,6 +218,8 @@ class RepeatingPaymentFlowTest {
     void theSecondPaymentIsSentWhenTheEventSaysItsDayCame() {
         assertThat(starter.handleMessage(due(2))).isEqualTo(OccurrenceStarter.Result.STARTED);
         isPaidOnce(2);
+        // Its payee is not saved: the approval given when the plan was made is used, and nobody is asked again (#762).
+        assertThat(downstream.calls).doesNotContain("requestAuthorisation", "sign");
         // The engine's own record says who started it: the service, not the customer.
         assertThat(jdbc.sql("SELECT h.actor_id FROM pre_history h JOIN pre_instance i ON i.tenant_id = h.tenant_id AND i.id = h.instance_id"
                         + " WHERE h.tenant_id = 'bank-a' AND i.business_key = ? AND h.event_type = 'INSTANCE_STARTED'"

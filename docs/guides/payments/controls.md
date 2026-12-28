@@ -8,7 +8,7 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Whe
 |---|---|---|
 | Bank cap per payment type and channel | Two operators (maker-checker) | Lowers the limit the rule set gives; the stricter of the channel cap and the `ALL` cap wins |
 | Customer's own lower limit | Customer | A lower value applies at once. A raise needs step-up and waits 24 hours; the old limit holds meanwhile |
-| Step-up or signing | Rule set `pay-step-up` | "Confirm it's you" for a new payee or a large amount; the order is signed with the single-use token |
+| Step-up or signing | Rule set `pay-step-up` | "Confirm it's you" for every payment to a new payee, whatever the amount, and for a large amount. A payee is known when it is saved and has already had a confirmed payment; the order is signed with the single-use token |
 | New-device cooling-off | Profile switch | A new device gets a lower new-payee cap and step-up for a period |
 | Repeat-payment warning | Rule set `pay-duplicate-check` | Same payee, amount and type from the same account inside the window: the customer confirms or declines. Not asked on the day of a payment approved ahead (D-122) |
 | Scam score and call-back hold | Rule set, then an operator | The payment is held; an operator releases it or it is cancelled at expiry. The customer is never told why |
@@ -114,5 +114,5 @@ exit 1
 - Where no bank cap exists for a type, a first customer limit is accepted as a lowering. The lowest-of rule keeps it harmless.
 - Money Lock: one active lock per account. The branch and call-centre unlock is not built (#466).
 - If the control tables cannot be read, payments fails closed with `503 PAYMENT_CONTROLS_UNAVAILABLE`.
-- Below the signature floor, step-up for a new payee or a scam signal is decided only by the rule set in `payment-process`. A caller with `svc:payments.write` that skips that decision can authorise such an order unsigned.
+- `payment-process` and `payments` both ask for the signature on a payment to a new payee. Below the signature floor of a known payee, step-up for a scam signal is decided by the rule set in `payment-process`.
 - A raise of a customer limit during the new-device cooling-off is not blocked yet.

@@ -99,7 +99,6 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         exemptionAudits.clear();
         segment = "PRESTIGE";
         screened.clear();
-        savedAccount = null;
         ownBankName = new OwnBankName("Rohan Nair", null);
         ownBankNameDown = false;
         ownBankNameReads.clear();
@@ -129,6 +128,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         limitExceeded = false;
         newPayees.clear();
         payeeOwners.clear();
+        payeeAccounts.clear();
+        savedProxyValue = null;
         v2.clear();
         signedWith.clear();
         iamDown = false;
@@ -175,14 +176,20 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return Optional.of(new PartyFacts(partyId, "Satish Kumar", status, "CURRENT", segment, false, "PWA"));
     }
 
+    /** A payee the customer saved and already confirmed a payment to: only such a payee is not asked for the code (D-122). */
+    static final String SAVED_PAYEE = "pye_01JD0000000000000000000009";
+    /** The same for a PayNow payee; it is saved under the value the lookup names unless a test sets {@link #savedProxyValue}. */
+    static final String SAVED_PAYNOW_PAYEE = "pye_01JD0000000000000000000008";
+    volatile String savedProxyValue;
+    /** The account number and bank code a payee is saved with; any other account payee is saved as 0123456789 at DBS. */
+    final Map<String, List<String>> payeeAccounts = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** Saved payees the customer record still shows as new (never paid with step-up); any other payee is established. */
     final java.util.Set<String> newPayees = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** Payees owned by someone other than the asking customer; any other payee belongs to the asker. */
     final java.util.Map<String, String> payeeOwners = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** The account at this bank a saved payee stands for; null for a payee at another bank. */
-    volatile String savedAccount;
 
     /** What payments answers for the holder of an account at this bank (#744), and how each read was asked: account and what the payee is known as. */
     volatile OwnBankName ownBankName = new OwnBankName("Rohan Nair", null);
@@ -201,8 +208,13 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized Optional<PayeeFacts> payeeFacts(String tenantId, String partyId, String payeeId) {
         calls.add("payeeFacts");
-        return Optional.of(new PayeeFacts(payeeId, payeeOwners.getOrDefault(payeeId, partyId), newPayees.contains(payeeId),
-                savedAccount, savedAccount == null ? null : "HORUSSGSG"));
+        String owner = payeeOwners.getOrDefault(payeeId, partyId);
+        if (SAVED_PAYNOW_PAYEE.equals(payeeId)) {
+            return Optional.of(new PayeeFacts(payeeId, owner, newPayees.contains(payeeId), null, null,
+                    savedProxyValue == null ? proxyValue : savedProxyValue));
+        }
+        List<String> account = payeeAccounts.getOrDefault(payeeId, List.of("0123456789", "DBSSSGSG"));
+        return Optional.of(new PayeeFacts(payeeId, owner, newPayees.contains(payeeId), account.get(0), account.get(1), null));
     }
 
     @Override
