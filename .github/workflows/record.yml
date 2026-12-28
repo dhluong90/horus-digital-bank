@@ -15,14 +15,15 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 2 # the reviews need the other runners
+      max-parallel: 6 # every run has its own runner and its own stack; the reviews need the other runners, so lower it by day
       matrix:
-        run: [R1]
+        run: [R11, R2, R3, R6, R8, R9, R1, R4, R5, R7, R10]
     defaults:
       run:
         shell: bash
     env:
       TZ: Asia/Singapore
+      PAYNOW_CHECK_SAME: ${{ secrets.LIVE_HELD_FOR_CHECK }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -51,7 +52,7 @@ jobs:
           if demos/payments/recording/run-all.sh ${{ matrix.run }} >"$RUNNER_TEMP/run.log" 2>&1
           then rc=0; else rc=1; fi
           grep -E '^(ok|FAIL|skip|call) |^ +waiting |^\[ *[0-9]+ min\]|^Not between|is not |^The |^Error: ' "$RUNNER_TEMP/run.log" || true
-          mkdir -p demos/payments/recording/raw && cp "$RUNNER_TEMP/load.txt" demos/payments/recording/raw/
+          mkdir -p demos/payments/recording/raw && cp "$RUNNER_TEMP/load.txt" "demos/payments/recording/raw/load-${{ matrix.run }}.txt"
           exit "$rc"
       - name: Kinds of errors in the services of a failed run (no log lines)
         if: failure()
@@ -71,3 +72,51 @@ jobs:
           name: clips-${{ matrix.run }}
           path: demos/payments/recording/raw/
           retention-days: 1
+
+  assemble:
+    name: assemble
+    needs: record
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      TZ: Asia/Singapore
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: clips-*
+          merge-multiple: true
+          path: demos/payments/recording/raw
+      - name: Install the browser and ffmpeg
+        run: |
+          npm ci --no-audit --no-fund --prefix channels/customer-web
+          (cd channels/customer-web && npx playwright install --with-deps chromium)
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Assemble
+        run: |
+          cd demos/payments/recording
+          ls raw/real | grep -vc failed || true
+          if node assemble.mjs >"$RUNNER_TEMP/asm.log" 2>&1 || FPS=15 node assemble.mjs --crf 30 >>"$RUNNER_TEMP/asm.log" 2>&1
+          then rc=0; else rc=1; fi
+          grep -E '^[0-9][0-9]:[0-9][0-9] long|^The video|^Error|is not recorded|no passed check|no log|different builds|ended with|must not' "$RUNNER_TEMP/asm.log" || true
+          ls -l ../review.mp4 || true
+          exit "$rc"
+      - name: Upload the video
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: review-video
+          path: |
+            demos/payments/review.mp4
+            demos/payments/recording/chapters.txt
+          retention-days: 2
