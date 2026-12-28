@@ -1,4 +1,5 @@
 import { MutationCache, QueryClient } from '@tanstack/react-query';
+import { askAgain, retryRead } from './askAgain';
 
 /**
  * Server state lives only in memory: nothing from the API is persisted by the app or its service worker.
@@ -8,5 +9,5 @@ import { MutationCache, QueryClient } from '@tanstack/react-query';
 export function createQueryClient(): QueryClient {
   // A settled command is dropped at once. Its body may carry a step-up token or a password, and nothing here reads it again.
   const mutationCache: MutationCache = new MutationCache({ onSettled: (_data, _error, _variables, _onMutateResult, mutation) => mutationCache.remove(mutation) });
-  return new QueryClient({ mutationCache, defaultOptions: { queries: { staleTime: 0, refetchOnWindowFocus: true }, mutations: { networkMode: 'always' } } });
+  return new QueryClient({ mutationCache, defaultOptions: { queries: { staleTime: 0, refetchOnWindowFocus: true, retry: retryRead, refetchInterval: askAgain() }, mutations: { networkMode: 'always' } } });
 }

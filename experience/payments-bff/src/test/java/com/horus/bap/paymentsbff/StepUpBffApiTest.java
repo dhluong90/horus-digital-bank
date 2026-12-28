@@ -56,7 +56,11 @@ class StepUpBffApiTest {
     @MockitoBean JwtDecoder decoder;
 
     static RequestPostProcessor satish() {
-        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001"))
+        return customer("C-1001");
+    }
+
+    static RequestPostProcessor satish(String device) {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001").claim("device_id", device))
                 .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
     }
 
@@ -177,18 +181,26 @@ class StepUpBffApiTest {
                 .andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.paymentId").value(PMT))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Location", "/v1/payments/" + PMT))
                 .andExpect(jsonPath("$.status").value("PENDING"));
-        org.mockito.Mockito.verify(process).sendStepUpToken("bank-a", "C-1001", "k-s1", PMT, TOKEN);
+        org.mockito.Mockito.verify(process).sendStepUpToken("bank-a", "C-1001", "k-s1", PMT, TOKEN, null);
         // The token goes to the process only: no consume at iam from the BFF (ADR-0010 SU-15).
         verifyNoInteractions(iam);
     }
 
     @Test
+    void theDeviceOfTheVerifiedSessionGoesWithTheConfirmationAndAHeaderOfTheAppIsIgnored() throws Exception {
+        mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish("dev_satish")).header("Idempotency-Key", "k-dev")
+                        .header("X-Device-Id", "dev_older").contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
+                .andExpect(status().isAccepted());
+        org.mockito.Mockito.verify(process).sendStepUpToken("bank-a", "C-1001", "k-dev", PMT, TOKEN, "dev_satish");
+    }
+
+    @Test
     void theErrorCodesOfTheProcessReachTheAppUnchanged() throws Exception {
-        Object[][] cases = {{409, "PAYMENT_NOT_PENDING"}, {422, "STEP_UP_INVALID"}, {503, "STEP_UP_UNAVAILABLE"}, {404, "PAYMENT_NOT_FOUND"}};
+        Object[][] cases = {{409, "PAYMENT_NOT_PENDING"}, {409, "DEVICE_NOT_ALLOWED_YET"}, {422, "STEP_UP_INVALID"}, {503, "STEP_UP_UNAVAILABLE"}, {404, "PAYMENT_NOT_FOUND"}};
         for (Object[] c : cases) {
             String key = "k-e-" + c[1];
             org.mockito.Mockito.doThrow(new PaymentProcess.Refused((Integer) c[0], (String) c[1], "refused")).when(process)
-                    .sendStepUpToken(any(), any(), eq(key), any(), any());
+                    .sendStepUpToken(any(), any(), eq(key), any(), any(), any());
             mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish()).header("Idempotency-Key", key)
                             .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
                     .andExpect(status().is((Integer) c[0])).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value(c[1]));
@@ -213,7 +225,7 @@ class StepUpBffApiTest {
         for (Object[] c : cases) {
             String key = (String) c[1];
             org.mockito.Mockito.doThrow(new PaymentProcess.Refused(422, (String) c[0], "Creditor ROHAN SHOP")).when(process)
-                    .sendStepUpToken(any(), any(), eq(key), any(), any());
+                    .sendStepUpToken(any(), any(), eq(key), any(), any(), any());
             mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish()).header("Idempotency-Key", key)
                             .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
                     .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED")).andExpect(jsonPath("$.detail").value(
@@ -244,7 +256,7 @@ class StepUpBffApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
                 .andExpect(status().isTooManyRequests()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("STEP_UP_RATE_LIMITED")).andExpect(header().exists("Retry-After"));
-        org.mockito.Mockito.verify(process, org.mockito.Mockito.times(5)).sendStepUpToken(eq("bank-a"), eq("C-1002"), any(), eq(PMT), eq(TOKEN));
+        org.mockito.Mockito.verify(process, org.mockito.Mockito.times(5)).sendStepUpToken(eq("bank-a"), eq("C-1002"), any(), eq(PMT), eq(TOKEN), any());
         // Another customer is not affected by Rohan's limit.
         mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(customer("C-1009")).header("Idempotency-Key", "k-r7")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}")).andExpect(status().isAccepted());

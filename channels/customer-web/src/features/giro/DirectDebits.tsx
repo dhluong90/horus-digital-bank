@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useRef, useState } from 'react';
 import { ApiError, isTooMany, isUnknown, NotSentError } from '../../api/client';
 import { useDirectDebits, useGiroAction, type GiroAction } from '../../api/giroApi';
@@ -110,7 +111,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
     case 'list': {
       const waiting = all.filter((d) => d.status === 'PENDING_APPROVAL');
       const active = all.filter((d) => d.status === 'ACTIVE');
-      if (list.isError) {
+      if (list.isLoadingError) {
         return (
           <div className="view">
             <AppBar title={t('giro.title')} onBack={onExit} />
@@ -153,6 +154,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
         <div className="view">
           <AppBar title={t('giro.title')} onBack={onExit} />
           <div className="content">
+            <StaleNote of={[list]} />
             <h2 className="pagetitle">{t('giro.line1')}</h2>
             <p className="pagesub">{t('giro.line2')}</p>
             {waiting.map((d) => (

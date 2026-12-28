@@ -123,6 +123,18 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
         return b.change(this, "payments.order.expired.v2");
     }
 
+    /**
+     * The customer is asked to confirm. The order keeps its limit reservation from here on (#716), so that every end of the order gives it
+     * back; null when the caller names none, as before contract 0.39.0.
+     */
+    public Change awaitingCustomer(String reservationId, Instant now) {
+        Builder b = to(OrderStateV2.PENDING_AUTH, now);
+        if (reservationId != null) {
+            b.limitReservationId = reservationId;
+        }
+        return b.change(this, "payments.order.pending-auth.v2");
+    }
+
     public Change authorised(String reservationId, String hold, Instant now) {
         Builder b = to(OrderStateV2.AUTHORISED, now);
         b.limitReservationId = reservationId;

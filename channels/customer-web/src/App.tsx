@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ApiError, SESSION_EXPIRED, sessionEvents } from './api/client';
-import { useQueryClient } from '@tanstack/react-query';
-import { keys, useHome, useSignOut } from './api/queries';
+import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { useSession } from './session';
+import { signOut, useHome } from './api/queries';
 import { AppBar, TabBar, type Tab } from './components/Chrome';
+import { NoticeView } from './components/NoticeView';
 import { SignIn } from './features/auth/SignIn';
 import { HomeScreen, type QuickAction } from './features/home/Home';
 import { usePayMethods } from './api/methodsApi';
-import { PayHub, type HubAction } from './features/pay/PayHub';
+import { addedTypeOf, PayHub, type HubAction } from './features/pay/PayHub';
 import { PayAccount } from './features/payacct/PayAccount';
 import { Payees } from './features/payees/Payees';
 import type { Payee } from './api/types';
@@ -21,9 +22,11 @@ import { useDirectDebits } from './api/giroApi';
 import { Overseas } from './features/overseas/Overseas';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
+import { usePayees } from './api/payeesApi';
+import type { Again } from './features/confirm/again';
 import type { ConfiguredType } from './api/proxyApi';
 import { ActivityHub } from './features/activity/ActivityHub';
-import { heldKey, useHeldPayments } from './api/heldApi';
+import { heldKey, useHeldPayments, useHeldPush } from './api/heldApi';
 import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
@@ -31,27 +34,48 @@ import { now, timeOfDay } from './clock';
 type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock' | 'limits' | 'alerts' | 'bills' | 'upcoming' | 'giro' | 'overseas';
 
 export function App() {
-  const home = useHome();
-  const qc = useQueryClient();
-  const [expired, setExpired] = useState(false);
-  useEffect(() => {
-    // Only a session that was open can end: a first visit's 401 is not an expiry.
-    const on = () => {
-      if (qc.getQueryData(keys.home) !== undefined) setExpired(true);
-    };
-    sessionEvents.addEventListener(SESSION_EXPIRED, on);
-    return () => sessionEvents.removeEventListener(SESSION_EXPIRED, on);
-  }, [qc]);
-  const signedOut = expired || (home.error instanceof ApiError && home.error.problem.status === 401);
+  const { session, leaving, expired, onSignedIn } = useSession();
   return (
     <div className={`stage t-${timeOfDay(now())}`}>
       <div className="backdrop" aria-hidden="true">
         <HarbourScene viewBox="0 0 390 420" />
       </div>
-      <div className="screen">{signedOut ? <SignIn expired={expired} onSignedIn={() => setExpired(false)} /> : <Signed />}</div>
+      <div className="screen">
+        {session ? (
+          <QueryClientProvider key={session.id} client={session.client}>
+            <Signed />
+          </QueryClientProvider>
+        ) : leaving ? (
+          <Leaving {...leaving} />
+        ) : (
+          <SignIn expired={expired} onSignedIn={onSignedIn} />
+        )}
+      </div>
     </div>
   );
 }
+
+/** Between the customer's account and the sign-in page, until the bank has ended the session. */
+function Leaving({ failed, tryAgain }: { failed: boolean; tryAgain: () => Promise<void> }) {
+  // Only the customer's own try shows: the ones the app makes change nothing here, so a screen reader is not told each time.
+  const [trying, setTrying] = useState(false);
+  const again = () => {
+    setTrying(true);
+    void tryAgain().finally(() => setTrying(false));
+  };
+  if (failed) return <NoticeView tone="wait" title={t('logout.failed.title')} body={t('logout.failed.body')} primary={{ label: t(trying ? 'logout.again' : 'common.retry'), onClick: again, disabled: trying }} />;
+  return (
+    <div className="view">
+      <div className="proc">
+        <p role="status">{t('logout.working')}</p>
+      </div>
+    </div>
+  );
+}
+
+const PAYS: ReadonlySet<Overlay> = new Set<Overlay>(['transfer', 'account', 'paynow', 'qr', 'bills', 'overseas']);
+/** How long Home follows the payments live after a payment form was closed: what was just started may still change. */
+const FOLLOW_MS = 10 * 60_000;
 
 function Signed() {
   const home = useHome();
@@ -61,8 +85,23 @@ function Signed() {
   // A type the bank added by configuration: PayNow opens under the bank's name and pays with that type (#682).
   const [payType, setPayType] = useState<ConfiguredType | null>(null);
   const [subview, setSubview] = useState(false);
-  const signOut = useSignOut();
   const held = useHeldPayments();
+  const waitingStale = held.isError || (!held.data && held.errorUpdateCount > 0);
+  // Read only when a payment to confirm names a saved payee, to fill it in when the customer starts again.
+  const payees = usePayees((held.data?.toConfirm ?? []).some((p) => p.payeeId !== ''));
+  // The payment the banner on Home opens, and what is known of one that ran out of time when the customer starts again.
+  const [opened, setOpened] = useState<string | null>(null);
+  const [again, setAgain] = useState<Again | null>(null);
+  const [follow, setFollow] = useState(false);
+  useEffect(() => {
+    if (!follow) return;
+    const id = setTimeout(() => setFollow(false), FOLLOW_MS);
+    return () => clearTimeout(id);
+  }, [follow]);
+  // A stream is one open connection for each customer, so it is open only while something here can change: a payment waits, or one was
+  // just made. A payment's own screens follow it themselves, on the same stream. Anything else is read when the app or a tab is opened again.
+  const canChange = follow || (held.data?.held.length ?? 0) > 0 || (held.data?.toConfirm ?? []).some((p) => !p.timedOut);
+  useHeldPush(overlay === null && !subview && canChange);
   const methods = usePayMethods();
   // Direct debits follow the bank's methods list (#681): no row and no call when the bank does not offer them.
   // Read again on every visit to Pay, so a list that could not be read does not stay missing until the next sign-in. A read on its way is kept.
@@ -81,29 +120,49 @@ function Signed() {
   const close = () => {
     // A payment may have just been held: read the held list again when the customer is back.
     void qc.invalidateQueries({ queryKey: heldKey });
+    if (PAYS.has(overlay)) setFollow(true);
     setOverlay(null);
     setPayTarget(null);
     setPayType(null);
+    setAgain(null);
+    setOpened(null);
     setTab('home');
   };
 
+  const openPayment = (paymentId: string) => {
+    setOpened(paymentId);
+    setTab('activity');
+  };
+  const selectTab = (next: Tab) => {
+    setOpened(null);
+    setTab(next);
+  };
+  const startAgain = async (a: Again) => {
+    // The form takes the payee when it opens, so a list still on its way is awaited. If it cannot be read, the customer enters the payee.
+    const saved = a.payeeId ? (payees.data ?? (await payees.refetch()).data) : undefined;
+    setAgain(a);
+    setPayTarget(saved?.find((p) => p.payeeId === a.payeeId) ?? null);
+    setPayType(addedTypeOf(methods.data?.methods.find((m) => m.type === a.channelType)));
+    setOverlay(a.form);
+  };
+
   if (overlay === 'transfer' && accounts.length >= 2) {
-    return <TransferFlow accounts={accounts} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <TransferFlow again={again} accounts={accounts} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'account' && accounts.length >= 1) {
-    return <PayAccount accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <PayAccount again={again} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if ((overlay === 'paynow' || overlay === 'qr') && accounts.length >= 1) {
-    return <PayProxy mode={overlay === 'qr' ? 'qr' : 'proxy'} paymentType={overlay === 'paynow' ? payType : null} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <PayProxy again={again} mode={overlay === 'qr' ? 'qr' : 'proxy'} paymentType={overlay === 'paynow' ? payType : null} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'moneylock' && accounts.length >= 1) {
     return <MoneyLock accounts={accounts} onExit={close} />;
   }
   if (overlay === 'alerts') {
-    return <ActivityHub root="alerts" accounts={accounts} onExit={close} />;
+    return <ActivityHub root="alerts" accounts={accounts} onAgain={(a) => void startAgain(a)} onExit={close} />;
   }
   if (overlay === 'bills' && accounts.length >= 1) {
-    return <PayBill accounts={accounts} onExit={close} onUpcoming={() => setOverlay('upcoming')} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <PayBill again={again} accounts={accounts} onExit={close} onUpcoming={() => { setAgain(null); setOverlay('upcoming'); }} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'upcoming') {
     return <Upcoming accounts={accounts} onPay={() => setOverlay('bills')} onExit={close} />;
@@ -112,7 +171,7 @@ function Signed() {
     return <DirectDebits accounts={accounts} onExit={close} />;
   }
   if (overlay === 'overseas' && accounts.length >= 1) {
-    return <Overseas accounts={accounts} onExit={close} />;
+    return <Overseas again={again} accounts={accounts} onExit={close} />;
   }
   if (overlay === 'limits') {
     return <Limits onExit={close} />;
@@ -139,11 +198,11 @@ function Signed() {
 
   return (
     <div className="view">
-      {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} onAlerts={() => setOverlay('alerts')} held={held.data ?? []} onOpenHeld={() => setTab('activity')} /> : null}
+      {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} onAlerts={() => setOverlay('alerts')} held={held.data?.held ?? []} toConfirm={held.data?.toConfirm ?? []} waitingStale={waitingStale} onOpenPayment={openPayment} onOpenHeld={() => setTab('activity')} /> : null}
       {tab === 'pay' ? (
         <PayHub onAction={onHub} methods={methods.data?.methods ?? null} loading={methods.isPending && !unread} unread={unread ? { reading: methods.isFetching, again: () => void readMethods() } : undefined} directDebits={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
       ) : null}
-      {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data ?? []} heldLoading={held.isPending} onSubview={setSubview} /> : null}
+      {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data?.held ?? []} heldLoading={held.isPending} toConfirm={held.data?.toConfirm ?? []} waitingStale={waitingStale} startAt={opened} onAgain={(a) => void startAgain(a)} onSubview={setSubview} /> : null}
       {tab === 'payees' ? (
         <Payees
           onSubview={setSubview}
@@ -187,13 +246,13 @@ function Signed() {
               </span>
               <Icon name="chev" />
             </button>
-            <button type="button" className="btn primary" disabled={signOut.isPending} onClick={() => signOut.mutate()} style={{ marginTop: 16 }}>
-              {signOut.isPending ? t('profile.signingOut') : t('profile.signout')}
+            <button type="button" className="btn primary" onClick={signOut} style={{ marginTop: 16 }}>
+              {t('profile.signout')}
             </button>
           </div>
         </>
       ) : null}
-      {(tab === 'payees' || tab === 'activity') && subview ? null : <TabBar current={tab} onSelect={setTab} />}
+      {(tab === 'payees' || tab === 'activity') && subview ? null : <TabBar current={tab} onSelect={selectTab} />}
     </div>
   );
 }

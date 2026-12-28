@@ -110,7 +110,7 @@ export function createM6({ push: pushAll, pushTracking, tokens, challenges, ulid
       } else {
         q.used = true;
         if (noApproval) return submit(o, p, accounts);
-        Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' } });
+        Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' }, confirmBy: new Date(Date.now() + 5 * 60_000).toISOString() });
       }
       push(p);
     }, 400);

@@ -13,7 +13,8 @@ Usage: tools/apply-profile.sh --check [<profile.yaml>]
 --check     validates a bank profile bundle before applying it.
 --emit-env  validates, then prints the service environment the profile drives, one NAME=value per line
             (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR, and the SCAM_* values of #304, for
-            payment-process; HELD_PAYMENT_EXPIRY_HOURS of #674, for payments). Append it to the environment file or pass it to
+            payment-process; HELD_PAYMENT_EXPIRY_HOURS of #674, for payments; STEP_UP_AFTER_RELEASE_TIMEOUT and
+            STEP_UP_NOT_CONFIRMED_LISTED_FOR of #716, for payment-process). Append it to the environment file or pass it to
             the containers.
 --emit-audit validates, then prints one JSON line, the audit event profile.applied.v1 (profile, version, SHA-256 of the file, payment
             types and who ran it, UTC time). The deployment pipeline stores it with the release record; a change of a payment type
@@ -530,6 +531,18 @@ held_hours = str(held_payment.get("expiryHours", 24)).strip().strip('"').strip("
 if not re.fullmatch(r"[0-9]+", held_hours) or not 1 <= int(held_hours) <= 720:
     config_violations.append("heldPayment.expiryHours: HOURS_INVALID must be a whole number of hours from 1 to 720")
 
+# D-155 (#716): how long a payment the bank let go on waits for its customer. The same bounds as payment-process.step-up.after-release.
+try:
+    released_payment = block_section("releasedPayment")
+except Unparsed as err:
+    config_violations.append(f"releasedPayment: PROFILE_UNPARSED {err}")
+    released_payment = {}
+released = {}
+for name, default, low, high, code in (("confirmMinutes", 120, 5, 1440, "MINUTES_INVALID"), ("notConfirmedListedHours", 24, 1, 168, "HOURS_INVALID")):
+    released[name] = str(released_payment.get(name, default)).strip().strip('"').strip("'")
+    if not re.fullmatch(r"[0-9]+", released[name]) or not low <= int(released[name]) <= high:
+        config_violations.append(f"releasedPayment.{name}: {code} must be a whole number from {low} to {high}")
+
 # #340 (Kien): the daily limit of a payment type in the profile and the pay-limits row of the same type must be the same figure.
 # The profile line documents it, the row is what the process applies; a row whose daily limit is an input (the overseas types) is skipped.
 import os
@@ -597,6 +610,9 @@ if sys.argv[2] == "emit-env":
     print(f"SCAM_CALL_ZONE={scam_value(scam_hold, 'timezone', HOLD_DEFAULTS)}")
     # #674: read by payments only; payment-process gets the end of each hold from the order.
     print(f"HELD_PAYMENT_EXPIRY_HOURS={int(held_hours)}")
+    # #716: read by payment-process.
+    print(f"STEP_UP_AFTER_RELEASE_TIMEOUT=PT{int(released['confirmMinutes'])}M")
+    print(f"STEP_UP_NOT_CONFIRMED_LISTED_FOR=PT{int(released['notConfirmedListedHours'])}H")
 elif sys.argv[2] == "emit-audit":
     import datetime
     import getpass

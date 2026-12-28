@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchPayment, useRefreshBalances } from '../../api/queries';
@@ -22,11 +23,13 @@ interface Props {
   onNewRate: () => void;
   onTrack: (masked: string, gets: Money | null) => void;
   onExit: () => void;
+  /** This phone was set up too recently to confirm it; it keeps waiting. */
+  onPhoneTooNew?: (opensAt: string) => void;
 }
 
 /** One order after it was placed: show the masked beneficiary, sign what was shown, then say where the money is. */
-export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: Props) {
-  const { status } = usePaymentOutcome(paymentId);
+export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit, onPhoneTooNew }: Props) {
+  const { status } = usePaymentOutcome(paymentId, false);
   const refresh = useRefreshBalances();
   const state = status?.status;
   // The masked view comes from the read of the payment; a pushed update does not carry it.
@@ -78,6 +81,9 @@ export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: P
             setChanged(true);
             void read.refetch();
           }}
+          // Confirmed elsewhere, or over: the payment itself says which, a moment later.
+          onNotPending={() => setConfirmed(true)}
+          {...(onPhoneTooNew ? { onPhoneTooNew } : {})}
           onCancel={() => setSigning(null)}
         />
       );
@@ -138,6 +144,7 @@ function Result({ paymentId, route, debit, name: nameShown, gets: getsShown, onN
   return (
     <div className="view">
       <div className="content">
+        <StaleNote of={[order, receipt, tracking]} />
         <div className="oc" role="status">
           <div className="terminus">
             <Icon name={moving ? 'plane' : 'check'} />
