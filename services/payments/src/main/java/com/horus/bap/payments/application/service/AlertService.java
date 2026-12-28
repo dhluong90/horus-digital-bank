@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
 
 /**
  * The customer's alerts (#320, #321). An alert is raised once per kind and source, in the transaction of the event that caused it,
- * with the outbox event that `payments-bff` turns into a push (D-051). Wording comes from {@link M4Properties.Alerts}; the payer is
+ * with the outbox event from which `payment-process` sends a message with a general text (D-163). Wording comes from {@link M4Properties.Alerts}; the payer is
  * masked here again whatever the hub sent, and the payer's note never reaches an alert (D-115). An alert about a payment names its payee
  * from {@link MaskedPayees}, never from the caller.
  */
@@ -151,6 +151,48 @@ public class AlertService implements AlertUseCase {
         return raise(new PaymentAlert(lock.tenantId(), id(lock.tenantId(), Kind.MONEY_LOCK_RELEASED, lock.lockId()), lock.partyId(),
                 Kind.MONEY_LOCK_RELEASED, lock.lockId(), null, lock.accountId(), lock.amount(), null, null, null,
                 props.lockReleasedTitle(), body, at, null), correlationId);
+    }
+
+    /** The customer asked for a higher daily limit, which starts after a wait. Once per request; call inside a transaction. */
+    public boolean limitRaiseRequested(String tenantId, String partyId, String limitType, Money daily, Instant requestedAt, String correlationId) {
+        String name = props.limitNames().getOrDefault(limitType, props.limitNameOther());
+        return notice(tenantId, partyId, Kind.LIMIT_RAISE_REQUESTED, partyId + ":" + limitType + ":" + requestedAt, null, null,
+                props.limitRequestedTitle(), fill(props.limitRequestedText(), Map.of("limit", name, "amount", shown(daily))), requestedAt,
+                correlationId);
+    }
+
+    /** The customer asked to unlock a Money Lock, which happens after a wait. Once per request; call inside a transaction. */
+    public boolean unlockRequested(MoneyLock lock, String correlationId) {
+        return notice(lock.tenantId(), lock.partyId(), Kind.MONEY_LOCK_UNLOCK_REQUESTED, lock.lockId() + ":" + lock.unlockRequestedAt(), null,
+                lock.accountId(), props.unlockRequestedTitle(), fill(props.unlockRequestedText(), Map.of("amount", shown(lock.amount()))),
+                lock.unlockRequestedAt(), correlationId);
+    }
+
+    /**
+     * A payment asked back will not come back, whether our operator or the receiving bank said so. Once per case; call inside the transaction
+     * of the answer. It gives no reason and does not say who refused.
+     */
+    public boolean recallRefused(String tenantId, String partyId, String recallId, String paymentId, String accountId, Money amount, Instant at,
+                                 String correlationId) {
+        String payee = payees.of(tenantId, paymentId);
+        String payment = shown(amount) + (payee == null ? "" : " to " + payee);
+        return notice(tenantId, partyId, Kind.RECALL_REFUSED, recallId, paymentId, accountId, props.recallRefusedTitle(),
+                fill(props.recallRefusedText(), Map.of("payment", payment)), at, correlationId);
+    }
+
+    /** An organisation asks for a new direct debit, which lapses after {@code lastDay}. Once per mandate; call inside a transaction. */
+    public boolean mandateRequested(String tenantId, String partyId, String mandateId, String accountId, String billerName, LocalDate lastDay,
+                                    Instant at, String correlationId) {
+        String organisation = billerName == null || billerName.isBlank() ? props.mandateOrganisationOther() : billerName;
+        return notice(tenantId, partyId, Kind.MANDATE_REQUESTED, mandateId, null, accountId, props.mandateRequestedTitle(),
+                fill(props.mandateRequestedText(), Map.of("organisation", organisation, "date", DAY.format(lastDay))), at, correlationId);
+    }
+
+    /** An alert with words only: no money moved, so it has no amount a client could show as money. */
+    private boolean notice(String tenantId, String partyId, Kind kind, String source, String paymentId, String accountId, String title, String body,
+                           Instant at, String correlationId) {
+        return raise(new PaymentAlert(tenantId, id(tenantId, kind, source), partyId, kind, source, paymentId, accountId, null, null, null, null,
+                title, body, at, null), correlationId);
     }
 
     /** How a repair ended for the customer. */

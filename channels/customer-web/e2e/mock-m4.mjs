@@ -35,6 +35,7 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
       [pid(4), order(4, 'SETTLED', 'BILL_PAYMENT', 'Sunrise Utilities', 9215, at(1, 9, 2), at(1, 9, 2))],
       [pid(7), order(7, 'REJECTED', 'SG_FAST_ACCOUNT', 'Mei L***', 100300, at(1, 15, 30))],
       [pid(5), order(5, 'REJECTED', 'SG_P2P', 'Ben L***', 8000, at(1, 7))],
+      [pid(6), order(6, 'SETTLED', 'SG_P2P', 'Ben L***', 6000, at(6, 12), at(6, 12))],
     ]);
     const e = (id, dir, minor, when, extra = {}) => ({ entryId: id, direction: dir, amount: sgd(minor), postedAt: when, bookingDate: when.slice(0, 10), ...extra });
     entries = {
@@ -54,8 +55,12 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
       { alertId: 'alt_4', kind: 'PAYMENT_RETURNED', topic: 'PLAN_PAYMENT_FAILED', title: 'We could not send a repeating payment', body: 'S$80.00 to Ben L*** was due on 2 Dec 2026. Nothing was sent. If you still want to pay it, make the payment yourself.', paymentId: pid(5), accountId: '100-200001-1', amount: sgd(8000), counterpartyNameMasked: 'Ben L***', createdAt: at(1, 7) },
       { alertId: 'alt_5', kind: 'PAYMENT_RETURNED', topic: 'LIMIT_RAISED', title: 'Your higher limit has started', body: 'Your PayNow limit went up to S$5,000.00 a day. If you did not ask for this, lower it in Limits and contact us.', createdAt: at(2, 9) },
       { alertId: 'alt_6', kind: 'PAYMENT_RETURNED', topic: 'MONEY_LOCK_RELEASED', title: 'Your locked money is available again', body: 'The lock on S$2,000.00 has ended. If you did not ask for this, lock it again in Money Lock and contact us.', accountId: '100-200002-9', amount: sgd(200000), createdAt: at(2, 8) },
+      { alertId: 'alt_7', kind: 'PAYMENT_RETURNED', topic: 'LIMIT_RAISE_REQUESTED', title: 'A higher limit was requested', body: 'We received a request to raise your PayNow limit to S$5,000.00 a day. It starts after a waiting time. If this was not you, choose "Keep my current limit" in Limits and contact us.', createdAt: at(3, 9) },
+      { alertId: 'alt_8', kind: 'PAYMENT_RETURNED', topic: 'MONEY_LOCK_UNLOCK_REQUESTED', title: 'An unlock of your money was requested', body: 'We received a request to unlock S$2,000.00. It unlocks after a waiting time. If this was not you, choose "Keep it locked" in Money Lock and contact us.', accountId: '100-200002-9', createdAt: at(4, 8) },
+      { alertId: 'alt_9', kind: 'PAYMENT_RETURNED', topic: 'RECALL_REFUSED', title: 'We could not get this payment back', body: 'S$60.00 to Ben L***. Nothing was returned. Open the payment to see your request, or contact us if you need help.', paymentId: pid(6), accountId: '100-200001-1', createdAt: at(4, 7) },
+      { alertId: 'alt_10', kind: 'PAYMENT_RETURNED', topic: 'MANDATE_REQUESTED', title: 'New direct debit request', body: 'Greatline Insurance asks to take payments from your account. The last day to answer is 21 Dec 2026. If you do not know them, decline it.', accountId: '100-200001-1', createdAt: at(5, 7) },
     ];
-    recalls = new Map();
+    recalls = new Map([[pid(6), { recallId: 'rcl_0', status: 'REFUSED', caseReference: 'RC-1000', requestedAt: at(5, 12), answeredAt: at(4, 7), reason: 'MISTAKE' }]]);
     nextCaseId = 1;
   }
   reset();

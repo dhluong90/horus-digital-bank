@@ -38,24 +38,28 @@ public class JdbcAlertStore implements AlertStore {
      * contract 0.20.0 holds money alerts only: a new value of that response enum is a breaking change for oasdiff (CT-02). The list takes
      * the new kind with a contract decision of the architect. The repair-resolved alert (#328) is handled the same way.
      */
-    private static final java.util.List<String> HIDDEN_FROM_LIST = java.util.List.of(PaymentAlert.Kind.RECALL_REQUESTED.name(),
-            PaymentAlert.Kind.REPAIR_RESOLVED.name(), PaymentAlert.Kind.MANDATE_DEBIT.name(), PaymentAlert.Kind.MANDATE_ENDED.name());
+    private static final java.util.Set<PaymentAlert.Kind> HIDDEN_FROM_LIST = java.util.EnumSet.of(PaymentAlert.Kind.RECALL_REQUESTED,
+            PaymentAlert.Kind.REPAIR_RESOLVED, PaymentAlert.Kind.MANDATE_DEBIT, PaymentAlert.Kind.MANDATE_ENDED);
+
+    /** Named one by one, so a kind stored by a newer version is left out during an update or after a rollback and the list still reads. */
+    private static final List<String> LISTED = java.util.EnumSet.complementOf(java.util.EnumSet.copyOf(HIDDEN_FROM_LIST)).stream()
+            .map(Enum::name).toList();
 
     @Override
     public List<PaymentAlert> page(String tenantId, String partyId, String afterCursor, int limit) {
         if (afterCursor == null) {
             return jdbc.sql("""
-                    SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind NOT IN (:hidden)
+                    SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind IN (:listed)
                     ORDER BY created_at DESC, alert_id DESC LIMIT :n""")
-                    .param("t", tenantId).param("p", partyId).param("hidden", HIDDEN_FROM_LIST).param("n", limit + 1).query(JdbcAlertStore::map).list();
+                    .param("t", tenantId).param("p", partyId).param("listed", LISTED).param("n", limit + 1).query(JdbcAlertStore::map).list();
         }
         int bar = afterCursor.indexOf('|');
         Instant at = Instant.parse(afterCursor.substring(0, bar));
         String id = afterCursor.substring(bar + 1);
         return jdbc.sql("""
-                SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind NOT IN (:hidden) AND (created_at, alert_id) < (:at, :id)
+                SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind IN (:listed) AND (created_at, alert_id) < (:at, :id)
                 ORDER BY created_at DESC, alert_id DESC LIMIT :n""")
-                .param("t", tenantId).param("p", partyId).param("hidden", HIDDEN_FROM_LIST).param("at", ts(at)).param("id", id).param("n", limit + 1)
+                .param("t", tenantId).param("p", partyId).param("listed", LISTED).param("at", ts(at)).param("id", id).param("n", limit + 1)
                 .query(JdbcAlertStore::map).list();
     }
 

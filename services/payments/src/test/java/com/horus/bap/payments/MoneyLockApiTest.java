@@ -178,10 +178,15 @@ class MoneyLockApiTest {
 
         mvc.perform(post("/api/v1/money-locks/" + id + ":cancel-unlock").with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-3"))
                 .andExpect(openApi().isValid(SPEC)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LOCKED"));
-        // One lock event, one unlock request and one cancel, each in the outbox and the audit trail.
+        // Told when it was asked for, once for each time.
+        unlock("bank-a", id, "k-4");
+        assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body FROM pay_alert").query(String.class).list())
+                .hasSize(2).containsOnly("C-1001|MONEY_LOCK_UNLOCK_REQUESTED|An unlock of your money was requested|We received a request to unlock S$5,000.00. "
+                        + "It unlocks after a waiting time. If this was not you, choose \"Keep it locked\" in Money Lock and contact us.");
+        // One lock event, two unlock requests and one cancel, each in the outbox and the audit trail.
         assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type LIKE 'payments.money-lock.%'").query(Integer.class).single())
-                .isEqualTo(3);
-        assertThat(jdbc.sql("SELECT count(*) FROM pay_money_lock_audit").query(Integer.class).single()).isEqualTo(3);
+                .isEqualTo(4);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_money_lock_audit").query(Integer.class).single()).isEqualTo(4);
     }
 
     @Test
@@ -254,8 +259,8 @@ class MoneyLockApiTest {
 
         // D-102: the customer is told when the money is free, once.
         assertThat(service.releaseDue(10)).isZero();
-        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(Integer.class).single()).isEqualTo(1);
-        assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body FROM pay_alert").query(String.class).single())
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(Integer.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body FROM pay_alert WHERE kind = 'MONEY_LOCK_RELEASED'").query(String.class).single())
                 .isEqualTo("C-1001|MONEY_LOCK_RELEASED|Your locked money is available again|The lock on S$5,000.00 has ended. "
                         + "If you did not ask for this, lock it again in Money Lock and contact us.");
     }

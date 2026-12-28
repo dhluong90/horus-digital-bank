@@ -3298,11 +3298,11 @@ export interface components {
         Alert: {
             alertId: string;
             /**
-             * @description What the alert is about, for a client that does not read `topic`. An alert with a `topic` has the kind `PAYMENT_RETURNED`: the money is with the customer. Its `title` and `body` say what happened, so showing those is enough.
+             * @description What the alert is about, for a client that does not read `topic`. An alert with a `topic` has the kind `PAYMENT_RETURNED`. Its `title` and `body` say what happened, so showing those is enough.
              * @enum {string}
              */
             kind: "CREDIT_RECEIVED" | "PAYMENT_RETURNED";
-            /** @description What the alert is about when `kind` has no value for it; absent otherwise. When present it is used instead of `kind` (D-144). More values may come, so a client shows the title and body of one it does not know. `PLAN_PAYMENT_MISSED`: a payment of a repeating plan was never made, so there is no payment to open. `PLAN_PAYMENT_FAILED`: a payment of a repeating plan did not go through on its day; `paymentId` names it. `LIMIT_RAISED`: a higher daily limit has started. `MONEY_LOCK_RELEASED`: locked money is free again. */
+            /** @description What the alert is about when `kind` has no value for it; absent otherwise. When present it is used instead of `kind` (D-144). More values may come, so a client shows the title and body of one it does not know. `PLAN_PAYMENT_MISSED`: a payment of a repeating plan was never made, so there is no payment to open. `PLAN_PAYMENT_FAILED`: a payment of a repeating plan did not go through on its day; `paymentId` names it. `LIMIT_RAISED`: a higher daily limit has started. `MONEY_LOCK_RELEASED`: locked money is free again. `LIMIT_RAISE_REQUESTED` and `MONEY_LOCK_UNLOCK_REQUESTED`: a higher limit or an unlock was asked for and can still be cancelled. `RECALL_REFUSED`: a payment asked back will not come back; `paymentId` names it. `MANDATE_REQUESTED`: an organisation asks for a new direct debit. */
             topic?: string;
             title: string;
             body: string;

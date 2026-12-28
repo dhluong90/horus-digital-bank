@@ -35,7 +35,7 @@ interface Props {
   onAgain?: (again: Again) => void;
   /** Leaving the root of `alerts` (back or Done) closes it. */
   onExit?: () => void;
-  /** An alert about a plan, a limit or a Money Lock opens that screen. */
+  /** An alert about a plan, a limit, a Money Lock or a direct debit request opens that screen. */
   onOpenScreen?: (screen: AlertScreen) => void;
   /** True while a screen above the root is open, so the app can hide its tab bar. */
   onSubview?: (open: boolean) => void;

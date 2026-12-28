@@ -101,6 +101,14 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - Only changes after the upgrade raise an alert.
 - Alerts write Singapore dollars as `S$`. Alerts stored before the upgrade keep `SGD`.
 
+## Upgrade note: more customer alerts (#759)
+
+- Install in the order given for #741. An older `payment-process` does not send the new alerts and does not come back to them.
+- Every message that leaves the app now has a general text. A bank that added an alert kind of its own under `payment-process.alert-notify.kinds` must give it a `text`, or the service does not start.
+- A bank with its own notification adapter: `amount` and `payeeNameMasked` are now empty in every message, also in the one about the result of a payment. The adapter gets these templates for the first time: `PAYMENT_RECEIVED`, `PAYMENT_RETURNED` (as an alert), `PAYMENT_RECALL_REFUSED`, `MANDATE_REQUESTED`, `LIMIT_RAISE_REQUESTED`, `MONEY_LOCK_UNLOCK_REQUESTED`. Teach it these names before the update: an alert that the adapter refuses with a 4xx is not sent, and it is not sent again later.
+- Money received and money returned are now sent to the phone. To keep them in the app only, set `enabled: false` for `CREDIT_RECEIVED` and `PAYMENT_RETURNED`.
+- From this version the alerts list leaves out a kind it does not know. After a rollback to an older version it fails for a customer who has a new alert, as described for #741.
+
 ## Upgrade note: payments that were not sent stay in Activity (#752)
 
 - The customer finds the payment at its place by time, as "Not sent", with its amount and no minus.

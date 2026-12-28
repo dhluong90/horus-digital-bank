@@ -368,6 +368,48 @@ class M4ApiTest {
     }
 
     /** #325: the queue's required {@code status} left out is the caller's mistake (400), never an internal error. */
+    /** One alert whoever refused, without the reason or the operator's note; none for an approval. */
+    @Test
+    void aRefusedRequestForMoneyBackIsToldOnceWithoutTheReason() throws Exception {
+        String told = "SELECT kind || '|' || title || '|' || coalesce(payment_id, '-') || '|' || coalesce(reason_code, '-') || '|' || coalesce(amount_minor::text, '-')"
+                + " FROM pay_alert WHERE kind = 'RECALL_REFUSED'";
+        String expected = "RECALL_REFUSED|We could not get this payment back|" + P1 + "|-|-";
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        decide("reject", "d1", "op-mai", "{\"reason\":\"secret note\"}").andExpect(status().isOk());
+        decide("reject", "d1b", "op-mai", "{\"reason\":\"secret note\"}").andExpect(status().isOk());
+        assertThat(jdbc.sql(told).query(String.class).list()).containsExactly(expected);
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].topic").value("RECALL_REFUSED")).andExpect(jsonPath("$.data[0].paymentId").value(P1));
+        assertThat(jdbc.sql("SELECT string_agg(payload::text, '') FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'")
+                .query(String.class).single()).doesNotContain("secret note");
+
+        // Approved this time: no alert until the receiving bank says no.
+        when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Sent("HRC-1"));
+        requestRecall("r2", "C-1001").andExpect(status().isCreated());
+        String second = jdbc.sql("SELECT recall_id FROM pay_recall WHERE status = 'REQUESTED'").query(String.class).single();
+        mvc.perform(post("/api/v1/payment-recalls/" + second + ":approve").with(operator("op-mai")).header("Idempotency-Key", "d2")
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SENT"));
+        assertThat(jdbc.sql(told).query(String.class).list()).hasSize(1);
+        String answer = """
+                {"specversion":"1.0","id":"evt-no","type":"payment-hub.recall.answered.v1","tenantid":"bank-a","correlationid":"corr-9",
+                 "data":{"paymentId":"%s","recallId":"HRC-1","answer":"REFUSED","reasonCode":"CUST","answeredAt":"%s"}}""".formatted(P1, Instant.now());
+        HubEventConsumer consumer = new HubEventConsumer(orders, advices, json);
+        assertThat(consumer.handle(answer)).isTrue();
+        assertThat(consumer.handle(answer)).isFalse();
+        assertThat(jdbc.sql(told).query(String.class).list()).containsExactly(expected, expected);
+    }
+
+    @Test
+    void anAlertOfANewerVersionIsLeftOutAndTheListStillReads() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        decide("reject", "d1", "op-mai", "{\"reason\":\"no\"}").andExpect(status().isOk());
+        jdbc.sql("UPDATE pay_alert SET kind = 'SOMETHING_NEWER' WHERE kind = 'RECALL_REQUESTED'").update();
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].topic").value("RECALL_REFUSED"));
+    }
+
     @Test
     void theOperatorQueueWithoutItsRequiredStatusIsABadRequestNotAServerError() throws Exception {
         mvc.perform(get("/api/v1/payment-recalls/queue").with(operator("op-mai"))).andExpect(status().isBadRequest())

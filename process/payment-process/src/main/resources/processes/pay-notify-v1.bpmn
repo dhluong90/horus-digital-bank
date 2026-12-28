@@ -46,9 +46,6 @@
         <horus:input name="event" value="${instance.event}"/>
         <horus:input name="template" value="${instance.notifyRule.template}"/>
         <horus:input name="message" value="${instance.notifyRule.message}"/>
-        <horus:input name="currency" value="${instance.currency}"/>
-        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
-        <horus:input name="payeeNameMasked" value="${instance.payeeNameMasked}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
