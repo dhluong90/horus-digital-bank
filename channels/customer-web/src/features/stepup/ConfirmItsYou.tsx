@@ -28,6 +28,8 @@ interface Props {
   onCaseChanged?: () => void;
   /** The payment is not waiting for this confirmation (409 PAYMENT_NOT_PENDING): the screen shows how it stands instead. */
   onNotPending?: () => void;
+  /** This phone was set up too recently to confirm the payment, which keeps waiting. `opensAt` is empty when the bank gives no time. */
+  onPhoneTooNew?: (opensAt: string) => void;
 }
 
 interface Problem {
@@ -48,6 +50,11 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const isNotPending = (e: unknown): boolean => e instanceof ApiError && e.code === 'PAYMENT_NOT_PENDING';
 
+/** The bank's code for a phone that was set up too recently (#716). */
+const PHONE_TOO_NEW = 'DEVICE_NOT_ALLOWED_YET';
+const isPhoneTooNew = (e: unknown): e is ApiError => e instanceof ApiError && e.code === PHONE_TOO_NEW;
+const opensAtOf = (e: ApiError): string => (Number.isFinite(Date.parse(e.problem.opensAt ?? '')) ? (e.problem.opensAt ?? '') : '');
+
 /** Few and spread out: every try counts towards the limit on what this device may send in a minute. */
 const PENDING_WAITS_MS = [1000, 3000, 6000, 10_000];
 
@@ -66,7 +73,7 @@ export async function deliverToPayment(paymentId: string, token: string, idempot
 }
 
 /** "Confirm it's you" (screens 22, 43, 48). The server decided it is needed; this screen only gets the proof. */
-export function ConfirmItsYou({ action, binding, signing, doing = 'change', onToken, onCancel, onCaseChanged, onNotPending }: Props) {
+export function ConfirmItsYou({ action, binding, signing, doing = 'change', onToken, onCancel, onCaseChanged, onNotPending, onPhoneTooNew }: Props) {
   const [phase, setPhase] = useState<Phase>('starting');
   const [challenge, setChallenge] = useState<StepUpChallenge | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -122,6 +129,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
         if (signal.aborted) return;
         if (onCaseChanged && e instanceof ApiError && e.code === 'CASE_CHANGED') return onCaseChanged();
         if (onNotPending && isNotPending(e)) return onNotPending();
+        if (onPhoneTooNew && isPhoneTooNew(e)) return onPhoneTooNew(opensAtOf(e));
         explain(e);
         setPhase('expired');
       },
@@ -154,6 +162,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
     } catch (e) {
       if (left.current.signal.aborted) return;
       if (onNotPending && isNotPending(e)) return onNotPending();
+      if (onPhoneTooNew && isPhoneTooNew(e)) return onPhoneTooNew(opensAtOf(e));
       if (isTooMany(e) || isUnknown(e) || e instanceof NotSentError) {
         command.fail(e);
         setConfirmed(c);

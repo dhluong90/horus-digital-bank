@@ -62,6 +62,15 @@ public class CoolingOffService implements CoolingOffSteps {
         return new Facts(true, ageHours, coolingOffHours, own, newPayee, total, maxTotal, activatedAt, opensAt);
     }
 
+    @Override
+    public boolean settled(String tenantId, String customerId, String deviceId) {
+        if (!enabled) {
+            return true;
+        }
+        Instant now = clock.instant();
+        return !activatedAt(tenantId, customerId, deviceId, now).plus(Duration.ofHours(coolingOffHours)).isAfter(now);
+    }
+
     private Instant activatedAt(String tenantId, String customerId, String deviceId, Instant now) {
         if (deviceId == null || deviceId.isBlank()) {
             return now;

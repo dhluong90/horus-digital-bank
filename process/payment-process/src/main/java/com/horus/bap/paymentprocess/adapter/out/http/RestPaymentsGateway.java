@@ -123,6 +123,18 @@ public class RestPaymentsGateway implements PaymentsGateway {
                         r.registeredName() == null ? null : r.registeredName().trim()));
     }
 
+    record NameCheckReply(java.time.Instant expiresAt, Boolean renewable) {
+    }
+
+    @Override
+    public Optional<NameCheck> nameCheck(String tenantId, String lookupId) {
+        return getOptional(() -> client.get()
+                .uri("/api/v1/proxy-lookups/{lookupId}", lookupId)
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
+                .retrieve()
+                .body(NameCheckReply.class)).map(r -> new NameCheck(r.expiresAt(), r.renewable()));
+    }
+
     private <T> Optional<T> getOptional(Supplier<T> call) {
         try {
             return Optional.ofNullable(HttpSupport.call("payments", call));

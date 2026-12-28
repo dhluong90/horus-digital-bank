@@ -10,6 +10,7 @@ import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableEx
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Done;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Refused;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.sun.net.httpserver.HttpServer;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import java.lang.reflect.Proxy;
@@ -48,6 +49,7 @@ class HeldPaymentHttpTest {
     private HttpServer server;
     private RestOrdersV2Gateway orders;
     private RestPaymentStops stops;
+    private RestPaymentsGateway payments;
 
     @BeforeEach
     void start() throws Exception {
@@ -70,6 +72,7 @@ class HeldPaymentHttpTest {
         ServiceTokenProvider tokens = new ServiceTokenProvider(null, "services", null, RestClient.builder(), Clock.systemUTC());
         orders = new RestOrdersV2Gateway(RestClient.builder(), props, tokens);
         stops = new RestPaymentStops(RestClient.builder(), props, tokens);
+        payments = new RestPaymentsGateway(RestClient.builder(), props, tokens);
     }
 
     @AfterEach
@@ -84,6 +87,20 @@ class HeldPaymentHttpTest {
         assertThat(orders.get("bank-a", "pmt_1").holdEndsAt()).isEqualTo(Instant.parse("2026-12-27T10:00:00Z"));
         answers.put("GET /api/v2/payment-orders/pmt_1", new Answer(200, "{\"paymentId\":\"pmt_1\",\"status\":\"VALIDATED\"}"));
         assertThat(orders.get("bank-a", "pmt_1").holdEndsAt()).isNull();
+    }
+
+    /** #701: an older payments, or a payment that keeps the end of its check, sends no {@code renewable}. */
+    @Test
+    void theNameCheckSaysWhetherItIsRenewedAndTheNameIsNotRead() {
+        String lookup = "GET /api/v1/proxy-lookups/pxl_1";
+        Instant end = Instant.parse("2026-12-28T10:00:00Z");
+        for (Boolean renewable : new Boolean[] {null, true, false}) {
+            answers.put(lookup, new Answer(200, "{\"lookupId\":\"pxl_1\",\"expiresAt\":\"" + end + "\""
+                    + (renewable == null ? "" : ",\"renewable\":" + renewable) + "}"));
+            assertThat(payments.nameCheck("bank-a", "pxl_1")).contains(new PaymentsGateway.NameCheck(end, renewable));
+        }
+        assertThat(payments.nameCheck("bank-a", "pxl_2")).isEmpty();
+        assertThat(requests).containsOnly(lookup, "GET /api/v1/proxy-lookups/pxl_2");
     }
 
     /** Only the input of the current definition says that the instance waits. An older instance runs the same handler without it. */

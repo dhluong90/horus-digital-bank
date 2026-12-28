@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useState } from 'react';
 import { fetchReceiptText, useReceipt } from '../../api/activityApi';
 import { useOverseasPayment } from '../../api/overseasApi';
@@ -8,7 +9,7 @@ import { MoneyDisplay } from '../../components/Money';
 import { t } from '../../i18n';
 import { routeOfType } from '../overseas/logic';
 import { LoadError } from './LoadError';
-import { methodLabel, when } from './format';
+import { isNotSent, methodLabel, when } from './format';
 
 /** Hands the receipt to the phone's share sheet as a file; where that is missing, saves the file. */
 async function shareFile(paymentId: string): Promise<void> {
@@ -53,11 +54,12 @@ export function ReceiptView({ paymentId, accounts, onBack, onDone }: { paymentId
   return (
     <div className="view">
       <AppBar title={t('receipt.title')} onBack={onBack} />
+      <StaleNote of={[q, abroad]} />
       {q.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
         </div>
-      ) : q.isError || !r ? (
+      ) : !r ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void q.refetch()} />
       ) : (
         <>
@@ -71,7 +73,7 @@ export function ReceiptView({ paymentId, accounts, onBack, onDone }: { paymentId
                 <p className="cap">{t('receipt.header')}</p>
                 {r.payment.amount ? <MoneyDisplay money={r.payment.amount} className="disp" /> : null}
                 <p className="st">
-                  <Icon name={route === 'SWIFT' ? 'plane' : 'check'} />
+                  <Icon name={isNotSent(r.payment.status) ? 'clock' : route === 'SWIFT' ? 'plane' : 'check'} />
                   {r.payment.progress.headline}
                 </p>
               </header>

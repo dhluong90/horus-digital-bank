@@ -24,6 +24,14 @@ public interface CoolingOffSteps {
     Facts facts(String tenantId, String paymentId, String customerId, String deviceId, String paymentType, boolean newPayee,
                 Money amount, boolean approvedAhead);
 
+    /**
+     * Whether the cooling-off of this device is over, so it may confirm a payment another device started (#716). A device that is not named, not
+     * known or no longer active counts as bound now. Always true when the feature is off.
+     *
+     * @throws com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException when iam cannot answer
+     */
+    boolean settled(String tenantId, String customerId, String deviceId);
+
     /** Keeps when payments open again on the case the cooling-off refused, for the customer to be told. */
     void recordOpensAt(String tenantId, String paymentId, Instant opensAt);
 }

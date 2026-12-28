@@ -82,17 +82,22 @@ public interface OrderV2UseCase extends FirstPayments {
      * payment on when it is let go; without it the held payment can only be refused (#676).
      */
     record Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName, boolean onlyIfHeld,
-                      boolean waitsForDecision) {
+                      boolean waitsForDecision, String limitReservationId) {
         public Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName) {
-            this(step, reasonCode, reasonMessage, creditorDisplayName, false, false);
+            this(step, reasonCode, reasonMessage, creditorDisplayName, false, false, null);
         }
 
         public static Transition hold(boolean waitsForDecision) {
-            return new Transition(Step.HOLD_FOR_REVIEW, null, null, null, false, waitsForDecision);
+            return new Transition(Step.HOLD_FOR_REVIEW, null, null, null, false, waitsForDecision, null);
         }
 
         public static Transition block(String reasonCode, boolean onlyIfHeld) {
-            return new Transition(Step.BLOCK, reasonCode, null, null, onlyIfHeld, false);
+            return new Transition(Step.BLOCK, reasonCode, null, null, onlyIfHeld, false, null);
+        }
+
+        /** Asks the customer to confirm; the order keeps and pins the limit reservation when one is named (#716). */
+        public static Transition requestAuthorisation(String limitReservationId) {
+            return new Transition(Step.REQUEST_AUTHORISATION, null, null, null, false, false, limitReservationId);
         }
 
         public static Transition of(Step step) {
@@ -112,6 +117,9 @@ public interface OrderV2UseCase extends FirstPayments {
     View create(Create command);
 
     View get(String tenantId, String paymentId);
+
+    /** Until when the order can still be sent at the rate the customer accepted (#716); empty for an order without a rate. */
+    java.util.Optional<java.time.Instant> rateEndsAt(PaymentOrderV2 order);
 
     /**
      * The customer cancels an order that is still SCHEDULED (D-089). Only the customer named by {@code partyId} may; any other

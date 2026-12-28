@@ -84,7 +84,8 @@ class OpsPaymentsController {
             }
             return ResponseEntity.ok(trace.exportEvidence(caller.tenantId(), paymentId, actor, b.reason(), true));
         }
-        return OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "exportEvidence", key,
+        // The name changed with D-158: an answer stored under the earlier name is built again, so the file follows the present rule.
+        return OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "exportMaskedEvidence", key,
                 "export|" + paymentId + "|" + actor.id() + "|" + unmasked + "|" + b.reason(), 200, TraceUseCase.Evidence.class,
                 () -> trace.exportEvidence(caller.tenantId(), paymentId, actor, b.reason(), unmasked)));
     }

@@ -33,13 +33,14 @@ interface Props {
   onTrack: () => void;
   onReceipt: () => void;
   onDone: () => void;
+  onAgain?: (() => void) | undefined;
 }
 
 /**
  * One payment abroad. Its order settles within seconds, days before the money is credited, so what it says comes from the tracking and
  * never from the settled state (#658). A refusal is told in the bank's own words, and a hold is never named (D-137).
  */
-export function AbroadDetail({ receipt, route, accounts, children, onTrack, onReceipt, onDone }: Props) {
+export function AbroadDetail({ receipt, route, accounts, children, onTrack, onReceipt, onDone, onAgain }: Props) {
   const p = receipt.payment;
   const sent = LEFT.has(p.status);
   const order = useOverseasPayment(p.paymentId);
@@ -50,7 +51,9 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
   const gets = order.data?.creditor?.creditAmount ?? null;
   const name = order.data?.creditor?.nameMasked ?? p.payeeName;
   // The receipt, the payment and the tracking are three reads: the first to say that it was refused or came back is right.
-  const where = p.status === 'EXPIRED' ? null : whereItIs({ route, tracking: sent ? tracking.data : undefined, payment: order.data, receipt: p, gets, name });
+  // The only refusal that offers a new start is a rate that ran out, and the button for it is on this page.
+  const payment = order.data && p.status === 'REJECTED' && onAgain ? { ...order.data, reasonMessage: t('waiting.rateGone') } : order.data;
+  const where = p.status === 'EXPIRED' ? null : whereItIs({ route, tracking: sent ? tracking.data : undefined, payment, receipt: p, gets, name });
   const returned = where?.state === 'RETURNED';
   const stopped = returned || where?.state === 'NOT_SENT';
   const left = sent && !stopped;
@@ -132,7 +135,12 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
             {arrived ? t('detail.receipt') : t('os.sent.track')}
           </button>
         ) : null}
-        <button type="button" className={left ? 'btn quiet' : 'btn primary'} onClick={onDone}>
+        {onAgain ? (
+          <button type="button" className="btn primary" onClick={onAgain}>
+            {t('waiting.again')}
+          </button>
+        ) : null}
+        <button type="button" className={left || onAgain ? 'btn quiet' : 'btn primary'} onClick={onDone}>
           {t('common.done')}
         </button>
       </Dock>

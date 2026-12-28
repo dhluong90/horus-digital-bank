@@ -25,7 +25,7 @@ public class OpsAccess {
         this.props = props;
     }
 
-    /** Any of the three roles: read access. */
+    /** Any of the three roles: search, trace and the match. */
     public boolean reader(Authentication a) {
         return !rolesOf(a).isEmpty();
     }
@@ -38,7 +38,7 @@ public class OpsAccess {
         return rolesOf(a).contains(OpsRole.CHECKER);
     }
 
-    /** A maker or a checker: the holder gives up a lease, or a checker clears one that ran out. */
+    /** A maker or a checker: reads the cases (D-158); the holder gives up a lease, or a checker clears one that ran out. */
     public boolean makerOrChecker(Authentication a) {
         Set<OpsRole> r = rolesOf(a);
         return r.contains(OpsRole.MAKER) || r.contains(OpsRole.CHECKER);

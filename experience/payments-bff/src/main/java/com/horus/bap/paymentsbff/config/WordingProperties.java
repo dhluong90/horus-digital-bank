@@ -48,7 +48,7 @@ public record WordingProperties(Map<String, Line> states) {
             d.put(s, checking);
         }
         d.put("PENDING_AUTH", new Line("Waiting for you", "Confirm it is you to send this payment."));
-        d.put("EXPIRED", new Line("Timed out", "You did not confirm in time. Nothing was sent and no money moved."));
+        d.put("EXPIRED", new Line("The time to confirm has passed", "Nothing was sent."));
         d.put("REJECTED", new Line("Not sent", "The payment was not sent and no money moved."));
         d.put("ROUTED", new Line("On its way", "The payment network has it. This usually takes a few seconds."));
         d.put("ROUTED_PENDING", new Line("Pending", "The receiving bank has not confirmed it yet. The money is set aside; do not pay again. We will tell you when it settles."));

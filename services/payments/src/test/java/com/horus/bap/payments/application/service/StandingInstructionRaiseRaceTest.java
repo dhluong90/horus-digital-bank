@@ -52,7 +52,7 @@ class StandingInstructionRaiseRaceTest {
         when(store.find(T, "si_1")).thenReturn(Optional.of(plan(10_000)));
         when(store.findForUpdate(T, "si_1")).thenReturn(Optional.of(plan(5_000)));
         var service = new StandingInstructionService(store, mock(com.horus.bap.payments.application.port.in.FirstPayments.class), events, tx, mock(BusinessCalendar.class), Clock.fixed(NOW, ZoneOffset.UTC), ZoneOffset.UTC,
-                3, Duration.ofDays(30), mock(BillReferenceProtector.class), mock(CustomerStepUp.class), "STANDING_INSTRUCTION_AMOUNT_RAISE");
+                3, Duration.ofDays(30), mock(BillReferenceProtector.class), mock(CustomerStepUp.class), "STANDING_INSTRUCTION_AMOUNT_RAISE", mock(PlanAlerts.class));
 
         assertThatThrownBy(() -> service.changeAmount(T, "si_1", "C-1001", Money.ofMinor("SGD", 8_000), null, "k1", "c1"))
                 .isInstanceOfSatisfying(ProblemException.class, e -> {

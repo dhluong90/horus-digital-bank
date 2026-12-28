@@ -9,6 +9,9 @@ import com.horus.bap.payments.application.port.in.StandingInstructionUseCase;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.StandingInstructionStore;
 import com.horus.bap.payments.application.port.out.Transactions;
+import com.horus.bap.payments.application.service.AlertService;
+import com.horus.bap.payments.application.service.MaskedPayees;
+import com.horus.bap.payments.application.service.PlanAlerts;
 import com.horus.bap.payments.application.service.Scheduling;
 import com.horus.bap.payments.application.service.StandingInstructionService;
 import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
@@ -47,14 +50,20 @@ class SchedulingConfig {
     }
 
     @Bean
+    PlanAlerts planAlerts(StandingInstructionStore store, AlertService alerts, MaskedPayees payees, BusinessCalendar calendar, Clock clock,
+                          PaymentsProperties props) {
+        return new PlanAlerts(store, alerts, payees, calendar, clock, ZoneId.of(props.businessZone()));
+    }
+
+    @Bean
     StandingInstructionUseCase standingInstructionUseCase(StandingInstructionStore store, OrderV2UseCase orders, EventPublisher events, Transactions tx,
                                                           BusinessCalendar calendar, Clock clock, PaymentsProperties props,
                                                           SchedulingProperties p,
                                                           com.horus.bap.payments.application.port.out.BillReferenceProtector references,
                                                           com.horus.bap.payments.application.port.out.CustomerStepUp stepUp,
-                                                          M4Properties.StepUpRule rule) {
+                                                          M4Properties.StepUpRule rule, PlanAlerts alerts) {
         return new StandingInstructionService(store, orders, events, tx, calendar, clock, ZoneId.of(props.businessZone()), p.catchUpDays(),
-                p.referenceRetention(), references, stepUp, rule.planAmountRaiseAction());
+                p.referenceRetention(), references, stepUp, rule.planAmountRaiseAction(), alerts);
     }
 
     @Configuration

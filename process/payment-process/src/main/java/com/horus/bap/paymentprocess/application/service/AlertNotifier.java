@@ -18,7 +18,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * Tells the customer about an alert payments raised ({@code payments.alert.raised.v1}, #313, #314): a recall requested, a repair resolved,
- * a direct debit taken or refused, a direct debit ended. Those kinds are not on the customer's alert list, so this is the only way they hear.
+ * a direct debit taken or refused, a direct debit ended, a repeating payment missed, a raised limit started, a Money Lock ended.
  * The tenant is the event's, never a request's. The message is the alert's own title and body (masked names, no more); the channel and
  * template of each kind come from configuration. The send carries the alert id as its idempotency key, so a redelivery that raced the
  * marker still sends once.
@@ -51,8 +51,18 @@ public class AlertNotifier {
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
     private static final String UNKNOWN = "unknown";
 
-    /** What to do with one kind of alert. */
-    public record Route(boolean enabled, String channel, String template) {
+    /**
+     * What to do with one kind (or topic) of alert. With a {@code text}, that general text is all that leaves the bank: the alert's own words,
+     * amount and payee stay in the app. Without one the alert's own title and body are sent.
+     */
+    public record Route(boolean enabled, String channel, String template, String text) {
+        public Route(boolean enabled, String channel, String template) {
+            this(enabled, channel, template, null);
+        }
+
+        boolean general() {
+            return text != null && !text.isBlank();
+        }
     }
 
     private final CustomerGateway customers;
@@ -98,7 +108,9 @@ public class AlertNotifier {
         JsonNode data = event.path("data");
         String alertId = data.path("alertId").asString("");
         String party = data.path("partyId").asString("");
-        String kind = data.path("kind").asString("");
+        // The topic, when there is one, is the meaning; kind then only names the nearest older one (D-144).
+        String topic = data.path("topic").asString("");
+        String kind = topic.isBlank() ? data.path("kind").asString("") : topic;
         String body = data.path("body").asString("");
         if (eventRaw.isBlank() || alertId.isBlank() || party.isBlank() || kind.isBlank() || body.isBlank()) {
             return park(tenant, eventId, SAFE_ID.matcher(kind).matches() ? kind : null, "MISSING_FIELD");
@@ -111,10 +123,10 @@ public class AlertNotifier {
             return Result.DUPLICATE;
         }
         String title = data.path("title").asString("");
-        String message = title.isBlank() ? body : title + ": " + body;
+        String message = route.general() ? route.text() : title.isBlank() ? body : title + ": " + body;
         Money amount = null;
         JsonNode m = data.path("amount");
-        if (m.hasNonNull("currency") && m.hasNonNull("amountMinor")) {
+        if (!route.general() && m.hasNonNull("currency") && m.hasNonNull("amountMinor")) {
             try {
                 amount = Money.ofMinor(m.path("currency").asString(), m.path("amountMinor").asLong());
             } catch (IllegalArgumentException e) {
@@ -123,7 +135,7 @@ public class AlertNotifier {
         }
         String template = route.template() == null || route.template().isBlank() ? kind : route.template();
         var command = new AlertCommand(party, route.channel(), kind, template, message, amount,
-                data.path("counterpartyNameMasked").asString(null), alertId);
+                route.general() ? null : data.path("counterpartyNameMasked").asString(null), alertId);
         for (int attempt = 0;; attempt++) {
             try {
                 customers.sendAlert(tenant, "alert-" + alertId, command);

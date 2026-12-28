@@ -97,6 +97,7 @@
         <horus:input name="subprocess" value="pay-approve-ahead-v1"/>
         <horus:input name="authKind" value="${instance.stepUpRule.authKind}"/>
         <horus:input name="reasonCode" value="${instance.stepUpRule.reasonCode}"/>
+        <horus:input name="proxyLookupId" value="${instance.proxyLookupId}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="request-gw" name="Waiting for the customer?" default="request-refused"/>
@@ -114,6 +115,7 @@
       <bpmn:extensionElements>
         <horus:input name="waitingSince" value="${instance.stepUp.waitingSince}"/>
         <horus:input name="validUntil" value="${instance.stepUp.validUntil}"/>
+        <horus:input name="confirmBy" value="${instance.stepUp.confirmBy}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="step-due-gw" name="Expire now?" default="step-not-due"/>
@@ -141,6 +143,7 @@
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="subprocess" value="pay-approve-ahead-v1"/>
         <horus:input name="attemptsExhausted" value="${instance.signRefusal.exhausted}"/>
+        <horus:input name="lapseCode" value="${instance.stepUp.lapseCode}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="expire-gw" name="Expired?" default="expire-default-repair"/>

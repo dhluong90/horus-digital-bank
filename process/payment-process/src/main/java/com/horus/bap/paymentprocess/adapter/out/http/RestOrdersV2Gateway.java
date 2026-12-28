@@ -63,6 +63,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     record CounterReply(MoneyDto reservedTotal, LimitsReply limits) {
     }
 
+    record SendCheckReply(Boolean fitsLimits, String reasonCode, MoneyDto countedToday, Instant validUntil) {
+    }
+
     record LimitsReply(MoneyDto bankDaily, MoneyDto bankPerPayment, MoneyDto customerDaily) {
     }
 
@@ -231,8 +234,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
-    public Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
-        return refusable(() -> post(BASE + "/" + paymentId + ":request-authorisation", tenantId, key, null));
+    public Outcome requestAuthorisation(String tenantId, String key, String paymentId, String limitReservationId) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":request-authorisation", tenantId, key,
+                limitReservationId == null ? null : Map.of("limitReservationId", limitReservationId)));
     }
 
     @Override
@@ -308,6 +312,28 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
             log.warn("the limits behind a refusal could not be read from payments: {}", e.getClass().getSimpleName());
             return Optional.empty();
         }
+    }
+
+    @Override
+    public Optional<SendCheck> checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel) {
+        SendCheckReply r;
+        try {
+            r = HttpSupport.call("payments", () -> client.get().uri(b -> {
+                b.path(BASE + "/{id}/send-check").queryParam("limitReservationId", "{reservation}");
+                return channel == null || channel.isBlank() ? b.build(paymentId, limitReservationId)
+                        : b.queryParam("channel", "{channel}").build(paymentId, limitReservationId, channel);
+            }).headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(SendCheckReply.class));
+        } catch (RestClientResponseException e) {
+            Problem p = problem(e);
+            if (e.getStatusCode().value() == 409 && p != null && "PAYMENT_STATE_CONFLICT".equals(p.code())) {
+                return Optional.empty();
+            }
+            throw e;
+        }
+        if (r == null || r.fitsLimits() == null || r.countedToday() == null) {
+            throw new DownstreamUnavailableException("payments did not say whether the payment still fits its limits", null);
+        }
+        return Optional.of(new SendCheck(r.fitsLimits(), r.reasonCode(), r.countedToday().toMoney(), r.validUntil()));
     }
 
     private static Money money(MoneyDto m) {

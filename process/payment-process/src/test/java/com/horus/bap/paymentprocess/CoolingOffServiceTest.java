@@ -138,6 +138,20 @@ class CoolingOffServiceTest {
         assertThat(f.opensAt()).isEqualTo(NOW.plus(Duration.ofHours(12)));
     }
 
+    /** #716: another device may confirm a waiting payment only when its twelve hours are over. */
+    @Test
+    void aDeviceIsSettledOnlyWhenItsCoolingOffIsOver() {
+        assertThat(service(true).settled("bank-a", "C-1001", null)).isFalse();
+        assertThat(service(true).settled("bank-a", "C-1001", "dev_unknown")).isFalse();
+        device = Optional.of(bound(Duration.ofHours(12).minusSeconds(1)));
+        assertThat(service(true).settled("bank-a", "C-1001", "dev_1")).isFalse();
+        device = Optional.of(bound(Duration.ofHours(12)));
+        assertThat(service(true).settled("bank-a", "C-1001", "dev_1")).isTrue();
+        device = Optional.of(new DeviceGateway.DeviceFacts("dev_1", "REVOKED", NOW.minus(Duration.ofDays(9))));
+        assertThat(service(true).settled("bank-a", "C-1001", "dev_1")).isFalse();
+        assertThat(service(false).settled("bank-a", "C-1001", null)).isTrue();
+    }
+
     @Test
     void CO_302_withTheFeatureOffNoRowCanMatchAndIamIsNotAsked() {
         DeviceGateway failing = (t, p, d) -> {

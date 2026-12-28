@@ -164,7 +164,12 @@ public interface OrdersV2Gateway {
     Outcome endUndecided(String tenantId, String key, String paymentId, String reasonCode);
 
     /** VALIDATED to PENDING_AUTH ({@code requestPaymentOrderAuthorisationV2}); a state the order is not in comes back as {@link Refused}. */
-    Outcome requestAuthorisation(String tenantId, String key, String paymentId);
+    default Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
+        return requestAuthorisation(tenantId, key, paymentId, null);
+    }
+
+    /** The same, and the order keeps {@code limitReservationId} (or none, when null) until it ends (#716). */
+    Outcome requestAuthorisation(String tenantId, String key, String paymentId, String limitReservationId);
 
     /**
      * Signs the order with the customer's one-time step-up token ({@code signPaymentOrderV2}). {@code 422 STEP_UP_INVALID} and
@@ -196,6 +201,25 @@ public interface OrdersV2Gateway {
      * @return empty when payments cannot say; the refusal then carries no figure
      */
     Optional<LimitPosition> limitPosition(String tenantId, String partyId, String limitType, String currency, String channel);
+
+    /**
+     * What payments says just before a payment that waited is sent (#716).
+     *
+     * @param reasonCode   the limit that no longer allows it; null while it fits
+     * @param countedToday what was counted on the day of its reservation, up to and including this payment
+     * @param validUntil   when the accepted rate ends; null without one
+     */
+    record SendCheck(boolean fitsLimits, String reasonCode, Money countedToday, Instant validUntil) {
+    }
+
+    /**
+     * Whether the payment still fits the limits of payments: the bank's caps on this channel and the customer's own limit, as they are now.
+     * Unlike {@link #limitPosition} it never leaves the answer open.
+     *
+     * @return empty when the payment no longer holds its part of the limit: it cannot be sent, and asking again gives the same answer
+     * @throws DownstreamUnavailableException when payments cannot tell; the step is then tried again
+     */
+    Optional<SendCheck> checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel);
 
     /** Releases the reservation of the payment, if any; releasing twice changes nothing. */
     void releaseLimit(String tenantId, String key, String reservationKey);
