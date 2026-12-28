@@ -97,12 +97,18 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
   if (state === 'REJECTED') return <NotSent line={status?.reasonMessage ?? t('os.rejected.default')} canRequote={canRequote} onNewRate={onNewRate} onExit={onExit} />;
 
   if (state === 'PENDING_AUTH' && (!confirmed || again)) {
-    if (read.isError && !read.isFetching) {
+    // While the code sheet is open, or a code is being checked on it, no read in the background (the app coming back to the front,
+    // a poll, a failed read) replaces it: the page would start a new code request, and the code just received would not fit. Only
+    // the bank saying the case changed (409 CASE_CHANGED) or the end of the question takes it away. "Nothing was sent" is not said
+    // here, because with a code on its way that is not known.
+    const keep = signing !== null && !confirmed && view !== undefined;
+    if (!keep && read.isError && !read.isFetching) {
       return <NoRead onRetry={() => void read.refetch()} onExit={onExit} />;
     }
-    if (!view || read.isFetching || (again && !readNew)) {
+    if (!keep && (!view || read.isFetching || (again && !readNew))) {
       return <Getting />;
     }
+    if (!view) return <Getting />;
     // After a code the old sheet is never shown again, not even for the one render before it is dropped: it would start a step-up.
     if (signing && !confirmed) {
       return (
