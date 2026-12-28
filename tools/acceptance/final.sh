@@ -4,7 +4,9 @@ W="${ACCEPT_TREE:?}"
 R="${ACCEPT_RUNS:?}"
 LOCK="${ACCEPT_LOCK:?}"
 REPO=dhluong90/horus-digital-bank
-BLOCKS=(1 2a 2b 3a 3b 4 5 6 7 8 10 11 12 13 14 15 9)    # 9 moves the hub clock and is always last
+# The pull requests whose parts the specs ask for. A part that is not in this branch fails its block; nothing is left out in silence.
+export ACCEPT_WITH="${ACCEPT_WITH:-742 733 743 745 748 750 751 755 758 763 766 767 769 754 761}"
+BLOCKS=(1 2a 2b 3a 3b 4 5 6 7 8 10 11 12 13 14 15 16 17 18 9)    # 9 moves the hub clock and is always last
 cd "$W" || exit 1
 SHA="$(git rev-parse HEAD)"; OUT="$R/${SHA:0:8}"
 say() { printf '%s %s\n' "$(TZ=Asia/Singapore date +%H:%M:%S)" "$*"; }
@@ -92,7 +94,7 @@ family_by_api() { # AT-22: the daily limit of S$2,000.00, payment by payment
     demo_finish )
 }
 
-minutes() { case $1 in 1) echo 14;; 2a) echo 18;; 2b) echo 12;; 3a) echo 9;; 3b) echo 15;; 4) echo 13;; 5) echo 16;; 6) echo 8;; 7) echo 28;; 8) echo 18;; 9) echo 16;; 10) echo 23;; 11) echo 15;; 12) echo 17;; 13) echo 13;; 14) echo 8;; 15) echo 14;; esac; }
+minutes() { case $1 in 1) echo 15;; 2a) echo 19;; 2b) echo 13;; 3a) echo 9;; 3b) echo 25;; 4) echo 13;; 5) echo 16;; 6) echo 14;; 7) echo 30;; 8) echo 21;; 9) echo 21;; 10) echo 23;; 11) echo 15;; 12) echo 21;; 13) echo 13;; 14) echo 10;; 15) echo 14;; 16) echo 16;; 17) echo 17;; 18) echo 18;; esac; }
 dev_keys() { tools/gen-dev-creditor-keys.sh && tools/gen-dev-mtls-certs.sh; }
 block() {
   case $1 in
@@ -114,14 +116,17 @@ block() {
        bo block-ask; rest; ui R2b ""; bo approve-block; rest; ui R2b ""; bo block-lift; rest; ui R2b-LIFTED ""; rest; ui CHECK 75000 ;;
     6) bank_stack || return
        for s in no-answer hub-reject return-after-settle inbound-credit edda-request fx-expiry; do step "scene-$s" tools/demo-payments.sh scene "$s"; done
-       rest; ui R4 "" ;;
+       rest; ui R4 ""; rest; ui R4-faults "" ;;
     7) bank_stack || return; ui APP 75000; ui APP-offered ""; bo menu ;;
-    8) bank_stack || return; ui FAMILY 75000; rest; step scene-config-change tools/demo-payments.sh scene config-change; rest
+    8) bank_stack || return; ui FAMILY 75000; rest; step scene-config-change tools/demo-payments.sh scene config-change; rest; ui CHANGED ""; rest
        ui BACK-ASK 75000; bo money-back; rest; ui BACK-READ 75000 ;;
-    12) bank_stack || return; ui X-bills 80000; rest; sh_ tools/demo-step-up.sh ;;
+    12) bank_stack || return; ui X-bills 80000; rest; sh_ tools/demo-step-up.sh; rest; ui X-billsused "" ;;
     13) step dev-keys dev_keys; sh_ tools/demo-m2.sh; put_specs; bo R3 ;;       # builds and starts its own clean stack from the profile
-    14) bank_stack || return; sh_ tools/demo-m3.sh ;;
+    14) bank_stack || return; sh_ tools/demo-m3.sh; rest; ui DEBITS "" ;;
     15) bank_stack || return; sh_ docs/acceptance/mvp-run/on-its-day.sh ;;
+    16) bank_stack || return; ui NEW-PAYEE 75000 ;;
+    17) bank_stack || return; ui X-refusals ""; rest; ui X-type ""; rest; ui X-ownbill "" ;;
+    18) bank_stack || return; ui W 75000 ;;
     9) bank_stack || return; ui APP 75000 -g "FAST to another bank"; rest; ui O ""; rest; ui O-activity 75000; rest; sh_ tools/demo-m6.sh; ui O-credited "" ;;
   esac
 }
@@ -138,6 +143,7 @@ run_block() ( # a sub-shell, so that one block's settings never reach the next
   say "block $n: $(title "$n")"
   until mkdir "$LOCK" 2>/dev/null; do sleep 15; done
   HELD=1; trap clean_up EXIT; trap 'exit 130' INT TERM HUP
+  say "asked for: $ACCEPT_WITH"
   t0=$SECONDS; say "lock taken"
   clock_ok "$(minutes "$n")" || { say "  REFUSED: block $n would still run at 23:30 Singapore time"; exit 2; }
   memory_ok || { say "  REFUSED: less than 4 GB available"; exit 2; }

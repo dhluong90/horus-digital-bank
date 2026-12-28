@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# One acceptance block on a clean runner: block.sh 1, 2a ... 15. Writes the public part of the result to accept-out/.
+# One acceptance block on a clean runner: block.sh 1, 2a ... 18. Writes the public part of the result to accept-out/.
 # Public: the pass or fail line of each step, the times, and of a failed step the log, the error and the pictures.
 # Lines with wording for bank staff are left out and counted. A picture is public only when the text of its page has none of that wording.
 # Never public: container logs, profile values, logs of passed steps, and for blocks 4, 10 and 11 any picture or error text.
 set -uo pipefail
-n="${1:-}"; [[ "$n" =~ ^(1|2a|2b|3a|3b|[4-9]|1[0-5])$ ]] || { echo "usage: block.sh BLOCK"; exit 2; }
+n="${1:-}"; [[ "$n" =~ ^(1|2a|2b|3a|3b|[4-9]|1[0-8])$ ]] || { echo "usage: block.sh BLOCK"; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 export ACCEPT_TREE="$(cd "$here/../.." && pwd)" ACCEPT_RUNS="$RUNNER_TEMP/accept" ACCEPT_LOCK="$RUNNER_TEMP/accept-lock"
 # The payees come from one secret, NAME=value per line. Each part is masked in the log, and none is written to a public file.
