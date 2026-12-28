@@ -18,6 +18,7 @@ const base = { paymentId: PMT, type: 'SG_SWIFT_OUT', amount: sgd(137620) };
 let read: Record<string, unknown>;
 let readFails = false;
 const started: unknown[] = [];
+const delivered: string[] = [];
 const server = setupServer(
   http.get('*/v1/payments/:paymentId/receipt', () => HttpResponse.json({ status: 503 }, { status: 503 })),
   http.get('*/v1/payments/:paymentId/tracking', () => HttpResponse.json({ status: 503 }, { status: 503 })),
@@ -34,7 +35,10 @@ const server = setupServer(
     await delay(400);
     return HttpResponse.json({ challengeId: 'sup_1', status: 'VERIFIED', stepUpToken: 'sut_1' });
   }),
-  http.post('*/v1/payments/:paymentId/step-up', () => new HttpResponse(null, { status: 202 })),
+  http.post('*/v1/payments/:paymentId/step-up', async ({ request }) => {
+    delivered.push(await request.text());
+    return new HttpResponse(null, { status: 202 });
+  }),
 );
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
@@ -43,6 +47,7 @@ beforeEach(() => {
   read = { ...base, status: 'PENDING_AUTH', creditor: VIEW };
   readFails = false;
   started.length = 0;
+  delivered.length = 0;
 });
 afterEach(() => {
   cleanup();
@@ -91,14 +96,25 @@ describe('leaving for the message with the code and coming back', () => {
     open();
     await userEvent.click(await confirm());
     await screen.findByLabelText('Code');
-    server.use(
-      http.post('*/v1/payments/step-ups', () => HttpResponse.json({ type: 'about:blank', title: 'Changed', status: 409, code: 'CASE_CHANGED' }, { status: 409 })),
-    );
-    // The bank says what was shown has changed: the page shows it again, from a new read.
+    await userEvent.type(screen.getByLabelText('Code'), '2468');
+    // The same payment comes back with a new caseVersion: the page shows it again, from a new read.
     read = { ...base, status: 'PENDING_AUTH', creditor: { ...VIEW, caseVersion: 'v2', nameMasked: 'Maria Q***' } };
     await leaveAndReturn();
     await settle();
+    // The payee page with the notice, no sheet, and nothing typed is sent.
     expect(await screen.findByText('Maria Q***')).toBeInTheDocument();
+    expect(screen.getByText('Some details changed. Please check them again.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Code')).not.toBeInTheDocument();
+    expect(await confirm()).toBeInTheDocument();
+    expect(delivered).toHaveLength(0);
+  });
+
+  it('a failed read on the payee page says only that the details could not be got', async () => {
+    open();
+    await confirm();
+    readFails = true;
+    await leaveAndReturn();
+    expect(await screen.findByText('We could not get your payment details.', { exact: true })).toBeInTheDocument();
   });
 
   it('says nothing about "Nothing was sent" or "could not get" when the read fails while the code is checked', async () => {
@@ -109,7 +125,7 @@ describe('leaving for the message with the code and coming back', () => {
     readFails = true;
     await leaveAndReturn();
     await settle(300);
-    expect(screen.queryByText('We could not get your payment details')).not.toBeInTheDocument();
+    expect(screen.queryByText('We could not get your payment details.')).not.toBeInTheDocument();
     expect(screen.queryByText(/Nothing was sent/)).not.toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Sending' })).toBeInTheDocument();
     expect(started).toHaveLength(1);
