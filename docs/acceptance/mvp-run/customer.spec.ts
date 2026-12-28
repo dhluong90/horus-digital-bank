@@ -2467,11 +2467,12 @@ test.describe('PAYNOW-CHECK let go by two people after the name check ended', ()
     await directory(page, now);
     const app = await openedAgain(browser, 'rohan', 'Rohan-demo-1');
     await confirmFromHome(app, k.id, '57', 'paynow-changed');
-    await expect(app.getByText(/The name check timed out\. Nothing was sent\. Check the name again\./)).toBeVisible({ timeout: 60_000 });
+    await expect(app.getByRole('heading', { name: 'Not sent', exact: true })).toBeVisible({ timeout: 60_000 });
+    await expect(app.getByText('The payment was not sent and no money moved.')).toBeVisible();
     await noReason(app);
     for (const name of [was.name, now.name]) await expect(app.getByText(name)).toHaveCount(0);
     console.log('PAYNOW changed, customer reads: ' + (await reads(app)));
-    await snap(app, 'paynow-changed-3-refused', /The name check timed out\. Nothing was sent|Nothing was sent|could not/);
+    await snap(app, 'paynow-changed-3-refused', /Not sent/);
     const status = (await (await app.request.get(`/v1/payments/${k.id}`)).json()) as { status: string; reasonCode?: string };
     expect(status).toMatchObject({ status: 'REJECTED', reasonCode: 'PROXY_LOOKUP_EXPIRED' });
     await app.waitForTimeout(15_000);
