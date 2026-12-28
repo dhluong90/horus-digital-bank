@@ -35,6 +35,7 @@ class OccurrenceStarterTest {
     final Set<String> claimed = new HashSet<>();
     Instruction instruction = rent("ACTIVE");
     boolean startFails;
+    RuntimeException answer;
     String refusal;
     boolean paymentsDown;
     PaymentCase stored;
@@ -103,6 +104,9 @@ class OccurrenceStarterTest {
             if (startFails) {
                 throw new IllegalStateException("down");
             }
+            if (answer != null) {
+                throw answer;
+            }
             if (refusal != null) {
                 throw new PaymentFailure(refusal, "refused");
             }
@@ -123,7 +127,7 @@ class OccurrenceStarterTest {
     OccurrenceStarter starter() {
         return new OccurrenceStarter(new com.horus.bap.paymentprocess.application.port.out.StandingInstructions() {
             @Override
-            public Optional<Instruction> find(String t, String i, String p) {
+            public Optional<Instruction> find(String t, String i, String p, int o) {
                 return Optional.of(instruction);
             }
 
@@ -250,22 +254,75 @@ class OccurrenceStarterTest {
         isReportedOnceAndNotTriedAgain("ACCOUNT_NOT_OWNED");
     }
 
+    private static org.springframework.web.client.RestClientResponseException answered(int status, String body) {
+        return new org.springframework.web.client.RestClientResponseException("answer", org.springframework.http.HttpStatusCode.valueOf(status),
+                "", org.springframework.http.HttpHeaders.EMPTY, body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException noAnswer(String message) {
+        return new com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException(message, null);
+    }
+
+    /** Definite: every refusal the start makes, also with a code that comes later. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.MethodSource
+    void aDefiniteRefusalEndsTheDateAtOnce(RuntimeException refused, String reason) {
+        answer = refused;
+        isReportedOnceAndNotTriedAgain(reason);
+    }
+
+    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> aDefiniteRefusalEndsTheDateAtOnce() {
+        return java.util.stream.Stream.of(
+                org.junit.jupiter.params.provider.Arguments.of(new PaymentFailure("PAYMENT_TYPE_INACTIVE", "x"), "PAYMENT_TYPE_INACTIVE"),
+                org.junit.jupiter.params.provider.Arguments.of(new PaymentFailure("CREDITOR_ACCOUNT_INVALID", "x"), "CREDITOR_ACCOUNT_INVALID"),
+                org.junit.jupiter.params.provider.Arguments.of(new PaymentFailure("A_CODE_OF_NEXT_YEAR", "x"), "A_CODE_OF_NEXT_YEAR"));
+    }
+
+    private static RuntimeException noBody(int status) {
+        return answered(status, "");
+    }
+
+    /** Temporary: no answer, a server fault, too many calls, or this service not let in. The sweep pays it once that has passed. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.MethodSource
+    void aTemporaryFailureIsTriedAgainAndNothingIsReported(RuntimeException failure) {
+        answer = failure;
+        var starter = starter();
+        assertThatThrownBy(() -> starter.handleMessage(EVENT)).isSameAs(failure);
+        now += java.time.Duration.ofMinutes(3).toMillis();
+        assertThat(starter.recover(10)).isZero();
+        assertThat(missed).isEmpty();
+        assertThat(counted).isEmpty();
+        answer = null;
+        now += java.time.Duration.ofMinutes(3).toMillis();
+        assertThat(starter.recover(10)).isEqualTo(1);
+        assertThat(started).hasSize(1);
+    }
+
+    static java.util.stream.Stream<RuntimeException> aTemporaryFailureIsTriedAgainAndNothingIsReported() {
+        return java.util.stream.Stream.of(noAnswer("payments did not answer"), noAnswer("payments answered 503"), noBody(429), noBody(408),
+                noBody(401), noBody(403), noBody(500));
+    }
+
     @Test
     void aPaymentPastTheCatchUpWindowOfPaymentsIsReportedAsMissedNeverPaidLate() {
         instruction = with(new LastDue(3, LocalDate.parse("2027-03-01"), false));
         isReportedOnceAndNotTriedAgain("START_PAST_CATCH_UP");
     }
 
+    /** D-122: the customer approves a plan once. Nobody is there to confirm on the day, so a plan that was never approved pays nothing. */
     @Test
-    void aPaymentThatTheNextOneOvertookIsReportedAsMissed() {
-        instruction = with(new LastDue(4, LocalDate.parse("2027-04-01"), true));
-        isReportedOnceAndNotTriedAgain("NEXT_OCCURRENCE_DUE");
+    void aPaymentOfAPlanTheCustomerNeverConfirmedIsReportedAsMissedAndNotStarted() {
+        instruction = with(new LastDue(3, LocalDate.parse("2027-03-01"), true, true));
+        isReportedOnceAndNotTriedAgain("APPROVAL_MISSING");
     }
 
-    /** An older payments does not name the date: nothing is reported as missed, the sweep asks again. */
-    @Test
-    void withoutADateFromPaymentsNothingIsStartedOrReportedAndItIsTriedAgain() {
-        instruction = with(null);
+    /** An older payments does not name the date, or names it for the payment announced last: nothing is reported, the sweep asks again. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void withoutItsDateFromPaymentsNothingIsStartedOrReportedAndItIsTriedAgain(boolean namesAnother) {
+        instruction = with(namesAnother ? new LastDue(4, LocalDate.parse("2027-04-01"), true) : null);
         var starter = starter();
         assertThatThrownBy(() -> starter.handleMessage(EVENT)).isInstanceOf(IllegalStateException.class);
         assertThat(missed).isEmpty();

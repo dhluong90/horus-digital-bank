@@ -1630,7 +1630,7 @@ components:
           type: integer
         nextOccurrence:
           type: integer
-          description: The number of the next occurrence that has not started, after the change.
+          description: The number of the next occurrence that has not started, after the change; 1 while the first payment waits for its day.
         nextRun:
           type: string
           format: date
@@ -1658,7 +1658,7 @@ components:
           description: On occurrence-due, true when the occurrence is announced after its run day, inside the catch-up window (`payments.scheduling.catch-up-days`).
         reason:
           type: string
-          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED`. Consumers must tolerate codes they do not know yet.
+          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED` and `APPROVAL_MISSING`. On stopped, `NOT_CONFIRMED` when the first payment was not confirmed in time or was refused for a new device, so the customer did not stop the plan. Consumers must tolerate codes they do not know yet.
         customerAlert:
           type: string
           enum:

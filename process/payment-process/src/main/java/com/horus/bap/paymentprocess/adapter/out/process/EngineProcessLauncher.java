@@ -198,6 +198,9 @@ public class EngineProcessLauncher implements ProcessLauncher {
                 overseas.swiftOut().minorUnits()));
         vars.put("payeeNew", c.payeeId() != null && !c.payeeId().isBlank()
                 && payees.isNew(c.tenantId(), c.customerId(), c.payeeId()));
+        // A later payment of a plan runs under the approval stored with the plan (D-122): payments refuses its order when there is none. The
+        // case's own occurrence says so; no request of a customer can name one.
+        vars.put("ahead", Map.of("outcome", laterPaymentOfAPlan(c) ? "APPROVED" : "", "reasonCode", ""));
         vars.put("payeeAgeHours", 100000);
         vars.put("scamHint", "NONE");
         vars.put("scamFacts", Map.of());

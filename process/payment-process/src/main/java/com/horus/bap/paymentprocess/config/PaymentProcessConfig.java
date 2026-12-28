@@ -395,8 +395,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock) {
-        return new OrderV2StepsService(orders, customers, wait::policyFor, clock);
+    OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock, CaseStore cases) {
+        return new OrderV2StepsService(orders, customers, wait::policyFor, clock, cases);
     }
 
     @Bean
@@ -412,7 +412,7 @@ class PaymentProcessConfig {
                               StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock, StepUpRequirements requirements,
                               com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps devices) {
         return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX, requirements,
-                stepUp.notConfirmedListedFor(), devices);
+                stepUp.notConfirmedListedFor(), devices, stepUp::windowFor);
     }
 
     @Bean
@@ -465,6 +465,11 @@ class PaymentProcessConfig {
     @Bean
     ServiceAdapter expireOrderStep(StepUpSteps steps) {
         return OrderV2ProcessSteps.expireOrder(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler stepUpNotNeededAheadStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.notNeededAhead(steps);
     }
 
     @Bean

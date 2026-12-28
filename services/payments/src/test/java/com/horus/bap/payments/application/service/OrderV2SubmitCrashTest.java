@@ -197,6 +197,11 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
+        public void updateAmount(PaymentOrderV2 order) {
+            update(order);
+        }
+
+        @Override
         public void update(PaymentOrderV2 order) {
             rows.put(order.tenantId() + "/" + order.paymentId(), order);
         }

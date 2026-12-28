@@ -63,9 +63,10 @@ public class RestStandingInstructions implements StandingInstructions {
     }
 
     @Override
-    public Optional<Instruction> find(String tenantId, String instructionId, String partyId) {
+    public Optional<Instruction> find(String tenantId, String instructionId, String partyId, int occurrence) {
         try {
-            InstructionReply r = HttpSupport.call("payments", () -> client.get().uri(BASE + "/{id}?partyId={p}", instructionId, partyId)
+            InstructionReply r = HttpSupport.call("payments", () -> client.get()
+                    .uri(BASE + "/{id}?partyId={p}&occurrence={o}", instructionId, partyId, occurrence)
                     .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(InstructionReply.class));
             return Optional.ofNullable(r).map(InstructionReply::toInstruction);
         } catch (RestClientResponseException e) {

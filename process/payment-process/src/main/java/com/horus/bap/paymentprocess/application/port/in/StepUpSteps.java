@@ -30,6 +30,9 @@ public interface StepUpSteps {
      */
     Map<String, Object> requestAuthorisation(String tenantId, String key, String paymentId, Ask ask);
 
+    /** A payment for a later date needs no confirmation, so the customer is told at once that it waits for its day (D-122). */
+    void notNeededAhead(String tenantId, String paymentId);
+
     /**
      * @return outcome SIGNED, or REFUSED with reasonCode (for example STEP_UP_INVALID: the order stays PENDING_AUTH and the
      *         customer may send another token until the window ends)

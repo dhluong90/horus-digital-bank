@@ -10,6 +10,7 @@
 #   6  the customer cancels a scheduled payment                                   (#311)
 #   7  a repeating plan makes a standing instruction and a first order; skip, lower the amount, stop (#312)
 #      and the second payment of a daily plan is sent on its day by itself, once, with nobody signed in       (#732)
+#      and a payment of more than S$1,000.00 for a later date asks for the code when it is made, not on its day  (#740)
 #   8  the lists: billers, pay methods, scheduled payments, standing instructions
 #   9  an eDDA request arrives from a biller and the customer approves it with step-up    (#313)
 #  10  the customer cancels the eDDA and the next debit is refused                       (#314)
@@ -33,6 +34,8 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/demo-lib.sh"
 
 # What the BFF contract says of a payment that waits for its day: PENDING, with scheduledFor set.
+# It says so a moment after the payment is made, once it is known that nothing is left to confirm (#740).
+settled_to_wait() { waitfor "$1" 60 '.scheduledFor != null or .status != "PENDING"'; } # paymentId -> status
 waiting() { jq -r '"\(.status) \(if .scheduledFor then "scheduledFor" else "no-scheduledFor" end)"' <<<"$1"; }
 
 need docker; need_operator_port
@@ -75,7 +78,7 @@ fi
 step "4. A future-dated payment waits (#311)"
 sat="$(saturday_after 4)"
 ida="$(pay_dbs "m3-$run-s1" $((1100 + c1)) ",\"requestedExecutionDate\":\"$sat\"")"
-s="$(status "${ida:-x}")"
+s="$(settled_to_wait "${ida:-x}")"
 expect "a payment dated $sat (a Saturday) waits (PENDING with scheduledFor), not sent" "$(waiting "$s")" "PENDING scheduledFor" "${ida:-none} $(jq -c '{status, scheduledFor}' <<<"$s" 2>/dev/null)"
 # The orders for checks 5 and 6 are placed now, a business day ahead.
 d10="$(weekday_in 10)"; d12="$(weekday_in 12)"
@@ -119,7 +122,7 @@ expect "the cancelled payment reads REJECTED SCHEDULE_CANCELLED" "$(brief "$s")"
 step "7. A repeating plan (#312)"
 first="$(weekday_in 20)"; amt=$((2500 + c1))
 idr="$(pay_dbs "m3-$run-r1" "$amt" ",\"requestedExecutionDate\":\"$first\",\"recurrence\":{\"frequency\":\"MONTHLY\",\"interval\":1,\"count\":3}")"
-s="$(status "${idr:-x}")"
+s="$(settled_to_wait "${idr:-x}")"
 expect "the first order of the plan waits (PENDING with scheduledFor)" "$(waiting "$s")" "PENDING scheduledFor" "${idr:-none} on $first"
 plan=""
 for _ in $(seq 1 30); do
@@ -128,10 +131,10 @@ for _ in $(seq 1 30); do
   [[ -n "$plan" ]] && break; sleep 2
 done
 iid="$(jq -r '.instructionId // empty' <<<"$plan")"
-expect "a standing instruction exists and is ACTIVE" "$(jq -r '.status // empty' <<<"$plan")" ACTIVE "$iid $(jq -c '{frequency, nextOccurrence, nextRun}' <<<"${plan:-null}" 2>/dev/null)"
-n0="$(jq -r '.nextOccurrence // 0' <<<"$plan")"
-api -H "Idempotency-Key: m3-$run-r2" -d '{}' "$edge/v1/payments/standing-instructions/${iid:-x}:skip" >/dev/null
-expect "skip moves the plan to its next payment" "$http $(jq -r '.nextOccurrence // 0' <<<"$body")" "200 $((n0 + 1))"
+expect "the plan is ACTIVE and its first payment is the next one" "$(jq -r '"\(.status) \(.nextOccurrence)"' <<<"${plan:-null}")" "ACTIVE 1" "$iid $(jq -c '{frequency, nextOccurrence, nextRun}' <<<"${plan:-null}" 2>/dev/null)"
+api -H "Idempotency-Key: m3-$run-r2" -d '{"occurrence":1}' "$edge/v1/payments/standing-instructions/${iid:-x}:skip" >/dev/null
+s="$(waitfor "${idr:-x}" 60 '.status == "REJECTED"')"
+expect "skip cancels the first payment and the second is next" "$http $(jq -r '"\(.cancelledOccurrence) \(.nextOccurrence)"' <<<"$body") $(brief "$s")" "200 1 2 REJECTED SCHEDULE_CANCELLED"
 api -H "Idempotency-Key: m3-$run-r3" -d "{\"amount\":$(money $((amt - 100)))}" "$edge/v1/payments/standing-instructions/${iid:-x}:change-amount" >/dev/null
 expect "a lower amount is taken without step-up" "$http $(jq -r '.amount.amountMinor // 0' <<<"$body")" "200 $((amt - 100))"
 api -H "Idempotency-Key: m3-$run-r4" -d '{}' "$edge/v1/payments/standing-instructions/${iid:-x}:stop" >/dev/null
@@ -161,6 +164,13 @@ plan2="$(jq -r --argjson a "$amt2" '[.data[]? | select(.amount.amountMinor == $a
 # One dollar less, so the repeat warning (same payee and amount inside ten minutes) has nothing to say about a plan that runs a day in a minute.
 api -H "Idempotency-Key: m3-$run-r6" -d "{\"amount\":$(money $((amt2 - 100)))}" "$edge/v1/payments/standing-instructions/${plan2:-x}:change-amount" >/dev/null
 expect "the second payment is for $day2 and waits" "$http $(jq -r '"\(.nextOccurrence) \(.nextRun)"' <<<"$body")" "200 2 $day2" "${plan2:-none}"
+# From S$1,000.00 a payment needs a code. For a later date it is asked for now, once, and not on the day, when nobody is there (#740).
+ide="$(pay_dbs "m3-$run-s4" $((100000 + c1)) ",\"requestedExecutionDate\":\"$day2\"")"
+s="$(settled_to_wait "${ide:-x}")"
+expect "a large payment for $day2 asks for the code when it is made" "$(brief "$s")" PENDING_AUTH "${ide:-none}"
+sign "${ide:-x}"
+s="$(waitfor "${ide:-x}" 60 '.scheduledFor != null and .status != "PENDING_AUTH"')"
+expect "confirmed, it waits for its day" "$(waiting "$s")" "PENDING scheduledFor" "${ide:-none}"
 # The two days stay working days until the payment is sent, so this also runs on a weekend or a holiday.
 payments_in_zone "Asia/Singapore"; expect "payments is started again in the bank's zone" "$?" 0 "its day is $day2"
 order2() { [[ "$plan2" =~ ^sti_[0-9A-Z]+$ ]] && pgq "select payment_id from payments.pay_standing_instruction_order where instruction_id = '$plan2' and occurrence = 2"; }
@@ -170,6 +180,8 @@ s="$(waitfor "${second:-x}" 60 '.status == "COMPLETED" or .status == "REJECTED"'
 expect "the second payment of the plan was sent by itself, for the plan's new amount" "$(brief "$s") $(jq -r '.amount.amountMinor // 0' <<<"$s")" "COMPLETED $((amt2 - 100))" "${second:-none}"
 api "$edge/v1/payments/standing-instructions" >/dev/null
 expect "the plan is complete and made two payments, no more" "$(jq -r --arg i "${plan2:-x}" '[.data[]? | select(.instructionId == $i)][0].status // "none"' <<<"$body") $(pgq "select count(*) from payments.pay_standing_instruction_order where instruction_id = '${plan2:-x}'")" "COMPLETED 2" "${plan2:-none}"
+s="$(waitfor "${ide:-x}" 150 '.status != "PENDING"')"
+expect "the large payment was sent on its day and no code was asked for again" "$(brief "$s")" COMPLETED "${ide:-none}"
 payments_as_found >/dev/null 2>&1; demo_cleanup_hooks=""
 
 step "8. The lists"

@@ -6,6 +6,7 @@ request:
   urlPath: /api/v1/standing-instructions/sti_01JD0000000000000000000CP1
   queryParameters:
     partyId: C-1001
+    occurrence: "2"
 response:
   status: 200
   headers:
@@ -31,6 +32,7 @@ response:
       occurrence: 2
       executionDate: "2026-07-01"
       payable: true
+      approvalMissing: false
   matchers:
     headers:
       - key: Content-Type

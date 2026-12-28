@@ -47,7 +47,8 @@ public class JdbcOccurrenceStarts implements OccurrenceStarts {
     @Override
     public Map<String, Integer> unstarted() {
         Map<String, Integer> counts = new LinkedHashMap<>();
-        jdbc.sql("SELECT tenant_id, count(*) AS n FROM prc_occurrence_start WHERE payment_id IS NULL GROUP BY tenant_id ORDER BY tenant_id")
+        jdbc.sql("SELECT tenant_id, count(*) AS n FROM prc_occurrence_start"
+                        + " WHERE payment_id IS NULL AND party_id IS NOT NULL GROUP BY tenant_id ORDER BY tenant_id")
                 .query(rs -> {
                     counts.put(rs.getString("tenant_id"), rs.getInt("n"));
                 });

@@ -40,7 +40,7 @@ class LaterPaymentContractTest {
                 "services", null, Duration.ofSeconds(2), Duration.ofSeconds(5));
         ServiceTokenProvider tokens = new ServiceTokenProvider(null, "services", null, RestClient.builder(), Clock.systemUTC());
 
-        var plan = new RestStandingInstructions(RestClient.builder(), props, tokens).find("bank-a", PLAN, "C-1001").orElseThrow();
+        var plan = new RestStandingInstructions(RestClient.builder(), props, tokens).find("bank-a", PLAN, "C-1001", 2).orElseThrow();
         assertThat(plan.runnable()).isTrue();
         assertThat(plan.amount()).isEqualTo(Money.ofMinor("SGD", 50_000));
         assertThat(plan.lastDue()).isEqualTo(new LastDue(2, LocalDate.parse("2026-07-01"), true));

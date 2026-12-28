@@ -3,6 +3,7 @@ package com.horus.bap.payments.domain.model.v2;
 import com.horus.bap.commons.money.Money;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -83,8 +84,43 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
         return b.change(this, status == OrderStateV2.PENDING_REVIEW ? "payments.order.screened.v2" : "payments.order.validated.v2");
     }
 
-    public Change signed(String ref, String method, Instant signedAt, Instant now) {
-        Builder b = to(OrderStateV2.VALIDATED, now);
+    /**
+     * The customer was asked before the payment's day (D-122). Only an order still waiting for its day can be asked then, because an order
+     * is activated on its day or later, so no check of the day was made yet. {@code updatedAt} is when the order moved to PENDING_AUTH.
+     */
+    public boolean askedBeforeItsDay(ZoneId businessZone) {
+        return status == OrderStateV2.PENDING_AUTH && requestedExecutionDate != null
+                && updatedAt.atZone(businessZone).toLocalDate().isBefore(requestedExecutionDate);
+    }
+
+    /** Still before the start on its day: it waits for the day, or for the customer's confirmation asked before it. */
+    public boolean waitsForItsDay(ZoneId businessZone) {
+        return status == OrderStateV2.SCHEDULED || askedBeforeItsDay(businessZone);
+    }
+
+    /** The customer changed the amount before the order started. Nothing was reserved, held or checked yet. */
+    public PaymentOrderV2 withAmount(Money newAmount, Instant now) {
+        if (status != OrderStateV2.SCHEDULED) {
+            throw new IllegalTransition("order " + paymentId + " is " + status + "; its amount cannot change");
+        }
+        Builder b = new Builder(this);
+        b.amount = newAmount;
+        b.updatedAt = now;
+        return b.build();
+    }
+
+    /** A new order of a plan that carries the approval the customer gave for the whole plan (D-122). */
+    public PaymentOrderV2 approvedWith(String ref, String method, Instant at) {
+        Builder b = new Builder(this);
+        b.authorisationRef = ref;
+        b.authMethod = method;
+        b.signedAt = at;
+        return b.build();
+    }
+
+    /** The customer confirmed. An order asked before its day goes back to waiting for it, and every check still runs on the day. */
+    public Change signed(String ref, String method, Instant signedAt, ZoneId businessZone, Instant now) {
+        Builder b = to(askedBeforeItsDay(businessZone) ? OrderStateV2.SCHEDULED : OrderStateV2.VALIDATED, now);
         b.authorisationRef = ref;
         b.authMethod = method;
         b.signedAt = signedAt != null ? signedAt : now;
@@ -388,6 +424,7 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
     /** Copy-and-change helper; keeps the transitions above readable. */
     private static final class Builder {
         private final PaymentOrderV2 o;
+        Money amount;
         OrderStateV2 status;
         boolean hubPending;
         String limitReservationId;
@@ -408,6 +445,7 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
 
         Builder(PaymentOrderV2 o) {
             this.o = o;
+            amount = o.amount;
             status = o.status;
             hubPending = o.hubPending;
             limitReservationId = o.limitReservationId;
@@ -428,7 +466,7 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
         }
 
         PaymentOrderV2 build() {
-            return new PaymentOrderV2(o.tenantId, o.paymentId, o.paymentType, o.partyId, o.payeeId, o.debtorAccountId, o.amount,
+            return new PaymentOrderV2(o.tenantId, o.paymentId, o.paymentType, o.partyId, o.payeeId, o.debtorAccountId, amount,
                     o.creditor, o.remittance, o.creditorReference, o.uetr, o.endToEndId, o.requestedExecutionDate, o.businessDate,
                     status, hubPending, limitReservationId, holdReference, holdConsumedByHub, holdReleased, submission, reasonCode,
                     reasonMessage, isoReasonCode, creditorDisplayName, authorisationRef, authMethod, signedAt, o.createdAt,

@@ -70,6 +70,7 @@ horus:
           - classpath:processes/pay-eligibility-v1.bpmn
           - classpath:processes/pay-last-check-v1.bpmn
           - classpath:processes/pay-account-validation-v1.bpmn
+          - classpath:processes/pay-approve-ahead-v1.bpmn
           - classpath:processes/pay-hub-submit-v1.bpmn
           - classpath:processes/pay-notify-v1.bpmn
       security:

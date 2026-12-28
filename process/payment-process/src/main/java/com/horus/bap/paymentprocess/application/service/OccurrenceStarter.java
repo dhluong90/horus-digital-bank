@@ -131,7 +131,7 @@ public class OccurrenceStarter {
                 starts.started(tenant, id, occurrence, already.paymentId());
                 return Result.STARTED;
             }
-            Instruction i = instructions.find(tenant, id, party).orElse(null);
+            Instruction i = instructions.find(tenant, id, party, occurrence).orElse(null);
             if (i == null) {
                 starts.started(tenant, id, occurrence, NOT_PAID);
                 LOG.warn("occurrence {} of {} not started: payments knows no such plan of this customer", occurrence, id);
@@ -142,15 +142,15 @@ public class OccurrenceStarter {
                 return notPaid(tenant, id, party, occurrence, "PLAN_STOPPED");
             }
             LastDue last = i.lastDue();
-            if (last == null || last.occurrence() < occurrence) {
-                // Payments has not said which date this payment has (an older version, or a plan skipped a moment ago): ask again later.
+            if (last == null || last.occurrence() != occurrence) {
+                // Payments has not said which date this payment has (an older version names the one announced last): ask again later.
                 throw new IllegalStateException("payments names no date for this payment yet");
-            }
-            if (last.occurrence() > occurrence) {
-                return notPaid(tenant, id, party, occurrence, "NEXT_OCCURRENCE_DUE"); // payments takes an order for the last one only
             }
             if (!last.payable()) {
                 return notPaid(tenant, id, party, occurrence, "START_PAST_CATCH_UP");
+            }
+            if (Boolean.TRUE.equals(last.approvalMissing())) {
+                return notPaid(tenant, id, party, occurrence, "APPROVAL_MISSING"); // nobody is there to confirm it on the day (D-122)
             }
             StartPayment start = startOf(tenant, i, last);
             if (start == null) {
