@@ -1,3 +1,4 @@
+import type { Again } from '../confirm/again';
 import { useEffect, useReducer, useState } from 'react';
 import { Dock, ErrorBanner, JRow, JourneyView } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
@@ -15,6 +16,8 @@ import { rejectionOf } from '../refusal/resolve';
 import { amountOf, flowReducer, initialFlow, type FlowState } from './flow';
 
 interface Props {
+  /** What a payment that was not sent already said: the amount and the account to pay from. */
+  again?: Again | null | undefined;
   accounts: ReadonlyArray<Account>;
   onExit: () => void;
   /** Where "Open Money Lock" goes from a refusal about locked money. */
@@ -27,8 +30,8 @@ const SLOW_MS = 10_000;
 
 const label = (a: Account) => `${a.name} ••• ${a.maskedNumber}`;
 
-export function TransferFlow({ accounts, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
-  const [state, dispatch] = useReducer(flowReducer, accounts, initialFlow);
+export function TransferFlow({ accounts, again, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+  const [state, dispatch] = useReducer(flowReducer, { accounts, again }, initialFlow);
   const from = accounts.find((a) => a.accountId === state.fromId);
   const to = accounts.find((a) => a.accountId === state.toId);
   const currency = from?.balance.currency ?? 'SGD';

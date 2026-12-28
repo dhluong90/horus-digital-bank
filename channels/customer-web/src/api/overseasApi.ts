@@ -1,3 +1,4 @@
+import { FRESH_MS } from './queries';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, paymentsApi, toApiError } from './client';
 import type { components as P } from './generated/payments-bff';
@@ -40,6 +41,8 @@ export async function requestFxQuote(body: FxQuoteRequest): Promise<FxQuote> {
 export function useOverseasPayment(paymentId: string, enabled = true) {
   return useQuery<PaymentStatus, ApiError>({
     queryKey: overseasKeys.payment(paymentId),
+    staleTime: FRESH_MS,
+    refetchOnWindowFocus: 'always',
     enabled,
     retry: false,
     queryFn: async () => {
@@ -55,6 +58,8 @@ export function useTracking(paymentId: string, enabled = true) {
   return useQuery<OverseasTracking, ApiError>({
     enabled,
     queryKey: overseasKeys.tracking(paymentId),
+    staleTime: FRESH_MS,
+    refetchOnWindowFocus: 'always',
     queryFn: async () => {
       const { data, error, response } = await paymentsApi.GET('/v1/payments/{paymentId}/tracking', { params: { path: { paymentId } } });
       if (!data) throw toApiError(error, response.status);

@@ -184,6 +184,23 @@ properties:
         maximum: 720
         default: 24
         description: Hours after the hold at which a payment nobody decided on ends as refused, never as released. A change applies to payments held after it.
+  releasedPayment:
+    type: object
+    description: A payment the bank let go on and that waits for its customer (D-155, #716). Our choice, not regulated. tools/apply-profile.sh --emit-env writes the payment-process environment from it.
+    additionalProperties: false
+    properties:
+      confirmMinutes:
+        type: integer
+        minimum: 5
+        maximum: 1440
+        default: 120
+        description: Minutes the customer has to confirm the payment. It ends earlier when the accepted rate ends first.
+      notConfirmedListedHours:
+        type: integer
+        minimum: 1
+        maximum: 168
+        default: 24
+        description: Hours a payment that was not confirmed in time stays in the customer's list.
   scamHold:
     type: object
     description: The call-back hold (D-105, #304). Our choice, not regulated. The customer is shown only the two times, never why.

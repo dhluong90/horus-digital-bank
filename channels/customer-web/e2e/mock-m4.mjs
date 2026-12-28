@@ -14,13 +14,16 @@ const WORDS = {
   SENT: ['On its way', 'The payment network has it. This usually takes a few seconds.'],
   FAILED: ['Not sent', 'The payment could not be completed. No money moved.'],
   RETURNED: ['It came back', 'The money is back in your account.'],
+  AUTHORISED: ['Checking your payment', 'We are checking it before it goes. No money has moved yet.'],
+  EXPIRED: ['The time to confirm has passed', 'Nothing was sent.'],
   PENDING_AUTH: ['Waiting for you', 'Confirm it is you to send this payment.'],
   REJECTED: ['Not sent', 'The payment was not sent and no money moved.'],
 };
 export const progress = (status) => ({ headline: WORDS[status][0], detail: WORDS[status][1] });
 
-/** `abroad()` lists the payments abroad of the M6 stand-in as payments orders: they show in the same activity and receipts. */
-export function createM4({ abroad = () => [] } = {}) {
+/** `made(id)` is a payment made in the app at home, as its receipt tells it.
+ *  `abroad()` lists the payments abroad of the M6 stand-in as payments orders: they show in the same activity and receipts. */
+export function createM4({ abroad = () => [], made = () => undefined } = {}) {
   let orders, entries, alerts, recalls, nextCaseId;
 
   function reset() {
@@ -60,7 +63,7 @@ export function createM4({ abroad = () => [] } = {}) {
   reset();
 
   const view = (r) => ({ recallId: r.recallId, status: r.status, caseReference: r.caseReference, requestedAt: r.requestedAt, ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}) });
-  const receipt = (p) => ({ payment: p, fromAccountId: '100-200001-1', hubReference: `HUB-${p.paymentId.slice(-4)}`, ...(p.settledAt ? { bookingDate: p.settledAt.slice(0, 10) } : {}), ...(recalls.has(p.paymentId) ? { recall: view(recalls.get(p.paymentId)) } : {}) });
+  const receipt = (p) => ({ payment: p, fromAccountId: p.fromAccountId ?? '100-200001-1', hubReference: `HUB-${p.paymentId.slice(-4)}`, ...(p.settledAt ? { bookingDate: p.settledAt.slice(0, 10) } : {}), ...(recalls.has(p.paymentId) ? { recall: view(recalls.get(p.paymentId)) } : {}) });
 
   /** Answers a request, or returns false when the route is not an M4 one. */
   async function handle(req, res, { path, url, json, problem, body }) {
@@ -93,7 +96,7 @@ export function createM4({ abroad = () => [] } = {}) {
     m = path.match(/^\/v1\/payments\/(pmt_\w+)\/(receipt|recall)$/);
     if (m) {
       const far = abroad().find((x) => x.paymentId === m[1]);
-      const p = far ?? orders.get(m[1]);
+      const p = far ?? orders.get(m[1]) ?? made(m[1]);
       if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found'), true;
       if (m[2] === 'receipt' && req.method === 'GET') {
         if (String(req.headers.accept).includes('text/plain')) {

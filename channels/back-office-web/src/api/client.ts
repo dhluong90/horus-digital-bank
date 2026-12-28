@@ -49,12 +49,18 @@ export function configureApi(baseUrl: string, token: () => string): void {
       if (!request.headers.has('traceparent')) request.headers.set('traceparent', `00-${randomHex(16)}-${randomHex(8)}-01`);
       return request;
     },
-    onResponse({ response }) {
-      if (response.status === 401) sessionEvents.dispatchEvent(new Event(SESSION_EXPIRED));
+    onResponse({ request, response }) {
+      // The detail names the token that was sent, so a late 401 for an earlier sign-in does not end the present one.
+      if (response.status === 401) sessionEvents.dispatchEvent(new CustomEvent(SESSION_EXPIRED, { detail: request.headers.get('Authorization')?.replace(/^Bearer /, '') ?? '' }));
     },
   };
   c.use(middleware);
   client = c;
+}
+
+/** Sign-out, expiry and a 401: no call can be made until the next sign-in configures the client again. */
+export function dropApi(): void {
+  client = null;
 }
 
 export function api(): Client {

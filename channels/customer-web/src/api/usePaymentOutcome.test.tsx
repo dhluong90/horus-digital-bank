@@ -5,6 +5,7 @@ import type { PaymentStatus } from './types';
 const fetchPayment = vi.fn();
 vi.mock('./queries', () => ({ fetchPayment: (id: string) => fetchPayment(id) }));
 
+import { closePaymentStream } from './paymentStream';
 import { usePaymentOutcome } from './usePaymentOutcome';
 
 class FakeSource {
@@ -45,6 +46,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  closePaymentStream();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

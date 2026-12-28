@@ -42,3 +42,4 @@ edge:
   rate-limit:
     commands-per-minute: ${EDGE_COMMANDS_PER_MINUTE:10}
     queries-per-minute: ${EDGE_QUERIES_PER_MINUTE:60}
+    log-outs-per-minute: ${EDGE_LOG_OUTS_PER_MINUTE:60}

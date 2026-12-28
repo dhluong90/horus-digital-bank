@@ -1,5 +1,6 @@
+import type { Again } from '../confirm/again';
 import type { Account, DailyLimit } from '../../api/types';
-import { parseAmountInput, pressKey, type Money } from '../../money';
+import { parseAmountInput, pressKey, toAmountInput, type Money } from '../../money';
 import type { Rejection } from '../refusal/refusal';
 
 export type { Rejection };
@@ -30,12 +31,16 @@ export type Action =
   /** Start the amount step again with a known amount, as a new intent. */
   | { type: 'prefill'; text: string };
 
-export function initialFlow(accounts: ReadonlyArray<Account>): FlowState {
+export function initialFlow({ accounts, again }: { accounts: ReadonlyArray<Account>; again?: Again | null | undefined }): FlowState {
+  const known = (id: string | undefined) => accounts.find((a) => a.accountId === id)?.accountId;
+  const from = known(again?.fromAccountId);
+  const to = known(again?.toAccountId);
   return {
     screen: 'accounts',
-    fromId: accounts[0]?.accountId ?? '',
-    toId: accounts[1]?.accountId ?? '',
-    text: '',
+    // Both or neither, so the two can never be the same account.
+    fromId: (from && to ? from : accounts[0]?.accountId) ?? '',
+    toId: (from && to ? to : accounts[1]?.accountId) ?? '',
+    text: again?.amount ? toAmountInput(again.amount) : '',
     intentKey: null,
     paymentId: null,
     rejection: null,

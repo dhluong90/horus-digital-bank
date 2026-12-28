@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl API
-  version: 1.4.0
+  version: 1.5.0
   description: |
     The HORUS contract of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub
     (ADR-0008, D-079). Every backend (`simulated` first, later one per hub family such as `aci`) serves
@@ -282,7 +282,9 @@ paths:
       summary: Resolve a PayNow or cross-border proxy
       description: |
         A read-only query sent as POST so the proxy (personal data) stays out of the URL (AP-16). Returns the
-        masked name to show the customer and a `lookupId` that the submission quotes. The name is not cached
+        masked name to show the customer and a `lookupId` that the submission quotes. A `lookupId` stands for the
+        account the proxy resolved to in this answer: a submission that quotes it pays that account, also when the
+        proxy is registered to another account afterwards. The name is not cached
         beyond the order (PDPA). `payments` rate-limits lookups per customer against enumeration; the ACL
         answers `429` when the hub's own limit is reached.
       security:
@@ -1426,7 +1428,7 @@ components:
         proxyLookupId:
           type: string
           maxLength: 64
-          description: For PROXY, the lookupId returned by lookupProxy.
+          description: For PROXY, the lookupId returned by lookupProxy. The payment goes to the account of that answer.
         accountId:
           type: string
           maxLength: 34
@@ -1683,6 +1685,7 @@ components:
       properties:
         lookupId:
           type: string
+          description: Stands for the account of this answer until `expiresAt`, also when the proxy moves to another account.
         maskedName:
           type: string
           description: The name the customer sees before confirming, masked by the scheme or the hub.
@@ -1693,7 +1696,7 @@ components:
         registeredName:
           type: string
           description: The registered account name as the scheme or hub holds it. For the bank's server side only, to screen the payee;
-            the channel never shows it and it is never logged. Absent when the scheme returns none.
+            the channel never shows it and it is never logged. Never masked, not even in part. Absent when the scheme returns none.
         expiresAt:
           type: string
           format: date-time

@@ -182,6 +182,37 @@ public record ProxyLookup(
         return Usability.USABLE;
     }
 
+    /**
+     * A name check that can be renewed (#701): the hub resolved it from a typed proxy and the customer confirmed it. A scanned QR and a
+     * record-mode lookup are never renewed.
+     */
+    public boolean confirmedAtTheHub() {
+        return !isRecordMode() && hubLookupId != null && qr == null && status == ProxyLookupStatus.CONFIRMED;
+    }
+
+    /** Whether this lookup kept everything a later answer of the hub is compared with. */
+    public boolean comparable() {
+        return comparable(payeeNameRegistered, bankCode, payeeNameMasked);
+    }
+
+    /** A full name that is there and not masked (no star, and not the masked name itself, whatever sign hides it), a bank, and a masked name. */
+    public static boolean comparable(String registeredName, String bankCode, String maskedName) {
+        return registeredName != null && !registeredName.isBlank() && registeredName.indexOf('*') < 0
+            && bankCode != null && !bankCode.isBlank() && maskedName != null && !maskedName.isBlank()
+            && !oneSpaced(registeredName).equalsIgnoreCase(oneSpaced(maskedName));
+    }
+
+    /** The same payee: full name (only case and repeated spaces may differ), bank and masked name. A missing value is never the same. */
+    public boolean samePayee(String registeredName, String otherBankCode, String maskedName) {
+        return comparable() && comparable(registeredName, otherBankCode, maskedName)
+            && oneSpaced(payeeNameRegistered).equalsIgnoreCase(oneSpaced(registeredName))
+            && bankCode.equals(otherBankCode.trim()) && payeeNameMasked.equals(maskedName.trim());
+    }
+
+    private static String oneSpaced(String name) {
+        return name.strip().replaceAll("\\s+", " ");
+    }
+
     /** The proxy value with all but its last four characters hidden, for a resolve-mode response. */
     public String maskedProxyValue() {
         int keep = Math.min(4, proxyValue.length() / 2);

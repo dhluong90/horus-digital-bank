@@ -1,3 +1,5 @@
+import { closePaymentStream } from '../api/paymentStream';
+
 /** Minimal EventSource stand-in so tests can push frames the way the payments stream does. */
 export class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -28,6 +30,7 @@ export class FakeEventSource {
     this.onerror?.();
   }
   static reset() {
+    closePaymentStream();
     FakeEventSource.instances = [];
   }
 }

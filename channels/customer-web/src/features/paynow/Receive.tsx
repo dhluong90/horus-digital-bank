@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useRef, useState } from 'react';
 import { ApiError, isTooMany, isUnknown } from '../../api/client';
 import { useRegisterProxy, useRegistrations, useRemoveRegistration } from '../../api/proxyApi';
@@ -145,7 +146,8 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
           <p>{t('rg.sub')}</p>
         </div>
         <div className="caps fieldlbl">{t('rg.linked')}</div>
-        {regs.isError ? (
+        <StaleNote of={[regs]} />
+        {regs.isLoadingError ? (
           <ErrorBanner>{t('rg.loadError')}</ErrorBanner>
         ) : regs.data && regs.data.length > 0 ? (
           <ul className="panelcard" style={{ padding: '0 16px' }} aria-label={t('rg.linked')}>
