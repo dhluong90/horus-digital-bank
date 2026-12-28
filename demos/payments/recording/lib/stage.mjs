@@ -17,7 +17,7 @@ const PEOPLE = {
   checker: { name: 'Second operator', where: 'Back office', side: 'bank', user: 'op-checker', password: 'Checker-demo-1', mock: 'daniel' },
 };
 /** Time a person needs to read a caption: about 3.5 words a second, and a moment to look down. @param {string} text */
-export const readMs = (text) => 900 + text.split(/\s+/).length * 285;
+export const readMs = (text) => 500 + text.split(/\s+/).length * 285;
 
 /** Where the pointer goes on an element. On a wide one it stays right of the middle, so it does not cover the label. @param {{ width: number, height: number }} b */
 const aim = (b) => (b.width > 2 * b.height ? { x: Math.min(b.width * 0.8, 320), y: b.height * 0.6 } : { x: b.width / 2, y: b.height / 2 });
@@ -68,7 +68,7 @@ export class Actor {
   button(name, o = {}) { return this.page.getByRole('button', { name, ...o }).first(); }
 
   /** @param {number} ms */
-  async look(ms) { if (this.stage.camera.page) await sleep(ms); }
+  async look(ms) { if (this.stage.camera.page) await sleep(Math.round(ms * 0.6)); }
   /** Moves the pointer the way a hand does: quick in the middle, slow at the end. @param {number} x @param {number} y */
   async moveTo(x, y, ms = 420) {
     const from = this.at;
@@ -184,7 +184,7 @@ export class Stage {
       if (await known.page.getByLabel('Password').or(known.page.getByTestId('signin')).first().isVisible().catch(() => false)) { await this.#signIn(known); if (path) await known.open(path); }
       return known;
     }
-    const ctx = await this.browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, locale: 'en-SG', timezoneId: 'Asia/Singapore' });
+    const ctx = await this.browser.newContext({ viewport: VIEW, deviceScaleFactor: Number(process.env['DSF'] ?? 2), locale: 'en-SG', timezoneId: 'Asia/Singapore' });
     await ctx.addInitScript(pointer);
     if (process.env['SKY'] !== 'real') await ctx.addInitScript(daySky);
     if (setup) await ctx.addInitScript(setup);
@@ -288,7 +288,7 @@ export class Stage {
     await printer.page?.close();
     this.camera.frames.push({ t: this.camera.clock, data: readFileSync(file) });
     this.captions.push({ t: this.camera.clock, who: 'The wait is cut', text: `${text}.` });
-    this.camera.clock += 2.2;
+    this.camera.clock += 1.8;
     this.free = this.camera.clock;
     this.onScreen = null;
   }
