@@ -3,6 +3,8 @@ import { askAgain, retryRead } from './askAgain';
 
 /**
  * Server state lives only in memory: nothing from the API is persisted by the app or its service worker.
+ * The one exception is the note of an order without an answer (features/checking/openOrder.ts), which names neither
+ * payee nor amount. It holds a SHA-256 of the request key and the account paid from, which only hides the number, and stays after sign-out.
  * A command tried while offline fails at once and says so: paused, it would go out later without the customer.
  */
 export function createQueryClient(): QueryClient {

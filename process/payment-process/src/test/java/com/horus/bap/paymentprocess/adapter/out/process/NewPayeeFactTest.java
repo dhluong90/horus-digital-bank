@@ -35,8 +35,8 @@ class NewPayeeFactTest {
             "SG_BILL", new PaymentTypeCatalog.Settings("BILLER", CreditorKind.BILLER))),
             c -> !CONFIRMED.equals(c.payeeId()));
 
-    private Object payeeNew(PaymentCase c) {
-        return launcher.variables(c, null).get("payeeNew");
+    private boolean payeeNew(PaymentCase c) {
+        return launcher.payeeNew(c);
     }
 
     private static PaymentCase account(String payeeId) {
@@ -51,39 +51,39 @@ class NewPayeeFactTest {
 
     @Test
     void anAccountAPayNowNumberAndAQrCodeThatAreNotSavedAreNew() {
-        assertThat(payeeNew(account(null))).isEqualTo(true);
-        assertThat(payeeNew(account(" "))).isEqualTo(true);
-        assertThat(payeeNew(payNow(null, null))).isEqualTo(true);
-        assertThat(payeeNew(payNow("qr_1", null))).isEqualTo(true);
+        assertThat(payeeNew(account(null))).isTrue();
+        assertThat(payeeNew(account(" "))).isTrue();
+        assertThat(payeeNew(payNow(null, null))).isTrue();
+        assertThat(payeeNew(payNow("qr_1", null))).isTrue();
     }
 
     @Test
     void aSavedPayeeIsNewUntilAPaymentToItWasConfirmed() {
-        assertThat(payeeNew(account(SAVED_ONLY))).isEqualTo(true);
-        assertThat(payeeNew(account(CONFIRMED))).isEqualTo(false);
-        assertThat(payeeNew(payNow(null, SAVED_ONLY))).isEqualTo(true);
-        assertThat(payeeNew(payNow(null, CONFIRMED))).isEqualTo(false);
+        assertThat(payeeNew(account(SAVED_ONLY))).isTrue();
+        assertThat(payeeNew(account(CONFIRMED))).isFalse();
+        assertThat(payeeNew(payNow(null, SAVED_ONLY))).isTrue();
+        assertThat(payeeNew(payNow(null, CONFIRMED))).isFalse();
     }
 
     @Test
     void anOwnAccountAListedBillerAndALaterPaymentOfAPlanAreNot() {
         assertThat(payeeNew(PaymentCase.open("bank-a", "pmt_1", "C-1001", "INTERNAL_TRANSFER", "100-200001-1", "100-200002-1", ONE_CENT, null,
-                null, "uetr-1", NOW))).isEqualTo(false);
+                null, "uetr-1", NOW))).isFalse();
         assertThat(payeeNew(PaymentCase.openBiller("bank-a", "pmt_1", "C-1001", "SG_BILL", "100-200001-1", "SPSERV", "8912345678", ONE_CENT,
-                null, null, "uetr-1", NOW))).isEqualTo(false);
+                null, null, "uetr-1", NOW))).isFalse();
         PaymentCase later = account(null).withAttrs(new ScheduleSpec(null, null, null, null, null, null, "sin_1", 2).toAttrs());
-        assertThat(payeeNew(later)).isEqualTo(false);
-        assertThat(launcher.variables(later, null).get("ahead")).isEqualTo(Map.of("outcome", "APPROVED", "reasonCode", ""));
+        assertThat(payeeNew(later)).isFalse();
+        assertThat(launcher.variables(later, null, false).get("ahead")).isEqualTo(Map.of("outcome", "APPROVED", "reasonCode", ""));
         // The first payment of a plan and a payment for a later date have no approval yet: they are asked when they are made.
         PaymentCase dated = account(null).withAttrs(new ScheduleSpec(LocalDate.of(2027, 1, 4), null, null, null, null, null, null, null).toAttrs());
-        assertThat(payeeNew(dated)).isEqualTo(true);
-        assertThat(launcher.variables(dated, null).get("ahead")).isEqualTo(Map.of("outcome", "", "reasonCode", ""));
+        assertThat(payeeNew(dated)).isTrue();
+        assertThat(launcher.variables(dated, null, true).get("ahead")).isEqualTo(Map.of("outcome", "", "reasonCode", ""));
     }
 
     @Test
     void aPaymentTypeTheCatalogueDoesNotKnowIsNew() {
         assertThat(payeeNew(PaymentCase.open("bank-a", "pmt_1", "C-1001", "SOMETHING_ELSE", "100-200001-1", "100-300001-1", ONE_CENT, null,
-                null, "uetr-1", NOW))).isEqualTo(true);
+                null, "uetr-1", NOW))).isTrue();
     }
 
     private static boolean readAsNew(PayeeFacts saved, PaymentCase payment) {

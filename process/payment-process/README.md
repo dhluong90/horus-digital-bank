@@ -76,6 +76,15 @@ A payment that was held or waiting before the update finishes on its earlier def
 - `GET /process/v1/payments/held` lists every payment that waits, in `toConfirm`, and one not confirmed in time for `STEP_UP_NOT_CONFIRMED_LISTED_FOR` more.
 - A message that cannot be sent is logged and never stops the payment.
 
+**Installing #744.** In this order:
+
+1. The bank profile with `ownBankCodes`, now required. `payments` and `payment-process` get it as `PAYMENTS_ON_US_BANK_CODES`.
+2. `payments`, every replica (migration V61 and the read of the holder's name).
+3. `payments-bff`, every replica. It passes on the new error codes.
+4. `payment-process`. In front of an older `payments` it gets 404 for the name and answers `503 NAME_CHECK_UNAVAILABLE` to every payment by account number to this bank; nothing is sent.
+
+Everything a start asks other services (both accounts, the payee's name, whether the payee is new, for PayNow also the number its name check was made for) is read before the database transaction opens, also for a later payment of a plan.
+
 
 Deadline: the wait ends at `min(order validUntil, waitingSince + window)`; `validUntil` is read from the order when payments states one (D-083). Payments does not state one before the order is submitted today (tracked in a follow-up issue), so the configured window is the cap and the only limit until it does.
 

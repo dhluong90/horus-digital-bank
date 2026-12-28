@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doThrow;
 
 import com.horus.bap.commons.money.Money;
@@ -262,7 +263,7 @@ class RepeatingPaymentFlowTest {
     /** The start of payment 14 failed, and before it was tried again the customer skipped 15, so the plan already stands at 16. */
     @Test
     void aStartThatFailedIsStillMadeAfterTheCustomerSkippedTheNextPayment() {
-        doThrow(new IllegalStateException("the engine is down")).doCallRealMethod().when(launcher).start(any(), any());
+        doThrow(new IllegalStateException("the engine is down")).doCallRealMethod().when(launcher).start(any(), any(), anyBoolean());
         assertThatThrownBy(() -> starter.handleMessage(due(14))).isInstanceOf(IllegalStateException.class);
         plans.announced = 16;
         jdbc.sql("UPDATE prc_occurrence_start SET claimed_at = now() - interval '10 minutes'").update();
@@ -378,7 +379,7 @@ class RepeatingPaymentFlowTest {
     /** The engine cannot start the process: the case is rolled back with it, the occurrence counts as not started, and the sweep pays it. */
     @Test
     void aStartThatFailsLeavesNoCaseAndIsCountedUntilTheSweepMakesIt() {
-        doThrow(new IllegalStateException("the engine is down")).doCallRealMethod().when(launcher).start(any(), any());
+        doThrow(new IllegalStateException("the engine is down")).doCallRealMethod().when(launcher).start(any(), any(), anyBoolean());
         long before = caseCount();
         assertThatThrownBy(() -> starter.handleMessage(due(9))).isInstanceOf(IllegalStateException.class);
         assertThat(caseCount()).isEqualTo(before);

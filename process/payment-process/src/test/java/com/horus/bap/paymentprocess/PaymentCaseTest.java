@@ -93,7 +93,7 @@ class PaymentCaseTest {
         Instant now = Instant.parse("2026-11-28T10:00:00Z");
         PaymentCase opened = PaymentCase.open("bank-a", "pmt_3", "cust-1", "OWN_TRANSFER", "acc-1", "acc-2",
                 Money.ofMinor("SGD", 5_000L), "note", "e2e-3", "uetr-3", now);
-        String id = new EngineProcessLauncher(stub).start(opened);
+        String id = new EngineProcessLauncher(stub).start(opened, null, false);
 
         assertThat(id).isEqualTo("inst-1");
         Map<String, Object> vars = captured.get().variables();

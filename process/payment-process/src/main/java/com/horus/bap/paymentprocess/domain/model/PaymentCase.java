@@ -242,6 +242,14 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
                 creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, device, opensAt, attrs);
     }
 
+    /** The reference of the scanned QR payload, set when the payload is stored with the case. */
+    public PaymentCase withQrRef(String ref) {
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
+                createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, reserve, screen,
+                creditorBankCode, creditorName, payeeId, proxyLookupId, ref, deviceId, opensAt, attrs);
+    }
+
     /** When payments open again for this customer, set on a payment the new-device cooling-off refused (#302). */
     public PaymentCase withOpensAt(Instant when) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,

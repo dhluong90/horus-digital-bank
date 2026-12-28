@@ -112,14 +112,27 @@ public class EngineProcessLauncher implements ProcessLauncher {
         return v == null || v.isBlank();
     }
 
+    /**
+     * A payee is known when the customer has saved it and already confirmed a payment to it; every other payee is new (D-165). Own accounts
+     * (their owner was read when the case was opened) and billers from the bank's list are not new payees; a later payment of a plan uses
+     * the approval given when the plan was made.
+     */
     @Override
-    public String start(PaymentCase c) {
-        return start(c, null);
+    public boolean payeeNew(PaymentCase c) {
+        if (c.payeeId() != null && !c.payeeId().isBlank()) {
+            return payees.isNew(c);
+        }
+        if (laterPaymentOfAPlan(c)) {
+            return false;
+        }
+        return types.find(c.paymentType()).map(PaymentTypeCatalog.Settings::creditor)
+                .map(k -> k != CreditorKind.OWN_ACCOUNT && k != CreditorKind.BILLER).orElse(true);
     }
 
     @Override
-    public String start(PaymentCase c, String limitChannel) {
-        StartRequest request = StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId()).withVariables(variables(c, limitChannel))
+    public String start(PaymentCase c, String limitChannel, boolean payeeNew) {
+        StartRequest request = StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId())
+                .withVariables(variables(c, limitChannel, payeeNew))
                 .withIdempotencyKey("pay:" + c.paymentId());
         SecurityContext previous = SecurityContextHolder.getContext();
         if (previous.getAuthentication() != null || !laterPaymentOfAPlan(c)) {
@@ -148,7 +161,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
      * The process variables of a new payment. {@code channel} is the customer-facing channel the rules read (today PWA);
      * {@code limitChannel} is the channel of the bank's caps (MOBILE or WEB, empty when the sender named none).
      */
-    public Map<String, Object> variables(PaymentCase c, String limitChannel) {
+    Map<String, Object> variables(PaymentCase c, String limitChannel, boolean payeeNew) {
         Map<String, Object> vars = new LinkedHashMap<>();
         vars.put("tenantId", c.tenantId());
         vars.put("paymentId", c.paymentId());
@@ -220,7 +233,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
                 overseas.paynowCrossBorder().minorUnits()));
         vars.put("swiftOutDailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor(overseas.swiftOut().currency().getCurrencyCode(),
                 overseas.swiftOut().minorUnits()));
-        vars.put("payeeNew", payeeNew(c));
+        vars.put("payeeNew", payeeNew); // read before the transaction (payeeNew above)
         // A later payment of a plan runs under the approval stored with the plan (D-122): payments refuses its order when there is none. The
         // case's own occurrence says so; no request of a customer can name one.
         vars.put("ahead", Map.of("outcome", laterPaymentOfAPlan(c) ? "APPROVED" : "", "reasonCode", ""));
@@ -243,22 +256,6 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("stepSign", Map.of());
         vars.put("signRefusal", Map.of("count", 0, "exhausted", false));
         return vars;
-    }
-
-    /**
-     * A payee is known when the customer has saved it and already confirmed a payment to it; every other payee is new (D-165). Own accounts
-     * (their owner was read when the case was opened) and billers from the bank's list are not new payees; a later payment of a plan uses
-     * the approval given when the plan was made.
-     */
-    private boolean payeeNew(PaymentCase c) {
-        if (c.payeeId() != null && !c.payeeId().isBlank()) {
-            return payees.isNew(c);
-        }
-        if (laterPaymentOfAPlan(c)) {
-            return false;
-        }
-        return types.find(c.paymentType()).map(PaymentTypeCatalog.Settings::creditor)
-                .map(k -> k != CreditorKind.OWN_ACCOUNT && k != CreditorKind.BILLER).orElse(true);
     }
 
     private static String postingScheme(String paymentType) {

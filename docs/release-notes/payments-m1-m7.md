@@ -69,7 +69,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - Payments already waiting at the update keep the earlier time.
   - Keep the new-device cooling-off (`NEW_DEVICE_COOLING_OFF_ENABLED`) off until the customer's token carries the `device_id` claim. With it on and no claim, no payment can be confirmed.
 - **A code for every new payee** (#762, D-165). Install in this order: all `payment-process` replicas, publish the new `pay-step-up` rule set, then `payments`, `payments-bff` and the app. In any other order a payment to a payee that is not saved can end unsent with `CONTROL_OUTCOME_MISSING`.
-  - The updates for later payments of a plan (#732, #740) and for alerts (#741, #759, #771) need `payments` before `payment-process`. Install them completely first, with a version that does not have #762 yet, and then this one. Do not install both in one step.
+  - The updates for later payments of a plan (#732, #740), for alerts (#741, #759, #771) and for the payee's full name (#744) need `payments` before `payment-process`. Install them completely first, with a version that does not have #762 yet, and then this one. Do not install both in one step.
   - A payment to a payee that is not saved, started before the update and authorised after it, ends unsent; the customer starts it again.
   - The same happens on its day to a payment with a later date, or the first payment of a plan, that already waits for that date. Before the update, list the orders in status `SCHEDULED`, and ask the customers who pay a payee that is not saved, or was never paid, to cancel the payment and make it again after the update.
   - `payments` now reads the owner of both accounts of an own transfer from the core when it authorises; with the core down the call answers `503 CORE_UNAVAILABLE` and is repeated.
@@ -139,6 +139,15 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - Install all `payments` replicas, then `payments-bff`, then the app. With #741 in the same update, keep the order given there; the app comes last.
 - Replace all copies of `payments` without a long pause. An older copy does not know the new page cursor, so "Show earlier" can fail during the update and after a rollback. Opening Activity again helps. Payments are not affected.
 - Payments that the customer cancelled or declined are left out. `payments.activity.not-confirmed-reasons` sets which reasons count as that. A repeat warning that nobody answered in time (`DUPLICATE_NOT_CONFIRMED`) is shown as "Not sent". [Settings](../../services/payments/README.md).
+
+## Upgrade note: the payee's full name (#744)
+
+- Install in this order:
+  1. The bank profile: set `ownBankCodes`, now required, and pass it to `payments` and `payment-process` as `PAYMENTS_ON_US_BANK_CODES`, the same value for both.
+  2. `payments` 0.57.0, every replica. Migration V61 adds one table and two columns that may be empty; an older replica keeps working beside it.
+  3. `payments-bff` 0.34.0, every replica.
+  4. `payment-process` 0.20.0. In front of an older `payments` it answers `503 NAME_CHECK_UNAVAILABLE` to every payment by account number to this bank: nothing is sent, and the customer can try again.
+- With #741 in the same update, this order counts: `payments` before `payment-process`. Keep the time between them short, for the reason given there.
 
 ## Daily match with the hub (#734)
 

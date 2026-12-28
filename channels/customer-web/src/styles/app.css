@@ -395,6 +395,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .facts p{margin-top:12px;font-size:13px;color:var(--c-ink-3)}
 .facts dl{display:block;width:100%;margin:0}
 .facts dl>div:last-child{border-bottom:0}
+.facts:has(dl):not(:has(p)){padding-bottom:4px}
 
 /* ---------- M3: bills, pay later, upcoming, direct debits (#316). Built from the M3 prototype; tokens only. ---------- */
 .grouphead{margin:20px 0 8px}

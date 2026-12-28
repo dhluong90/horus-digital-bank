@@ -238,7 +238,7 @@ class StageToggleTest {
                 UUID.randomUUID().toString(), Instant.now());
         cases.insert(c);
         String instanceId = new EngineProcessLauncher(engine, toggles, new PaymentTypeCatalog(java.util.Map.of("INTERNAL_TRANSFER",
-                new PaymentTypeCatalog.Settings("ON_US_ACCOUNT", CreditorKind.OWN_ACCOUNT)))).start(c);
+                new PaymentTypeCatalog.Settings("ON_US_ACCOUNT", CreditorKind.OWN_ACCOUNT)))).start(c, null, false);
         cases.setInstanceId("bank-a", paymentId, instanceId);
 
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
