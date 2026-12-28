@@ -885,7 +885,10 @@ class M4ApiTest {
     private void endsWithoutARow(String waitingAs, String step, String body, String endsAs) throws Exception {
         settled();
         noEntries();
-        jdbc.sql("UPDATE pay_order SET status = ?, settled_at = NULL, hub_reference = NULL WHERE payment_id = ?").param(waitingAs).param(P1).update();
+        // A scheduled payment always has its day; the alert for a cancel names it.
+        jdbc.sql("UPDATE pay_order SET status = ?, settled_at = NULL, hub_reference = NULL, "
+                + "requested_execution_date = COALESCE(requested_execution_date, (now() AT TIME ZONE 'Asia/Singapore')::date + 3) WHERE payment_id = ?")
+                .param(waitingAs).param(P1).update();
         call(step, "end-1", body).andExpect(status().isOk()).andExpect(jsonPath("$.status").value(endsAs));
         mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
                 .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent").isEmpty()).andExpect(jsonPath("$.inProgress").isEmpty());
