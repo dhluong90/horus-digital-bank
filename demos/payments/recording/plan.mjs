@@ -59,11 +59,11 @@ export const checks = [
     [/a limit above the bank maximum is refused/, 'A limit above the bank’s maximum is refused'],
     [/a raise to S\$80\.00 is accepted but waits/, 'He asks for S$80.00 and it waits'],
     [/S\$50\.00 is still refused while the raise waits/, 'S$50.00 is still refused while he waits'] ] },
-  { id: 'c-scam', log: 'm2', command: 'tools/demo-m2.sh', ids: 'AT-10', title: 'Checks before the money leaves', caption: 'The bank slows some payments down, and does not say why.', lines: [
+  { id: 'c-checks', log: 'm2', command: 'tools/demo-m2.sh', ids: 'AT-10', title: 'Checks before the money leaves', caption: 'The bank slows some payments down, and does not say why.', lines: [
     [/a payment to a new payee in the cooling-off is refused/, 'A new device cannot pay a new payee yet'],
     [/about 12 hours from now/, 'He is told when payments open again: in about 12 hours'],
-    [/a payment to a mule-listed account is held for a call-back/, 'A payment can be held until the bank has called'],
-    [/the customer read names no reason, score or signal/, 'The customer is not shown a reason'],
+    [/a payment to an? .*account is held for a call-back/, 'A payment can be held until the bank has called'],
+    [/the customer read names no reason/, 'The customer is not shown a reason'],
     [/the operator releases the hold/, 'An operator can release it'],
     [/an unanswered hold is cancelled by expiry/, 'With no answer the payment is cancelled'] ] },
   { id: 'c-screening', log: 'm2', command: 'tools/demo-m2.sh', ids: 'AT-11', title: 'Stop and check', caption: 'Every one of these changes is in the audit trail.', lines: [
@@ -87,7 +87,7 @@ export const checks = [
     [/a payment dated .* waits \(PENDING/, 'A payment for a Saturday waits for its day'],
     [/the SG_FAST cap is lowered to S\$30\.00 by maker and checker/, 'Meanwhile the bank lowers the limit to S$30.00'],
     [/the S\$60\.00 order ran on its day and was refused/, 'On its day the S$60.00 payment is refused by the new limit'],
-    [/skip moves the plan to its next payment/, 'One month of a monthly payment can be skipped'],
+    [/skip cancels the first payment and the second is next/, 'One month of a monthly payment can be skipped'],
     [/stop ends the plan/, 'And the whole plan can be stopped'] ] },
   { id: 'c-debit', log: 'm3', command: 'tools/demo-m3.sh', ids: 'AT-15', title: 'Direct debit, from start to end', caption: 'The customer stays in charge of who may collect.', lines: [
     [/the customer approves the request with step-up and the mandate is ACTIVE/, 'He approves the request with a check of who he is'],
@@ -148,7 +148,7 @@ export const checks = [
 export const video = {
   1: ['own-transfer', 'another-bank'], 2: ['paynow', 'shop-qr'], 3: ['new-payee'], 4: ['receive-paynow'],
   5: ['bank-cap', 'caps-by-channel', 'c-caps'], 6: ['own-limit', 'c-own-limit'], 7: ['large-payment', 'c-step-up'],
-  8: ['repeat-warning', 'held-payment', 'held-then-sent', 'c-scam'], 9: ['type-switch', 'paused-customer', 'c-screening'], 10: ['money-lock', 'c-lock'],
+  8: ['repeat-warning', 'held-payment', 'held-then-sent', 'c-checks'], 9: ['type-switch', 'paused-customer', 'c-screening'], 10: ['money-lock', 'c-lock'],
   11: ['pay-bill', 'bill-cap', 'c-bills'], 12: ['schedule', 'c-later'], 13: ['direct-debit', 'c-debit'],
   14: ['c-lost', 'c-window', 'try-again'], 15: ['recall-request', 'c-recall'], 16: ['money-received', 'c-credit'],
   17: ['repair', 'trace', 'match', 'c-ops'], 18: ['overseas', 'c-overseas'], 19: ['c-new-type', 'c-change'], 20: ['returned-money', 'c-fails'],
