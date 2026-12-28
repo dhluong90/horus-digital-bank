@@ -28,6 +28,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/requests/{requestKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What became of a request key
+         * @description For an app that lost the answer to a start: what became of the `Idempotency-Key` it sent to `POST /v1/payments`. `STARTED`: a payment exists under the key and the answer carries its id; it may since have been refused, so read the payment for the result. `IN_PROGRESS`: the first request with the key is still running, or it stopped on the way; the state stays until the same request is repeated. `NONE`: no payment has been made under this key so far; a request still on its way can change that. It is also the answer after a start that was refused before anything was stored. Always 200 and never cached. The customer and the tenant come from the token only, so another customer's key, or the same key in another tenant, is `NONE`. It changes nothing: it never frees or takes over a key. An error means the answer is not known yet: the app asks again and does not send the payment again under a new key.
+         */
+        get: operations["getPaymentRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/methods": {
         parameters: {
             query?: never;
@@ -645,7 +665,7 @@ export interface paths {
         };
         /**
          * List the customer's payments held for a call-back
-         * @description The customer's own payments that the bank holds for a call-back (#304, D-105), newest first, for the Home banner (screen 26) and the Activity row (screen 27). The customer and tenant come from the token only. The call to payment-process uses a token exchanged for the customer's (ADR-0011); if the exchange fails nothing is listed and the answer is `503 SERVICE_UNAVAILABLE`. An empty `data` means no banner. Each item has fixed words: `title` for the banner and `notice` for the row, where the app puts the date and time of `hold.holdExpiresAt` (in the bank's time zone) in place of `{holdExpiresAt}`. Nothing says why a payment is held: no score, signal or reason, and none is to be shown.
+         * @description The customer's own payments that the bank holds for a call-back (#304, D-105), newest first, for the Home banner (screen 26) and the Activity row (screen 27). The customer and tenant come from the token only. The call to payment-process uses a token exchanged for the customer's (ADR-0011); if the exchange fails nothing is listed and the answer is `503 SERVICE_UNAVAILABLE`. An empty `data` means no banner. Each item has fixed words: `title` for the banner and `notice` for the row, where the app puts the date and time of `hold.holdExpiresAt` (in the bank's time zone) in place of `{holdExpiresAt}`. Nothing says why a payment is held: no score, signal or reason, and none is to be shown. `toConfirm` lists every payment that waits for the customer to confirm it, whatever came before (#716, D-155); it is confirmed like any other payment, with `POST /v1/payments/{paymentId}/step-up`.
          */
         get: operations["listHeldPayments"];
         put?: never;
@@ -685,7 +705,7 @@ export interface paths {
         };
         /**
          * My payments waiting for their day
-         * @description The signed-in customer own one-off payments that wait for a later day, soonest first, by cursor. `runsOn` is the working day each one runs, after a weekend or holiday moved it. Repeating payments are under `/v1/payments/standing-instructions`.
+         * @description The signed-in customer own one-off payments that wait for a later day, soonest first, by cursor. `runsOn` is the working day each one runs, after a weekend or holiday moved it. Repeating payments are under `/v1/payments/standing-instructions`, their first payment included while it waits for its day, so no payment is in both lists.
          */
         get: operations["listScheduledPayments"];
         put?: never;
@@ -889,7 +909,7 @@ export interface paths {
         };
         /**
          * My repeating payments
-         * @description Every repeating payment of the signed-in customer, newest first, stopped and complete ones included.
+         * @description Every repeating payment of the signed-in customer, newest first, stopped and complete ones included. While the first payment waits for its day it is the plan's next one (`nextOccurrence` 1); `/v1/payments/scheduled` leaves it out.
          */
         get: operations["listStandingInstructions"];
         put?: never;
@@ -911,7 +931,7 @@ export interface paths {
         put?: never;
         /**
          * Skip the next payment of a repeat
-         * @description Skips the next payment only; the plan goes on after it. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+         * @description Skips the next payment only, also the first one while it waits for its day; the plan goes on after it. Send `occurrence`, the `nextOccurrence` the customer saw. When that payment has started meanwhile it is sent, nothing is skipped, and the answer has no `cancelledOccurrence` and names the next one after it. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
          */
         post: operations["skipStandingInstructionOccurrence"];
         delete?: never;
@@ -931,7 +951,7 @@ export interface paths {
         put?: never;
         /**
          * Change the amount of a repeat
-         * @description Changes the amount of the payments not yet started; a change of payee, account, frequency or number of payments is a new plan. A lower amount needs no step-up. A raise needs the one-time `stepUpToken`: without it the answer is `422 STEP_UP_REQUIRED`, and one that is not accepted is `422 STEP_UP_INVALID`. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+         * @description Changes the amount of the payments not yet started, also of the first one while it waits for its day; a change of payee, account, frequency or number of payments is a new plan. A lower amount needs no step-up. A raise needs the one-time `stepUpToken`: without it the answer is `422 STEP_UP_REQUIRED`, and one that is not accepted is `422 STEP_UP_INVALID`. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
          */
         post: operations["changeStandingInstructionAmount"];
         delete?: never;
@@ -951,7 +971,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a repeat
-         * @description Ends the plan. Payments already made stay; no later one starts. Errors as for skip.
+         * @description Ends the plan. A first payment that still waits for its day is cancelled with it, `cancelledOccurrence` is then 1. Payments already made or started stay; no later one starts. Errors as for skip.
          */
         post: operations["stopStandingInstruction"];
         delete?: never;
@@ -992,7 +1012,7 @@ export interface paths {
         put?: never;
         /**
          * Send the approval for a payment that waits for it
-         * @description After "Confirm it's you" (`verifyStepUp`) the app sends the one-time `stepUpToken` for a payment in `PENDING_AUTH` that asked for step-up. The payment process hands it to `payments`, which spends it at iam; the BFF never spends it. The answer `202` means the approval was delivered, not that the payment is sent: follow the payment with `getPayment` or the stream. A token iam refuses (another amount, another payee, expired or used) leaves the payment waiting, and the customer may confirm again until the window ends (5 minutes by default), when the payment ends `REJECTED` with `STEP_UP_EXPIRED`. After three refused tokens the payment ends `REJECTED` with `STEP_UP_ATTEMPTS_EXCEEDED`. One customer may send at most 5 delivered tokens a minute; more answers `429 STEP_UP_RATE_LIMITED` with `Retry-After`. `STEP_UP_INVALID` is answered here when the value is not a step-up token at all. The token is never logged and never echoed.
+         * @description After "Confirm it's you" (`verifyStepUp`) the app sends the one-time `stepUpToken` for a payment in `PENDING_AUTH` that asked for step-up. The payment process hands it to `payments`, which spends it at iam; the BFF never spends it. The answer `202` means the approval was delivered, not that the payment is sent: follow the payment with `getPayment` or the stream. A token iam refuses (another amount, another payee, expired or used) leaves the payment waiting, and the customer may confirm again until the window ends (5 minutes by default, or the `confirmBy` listed by `GET /v1/payments/held`), when the payment ends `REJECTED` with `STEP_UP_EXPIRED`. After three refused tokens the payment ends `REJECTED` with `STEP_UP_ATTEMPTS_EXCEEDED`. One customer may send at most 5 delivered tokens a minute; more answers `429 STEP_UP_RATE_LIMITED` with `Retry-After`. `STEP_UP_INVALID` is answered here when the value is not a step-up token at all. The token is never logged and never echoed.
          */
         post: operations["sendStepUpToken"];
         delete?: never;
@@ -1185,11 +1205,14 @@ export interface components {
              * @description How many payments in all, the first included. Send `count` or `endDate`, not both; neither means no end.
              */
             count?: number;
-            /** Format: date */
+            /**
+             * Format: date
+             * @description No payment after this date. A date before the first payment is refused, `422 VALIDATION_FAILED`.
+             */
             endDate?: string;
             businessDayRule?: string;
         };
-        /** @description A repeating payment of mine. The payee is a label only, the last four digits of an account or the biller's code. */
+        /** @description A repeating payment of mine. The payee is a label, the last four digits of an account or the biller's code, and a masked name; never a full account number. */
         StandingInstruction: {
             instructionId: string;
             status: string;
@@ -1198,6 +1221,8 @@ export interface components {
             amount: components["schemas"]["Money"];
             /** @example ••••6789 */
             payeeLabel?: string;
+            /** @description The payee's name as the customer confirmed it with the first payment. A person or company is masked (`Ben L***`); a biller shows in full. Left out when no name was stored. */
+            payeeName?: string;
             reference?: string;
             frequency: string;
             /** Format: int32 */
@@ -1208,7 +1233,7 @@ export interface components {
             endDate?: string;
             /**
              * Format: int32
-             * @description The number of the next payment that has not started.
+             * @description The number of the next payment that has not started; 1 while the first payment waits for its day.
              */
             nextOccurrence: number;
             /**
@@ -1216,6 +1241,11 @@ export interface components {
              * @description The day it runs, after the calendar moved it. Absent once stopped or complete.
              */
             nextRun?: string;
+            /**
+             * Format: int32
+             * @description Only on the answer to skip and stop, the number of the payment this call cancelled. Absent when it cancelled none, so the payment the customer saw as next has started and is sent.
+             */
+            cancelledOccurrence?: number;
         };
         StandingInstructionList: {
             data: components["schemas"]["StandingInstruction"][];
@@ -1312,6 +1342,37 @@ export interface components {
         };
         HeldPaymentList: {
             data: components["schemas"]["HeldPayment"][];
+            /** @description Every payment of the customer that waits for them to confirm it, the one that ends first at the top, then the ones that were not confirmed in time, newest first (#716, D-155). At most 20 of each. A missing list means the same as an empty one. */
+            toConfirm?: components["schemas"]["PaymentToConfirm"][];
+        };
+        /** @description One of the customer's payments that waits for them to confirm it, or that was not confirmed in time (#716, D-155). Nothing says what came before. */
+        PaymentToConfirm: {
+            paymentId: string;
+            /** @description The payment type, as on the payment read. A new value may appear; clients must tolerate unknown values (D-107). */
+            type: string;
+            /** @description Present only for a payment of a PayNow type the bank added by configuration: the channel type that `GET /v1/payments/methods` lists for it. Absent for every other payment. */
+            channelType?: string;
+            /** @description The customer's own account the payment is paid from. */
+            fromAccountId: string;
+            /** @description The receiving account when it is at this bank. */
+            toAccountId?: string;
+            /** @description The payee's name, masked. Absent when the payment has none, such as one between the customer's own accounts. */
+            payeeNameMasked?: string;
+            amount: components["schemas"]["Money"];
+            /** @description The customer's saved payee, when the payment was made to one. Absent otherwise. It only fills in a new payment; the payee's name is checked again. */
+            payeeId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description The time by which the customer must confirm, or, for `NOT_CONFIRMED`, the time that passed.
+             */
+            confirmBy: string;
+            /**
+             * @description `WAITING`: the customer can still confirm it. `NOT_CONFIRMED`: it was not confirmed in time and nothing was sent; it stays in the list for a time the bank sets. A new value may appear; a client leaves out an item whose value it does not know.
+             * @example WAITING
+             */
+            state: string;
         };
         /** @description One of the customer's payments held for a call-back (#304, D-105). The payee is not named here; open the payment to see it. */
         HeldPayment: {
@@ -1484,6 +1545,12 @@ export interface components {
             referenceRegex: string;
             /** @description An extra check-digit rule, when the biller has one. */
             referenceCheck?: string;
+        };
+        PaymentRequestState: {
+            /** @enum {string} */
+            state: "STARTED" | "IN_PROGRESS" | "NONE";
+            /** @description The payment made under the key. Present only when `state` is `STARTED`. */
+            paymentId?: string;
         };
         BillerList: {
             data: components["schemas"]["Biller"][];
@@ -1826,9 +1893,16 @@ export interface components {
              */
             unlockWaitHours: number;
         };
-        /** @description A payments answer passed through. Each payment in it carries progress with headline and detail, and paymentTypeName, the bank's own name, when the bank added its payment type by configuration. Fields are those of payments openapi 0.32.0. */
+        /** @description A payments answer passed through. Each payment in it carries progress with headline and detail, and paymentTypeName, the bank's own name, when the bank added its payment type by configuration. An activity page also lists in `notSent` the payments that were not sent, each with the time it stands at. Fields are those of payments openapi 0.56.0. */
         ActivityResult: {
             [key: string]: unknown;
+        };
+        StandingInstructionSkip: {
+            /**
+             * Format: int32
+             * @description The `nextOccurrence` the customer saw. Left out, whichever payment is next is skipped.
+             */
+            occurrence?: number;
         };
         StandingInstructionAmountChange: {
             amount: components["schemas"]["Money"];
@@ -2107,6 +2181,37 @@ export interface operations {
             422: components["responses"]["Problem422"];
             429: components["responses"]["Problem429"];
             502: components["responses"]["Problem502"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getPaymentRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The `Idempotency-Key` of the start. */
+                requestKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the key holds. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequestState"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
             503: components["responses"]["Problem503"];
         };
     };
@@ -3696,7 +3801,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StandingInstructionSkip"];
+            };
+        };
         responses: {
             /** @description The plan after the change. */
             200: {

@@ -13,7 +13,8 @@ Usage: tools/apply-profile.sh --check [<profile.yaml>]
 --check     validates a bank profile bundle before applying it.
 --emit-env  validates, then prints the service environment the profile drives, one NAME=value per line
             (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR, and the SCAM_* values of #304, for
-            payment-process; HELD_PAYMENT_EXPIRY_HOURS of #674, for payments). Append it to the environment file or pass it to
+            payment-process; HELD_PAYMENT_EXPIRY_HOURS of #674, for payments; STEP_UP_AFTER_RELEASE_TIMEOUT and
+            STEP_UP_NOT_CONFIRMED_LISTED_FOR of #716, for payment-process; PAYMENTS_ON_US_BANK_CODES of #744, for both). Append it to the environment file or pass it to
             the containers.
 --emit-audit validates, then prints one JSON line, the audit event profile.applied.v1 (profile, version, SHA-256 of the file, payment
             types and who ran it, UTC time). The deployment pipeline stores it with the release record; a change of a payment type
@@ -520,6 +521,12 @@ if scam or scam_hold:
     except Exception:
         config_violations.append(f"scamHold.timezone: TIMEZONE_UNKNOWN '{zone}' is not an IANA zone")
 
+# #744: the bank's own codes, read by payments and payment-process; without them a bank could not tell its own accounts from another's.
+own_match = re.search(r"^ownBankCodes:\s*\[([^\]]*)\]", "\n".join(strip_comment(line).rstrip() for line in raw_lines), re.M)
+own_bank_codes = [c.strip().strip('"').strip("'") for c in own_match.group(1).split(",")] if own_match else []
+if not own_bank_codes or not all(re.fullmatch(r"[A-Z0-9]{4,11}", c) for c in own_bank_codes):
+    config_violations.append("ownBankCodes: OWN_BANK_CODES_INVALID must be a list such as [HORUSSGSG], each 4 to 11 capital letters or digits")
+
 # D-146 (#674): how long a payment held for a check waits for a decision. The same bounds as payments.held-payment.expiry-hours.
 try:
     held_payment = block_section("heldPayment")
@@ -529,6 +536,18 @@ except Unparsed as err:
 held_hours = str(held_payment.get("expiryHours", 24)).strip().strip('"').strip("'")
 if not re.fullmatch(r"[0-9]+", held_hours) or not 1 <= int(held_hours) <= 720:
     config_violations.append("heldPayment.expiryHours: HOURS_INVALID must be a whole number of hours from 1 to 720")
+
+# D-155 (#716): how long a payment the bank let go on waits for its customer. The same bounds as payment-process.step-up.after-release.
+try:
+    released_payment = block_section("releasedPayment")
+except Unparsed as err:
+    config_violations.append(f"releasedPayment: PROFILE_UNPARSED {err}")
+    released_payment = {}
+released = {}
+for name, default, low, high, code in (("confirmMinutes", 120, 5, 1440, "MINUTES_INVALID"), ("notConfirmedListedHours", 24, 1, 168, "HOURS_INVALID")):
+    released[name] = str(released_payment.get(name, default)).strip().strip('"').strip("'")
+    if not re.fullmatch(r"[0-9]+", released[name]) or not low <= int(released[name]) <= high:
+        config_violations.append(f"releasedPayment.{name}: {code} must be a whole number from {low} to {high}")
 
 # #340 (Kien): the daily limit of a payment type in the profile and the pay-limits row of the same type must be the same figure.
 # The profile line documents it, the row is what the process applies; a row whose daily limit is an input (the overseas types) is skipped.
@@ -578,6 +597,8 @@ if failed:
     sys.exit(1)
 
 if sys.argv[2] == "emit-env":
+    # #744: one value for payments and payment-process.
+    print(f"PAYMENTS_ON_US_BANK_CODES={','.join(own_bank_codes)}")
     # #302: the profile drives the runtime. Hours are whole; the total is a two-decimal string turned into minor units without floats.
     features_text = entries("features").get("coolingOff", "false").strip().lower()
     major, minor = (str(new_device.get("maxTotalSgd", "0.00")).strip().strip('"').strip("'")).split(".")
@@ -597,6 +618,9 @@ if sys.argv[2] == "emit-env":
     print(f"SCAM_CALL_ZONE={scam_value(scam_hold, 'timezone', HOLD_DEFAULTS)}")
     # #674: read by payments only; payment-process gets the end of each hold from the order.
     print(f"HELD_PAYMENT_EXPIRY_HOURS={int(held_hours)}")
+    # #716: read by payment-process.
+    print(f"STEP_UP_AFTER_RELEASE_TIMEOUT=PT{int(released['confirmMinutes'])}M")
+    print(f"STEP_UP_NOT_CONFIRMED_LISTED_FOR=PT{int(released['notConfirmedListedHours'])}H")
 elif sys.argv[2] == "emit-audit":
     import datetime
     import getpass

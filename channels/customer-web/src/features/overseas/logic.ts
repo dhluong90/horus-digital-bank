@@ -1,6 +1,7 @@
 import type { FxQuote, CorridorRoute, OverseasCreditorView, OverseasTracking } from '../../api/overseasApi';
 import type { PaymentRequest, PaymentStatus } from '../../api/types';
 import { t } from '../../i18n';
+import { isNotSent } from '../activity/format';
 import { formatMoney, type Money } from '../../money';
 
 /**
@@ -28,12 +29,10 @@ export function routeOfType(paymentType: string | undefined): RouteKind | null {
 /** How a payment abroad ended without the money reaching anyone. */
 type Stopped = 'NOT_SENT' | 'RETURNED';
 
-const REFUSED = new Set(['REJECTED', 'FAILED', 'BLOCKED', 'EXPIRED']);
-
 /** Reads the states the bank gave for one payment. Any of them can be the first to say that it ended. */
 function stoppedBy(...states: (string | undefined)[]): Stopped | null {
   if (states.includes('RETURNED')) return 'RETURNED';
-  return states.some((s) => s !== undefined && REFUSED.has(s)) ? 'NOT_SENT' : null;
+  return states.some(isNotSent) ? 'NOT_SENT' : null;
 }
 
 export interface WhereItIs {

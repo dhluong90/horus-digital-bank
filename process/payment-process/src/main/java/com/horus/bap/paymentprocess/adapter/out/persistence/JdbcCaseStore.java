@@ -123,6 +123,12 @@ public class JdbcCaseStore implements CaseStore {
     }
 
     @Override
+    public void changeAmount(String tenantId, String paymentId, Money amount) {
+        jdbc.sql("UPDATE prc_payment_case SET amount_minor = ? WHERE tenant_id = ? AND payment_id = ? AND currency = ? AND amount_minor <> ?")
+                .params(amount.minorUnits(), tenantId, paymentId, amount.currency().getCurrencyCode(), amount.minorUnits()).update();
+    }
+
+    @Override
     public void setInstanceId(String tenantId, String paymentId, String instanceId) {
         jdbc.sql("UPDATE prc_payment_case SET instance_id = ? WHERE tenant_id = ? AND payment_id = ?")
                 .params(instanceId, tenantId, paymentId).update();

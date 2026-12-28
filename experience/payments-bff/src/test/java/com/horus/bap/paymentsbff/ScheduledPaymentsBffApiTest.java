@@ -39,7 +39,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 /**
  * #311, #312: Satish Kumar (C-1001) pays his rent of S$500.00 to Tan Mei Ling on the 1st of each month, cancels a payment that waits for
- * its day, and skips one month. The customer is always the session's, the payee is shown as a label only, and what the app sends and
+ * its day, and skips one month. The customer is always the session's, the payee is shown as a label and a masked name, and what the app sends and
  * reads matches the contract.
  */
 @SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false"})
@@ -66,8 +66,13 @@ class ScheduledPaymentsBffApiTest {
     }
 
     static StandingInstruction rent(String status) {
+        return rent(status, null);
+    }
+
+    static StandingInstruction rent(String status, Integer cancelledOccurrence) {
         return new StandingInstruction(STI, status, "SG_FAST_ACCOUNT", "100-200001-1", Money.ofMinor("SGD", 50_000),
-                StandingInstruction.labelOf("ACCOUNT", "0123456789", null), "Rent", "MONTHLY", 1, 12, null, 2, LocalDate.parse("2027-02-01"));
+                StandingInstruction.labelOf("ACCOUNT", "0123456789", null), "Tan M*** L***", "Rent",
+                "MONTHLY", 1, 12, null, 2, LocalDate.parse("2027-02-01"), cancelledOccurrence);
     }
 
     @Test
@@ -111,17 +116,31 @@ class ScheduledPaymentsBffApiTest {
     }
 
     @Test
-    void thePlanShowsThePayeeAsALabelOnlyAndSkipReturnsThePlan() throws Exception {
+    void thePlanShowsThePayeeMaskedAndSkipReturnsThePlan() throws Exception {
         when(scheduled.list("bank-a", "C-1001")).thenReturn(List.of(rent("ACTIVE")));
         mvc.perform(get("/v1/payments/standing-instructions").with(satish()))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].payeeLabel").value(StandingInstruction.labelOf("ACCOUNT", "0123456789", null)))
+                .andExpect(jsonPath("$.data[0].payeeName").value("Tan M*** L***"))
                 .andExpect(jsonPath("$.data[0].nextRun").value("2027-02-01"))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("0123456789"))));
 
-        when(scheduled.skip("bank-a", "C-1001", "k-skip", STI)).thenReturn(rent("ACTIVE"));
+        when(scheduled.skip("bank-a", "C-1001", "k-skip", STI, null)).thenReturn(rent("ACTIVE"));
+        // An app that sends no body yet still skips the next payment (the validator of the contract wants a content type, so it is not used here).
         mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":skip").with(satish()).header("Idempotency-Key", "k-skip"))
-                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.instructionId").value(STI));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.instructionId").value(STI))
+                .andExpect(jsonPath("$.cancelledOccurrence").doesNotExist());
+    }
+
+    /** #740: the app says which payment it showed as next, and learns whether that one was cancelled. */
+    @Test
+    void aSkipNamesThePaymentTheCustomerSawAndTheAnswerSaysWhetherItWasCancelled() throws Exception {
+        when(scheduled.skip("bank-a", "C-1001", "k-skip-1", STI, 1)).thenReturn(rent("ACTIVE", 1));
+        mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":skip").with(satish()).header("Idempotency-Key", "k-skip-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"occurrence\":1}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":skip").with(satish()).header("Idempotency-Key", "k-skip-0")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"occurrence\":0}")).andExpect(status().isUnprocessableContent());
     }
 
     @Test

@@ -52,16 +52,6 @@ class ActivityController {
     record RecallRequest(String reason, String evidence, String stepUpToken) {
     }
 
-    /** The device the customer signed in on, from the verified token; null when the token carries none. */
-    private String deviceOfSession() {
-        if (org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication()
-                instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt) {
-            String id = jwt.getToken().getClaimAsString(device.claim());
-            return id == null || id.isBlank() || id.length() > 128 ? null : id;
-        }
-        return null;
-    }
-
     @GetMapping("/recall-reasons")
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
     ResponseEntity<JsonNode> recallReasons() {
@@ -96,7 +86,7 @@ class ActivityController {
         Caller c = Caller.current();
         return ResponseEntity.status(201).header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(payments.requestRecall(c.tenantId(), c.requireCustomer(), key, paymentId, b.reason(), b.evidence(), b.stepUpToken(),
-                        deviceOfSession()));
+                        device.ofSession()));
     }
 
     @GetMapping("/{paymentId}/recall")
@@ -112,8 +102,8 @@ class ActivityController {
     ResponseEntity<JsonNode> activity(@PathVariable String accountId, @RequestParam(required = false) String cursor,
                                       @RequestParam(required = false) Integer limit) {
         id("accountId", accountId);
-        if (limit != null && (limit < 1 || limit > 100) || cursor != null && cursor.length() > 512) {
-            throw ProblemException.validation("limit", "limit is 1 to 100; cursor is at most 512 characters");
+        if (limit != null && (limit < 1 || limit > 100) || cursor != null && cursor.length() > 600) {
+            throw ProblemException.validation("limit", "limit is 1 to 100; cursor is at most 600 characters");
         }
         Caller c = Caller.current();
         JsonNode page = payments.activity(c.tenantId(), c.requireCustomer(), accountId, cursor, limit);
@@ -122,6 +112,9 @@ class ActivityController {
         }
         for (JsonNode inProgress : page.path("inProgress")) {
             addWords(inProgress);
+        }
+        for (JsonNode notSent : page.path("notSent")) {
+            addWords(notSent.path("payment"));
         }
         return noStore(page);
     }
@@ -144,7 +137,7 @@ class ActivityController {
     ResponseEntity<JsonNode> receipt(@PathVariable String paymentId) {
         paymentId(paymentId);
         Caller c = Caller.current();
-        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, deviceOfSession());
+        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, device.ofSession());
         addWords(receipt.path("payment"));
         return noStore(receipt);
     }
@@ -155,7 +148,7 @@ class ActivityController {
     ResponseEntity<String> receiptText(@PathVariable String paymentId) {
         paymentId(paymentId);
         Caller c = Caller.current();
-        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, deviceOfSession());
+        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, device.ofSession());
         JsonNode p = receipt.path("payment");
         StringBuilder t = new StringBuilder("Payment receipt\n");
         line(t, "Reference", p.path("reference").asString(null));

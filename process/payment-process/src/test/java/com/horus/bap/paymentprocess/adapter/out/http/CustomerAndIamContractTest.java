@@ -2,7 +2,6 @@ package com.horus.bap.paymentprocess.adapter.out.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway.AccountRelationship;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway.AlertCommand;
@@ -82,8 +81,8 @@ class CustomerAndIamContractTest {
         assertThat(payee.addedAt()).isEqualTo(Instant.parse("2026-11-28T00:00:00Z"));
 
         SentAlert alert = customer.sendAlert("bank-a", "contract-alert-1", new AlertCommand(
-                "C-1001", "PUSH", "COMPLETED", "PAYMENT_COMPLETED", "Paid S$200.00 to Rohan",
-                Money.ofMinor("SGD", 20000), "ROHAN **", "pmt_01JD00000000000000000000P1"));
+                "C-1001", "PUSH", "COMPLETED", "PAYMENT_COMPLETED", "Your payment has been sent.",
+                "pmt_01JD00000000000000000000P1"));
         assertThat(alert.alertId()).startsWith("alt_");
         assertThat(alert.status()).isEqualTo("SENT");
     }

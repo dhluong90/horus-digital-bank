@@ -1,6 +1,5 @@
 package com.horus.bap.paymentprocess.application.service;
 
-import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.NotifySteps;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway.AlertCommand;
@@ -23,9 +22,9 @@ public class NotifyService implements NotifySteps {
 
     @Override
     public String sendAlert(String tenantId, String key, String partyId, String channel, String event,
-                            String template, String message, Money amount, String payeeNameMasked, String reference) {
+                            String template, String message, String reference) {
         var sent = customers.sendAlert(tenantId, key, new AlertCommand(
-                partyId, channel, event, template, message, amount, payeeNameMasked, reference));
+                partyId, channel, event, template, message, reference));
         return sent.alertId();
     }
 

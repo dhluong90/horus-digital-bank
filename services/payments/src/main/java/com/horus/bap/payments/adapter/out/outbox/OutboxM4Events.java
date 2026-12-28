@@ -37,7 +37,8 @@ public class OutboxM4Events implements M4Events {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("alertId", a.alertId());
         d.put("partyId", a.partyId());
-        d.put("kind", a.kind().name());
+        d.put("kind", a.kind().contractKind());
+        put(d, "topic", a.kind().topic());
         put(d, "paymentId", a.paymentId());
         put(d, "accountId", a.accountId());
         if (a.amount() != null) {

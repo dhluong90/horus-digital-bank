@@ -60,6 +60,34 @@ public interface PaymentsGateway {
     Optional<ProxyRegisteredName> proxyRegisteredName(String tenantId, String lookupId);
 
     /**
+     * The full name of the holder of an account at this bank, read by the service token for this customer (#744): from the customer's own
+     * name check while it counts, and for a payee the bank knows ({@code knownAs}, else null) from the bank's core when there is
+     * none. Personal data: never logged, never returned to a channel.
+     */
+    OwnBankName ownBankName(String tenantId, String customerId, String accountId, KnownAs knownAs);
+
+    /** Why the bank knows the payee without a name check: the customer saved it, or a plan of the customer pays it. */
+    enum KnownAs { SAVED_PAYEE, PLAN }
+
+    /** The name, or the code payments refused with; never both. */
+    record OwnBankName(String name, String refusal) {
+        @Override
+        public String toString() {
+            return "OwnBankName[refusal=" + refusal + "]";
+        }
+    }
+
+    /** How long the name check behind a lookup counts, read by the service token. Empty when the lookup is unknown. */
+    Optional<NameCheck> nameCheck(String tenantId, String lookupId);
+
+    /**
+     * @param renewable true when payments checks the payee of this released payment again before it sends, so {@code expiresAt} does not end
+     *                  the payment; false when it cannot and would refuse; null when {@code expiresAt} applies (#701)
+     */
+    record NameCheck(java.time.Instant expiresAt, Boolean renewable) {
+    }
+
+    /**
      * What payments says about a lookup for screening: whose it is, its tenant, state and life, and the registered name. Screening
      * checks the binding before it uses the name. The text never prints the name.
      */

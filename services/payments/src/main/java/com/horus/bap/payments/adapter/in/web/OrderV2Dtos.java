@@ -2,6 +2,8 @@ package com.horus.bap.payments.adapter.in.web;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.View;
+import com.horus.bap.payments.application.service.OrderV2Service;
+import com.horus.bap.payments.domain.model.HolderNameMask;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import com.horus.bap.payments.domain.model.v2.SubmissionV2;
 import java.time.Instant;
@@ -55,6 +57,10 @@ final class OrderV2Dtos {
     record AuthorisationV2(String authorisationRef, String authMethod, Instant signedAt) {
     }
 
+    /** Optional body of {@code :request-authorisation}: the reservation to keep until the order ends (#716). */
+    record RequestAuthorisationV2(String limitReservationId) {
+    }
+
     record AuthoriseV2(String limitReservationId, String holdReference) {
     }
 
@@ -77,12 +83,20 @@ final class OrderV2Dtos {
                       String endToEndId, LocalDate requestedExecutionDate, ScheduleDto schedule, MoneyV2 projectedDailyTotal,
                       String limitReservationId, String holdReference, boolean hubPending, SubmissionDto submission, String reasonCode, String reasonMessage,
                       String isoReasonCode, AuthorisationV2 authorisation, Instant createdAt, Instant updatedAt, Instant authorisedAt,
-                      Instant settledAt, Instant holdEndsAt) {
+                      Instant settledAt, Instant holdEndsAt, Instant validUntil) {
         /** The same order with the end of its hold for a check (#674); only a service caller reading a held order gets it. */
         OrderV2Dto withHoldEndsAt(Instant endsAt) {
             return new OrderV2Dto(paymentId, status, paymentType, partyId, debtorAccount, amount, creditor, creditorDisplayName, remittance,
                     uetr, endToEndId, requestedExecutionDate, schedule, projectedDailyTotal, limitReservationId, holdReference, hubPending,
-                    submission, reasonCode, reasonMessage, isoReasonCode, authorisation, createdAt, updatedAt, authorisedAt, settledAt, endsAt);
+                    submission, reasonCode, reasonMessage, isoReasonCode, authorisation, createdAt, updatedAt, authorisedAt, settledAt, endsAt, validUntil);
+        }
+
+        /** The same order with the time its rate ends (#716); only a service caller gets it. */
+        OrderV2Dto withValidUntil(Instant until) {
+            return new OrderV2Dto(paymentId, status, paymentType, partyId, debtorAccount, amount, creditor, creditorDisplayName, remittance,
+                    uetr, endToEndId, requestedExecutionDate, schedule, projectedDailyTotal, limitReservationId, holdReference, hubPending,
+                    submission, reasonCode, reasonMessage, isoReasonCode, authorisation, createdAt, updatedAt, authorisedAt, settledAt, holdEndsAt,
+                    until);
         }
 
         static OrderV2Dto of(View v) {
@@ -97,7 +111,7 @@ final class OrderV2Dtos {
                             : new ScheduleDto(v.schedule().standingInstructionId(), v.schedule().occurrence()),
                     MoneyV2.of(v.projectedDailyTotal()), o.limitReservationId(), o.holdReference(),
                     o.hubPending(), SubmissionDto.of(o.submission()), o.reasonCode(), o.reasonMessage(), o.isoReasonCode(), auth,
-                    o.createdAt(), o.updatedAt(), o.authorisedAt(), o.settledAt(), null);
+                    o.createdAt(), o.updatedAt(), o.authorisedAt(), o.settledAt(), null, null);
         }
     }
 
@@ -106,6 +120,10 @@ final class OrderV2Dtos {
         Map<String, Object> shown = new java.util.LinkedHashMap<>(creditor);
         shown.keySet().removeIf(k -> k.startsWith("settlement") || k.equals("billReferenceEnc") || k.equals("billReferenceKey")
                 || k.equals("billerKind") || k.equals("creditorRef"));
+        // The full name of a holder at this bank stays with the bank; the customer confirmed the masked one (#744).
+        if (shown.remove(OrderV2Service.NAME_FROM_BANK) != null && shown.get("name") instanceof String name) {
+            shown.put("name", HolderNameMask.mask(name));
+        }
         if (shown.get("billReference") instanceof String ref) {
             shown.put("billReference", ref.length() <= 4 ? "****" : "*".repeat(ref.length() - 4) + ref.substring(ref.length() - 4));
         }

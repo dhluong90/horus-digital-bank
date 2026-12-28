@@ -30,6 +30,7 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
             "QR_PAYLOAD_INVALID", "QR_PROXY_TYPE_UNSUPPORTED", "PROXY_LOOKUP_MISMATCH", "NAME_CHECK_REQUIRED", "PROXY_LOOKUP_EXPIRED",
             "PROXY_LOOKUP_NOT_FOUND", "PAYMENT_TYPE_SUSPENDED", "DIGITAL_PAYMENTS_FROZEN", "PAYMENT_BLOCKED",
             "SCHEDULE_NOT_ALLOWED", "EXECUTION_DATE_IN_PAST", "EXECUTION_DATE_TOO_FAR", "STANDING_INSTRUCTION_STOPPED",
+            "OCCURRENCE_REPORTED_MISSED", "OCCURRENCE_MISMATCH", "APPROVAL_MISSING",
             "BILLER_REFERENCE_INVALID", "PROXY_KIND_NOT_ALLOWED");
     static final String REFUSED = "REFUSED";
 
@@ -45,12 +46,14 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     record OrderReply(String paymentId, String status, Boolean hubPending, SubmissionReply submission, String reasonCode,
-                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil, Instant holdEndsAt) {
+                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil, Instant holdEndsAt,
+                      MoneyDto amount) {
         Order toOrder() {
             return new Order(paymentId, status, Boolean.TRUE.equals(hubPending), submission == null ? null : submission.state(),
                     submission == null ? null : submission.submittedAt(), reasonCode, reasonMessage, isoReasonCode,
                     projectedDailyTotal == null ? null : projectedDailyTotal.toMoney(),
-                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil(), holdEndsAt);
+                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil(), holdEndsAt,
+                    amount == null ? null : amount.toMoney());
         }
     }
 
@@ -58,6 +61,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     record CounterReply(MoneyDto reservedTotal, LimitsReply limits) {
+    }
+
+    record SendCheckReply(Boolean fitsLimits, String reasonCode, MoneyDto countedToday, Instant validUntil) {
     }
 
     record LimitsReply(MoneyDto bankDaily, MoneyDto bankPerPayment, MoneyDto customerDaily) {
@@ -206,6 +212,11 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
+    public Outcome rejectIfOpen(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+        return refusable(() -> reject(tenantId, key, paymentId, reasonCode, reasonMessage));
+    }
+
+    @Override
     public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision) {
         return post(BASE + "/" + paymentId + ":hold-for-review", tenantId, key,
                 waitsForDecision ? Map.of("reviewCaseId", reviewCaseId, "waitsForDecision", true) : Map.of("reviewCaseId", reviewCaseId));
@@ -228,8 +239,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
-    public Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
-        return refusable(() -> post(BASE + "/" + paymentId + ":request-authorisation", tenantId, key, null));
+    public Outcome requestAuthorisation(String tenantId, String key, String paymentId, String limitReservationId) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":request-authorisation", tenantId, key,
+                limitReservationId == null ? null : Map.of("limitReservationId", limitReservationId)));
     }
 
     @Override
@@ -305,6 +317,28 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
             log.warn("the limits behind a refusal could not be read from payments: {}", e.getClass().getSimpleName());
             return Optional.empty();
         }
+    }
+
+    @Override
+    public Optional<SendCheck> checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel) {
+        SendCheckReply r;
+        try {
+            r = HttpSupport.call("payments", () -> client.get().uri(b -> {
+                b.path(BASE + "/{id}/send-check").queryParam("limitReservationId", "{reservation}");
+                return channel == null || channel.isBlank() ? b.build(paymentId, limitReservationId)
+                        : b.queryParam("channel", "{channel}").build(paymentId, limitReservationId, channel);
+            }).headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(SendCheckReply.class));
+        } catch (RestClientResponseException e) {
+            Problem p = problem(e);
+            if (e.getStatusCode().value() == 409 && p != null && "PAYMENT_STATE_CONFLICT".equals(p.code())) {
+                return Optional.empty();
+            }
+            throw e;
+        }
+        if (r == null || r.fitsLimits() == null || r.countedToday() == null) {
+            throw new DownstreamUnavailableException("payments did not say whether the payment still fits its limits", null);
+        }
+        return Optional.of(new SendCheck(r.fitsLimits(), r.reasonCode(), r.countedToday().toMoney(), r.validUntil()));
     }
 
     private static Money money(MoneyDto m) {

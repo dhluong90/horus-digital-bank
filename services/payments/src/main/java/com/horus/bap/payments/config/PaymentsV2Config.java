@@ -222,8 +222,10 @@ class PaymentsV2Config {
     }
 
     @Bean
-    OwnBankNameUseCase ownBankNameUseCase(CoreAccounts core, ProxyLookupUseCase lookups, OwnBankNameProperties props) {
-        return new OwnBankNameService(core, lookups, new OwnBankNamePolicy(props.payableStatuses(), props.blockingRestrictions()));
+    OwnBankNameUseCase ownBankNameUseCase(CoreAccounts core, ProxyLookupUseCase lookups, OwnBankNameProperties props, JdbcClient jdbc,
+                                          ProxyLookupProperties nameChecks, Clock clock) {
+        return new OwnBankNameService(core, lookups, new OwnBankNamePolicy(props.payableStatuses(), props.blockingRestrictions()),
+                new com.horus.bap.payments.adapter.out.persistence.JdbcOwnBankNameChecks(jdbc), nameChecks.validity(), clock);
     }
 
     @Bean
@@ -238,6 +240,28 @@ class PaymentsV2Config {
         return new AccountFactsService(core);
     }
 
+    private static void sleep(java.time.Duration time) {
+        try {
+            Thread.sleep(time);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Bean
+    com.horus.bap.payments.application.service.NameCheckRenewal nameCheckRenewal(OrderV2Store orders,
+            com.horus.bap.payments.application.port.out.ProxyLookupStore lookups, ProxyLookupUseCase budget,
+            org.springframework.jdbc.core.simple.JdbcClient jdbc, PaymentHub hub, OrderV2Policy policy, ProxyLookupProperties props,
+            PaymentsV2Properties v2, Clock clock, io.micrometer.core.instrument.MeterRegistry meters) {
+        props.renewal().requireAnswerInTime(v2.hub().connectTimeout(), v2.hub().readTimeout());
+        return new com.horus.bap.payments.application.service.NameCheckRenewal(orders, lookups, budget,
+                new com.horus.bap.payments.adapter.out.persistence.JdbcNameCheckRenewalStore(jdbc), hub, policy,
+                new com.horus.bap.payments.application.service.NameCheckRenewal.Tries(props.renewal().window(), props.renewal().pause()),
+                clock, PaymentsV2Config::sleep,
+                refusal -> meters.counter("name_check.renewals", "outcome", refusal == null ? "RENEWED" : "REFUSED", "reason",
+                        refusal == null ? "NONE" : refusal.name()).increment());
+    }
+
     @Bean
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                                   Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props, CustomerStepUp stepUp,
@@ -250,13 +274,17 @@ class PaymentsV2Config {
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderRepairHooks> repairHooks,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderHoldHooks> holdHooks,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.HeldPaymentTimes> holdTimes,
-                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.OverseasOrders> overseas) {
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.OverseasOrders> overseas,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.PlanAlerts> planAlerts,
+                                  com.horus.bap.payments.application.service.NameCheckRenewal nameCheckRenewal) {
         OrderV2Service service = new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
                 v2.stepUp().orderSignAction(), lookups, payees, gate, billers, references, scheduling);
         returnHooks.ifAvailable(service::useReturnHooks);
+        service.usePlanAlerts(planAlerts::getIfAvailable);
         service.useRepairHooks(repairHooks::getIfAvailable);
         service.useHoldHooks(holdHooks::getIfAvailable, holdTimes::getIfAvailable);
         overseas.ifAvailable(service::useOverseas);
+        service.useNameCheckRenewal(nameCheckRenewal);
         return service;
     }
 

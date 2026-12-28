@@ -5,12 +5,17 @@ import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 /** REST client for {@code services/customer}, sending the service token and instance {@code X-Tenant-Id}. */
 public class RestCustomerGateway implements CustomerGateway {
+
+    /** {@code PartyStatus} and {@code KycState} of the customer contract, the values {@code pay-eligibility} is written for. */
+    private static final Set<String> PARTY_STATUSES = Set.of("ACTIVE", "SUSPENDED", "CLOSED", "DECEASED");
+    private static final Set<String> KYC_STATES = Set.of("CURRENT", "OVERDUE_GRACE", "OVERDUE", "EXPIRED");
 
     private final RestClient http;
     private final ServiceTokenProvider tokens;
@@ -28,9 +33,7 @@ public class RestCustomerGateway implements CustomerGateway {
                     .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
                     .retrieve()
                     .body(PartyFactsDto.class);
-            if (dto == null) {
-                return Optional.empty();
-            }
+            requireReadable(dto);
             return Optional.of(new PartyFacts(
                     dto.partyId(), dto.fullName(), dto.status(), dto.kycState(),
                     dto.segment(), dto.restricted(), dto.channel()));
@@ -38,6 +41,14 @@ public class RestCustomerGateway implements CustomerGateway {
             return Optional.empty();
         } catch (RestClientException e) {
             throw new DownstreamUnavailableException("customer party facts unavailable: " + e.getMessage(), e);
+        }
+    }
+
+    /** The rules let everything through that they do not name, so a record with a gap or a value they do not know is no answer. */
+    private static void requireReadable(PartyFactsDto dto) {
+        if (dto == null || dto.restricted() == null || dto.status() == null || !PARTY_STATUSES.contains(dto.status())
+                || dto.kycState() == null || !KYC_STATES.contains(dto.kycState())) {
+            throw new DownstreamUnavailableException("customer answered a record without a known status, kycState or restricted", null);
         }
     }
 
@@ -53,7 +64,8 @@ public class RestCustomerGateway implements CustomerGateway {
                 return Optional.empty();
             }
             // A record without the flag is read as new: only an explicit false lowers the step-up.
-            return Optional.of(new PayeeFacts(dto.payeeId(), dto.partyId(), !Boolean.FALSE.equals(dto.newPayee())));
+            return Optional.of(new PayeeFacts(dto.payeeId(), dto.partyId(), !Boolean.FALSE.equals(dto.newPayee()),
+                    dto.accountId(), dto.bankCode()));
         } catch (HttpClientErrorException.NotFound e) {
             return Optional.empty();
         } catch (RestClientException e) {
@@ -94,8 +106,6 @@ public class RestCustomerGateway implements CustomerGateway {
                             command.event(),
                             command.template(),
                             command.message(),
-                            MoneyDto.of(command.amount()),
-                            command.payeeNameMasked(),
                             command.reference()))
                     .retrieve()
                     .body(AlertDto.class);
@@ -115,11 +125,11 @@ public class RestCustomerGateway implements CustomerGateway {
     }
 
     private record PartyFactsDto(String partyId, String fullName, String status, String kycState,
-                                String segment, boolean restricted, String channel) {
+                                String segment, Boolean restricted, String channel) {
     }
 
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
-    private record PayeeFactsDto(String payeeId, String partyId, Boolean newPayee) {
+    private record PayeeFactsDto(String payeeId, String partyId, Boolean newPayee, String accountId, String bankCode) {
     }
 
     private record AccountRelationshipDto(String partyId, String accountId, boolean linked,
@@ -127,7 +137,7 @@ public class RestCustomerGateway implements CustomerGateway {
     }
 
     private record AlertBody(String partyId, String channel, String event, String template, String message,
-                             MoneyDto amount, String payeeNameMasked, String reference) {
+                             String reference) {
     }
 
     private record AlertDto(String alertId, String status) {

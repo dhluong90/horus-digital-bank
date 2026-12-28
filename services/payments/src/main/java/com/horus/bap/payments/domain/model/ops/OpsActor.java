@@ -16,12 +16,20 @@ public record OpsActor(String id, String name, Set<OpsRole> roles) {
         roles = Set.copyOf(roles);
     }
 
+    /** The id the audit trail shows for work the service starts itself, such as the daily match (#734). */
+    public static final String SYSTEM_DAILY_MATCH = "system:daily-match";
+
+    /** The system as the starter of a run: no roles, and the audit trail names it as SYSTEM. */
+    public static OpsActor dailyMatch() {
+        return new OpsActor(SYSTEM_DAILY_MATCH, "System (daily match)", Set.of());
+    }
+
     public boolean has(OpsRole role) {
         return roles.contains(role);
     }
 
     /** The highest role the person holds, for the audit trail; NONE for a signed-in operator without one. */
     public String roleName() {
-        return has(OpsRole.CHECKER) ? "CHECKER" : has(OpsRole.MAKER) ? "MAKER" : has(OpsRole.VIEWER) ? "VIEWER" : "NONE";
+        return SYSTEM_DAILY_MATCH.equals(id) ? "SYSTEM" : has(OpsRole.CHECKER) ? "CHECKER" : has(OpsRole.MAKER) ? "MAKER" : has(OpsRole.VIEWER) ? "VIEWER" : "NONE";
     }
 }

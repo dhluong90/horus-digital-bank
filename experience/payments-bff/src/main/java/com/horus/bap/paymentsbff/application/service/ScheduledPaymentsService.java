@@ -29,8 +29,8 @@ public class ScheduledPaymentsService implements ScheduledPaymentsUseCase {
     }
 
     @Override
-    public StandingInstruction skip(String tenantId, String customerId, String idempotencyKey, String instructionId) {
-        return payments.skip(tenantId, customerId, idempotencyKey, instructionId);
+    public StandingInstruction skip(String tenantId, String customerId, String idempotencyKey, String instructionId, Integer occurrence) {
+        return payments.skip(tenantId, customerId, idempotencyKey, instructionId, occurrence);
     }
 
     @Override

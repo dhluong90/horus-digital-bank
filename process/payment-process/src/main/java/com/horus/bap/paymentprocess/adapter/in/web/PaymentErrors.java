@@ -4,6 +4,7 @@ import com.horus.bap.commons.web.ProblemAdvice;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
+import com.horus.bap.paymentprocess.application.port.out.NameCheckUnavailableException;
 import com.horus.bap.paymentprocess.application.service.CaseNotFound;
 import com.horus.bap.paymentprocess.application.service.DuplicateRefusal;
 import com.horus.bap.paymentprocess.application.service.PaymentFailure;
@@ -46,6 +47,12 @@ class PaymentErrors {
     @ExceptionHandler(CaseNotFound.class)
     ResponseEntity<ProblemBody> notFound(CaseNotFound e, HttpServletRequest r) {
         return problems.problem(ProblemException.notFound("PAYMENT_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(NameCheckUnavailableException.class)
+    ResponseEntity<ProblemBody> nameCheckUnavailable(NameCheckUnavailableException e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unavailable("NAME_CHECK_UNAVAILABLE",
+                "The payee's name could not be checked. Nothing was started; retry shortly."), r);
     }
 
     @ExceptionHandler(DownstreamUnavailableException.class)

@@ -1,16 +1,19 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useState } from 'react';
 import type { ActEntry, ActPayment } from '../../api/activityApi';
 import { useAccountActivity } from '../../api/activityApi';
 import type { Account, HeldPayment } from '../../api/types';
+import type { ToConfirm } from '../../api/toConfirm';
 import { AppBar } from '../../components/Chrome';
 import { Icon, type IconName } from '../../components/Icon';
 import { formatMoney } from '../../money';
 import { t } from '../../i18n';
 import { routeOfType } from '../overseas/logic';
+import { WaitingRows, WaitingStale } from '../confirm/Waiting';
 import { HeldRow } from '../hold/Held';
 import { AccountSheet } from './AccountSheet';
 import { entryWithOwnName, withOwnAccountName } from './ownTransfer';
-import { entryInstant, groupByDay, methodLabel, rowClock, signed } from './format';
+import { isNotSent, entryInstant, groupByDay, linesOf, methodLabel, rowClock, signed } from './format';
 
 export type Opened = { kind: 'payment'; paymentId: string } | { kind: 'entry'; accountId: string; reference: string };
 
@@ -18,15 +21,27 @@ interface Props {
   accounts: Account[];
   held: HeldPayment[];
   heldLoading: boolean;
+  toConfirm: ToConfirm[];
+  /** The list of payments that wait could not be read again. */
+  waitingStale: boolean;
   onOpen: (target: Opened) => void;
 }
 
 /** Screens 25 to 29, 31 to 33: one account's activity, 20 entries a page, picked with the selector. */
-export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
+export function ActivityList({ accounts, held, heldLoading, toConfirm, waitingStale, onOpen }: Props) {
   const main = accounts[0];
-  const [accountId, setAccountId] = useState<string | undefined>(main?.accountId);
+  const [accountId, setAccountId] = useState<string | undefined>(
+    // Where the soonest payment to confirm is, if any: the banner on Home leads here.
+    () => accounts.find((a) => a.accountId === toConfirm.find((p) => !p.timedOut)?.fromAccountId)?.accountId ?? main?.accountId,
+  );
   const [picking, setPicking] = useState(false);
   const selected = accounts.find((a) => a.accountId === (accountId ?? main?.accountId)) ?? main;
+  /** Under its own account; one from an account that is not listed shows under the main one, so none is lost. */
+  const accountOf = (p: ToConfirm) => (accounts.some((a) => a.accountId === p.fromAccountId) ? p.fromAccountId : main?.accountId);
+  const elsewhere = accounts.flatMap((a) => {
+    const n = a.accountId === selected?.accountId ? 0 : toConfirm.filter((p) => !p.timedOut && accountOf(p) === a.accountId).length;
+    return n > 0 ? [{ account: a, n }] : [];
+  });
   return (
     <>
       <AppBar root title={t('activity.heading')} />
@@ -48,7 +63,12 @@ export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
             </p>
           )
         ) : null}
-        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} onOpen={onOpen} /> : null}
+        {elsewhere.map(({ account, n }) => (
+          <button key={account.accountId} type="button" className="link" onClick={() => setAccountId(account.accountId)}>
+            {t(n === 1 ? 'waiting.other.one' : 'waiting.other', { n: String(n), name: account.name })}
+          </button>
+        ))}
+        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} waitingStale={waitingStale} toConfirm={toConfirm.filter((p) => accountOf(p) === selected.accountId)} onOpen={onOpen} /> : null}
       </div>
       {picking && selected ? (
         <AccountSheet
@@ -65,7 +85,10 @@ export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
   );
 }
 
-function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: string; accounts: Account[]; held: HeldPayment[]; heldLoading: boolean; onOpen: Props['onOpen'] }) {
+/** One line at most: when nothing could be refreshed, the general one says it all. */
+const Notes = ({ of, waitingStale }: { of: { isError: boolean; data: unknown }; waitingStale: boolean }) => (of.isError ? <StaleNote of={[of]} /> : <WaitingStale stale={waitingStale} />);
+
+function Body({ accountId, accounts, held, heldLoading, toConfirm, waitingStale, onOpen }: { accountId: string; accounts: Account[]; held: HeldPayment[]; heldLoading: boolean; toConfirm: ToConfirm[]; waitingStale: boolean; onOpen: Props['onOpen'] }) {
   const q = useAccountActivity(accountId);
   if (q.isPending) {
     return (
@@ -76,7 +99,7 @@ function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: s
       </div>
     );
   }
-  if (q.isError) {
+  if (q.data === undefined) {
     return (
       <div className="emptyst" role="alert">
         <h2>{t('activity.error.title')}</h2>
@@ -90,9 +113,16 @@ function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: s
   const pages = q.data.pages;
   const entries = pages.flatMap((p) => p.entries).map((e) => entryWithOwnName(e, accountId, accounts));
   const inProgress = (pages[0]?.inProgress ?? []).map((p) => withOwnAccountName(p, accountId, accounts));
-  const groups = groupByDay(entries);
-  const nothing = entries.length === 0 && inProgress.length === 0 && held.length === 0;
+  // Told once: a payment shown by its entry, on its way or waiting for the customer is not listed again as not sent.
+  const told = new Set([...entries.flatMap((e) => (e.payment ? [e.payment.paymentId] : [])), ...[...inProgress, ...held, ...toConfirm].map((p) => p.paymentId)]);
+  const notSent = pages
+    .flatMap((p) => p.notSent)
+    .filter((n) => !told.has(n.payment.paymentId) && told.add(n.payment.paymentId))
+    .map((n) => ({ ...n, payment: withOwnAccountName(n.payment, accountId, accounts) }));
+  const groups = groupByDay(linesOf(entries, notSent));
+  const nothing = groups.length === 0 && !q.hasNextPage && inProgress.length === 0 && held.length === 0 && toConfirm.length === 0;
   if (nothing) {
+    if (q.isError || waitingStale) return <Notes of={q} waitingStale={waitingStale} />;
     return heldLoading ? null : (
       <div className="emptyst">
         <h2>{t('activity.empty.title')}</h2>
@@ -102,6 +132,8 @@ function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: s
   }
   return (
     <>
+      <Notes of={q} waitingStale={waitingStale} />
+      <WaitingRows payments={toConfirm} onOpen={(paymentId) => onOpen({ kind: 'payment', paymentId })} />
       {inProgress.length > 0 || held.length > 0 ? (
         <section aria-labelledby="act-progress">
           <h2 id="act-progress" className="sec-h">
@@ -121,9 +153,13 @@ function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: s
         <section key={g.label} aria-label={g.label}>
           <h2 className="sec-h">{g.label}</h2>
           <ul className="rows">
-            {g.entries.map((e) => (
-              <EntryRow key={e.entryId} entry={e} accountId={accountId} onOpen={onOpen} />
-            ))}
+            {g.lines.map((l) =>
+              'entry' in l ? (
+                <EntryRow key={l.entry.entryId} entry={l.entry} accountId={accountId} onOpen={onOpen} />
+              ) : (
+                <ProgressRow key={l.notSent.paymentId} payment={l.notSent} at={l.at} onOpen={() => onOpen({ kind: 'payment', paymentId: l.notSent.paymentId })} />
+              ),
+            )}
           </ul>
         </section>
       ))}
@@ -145,19 +181,20 @@ function RowLine({ what, time }: { what: string; time: string }) {
   );
 }
 
-/** A payment still on its way: the server's words for where it stands, plain text under the name. */
-function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => void }) {
-  const out = payment.amount ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : undefined;
+/** A payment still on its way, or one that was not sent: the server's words for where it stands, plain text under the name. */
+function ProgressRow({ payment, at = payment.createdAt, onOpen }: { payment: ActPayment; at?: string | undefined; onOpen: () => void }) {
+  const over = isNotSent(payment.status);
+  const out = payment.amount && !over ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : payment.amount;
   const abroad = routeOfType(payment.paymentType) !== null;
   return (
     <li className="row act-li">
       <button type="button" className="rowbtn" onClick={onOpen}>
-        <span className="ic-arch tone-wait">
-          <Icon name={abroad ? 'plane' : 'clock'} />
+        <span className={over ? 'ic-arch' : 'ic-arch tone-wait'}>
+          <Icon name={over ? 'info' : abroad ? 'plane' : 'clock'} />
         </span>
         <span className="m">
           <span className="t">{payment.payeeName ?? methodLabel(payment)}</span>
-          <RowLine what={payment.progress.headline || methodLabel(payment)} time={rowClock(payment.createdAt)} />
+          <RowLine what={payment.progress.headline || methodLabel(payment)} time={rowClock(at)} />
         </span>
         <span className="v">{out ? formatMoney(out) : ''}</span>
       </button>

@@ -93,11 +93,12 @@ class AlertNotifierTest {
     };
 
     Map<String, Route> routes = Map.of(
-            "RECALL_REQUESTED", new Route(true, "PUSH_AND_EMAIL", "PAYMENT_RECALL_REQUESTED"),
-            "REPAIR_RESOLVED", new Route(true, "PUSH", "PAYMENT_REPAIR_RESOLVED"),
-            "MANDATE_DEBIT", new Route(true, "PUSH", "MANDATE_DEBIT"),
-            "MANDATE_ENDED", new Route(true, "PUSH_AND_EMAIL", null),
-            "CREDIT_RECEIVED", new Route(false, "PUSH", null));
+            "RECALL_REQUESTED", new Route(true, "PUSH_AND_EMAIL", "PAYMENT_RECALL_REQUESTED", "Open the app."),
+            "REPAIR_RESOLVED", new Route(true, "PUSH", "PAYMENT_REPAIR_RESOLVED", "Open the app."),
+            "MANDATE_DEBIT", new Route(true, "PUSH", "MANDATE_DEBIT", "Open the app."),
+            "MANDATE_ENDED", new Route(true, "PUSH_AND_EMAIL", null, "Open the app."),
+            "PLAN_PAYMENT_FAILED", new Route(false, "PUSH", null, "Open the app."),
+            "CREDIT_RECEIVED", new Route(false, "PUSH", null, "Open the app."));
 
     AlertNotifier notifier() {
         return new AlertNotifier(customers, notices, JsonMapper.builder().build(), routes, deadLetters,
@@ -109,6 +110,19 @@ class AlertNotifierTest {
                 + "\"data\":{\"alertId\":\"al_" + id + "\",\"partyId\":\"C-1001\",\"kind\":\"" + kind + "\",\"title\":\"" + title + "\","
                 + "\"body\":\"" + body + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":12000},"
                 + "\"counterpartyNameMasked\":\"SP S*****\",\"createdAt\":\"2026-12-01T01:00:00Z\"}}";
+    }
+
+    @Test
+    void aTopicIsUsedInsteadOfTheKind() {
+        routes = Map.of("PAYMENT_RETURNED", new Route(false, "PUSH", null, "Open the app."), "LIMIT_RAISED", new Route(true, "PUSH_AND_EMAIL", null, "Open the app."),
+                "PLAN_PAYMENT_FAILED", new Route(false, "PUSH", null, "Open the app."));
+        String returned = event("e1", "bank-a", "PAYMENT_RETURNED", "Your higher limit has started", "Your PayNow limit went up");
+        String raised = returned.replace("\"title\"", "\"topic\":\"LIMIT_RAISED\",\"title\"");
+
+        assertThat(notifier().handleMessage(raised)).isEqualTo(Result.SENT);
+        assertThat(sent).singleElement().satisfies(s -> assertThat(s.command().template()).isEqualTo("LIMIT_RAISED"));
+        assertThat(notifier().handleMessage(returned.replace("e1", "e2"))).isEqualTo(Result.NOT_ROUTED);
+        assertThat(notifier().handleMessage(raised.replace("e1", "e3").replace("LIMIT_RAISED", "PLAN_PAYMENT_FAILED"))).isEqualTo(Result.NOT_ROUTED);
     }
 
     @ParameterizedTest
@@ -129,9 +143,7 @@ class AlertNotifierTest {
         assertThat(s.command().channel()).isEqualTo(channel);
         assertThat(s.command().template()).isEqualTo(template);
         assertThat(s.command().event()).isEqualTo(kind);
-        assertThat(s.command().message()).isEqualTo("Heads up: S$120.00 to SP S*****");
-        assertThat(s.command().amount()).isEqualTo(Money.ofMinor("SGD", 12_000));
-        assertThat(s.command().payeeNameMasked()).isEqualTo("SP S*****");
+        assertThat(s.command().message()).isEqualTo("Open the app.");
         assertThat(s.command().reference()).isEqualTo("al_e1");
     }
 
@@ -185,15 +197,6 @@ class AlertNotifierTest {
         assertThat(slept).isEmpty();
     }
 
-    @Test
-    void aBadCurrencyIsParkedNotDropped() {
-        String e = event("e9", "bank-a", "MANDATE_DEBIT", "t", "b").replace("\"SGD\"", "\"XXQ\"");
-
-        assertThat(notifier().handleMessage(e)).isEqualTo(Result.PARKED);
-        assertThat(parked).containsExactly("bank-a/e9/BAD_CURRENCY");
-        assertThat(sent).isEmpty();
-    }
-
     @ParameterizedTest
     @CsvSource({"bank a", "bank/a", "bank-a'; DROP TABLE x;--"})
     void aTenantOffThePatternIsParkedUnderUnknown(String tenant) {
@@ -235,13 +238,11 @@ class AlertNotifierTest {
     }
 
     @Test
-    void anAlertWithoutAmountIsSentWithoutOne() {
-        String e = "{\"id\":\"e7\",\"type\":\"payments.alert.raised.v1\",\"tenantid\":\"bank-a\",\"data\":{\"alertId\":\"al_7\","
-                + "\"partyId\":\"C-1001\",\"kind\":\"MANDATE_ENDED\",\"title\":\"\",\"body\":\"Your direct debit to SP S***** was ended.\"}}";
+    void aKindThatIsSentNeedsAGeneralText() {
+        routes = Map.of("MANDATE_DEBIT", new Route(true, "PUSH", null, " "));
 
-        assertThat(notifier().handleMessage(e)).isEqualTo(Result.SENT);
-        assertThat(sent.get(0).command().amount()).isNull();
-        assertThat(sent.get(0).command().message()).isEqualTo("Your direct debit to SP S***** was ended.");
+        org.assertj.core.api.Assertions.assertThatThrownBy(this::notifier).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("MANDATE_DEBIT");
     }
 
     @Test

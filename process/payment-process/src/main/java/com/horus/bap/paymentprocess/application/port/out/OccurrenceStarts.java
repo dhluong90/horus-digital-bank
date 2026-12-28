@@ -2,6 +2,7 @@ package com.horus.bap.paymentprocess.application.port.out;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Remembers which occurrence of a standing instruction already has a case (#312), so an event delivered twice starts one payment.
@@ -26,4 +27,7 @@ public interface OccurrenceStarts {
 
     /** Claims with no payment that are older than the lease: starts that died after claiming. */
     List<Claim> stale(Duration lease, int limit);
+
+    /** How many occurrences of each tenant are taken and have no payment yet. */
+    Map<String, Integer> unstarted();
 }

@@ -6,6 +6,7 @@ hitPolicy: first
 inputs:
   - { name: paymentType, type: string, description: "Payment type code of the bank profile; own-account types are exempt, any other value takes the repeat rows" }
   - { name: duplicateFound, type: boolean, description: "Whether payments found an earlier payment of the same customer to the same payee for the same amount and type inside the window" }
+  - { name: ahead, type: string, description: "APPROVED on the day of a payment the customer approved ahead: a later payment of a plan, or a single payment made for a later date (D-122). Set by the service from its own case, never by a caller; empty or missing for a payment made for today" }
 
 outputs:
   - { name: outcome, type: string, description: "PROCEED or CONFIRM_REQUIRED" }
@@ -19,6 +20,12 @@ rules:
       reasonCode: "'OK'"
   - id: DUP-NOT-FOUND
     when: { duplicateFound: "== false" }
+    then:
+      outcome: "'PROCEED'"
+      reasonCode: "'OK'"
+  - id: DUP-APPROVED-AHEAD
+    description: The customer approved this payment ahead, for this day, and each day is sent once only, so it is not a repeat to ask about (D-122). Every other check of the day still runs.
+    when: { ahead: "== 'APPROVED'" }
     then:
       outcome: "'PROCEED'"
       reasonCode: "'OK'"

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
+import { askAgain } from '../../api/askAgain';
 import { fetchPayment } from '../../api/queries';
+import { CODE_POLL_MS, QUICK_POLLS, SLOW_POLL_MS } from '../../api/usePaymentOutcome';
 import type { Money, PaymentStatus } from '../../api/types';
 import { Dock } from '../../components/Chrome';
 import { Outcome } from '../../components/Outcome';
@@ -31,12 +33,18 @@ export function Booking(props: Props) {
   const { paymentId, amount, who } = props;
   const [confirmed, setConfirmed] = useState(false);
   const told = useRef(false);
+  const qc = useQueryClient();
+  const queryKey = ['payment', paymentId, 'booking'];
+  const quickUntil = useRef(QUICK_POLLS);
   const q = useQuery<PaymentStatus, ApiError>({
-    queryKey: ['payment', paymentId, 'booking'],
+    queryKey,
     queryFn: async () => (await fetchPayment(paymentId)).payment,
     refetchInterval: (query) => {
+      if (query.state.status === 'error') return askAgain(undefined, true)(query) || CODE_POLL_MS;
       const s = query.state.data;
-      return s && (s.status === 'REJECTED' || s.status === 'COMPLETED' || (s.status === 'PENDING' && s.scheduledFor)) ? false : 1200;
+      if (s && (s.status === 'REJECTED' || s.status === 'COMPLETED' || (s.status === 'PENDING' && s.scheduledFor))) return false;
+      if (s?.status === 'PENDING_AUTH' && !confirmed) return CODE_POLL_MS;
+      return query.state.dataUpdateCount < quickUntil.current ? 1200 : SLOW_POLL_MS;
     },
   });
   const status = q.data;
@@ -61,6 +69,8 @@ export function Booking(props: Props) {
         doing="schedule"
         onToken={async (token, key, left) => {
           await deliverToPayment(paymentId, token, key, left);
+          // Quick again: the bank takes the code within seconds.
+          quickUntil.current = (qc.getQueryState(queryKey)?.dataUpdateCount ?? 0) + QUICK_POLLS;
           setConfirmed(true);
           await q.refetch();
         }}

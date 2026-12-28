@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, customerApi, paymentsApi, toApiError } from './client';
+import { ApiError, customerApi, paymentsApi, SESSION_CLOSED, sessionEvents, toApiError } from './client';
 import type { Home, PaymentRequest, PaymentStatus } from './types';
+
+/** A payment read this short a while ago is not read again when another screen opens it. The stream tells of a change meanwhile. */
+export const FRESH_MS = 3000;
 
 export const keys = {
   home: ['home'] as const,
@@ -34,24 +37,31 @@ export function useAccounts(enabled = true) {
 }
 
 export function useSignIn() {
-  const qc = useQueryClient();
   return useMutation<void, ApiError, { username: string; password: string }>({
     mutationFn: async (body) => {
       const { error, response } = await customerApi.POST('/v1/sessions', { body });
       if (!response.ok) throw toApiError(error, response.status);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.home }),
   });
 }
 
-export function useSignOut() {
-  const qc = useQueryClient();
-  return useMutation<void, ApiError>({
-    mutationFn: async () => {
-      await customerApi.DELETE('/v1/sessions/current');
-    },
-    onSuccess: () => qc.resetQueries(),
-  });
+/** The customer wants to leave: the app drops everything at once and then asks the bank to end the session (`useSession`). */
+export const signOut = (): void => void sessionEvents.dispatchEvent(new Event(SESSION_CLOSED));
+
+const CLOSE_WITHIN_MS = 10_000;
+
+/** Asks the bank to end the session. It has ended only when the bank says so, or does not know it any more; otherwise the cookie still opens the account. */
+export async function closeSession(): Promise<{ ended: boolean; retryAfterSeconds: number }> {
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), CLOSE_WITHIN_MS);
+  try {
+    const { response } = await customerApi.DELETE('/v1/sessions/current', { signal: late.signal });
+    return { ended: response.ok || response.status === 401, retryAfterSeconds: Number(response.headers.get('Retry-After')) || 0 };
+  } catch {
+    return { ended: false, retryAfterSeconds: 0 };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface PaymentAccepted {

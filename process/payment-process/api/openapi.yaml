@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.14.0
+  version: 0.20.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -128,6 +128,12 @@ paths:
       - CURRENCY_MISMATCH
       - PAYMENT_TYPE_INACTIVE
       - CREDITOR_KIND_NOT_ALLOWED
+      - NAME_CHECK_REQUIRED
+      - CREDITOR_ACCOUNT_INVALID
+      - PROXY_LOOKUP_MISMATCH
+      - PROXY_LOOKUP_EXPIRED
+      - SCREENING_NAME_UNAVAILABLE
+      - NAME_CHECK_UNAVAILABLE
       - TOKEN_INVALID
       - TOKEN_NOT_ALLOWED
       - CALLER_MISMATCH
@@ -141,7 +147,8 @@ paths:
       description: >-
         The customer's own payments that are PENDING and held for the bank to call (#304, D-105), newest first, at most 20. For the Home
         banner and the Activity row. The customer and tenant come from the token, so another customer's payment is never listed. Each item
-        carries the two server times and nothing about why: no score, signal or reason.
+        carries the two server times and nothing about why: no score, signal or reason. `toConfirm` lists every payment of the customer at
+        the confirmation step, whatever came before (#716, D-155).
       security:
       - oidc:
         - payments:read
@@ -174,6 +181,62 @@ paths:
           $ref: '#/components/responses/Problem403'
         '503':
           $ref: '#/components/responses/Problem503'
+  /process/v1/payments/requests/{requestKey}:
+    get:
+      operationId: getPaymentRequest
+      tags:
+      - payments
+      summary: What became of a request key
+      description: >-
+        For an app that lost the answer to a start: what became of the `Idempotency-Key` it sent to `POST /process/v1/payments`.
+        `STARTED`: a payment exists under the key and the answer carries its id; it may since have been refused, so read the payment for
+        the result. `IN_PROGRESS`: the first request with the key is still running, or it stopped on the way; the state stays until the
+        same request is repeated. `NONE`: no payment has been made under this key so far; a request still on its way can change that. It is also the answer after a start that was refused before anything was stored.
+        Always 200 and never cached. The customer and the tenant come from the token only, so another customer's key, or the same key in
+        another tenant, is `NONE`. It changes nothing: it never frees or takes over a key. Called with the scope `svc:payment.read` and the customer named in the verified header, like the case read.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: requestKey
+        in: path
+        required: true
+        description: The `Idempotency-Key` of the start.
+        schema:
+          type: string
+          maxLength: 128
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: What the key holds.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRequestState'
+              examples:
+                started:
+                  value:
+                    state: STARTED
+                    paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
+                inProgress:
+                  value:
+                    state: IN_PROGRESS
+                none:
+                  value:
+                    state: NONE
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - IDENTITY_UNAVAILABLE
   /process/v1/payments/{paymentId}:
     get:
       operationId: getPaymentCase
@@ -358,6 +421,17 @@ paths:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
+      - name: X-Device-Id
+        in: header
+        required: false
+        description: >-
+          The device the customer confirms on, as their verified token names it (#716). Read only from a caller that may act for a customer;
+          a device claim in the token comes first. When the bank uses the new-device cooling-off, the device that started the payment may confirm
+          it, and any other one only when its cooling-off is over: until then the answer is `409 DEVICE_NOT_ALLOWED_YET` and the payment keeps
+          waiting. No device named counts as a new one.
+        schema:
+          type: string
+          maxLength: 128
       requestBody:
         required: true
         content:
@@ -391,6 +465,7 @@ paths:
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_NOT_PENDING
+      - DEVICE_NOT_ALLOWED_YET
       - STEP_UP_INVALID
       - STEP_UP_UNAVAILABLE
       - VALIDATION_FAILED
@@ -543,6 +618,20 @@ components:
       properties:
         paymentId:
           type: string
+    PaymentRequestState:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          enum:
+          - STARTED
+          - IN_PROGRESS
+          - NONE
+        paymentId:
+          type: string
+          description: The payment made under the key. Present only when `state` is `STARTED`.
     HeldPaymentList:
       type: object
       required:
@@ -552,6 +641,65 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/HeldPayment'
+        toConfirm:
+          type: array
+          description: >-
+            Every payment of the customer that waits for them to confirm it, the one that ends first at the top, then the ones that were not
+            confirmed in time, newest first (#716, D-155). At most 20 of each. A missing list means the same as an empty one.
+          items:
+            $ref: '#/components/schemas/PaymentToConfirm'
+    PaymentToConfirm:
+      type: object
+      description: >-
+        One of the customer's payments that waits for them to confirm it, or that was not confirmed in time (#716, D-155). Nothing says what
+        came before.
+      required:
+      - paymentId
+      - paymentType
+      - debtorAccountId
+      - instructedAmount
+      - createdAt
+      - confirmBy
+      - state
+      properties:
+        paymentId:
+          type: string
+        paymentType:
+          type: string
+        scannedQr:
+          type: boolean
+          description: True when the payment came from a scanned QR.
+        instructedAmount:
+          $ref: '#/components/schemas/Money'
+        debtorAccountId:
+          type: string
+          description: The customer's own account the payment is paid from.
+        creditorAccountId:
+          type: string
+          description: The receiving account when it is at this bank.
+        creditorAccount:
+          $ref: '#/components/schemas/CreditorAccountView'
+        payeeNameMasked:
+          type: string
+          description: The payee's name, masked. Absent when the payment has none.
+        payeeId:
+          type: string
+          description: >-
+            The customer's saved payee, when the payment was made to one. Absent otherwise. It only fills in a new payment; the payee's name is
+            checked again.
+        createdAt:
+          type: string
+          format: date-time
+        confirmBy:
+          type: string
+          format: date-time
+          description: The time by which the customer must confirm, or, for `NOT_CONFIRMED`, the time that passed.
+        state:
+          type: string
+          description: >-
+            `WAITING`: the customer can still confirm it. `NOT_CONFIRMED`: it was not confirmed in time and nothing was sent; it stays in the
+            list for a time the bank sets. A new value may appear; a client leaves out an item whose value it does not know.
+          example: WAITING
     HeldPayment:
       type: object
       description: One of the customer's payments held for a call-back (#304, D-105).
@@ -658,7 +806,10 @@ components:
     CreditorAccount:
       type: object
       description: 'The creditor typed by the customer. `kind` `ACCOUNT` (the default when absent) is an account at another bank: `accountNumber`,
-        `bankCode` and `name` are then required. `kind` `OVERSEAS` (M6, `SG_XB_PAYNOW` and `SG_SWIFT_OUT`) is a beneficiary abroad: `country`,
+        `bankCode` and `name` are then required. For an account at this bank and for a PayNow link abroad with `proxyLookupId` the bank takes the
+        payee''s full name from its own name check: a name in the request is not used and may be left out. Without a name check that counts the
+        answer is `422 NAME_CHECK_REQUIRED`, `PROXY_LOOKUP_MISMATCH` or `PROXY_LOOKUP_EXPIRED`; a name that cannot be read now is
+        `503 NAME_CHECK_UNAVAILABLE` and nothing is started. `kind` `OVERSEAS` (M6, `SG_XB_PAYNOW` and `SG_SWIFT_OUT`) is a beneficiary abroad: `country`,
         `beneficiary`, `bank`, `quoteId`, `creditAmount`, `chargeBearer` and `purposeCode` are then required (a PayNow cross-border beneficiary
         may be a proxy instead of an account); `accountNumber`, `bankCode` and `name` are not sent. A kind the payment type does not take answers
         `422 CREDITOR_KIND_NOT_ALLOWED`. Personal data of the beneficiary is screened in the process and sealed in the case; a case read returns it masked only.'
@@ -690,7 +841,7 @@ components:
           maxLength: 140
           description: 'The name the customer typed, in Unicode normal form C. Letters, digits, spaces and . , '' / & ( ) - only;
             a tab, line break or other control character answers `422 VALIDATION_FAILED`. Leading and trailing spaces are removed.
-            It is not checked with the other bank yet, and a case read returns it only masked.'
+            It is not checked with the other bank yet, and a case read returns it only masked. Not read for an account at this bank.'
           example: Lim Mei Ling
         country:
           type: string
@@ -869,6 +1020,7 @@ components:
             endDate:
               type: string
               format: date
+              description: No payment after this date. A date before `requestedExecutionDate` is refused, `422 VALIDATION_FAILED`.
             businessDayRule:
               type: string
               x-extensible-enum:
@@ -1017,6 +1169,13 @@ components:
           $ref: '#/components/schemas/DuplicateWarning'
         hold:
           $ref: '#/components/schemas/CallBackHold'
+        scheduledFor:
+          type: string
+          format: date
+          description: The day a scheduled payment was asked to run on; present while the case waits for it and after.
+        standingInstructionId:
+          type: string
+          description: The repeating payment this case belongs to, when it is one of its payments.
     Authentication:
       type: object
       description: >-

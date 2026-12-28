@@ -367,6 +367,48 @@ class M4ApiTest {
         mvc.perform(get("/api/v1/payment-recalls/queue").param("status", "REJECTED").with(bffFor("C-1001"))).andExpect(status().isForbidden());
     }
 
+    /** One alert whoever refused, without the reason or the operator's note; none for an approval. */
+    @Test
+    void aRefusedRequestForMoneyBackIsToldOnceWithoutTheReason() throws Exception {
+        String told = "SELECT kind || '|' || title || '|' || coalesce(payment_id, '-') || '|' || coalesce(reason_code, '-') || '|' || coalesce(amount_minor::text, '-')"
+                + " FROM pay_alert WHERE kind = 'RECALL_REFUSED'";
+        String expected = "RECALL_REFUSED|We could not get this payment back|" + P1 + "|-|-";
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        decide("reject", "d1", "op-mai", "{\"reason\":\"secret note\"}").andExpect(status().isOk());
+        decide("reject", "d1b", "op-mai", "{\"reason\":\"secret note\"}").andExpect(status().isOk());
+        assertThat(jdbc.sql(told).query(String.class).list()).containsExactly(expected);
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].topic").value("RECALL_REFUSED")).andExpect(jsonPath("$.data[0].paymentId").value(P1));
+        assertThat(jdbc.sql("SELECT string_agg(payload::text, '') FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'")
+                .query(String.class).single()).doesNotContain("secret note");
+
+        // Approved this time: no alert until the receiving bank says no.
+        when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Sent("HRC-1"));
+        requestRecall("r2", "C-1001").andExpect(status().isCreated());
+        String second = jdbc.sql("SELECT recall_id FROM pay_recall WHERE status = 'REQUESTED'").query(String.class).single();
+        mvc.perform(post("/api/v1/payment-recalls/" + second + ":approve").with(operator("op-mai")).header("Idempotency-Key", "d2")
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SENT"));
+        assertThat(jdbc.sql(told).query(String.class).list()).hasSize(1);
+        String answer = """
+                {"specversion":"1.0","id":"evt-no","type":"payment-hub.recall.answered.v1","tenantid":"bank-a","correlationid":"corr-9",
+                 "data":{"paymentId":"%s","recallId":"HRC-1","answer":"REJECTED","reasonCode":"CUST","answeredAt":"%s"}}""".formatted(P1, Instant.now());
+        HubEventConsumer consumer = new HubEventConsumer(orders, advices, json);
+        assertThat(consumer.handle(answer)).isTrue();
+        assertThat(consumer.handle(answer)).isFalse();
+        assertThat(jdbc.sql(told).query(String.class).list()).containsExactly(expected, expected);
+    }
+
+    @Test
+    void anAlertOfANewerVersionIsLeftOutAndTheListStillReads() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        decide("reject", "d1", "op-mai", "{\"reason\":\"no\"}").andExpect(status().isOk());
+        jdbc.sql("UPDATE pay_alert SET kind = 'SOMETHING_NEWER' WHERE kind = 'RECALL_REQUESTED'").update();
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].topic").value("RECALL_REFUSED"));
+    }
+
     /** #325: the queue's required {@code status} left out is the caller's mistake (400), never an internal error. */
     @Test
     void theOperatorQueueWithoutItsRequiredStatusIsABadRequestNotAServerError() throws Exception {
@@ -801,6 +843,101 @@ class M4ApiTest {
                 .andExpect(jsonPath("$.bookingDate").value("2026-12-16")).andExpect(jsonPath("$.hubReference").value("HUB-77"));
         mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1002"))).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
+    }
+
+    /** An order made some minutes ago that ended as given. */
+    private String ended(int n, String status, String reason, int minutesAgo) {
+        String id = another(n);
+        jdbc.sql("UPDATE pay_order SET status = ?, reason_code = ?, settled_at = NULL, created_at = now() - make_interval(mins => ?) WHERE payment_id = ?")
+                .param(status).param(reason).param(minutesAgo).param(id).update();
+        return id;
+    }
+
+    private void noEntries() {
+        when(entries.list(eq(TENANT), anyString(), eq("100-200001-1"), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(Optional.of(new CoreEntries.Page(List.of(), null, false, null)));
+    }
+
+    /** #752: what the customer confirmed and was not sent stays in the list; what the customer cancelled or declined does not. */
+    @Test
+    void paymentsThatWereNotSentStayInTheActivityOfTheirOwnCustomerAndAccount() throws Exception {
+        settled();
+        noEntries();
+        ended(1, "REJECTED", "PAYMENT_BLOCKED", 10);
+        ended(2, "BLOCKED", "SCREENING_HIT", 20);
+        ended(3, "FAILED", null, 30);
+        ended(11, "REJECTED", "DUPLICATE_NOT_CONFIRMED", 35);
+        ended(4, "REJECTED", "CANCELLED_BY_CUSTOMER", 40);
+        ended(5, "REJECTED", "DUPLICATE_DECLINED", 50);
+        ended(6, "EXPIRED", "STEP_UP_EXPIRED", 60);
+        ended(7, "RETURNED", null, 70);
+        jdbc.sql("UPDATE pay_order SET party_id = 'C-1002' WHERE payment_id = ?").param(ended(8, "REJECTED", "PAYMENT_BLOCKED", 80)).update();
+        jdbc.sql("UPDATE pay_order SET debtor_account_id = '100-200002-9' WHERE payment_id = ?").param(ended(9, "REJECTED", "PAYMENT_BLOCKED", 90)).update();
+        jdbc.sql("UPDATE pay_order SET tenant_id = 'bank-b' WHERE payment_id = ?").param(ended(10, "REJECTED", "PAYMENT_BLOCKED", 100)).update();
+        String answer = mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent[*].payment.paymentId").value(org.hamcrest.Matchers.contains(pid(1), pid(2), pid(3), pid(11))))
+                .andExpect(jsonPath("$.hasNext").value(false)).andReturn().getResponse().getContentAsString();
+        assertThat(answer).doesNotContain("PAYMENT_BLOCKED").doesNotContain("SCREENING").doesNotContain("reason");
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1002"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.notSent[*].payment.paymentId").value(org.hamcrest.Matchers.contains(pid(8))));
+    }
+
+    private void endsWithoutARow(String waitingAs, String step, String body, String endsAs) throws Exception {
+        settled();
+        noEntries();
+        // A scheduled payment always has its day; the alert for a cancel names it.
+        jdbc.sql("UPDATE pay_order SET status = ?, settled_at = NULL, hub_reference = NULL, "
+                + "requested_execution_date = COALESCE(requested_execution_date, (now() AT TIME ZONE 'Asia/Singapore')::date + 3) WHERE payment_id = ?")
+                .param(waitingAs).param(P1).update();
+        call(step, "end-1", body).andExpect(status().isOk()).andExpect(jsonPath("$.status").value(endsAs));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent").isEmpty()).andExpect(jsonPath("$.inProgress").isEmpty());
+    }
+
+    /** #752: the bank did not refuse it, so it must not read "Not sent". A skipped or stopped payment of a plan ends the same way. */
+    @Test
+    void aScheduledPaymentThatTheCustomerCancelledIsNotInTheActivity() throws Exception {
+        endsWithoutARow("SCHEDULED", ":cancel", "{\"partyId\":\"C-1001\"}", "REJECTED");
+    }
+
+    /** #752: left at the code step until its time ran out. The app shows it with the payments to confirm, not a second time here. */
+    @Test
+    void aPaymentNotConfirmedInTimeIsNotInTheActivity() throws Exception {
+        endsWithoutARow("PENDING_AUTH", ":expire", null, "EXPIRED");
+    }
+
+    @Test
+    void paymentsThatWereNotSentPageOnceEachAlsoAtTheSameInstant() throws Exception {
+        settled();
+        noEntries();
+        for (int n = 1; n <= 5; n++) {
+            ended(n, "REJECTED", null, 10);
+        }
+        jdbc.sql("UPDATE pay_order SET created_at = '2026-12-01T02:03:04.123456Z' WHERE status = 'REJECTED'").update();
+        List<String> seen = new java.util.ArrayList<>();
+        String cursor = null;
+        do {
+            var request = get("/api/v1/accounts/100-200001-1/activity").param("limit", "2").with(bffFor("C-1001"));
+            var page = json.readTree(mvc.perform(cursor == null ? request : request.param("cursor", cursor)).andExpect(status().isOk())
+                    .andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString());
+            page.path("notSent").forEach(x -> seen.add(x.path("payment").path("paymentId").asString()));
+            cursor = page.path("hasNext").asBoolean() ? page.path("nextCursor").asString() : null;
+        } while (cursor != null && seen.size() < 10);
+        assertThat(seen).containsExactly(pid(5), pid(4), pid(3), pid(2), pid(1));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").param("cursor", "n1.broken").with(bffFor("C-1001")))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void aPaymentForALaterDateThatWasNotSentStandsOnThatDate() throws Exception {
+        settled();
+        noEntries();
+        ended(1, "REJECTED", "LIMIT_EXCEEDED", 0);
+        jdbc.sql("UPDATE pay_order SET created_at = now() - interval '9 days', requested_execution_date = (now() AT TIME ZONE 'Asia/Singapore')::date - 2, "
+                + "updated_at = now() - interval '1 day' WHERE payment_id = ?").param(pid(1)).update();
+        String at = LocalDate.now(java.time.ZoneId.of("Asia/Singapore")).minusDays(2).atStartOfDay(java.time.ZoneId.of("Asia/Singapore")).toInstant().toString();
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent[0].at").value(at));
     }
 
     // ---- D-139: who may ask for a payment back, how often, and with what proof ----------------------------------------------

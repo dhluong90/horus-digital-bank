@@ -1,3 +1,4 @@
+import type { Again } from '../confirm/again';
 import { useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { checkBillReference, readBillerFigures, useBillers } from '../../api/billsApi';
@@ -30,6 +31,8 @@ const isOwn = (b: Biller) => b.kind === 'OWN_CARD' || b.kind === 'OWN_LOAN';
 const kindKey = (b: Biller) => (b.kind === 'OWN_CARD' ? 'card' : b.kind === 'OWN_LOAN' ? 'loan' : 'bill');
 
 interface Props {
+  /** What a payment that was not sent already said: the amount and the account to pay from. */
+  again?: Again | null | undefined;
   accounts: ReadonlyArray<Account>;
   onExit: () => void;
   onUpcoming: () => void;
@@ -39,15 +42,15 @@ interface Props {
 }
 
 /** Pay a biller, the bank's own card or loan included. The server decides every check; this flow gathers the answers. */
-export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenLimits }: Props) {
+export function PayBill({ accounts, again, onExit, onUpcoming, onOpenMoneyLock, onOpenLimits }: Props) {
   const billers = useBillers();
   const [step, setStep] = useState<Step>('list');
   const [biller, setBiller] = useState<Biller | null>(null);
   const [ref, setRef] = useState('');
   const [figures, setFigures] = useState<BillerFigures | null>(null);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(again?.amount ? toAmountInput(again.amount) : '');
   const [schedule, setSchedule] = useState<Schedule>(PAY_NOW);
-  const [from, setFrom] = useSource(accounts);
+  const [from, setFrom] = useSource(accounts, again?.fromAccountId);
   const [intentKey, setIntentKey] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
@@ -81,7 +84,7 @@ export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenL
         <BillerList
           billers={billers.data ?? []}
           loading={billers.isPending}
-          failed={billers.isError}
+          failed={billers.isLoadingError}
           onRetry={() => void billers.refetch()}
           onBack={onExit}
           onChoose={(b) => {
@@ -191,7 +194,7 @@ export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenL
           amount={amount}
           name={biller.billerName}
           biller
-          copy={{ sending: t('bill.sending', { amount: formatMoney(amount) }), sent: t('bill.paid') }}
+          copy={{ sending: t('bill.sending', { amount: formatMoney(amount) }), sent: t('bill.paid'), note: biller.kind === 'OWN_CARD' ? t('bill.paid.card') : undefined }}
           rows={[
             [t('bill.row.account'), masked],
             [t('acct.rowFrom'), `${from.name} ••• ${from.maskedNumber}`],

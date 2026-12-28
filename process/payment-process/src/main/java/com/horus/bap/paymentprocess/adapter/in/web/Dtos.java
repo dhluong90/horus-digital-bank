@@ -153,7 +153,22 @@ final class Dtos {
         }
     }
 
-    record HeldPaymentList(java.util.List<HeldPaymentDto> data) {
+    /** One of the customer's payments to confirm, or not confirmed in time (#716, D-155). Nothing says what came before. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record PaymentToConfirmDto(String paymentId, String paymentType, Boolean scannedQr, MoneyDto instructedAmount, String debtorAccountId,
+                               String creditorAccountId, CreditorAccountView creditorAccount, String payeeNameMasked, String payeeId,
+                               Instant createdAt, Instant confirmBy, String state) {
+        static PaymentToConfirmDto of(PaymentCase c, com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.ToConfirm w) {
+            CreditorAccountView other = CreditorAccountView.of(c);
+            return new PaymentToConfirmDto(c.paymentId(), c.paymentType(), c.qrRef() == null ? null : Boolean.TRUE, MoneyDto.of(c.amount()), c.debtorAccountId(),
+                    other == null && !c.isOverseas() ? c.creditorAccountId() : null, other,
+                    c.creditorName() == null ? null : ExternalCreditor.maskName(c.creditorName()),
+                    c.payeeId() == null || c.payeeId().isBlank() ? null : c.payeeId(), c.createdAt(), w.confirmBy(),
+                    w.waiting() ? "WAITING" : "NOT_CONFIRMED");
+        }
+    }
+
+    record HeldPaymentList(java.util.List<HeldPaymentDto> data, java.util.List<PaymentToConfirmDto> toConfirm) {
     }
 
     /** The creditor as stored, unmasked: {@code accountNumber} and, for an account at another bank, its {@code bankCode}. */
@@ -167,6 +182,10 @@ final class Dtos {
     }
 
     record StepUpAccepted(String paymentId) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record RequestState(String state, String paymentId) {
     }
 
     record Accepted(String paymentId, String status, String uetr) {
@@ -212,6 +231,12 @@ final class Dtos {
                    LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr,
                    AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate, HoldDto hold,
                    java.time.LocalDate scheduledFor, String standingInstructionId, OverseasCreditorView overseasCreditor) {
+        CaseDto withoutScheduledFor() {
+            return new CaseDto(paymentId, status, paymentType, debtorAccountId, creditorAccountId, creditorAccount, instructedAmount,
+                    remittanceInformation, reasonCode, reasonMessage, limitDecision, limit, uetr, createdAt, completedAt, scannedQr, authentication,
+                    opensAt, duplicate, hold, null, standingInstructionId, overseasCreditor);
+        }
+
         static CaseDto of(PaymentCase c) {
             return of(c, false, null);
         }

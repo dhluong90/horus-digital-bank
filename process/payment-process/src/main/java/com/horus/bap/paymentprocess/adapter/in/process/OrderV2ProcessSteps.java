@@ -5,8 +5,9 @@ import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
 import com.horus.bap.paymentprocess.application.port.in.StepUpSteps;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
-import com.horus.bap.paymentprocess.application.port.out.QrPayloadVault;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
+import com.horus.bap.paymentprocess.application.port.out.QrPayloadVault;
+import com.horus.bap.paymentprocess.application.service.ConfirmMessages;
 import com.horus.bap.paymentprocess.domain.model.StepKey;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import io.github.dhluong90.bpm.process.spi.AdapterResult;
@@ -135,6 +136,7 @@ public final class OrderV2ProcessSteps {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("paymentId", o.paymentId());
             out.put("status", o.status());
+            putAmount(out, Money.ofMinor(text(in, "currency"), number(in, "amountMinor")));
             if (o.projectedDailyTotal() == null) {
                 // payments refused the order (a QR or name check refusal): nothing exists there, the process ends the case rejected.
                 out.put("reasonCode", o.reasonCode());
@@ -146,6 +148,12 @@ public final class OrderV2ProcessSteps {
                     o.projectedDailyTotal().currency().getCurrencyCode(), o.projectedDailyTotal().minorUnits()));
             return AdapterResult.completed(out);
         });
+    }
+
+    /** What the order pays: the later steps take it from here, because the customer may change it while the order waits (#740). */
+    private static void putAmount(Map<String, Object> out, Money amount) {
+        out.put("amount", io.github.dhluong90.bpm.expr.api.Money.ofMinor(amount.currency().getCurrencyCode(), amount.minorUnits()));
+        out.put("amountMinor", amount.minorUnits());
     }
 
     /** What the case carried about the date and the repeat (empty text when the payment is for today). */
@@ -177,8 +185,9 @@ public final class OrderV2ProcessSteps {
      */
     public static ServiceAdapter readOrder(OrderV2Steps steps) {
         return new Remote("payments.readOrder", call -> {
-            Order o = steps.read(tenantId(call), text(call.inputs(), "paymentId"));
+            Order o = steps.readAgain(tenantId(call), text(call.inputs(), "paymentId"));
             Map<String, Object> out = new LinkedHashMap<>();
+            putAmount(out, o.amount());
             out.put("paymentId", o.paymentId());
             out.put("status", o.status());
             if (o.projectedDailyTotal() != null) {
@@ -203,6 +212,10 @@ public final class OrderV2ProcessSteps {
             String paymentId = text(in, "paymentId");
             String code = text(in, "reasonCode");
             String message = text(in, "reasonMessage") == null ? code : text(in, "reasonMessage");
+            if (Boolean.parseBoolean(text(in, "mayHaveEnded"))) {
+                boolean rejected = steps.rejectUnlessEnded(tenantId(call), key(call, "reject", paymentId), paymentId, code, message);
+                return AdapterResult.completed(Map.of("alreadyEnded", !rejected, "reasonCode", code, "reasonMessage", message));
+            }
             Order o = steps.reject(tenantId(call), key(call, "reject", paymentId), paymentId, code, message);
             return AdapterResult.completed(Map.of("status", o.status(), "reasonCode", code, "reasonMessage", message));
         });
@@ -292,12 +305,37 @@ public final class OrderV2ProcessSteps {
         });
     }
 
+    /** Local step: the rule asked nothing of a payment for a later date (D-122). */
+    public static ServiceTaskHandler notNeededAhead(StepUpSteps steps) {
+        return new Local("case.stepUpNotNeededAhead", call -> {
+            steps.notNeededAhead(TenantGuard.of(call), text(call.inputs(), "paymentId"));
+            return HandlerResult.completed(Map.of());
+        });
+    }
+
     /** VALIDATED to PENDING_AUTH; the result carries when the wait for the customer began. */
     public static ServiceAdapter requestAuthorisation(StepUpSteps steps) {
         return new Remote("payments.requestAuthorisation", call -> {
             String paymentId = text(call.inputs(), "paymentId");
             return AdapterResult.completed(steps.requestAuthorisation(tenantId(call), key(call, "request-auth", paymentId), paymentId,
-                    text(call.inputs(), "authKind"), text(call.inputs(), "reasonCode")));
+                    new StepUpSteps.Ask(text(call.inputs(), "authKind"), text(call.inputs(), "reasonCode"),
+                            text(call.inputs(), "limitReservationId"), text(call.inputs(), "proxyLookupId"), released(call.inputs()))));
+        });
+    }
+
+    /** Whether the bank let the payment go after it was held, so the customer has to come back to it. */
+    private static boolean released(Map<String, Object> in) {
+        return "RELEASED".equals(text(in, "holdStatus")) || Boolean.parseBoolean(text(in, "reviewReleased"));
+    }
+
+    /** Tells the customer once that a payment waits for them, or that it was not confirmed in time (#716). It never stops the payment. */
+    public static ServiceAdapter tellCustomer(ConfirmMessages messages) {
+        return new Remote("customer.tellConfirmation", call -> {
+            Map<String, Object> in = call.inputs();
+            if (Boolean.parseBoolean(text(in, "enabled"))) {
+                messages.tell(tenantId(call), text(in, "customerId"), text(in, "paymentId"), ConfirmMessages.Kind.valueOf(text(in, "message")));
+            }
+            return AdapterResult.completed(Map.of());
         });
     }
 
@@ -320,7 +358,8 @@ public final class OrderV2ProcessSteps {
         return new Remote("payments.expireOrder", call -> {
             String paymentId = text(call.inputs(), "paymentId");
             boolean exhausted = Boolean.TRUE.equals(call.inputs().get("attemptsExhausted"));
-            return AdapterResult.completed(steps.expire(tenantId(call), key(call, "expire", paymentId), paymentId, exhausted));
+            return AdapterResult.completed(steps.expire(tenantId(call), key(call, "expire", paymentId), paymentId, exhausted,
+                    text(call.inputs(), "lapseCode")));
         });
     }
 
@@ -328,8 +367,9 @@ public final class OrderV2ProcessSteps {
     public static ServiceTaskHandler stepUpDue(StepUpSteps steps) {
         return new Local("case.stepUpDue", call -> {
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("due", steps.windowPassed(TenantGuard.of(call), instant(call.inputs(), "waitingSince"),
-                    instant(call.inputs(), "validUntil")));
+            Instant confirmBy = instant(call.inputs(), "confirmBy"); // absent for a payment that began to wait on an earlier version
+            out.put("due", confirmBy != null ? steps.passed(confirmBy) : steps.windowPassed(TenantGuard.of(call),
+                    instant(call.inputs(), "waitingSince"), instant(call.inputs(), "validUntil")));
             return HandlerResult.completed(out);
         });
     }
@@ -425,7 +465,7 @@ public final class OrderV2ProcessSteps {
         return v == null || v.toString().isEmpty() ? null : v.toString();
     }
 
-    private static Money money(Map<String, Object> in, String name) {
+    static Money money(Map<String, Object> in, String name) {
         Object v = in.get(name);
         if (v instanceof io.github.dhluong90.bpm.expr.api.Money m) {
             return Money.ofMinor(m.currency(), m.minorUnits());

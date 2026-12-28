@@ -21,7 +21,7 @@
 #
 # The unknown payment is the one the seed loads (pmt_01JD0000000000000000SEED01, S$250.00, case rpr_01JD0000000000000000SEED01). It can be
 # resolved once: a second run on the same stack stops at check 1 and says so. Run `make demo-reset` for a fresh seed.
-# Timing. The hub is asked for its own status, so nothing waits for a real day; the match run is for today's business date.
+# Timing. The hub is asked for its own status, so nothing waits for a real day; the match run is for today's business date. (The daily timer, #734, matches only the day before from 06:00, so it never meets this run.)
 #
 # Expected today: this script encodes the behaviour the issues ask for. Check 11 fails on a main where the payment process cannot
 # report its rule decisions (payments answers 403), and passes after the scope fix.

@@ -9,6 +9,14 @@ const COMMANDS: Doing[] = ['payment', 'order', 'schedule', 'answer', 'save', 'ch
 const CLAIM = /nothing|not sent|not moved/i;
 
 describe('plain wording for failures', () => {
+  it('a payment whose name could not be read was not sent, and one without a valid check asks for the check again', () => {
+    expect(noticeFor(err(503, 'NAME_CHECK_UNAVAILABLE'), 'payment')).toMatchObject({ body: 'Nothing was sent. Try again in a moment.', tone: 'wait' });
+    expect(noticeFor(err(503, 'NAME_CHECK_UNAVAILABLE'), 'payment', { unsure: true }).body).not.toMatch(CLAIM);
+    for (const code of ['NAME_CHECK_REQUIRED', 'PROXY_LOOKUP_MISMATCH', 'PROXY_LOOKUP_EXPIRED']) {
+      expect(noticeFor(err(422, code), 'payment').title).toBe('Check the name again');
+    }
+  });
+
   it('a name check that timed out or could not be reached is calm, and claims nothing about earlier tries', () => {
     for (const code of ['NAME_CHECK_TIMEOUT', 'NAME_CHECK_UNAVAILABLE']) {
       const n = noticeFor(err(code === 'NAME_CHECK_TIMEOUT' ? 504 : 503, code), 'check');

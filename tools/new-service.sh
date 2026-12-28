@@ -71,7 +71,9 @@ if [[ "$kind" == edge ]]; then
   for f in filter/EdgeHeadersFilter.java ratelimit/FixedWindowRateLimiter.java ratelimit/RateLimitFilter.java; do
     render "$tpl/edge/java/$f" "$main/$f"
   done
-  render "$tpl/edge/test/FixedWindowRateLimiterTest.java" "$test/ratelimit/FixedWindowRateLimiterTest.java"
+  for f in FixedWindowRateLimiterTest.java RateLimitFilterTest.java; do
+    render "$tpl/edge/test/$f" "$test/ratelimit/$f"
+  done
   render "$tpl/edge/application.yml" "$target/src/main/resources/application.yml"
   echo "created $dir/$name (kind edge, package $pkg, port $port)"
   echo "next: add <module>$dir/$name</module> to pom.xml and a service entry to deploy/compose.yml"
