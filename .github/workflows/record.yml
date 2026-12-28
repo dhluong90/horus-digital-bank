@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 6 # every run has its own runner and its own stack; the reviews need the other runners, so lower it by day
       matrix:
-        run: [R11, R2, R3, R6, R8, R9, R1, R4, R5, R7, R10]
+        run: [R11, R2, R6, R7]
     defaults:
       run:
         shell: bash
