@@ -203,7 +203,7 @@ test('the same payment scheduled twice: Review says so and does not stop it', as
   await expect(page.getByRole('heading', { name: /^Goes on Mon/ })).toBeVisible({ timeout: 15_000 });
   await press(page, 'Done');
   await set();
-  await expect(page.getByText(/^You already have S\$50\.00 to Landlord on \d+ \w+( \d{4})?\.$/)).toBeVisible();
+  await expect(page.getByText(/^You already have S\$50\.00 to Landlord on \w{3}, \d+ \w+( \d{4})?\.$/)).toBeVisible();
   await snap(page, '16-review-already');
   await press(page, 'Schedule S$50.00');
   await expect(page.getByRole('heading', { name: /^Goes on Mon/ })).toBeVisible({ timeout: 15_000 });

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AppBar, Dock } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
-import { endsTooEarly, isoOf, monthGrid, monthOfIso, repeatReady, todayIso, formatDate, type Repeat, type Schedule } from './schedule';
+import { endsTooEarly, isDay, isoOf, monthGrid, monthOfIso, repeatReady, todayIso, formatDate, type Repeat, type Schedule } from './schedule';
 import { repeatLine } from './schedule';
 
 const DOW = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -190,6 +190,11 @@ export function RepeatScreen({ schedule, onChange, onBack }: { schedule: Schedul
                 <div className="field">
                   <input id="ends-date" type="date" value={ends.date} min={schedule.date ?? todayIso()} onChange={(e) => onChange({ ...schedule, ends: { by: 'date', date: e.target.value } })} />
                 </div>
+                {isDay(ends.date) ? (
+                  <p className="hint" data-testid="ends-date-words">
+                    {formatDate(ends.date, true)}
+                  </p>
+                ) : null}
                 <EndsEarly schedule={schedule} />
               </>
             ) : null}

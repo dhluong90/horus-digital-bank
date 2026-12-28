@@ -17,7 +17,7 @@ import { useAttempt, type Attempt } from '../payacct/useAttempt';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 import { dateTile, formatDate, todayIso } from './schedule';
 import { isYearly, planLine, planRhythm } from './plan';
-import { usePlanName } from './planName';
+import { planTail, usePlanName } from './planName';
 
 type Sel = { kind: 'plan'; id: string } | { kind: 'once'; entry: OnceScheduled };
 type Screen = { name: 'list' } | { name: 'detail'; sel: Sel } | { name: 'stopped'; who: string; dueToday: boolean } | { name: 'cancelled'; who: string };
@@ -184,7 +184,7 @@ function UpcomingList({ onOpen, onPayAccount, onPayBill, onBack }: { onOpen: (s:
   const rows: Array<{ iso: string; node: ReactNode }> = [
     ...active.map((p) => ({
       iso: p.nextRun as string,
-      node: <UpRow key={`p-${p.instructionId}`} iso={p.nextRun as string} title={nameOf(p)} sub={planLine(p)} yearly={isYearly(p)} amount={p.amount} onOpen={() => onOpen({ kind: 'plan', id: p.instructionId })} />,
+      node: <UpRow key={`p-${p.instructionId}`} iso={p.nextRun as string} title={nameOf(p)} sub={[planTail(p), planLine(p)].filter(Boolean).join(' · ')} yearly={isYearly(p)} amount={p.amount} onOpen={() => onOpen({ kind: 'plan', id: p.instructionId })} />,
     })),
     ...waiting.map((o) => ({ iso: o.day, node: <UpRow key={`o-${o.paymentId}`} iso={o.day} title={o.who} sub={t('sched.checkDay')} amount={o.amount} onOpen={() => onOpen({ kind: 'once', entry: o })} /> })),
     ...past.map((o) => ({ iso: o.day, node: <OnceRow key={`o-${o.paymentId}`} entry={o} onOpen={() => onOpen({ kind: 'once', entry: o })} /> })),
@@ -327,7 +327,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
         <div className="paycard">
           <div className="who">
             {name}
-            <small>{planLine(plan)}</small>
+            <small>{[planTail(plan), planLine(plan)].filter(Boolean).join(' · ')}</small>
           </div>
           <div className="a">
             <MoneyInline money={plan.amount} />

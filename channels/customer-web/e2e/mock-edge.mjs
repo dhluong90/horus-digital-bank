@@ -198,6 +198,7 @@ function reset() {
   m6.reset();
   instructions = [
     { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFA', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(50000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2026-12-18', first: '2026-12-18' },
+    { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFB', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(12000), payeeLabel: '••••4321', payeeName: 'Ben L***', frequency: 'MONTHLY', interval: 1, count: 12, nextOccurrence: 1, nextRun: '2026-12-22', first: '2026-12-22' },
   ];
   mandates = [
     { mandateId: 'mdt_greatline', status: 'PENDING_APPROVAL', accountId: '100-200001-1', billerId: 'GREATLINE', billerName: 'Greatline Insurance', billerReference: 'Policy 8841 2207', requestedLimit: sgd(30000), requestedAt: '2026-12-14T09:00:00Z', requestExpiresAt: '2026-12-21T09:00:00Z', suspended: false, cancelling: false, recentDebits: [] },

@@ -196,11 +196,13 @@ test('a scheduled payment refused on the day says nothing was sent', async ({ pa
 test('an empty Upcoming says so and offers both payments that can wait', async ({ page }) => {
   await signIn(page);
   await openPay(page, /^Upcoming payments/);
-  // The seeded plan is there after a reset; stopping it leaves the list empty.
-  await page.getByRole('button', { name: /••• 6789/ }).click();
-  await page.getByRole('button', { name: 'Stop this plan' }).click();
-  await page.getByRole('button', { name: 'Stop payments' }).click();
-  await page.getByRole('button', { name: 'See upcoming payments' }).click();
+  // The two seeded plans, one with a name and one without, are there after a reset; stopping both leaves the list empty.
+  for (const plan of [/••• 6789/, /Ben L\*\*\*/]) {
+    await page.getByRole('button', { name: plan }).click();
+    await page.getByRole('button', { name: 'Stop this plan' }).click();
+    await page.getByRole('button', { name: 'Stop payments' }).click();
+    await page.getByRole('button', { name: 'See upcoming payments' }).click();
+  }
   await expect(page.getByRole('heading', { name: 'Nothing scheduled' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pay an account number' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pay a bill' })).toBeVisible();

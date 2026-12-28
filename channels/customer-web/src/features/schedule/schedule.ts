@@ -68,7 +68,7 @@ export const isoOf = (g: MonthGrid, day: number): string => `${g.year}-${String(
 
 export const monthOfIso = (iso: string): { year: number; month: number } => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)) - 1 });
 
-const isDay = (s: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(s);
+export const isDay = (s: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 /** The repeat ends before its first payment, so nothing would ever be sent. Moving the first day can cause it as well as typing the end. */
 export function endsTooEarly(s: Schedule): boolean {

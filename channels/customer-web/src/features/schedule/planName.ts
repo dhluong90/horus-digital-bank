@@ -12,3 +12,8 @@ export function usePlanName() {
     return billers.data?.find((b) => b.billerCode === p.payeeLabel)?.billerName ?? p.payeeLabel ?? p.reference ?? '';
   };
 }
+
+/** The last digits of a plan's account, for the line under a name the bank gave. Without a name the digits are already the title. */
+export function planTail(p: StandingInstruction): string {
+  return p.payeeName?.trim() && p.payeeLabel?.startsWith('•') ? p.payeeLabel.replace(/^•+\s*/, '••• ') : '';
+}

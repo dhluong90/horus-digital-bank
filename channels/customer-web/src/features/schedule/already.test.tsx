@@ -56,13 +56,13 @@ afterAll(() => {
 it('tells of a single payment with the same payee, amount and day', async () => {
   bank({ listed: [once] });
   show('2027-01-11');
-  expect(await screen.findByText('You already have S$50.00 to Lim M*** L*** on 11 Jan 2027.')).toBeInTheDocument();
+  expect(await screen.findByText('You already have S$50.00 to Lim M*** L*** on Mon, 11 Jan 2027.')).toBeInTheDocument();
 });
 
 it('knows a payment asked for on the same weekend day, although the bank moved it', async () => {
   bank({ listed: [once], asked: '2027-01-09' });
   show('2027-01-09');
-  expect(await screen.findByText('You already have S$50.00 to Lim M*** L*** on 11 Jan 2027.')).toBeInTheDocument();
+  expect(await screen.findByText('You already have S$50.00 to Lim M*** L*** on Mon, 11 Jan 2027.')).toBeInTheDocument();
 });
 
 it.each([
@@ -78,17 +78,17 @@ it.each([
 it('tells of a plan with the same payee and amount, whatever its day, by its name or else its account', async () => {
   bank({ plans: [plan] });
   show('2027-02-20');
-  expect(await screen.findByText('You already have S$50.00 to Account ••• 6789 on 13 Jan 2027.')).toBeInTheDocument();
+  expect(await screen.findByText('You already have S$50.00 to Account ••• 6789 on Wed, 13 Jan 2027.')).toBeInTheDocument();
   cleanup();
   bank({ plans: [{ ...plan, payeeName: 'Lim M*** L***' }] });
   show('2027-02-20');
-  expect(await screen.findByText('You already have S$50.00 to Lim M*** L*** on 13 Jan 2027.')).toBeInTheDocument();
+  expect(await screen.findByText('You already have S$50.00 to Lim M*** L*** on Wed, 13 Jan 2027.')).toBeInTheDocument();
 });
 
 it('knows the plan of a biller by its code', async () => {
   bank({ plans: [{ ...plan, payeeLabel: 'SUNRISE', payeeName: 'Sunrise Energy' }] });
   show('2027-02-20', { biller: { billerCode: 'SUNRISE', billerName: 'Sunrise Energy' } as Biller });
-  expect(await screen.findByText('You already have S$50.00 to Sunrise Energy on 13 Jan 2027.')).toBeInTheDocument();
+  expect(await screen.findByText('You already have S$50.00 to Sunrise Energy on Wed, 13 Jan 2027.')).toBeInTheDocument();
 });
 
 it('says nothing about a stopped plan', async () => {
@@ -100,11 +100,11 @@ it('says nothing about a stopped plan', async () => {
 it('goes by the list that can be read when the other cannot', async () => {
   bank({ plans: [plan], listed: null });
   show('2027-01-13');
-  expect(await screen.findByText('You already have S$50.00 to Account ••• 6789 on 13 Jan 2027.')).toBeInTheDocument();
+  expect(await screen.findByText('You already have S$50.00 to Account ••• 6789 on Wed, 13 Jan 2027.')).toBeInTheDocument();
   cleanup();
   bank({ plans: null, listed: [once] });
   show('2027-01-11');
-  expect(await screen.findByText('You already have S$50.00 to Lim M*** L*** on 11 Jan 2027.')).toBeInTheDocument();
+  expect(await screen.findByText('You already have S$50.00 to Lim M*** L*** on Mon, 11 Jan 2027.')).toBeInTheDocument();
   cleanup();
   bank({ plans: null, listed: null });
   show('2027-01-11');

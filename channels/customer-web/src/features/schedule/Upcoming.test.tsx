@@ -68,9 +68,10 @@ it('names the payee of a plan, and shows the account only when the bank sends no
   );
   open();
   expect(await screen.findByRole('button', { name: /Account ••• 6789Every month, 6 payments/ })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: /Lim M\*\*\* L\*\*\*Every month, 6 payments/ }));
+  await userEvent.click(screen.getByRole('button', { name: /Lim M\*\*\* L\*\*\*••• 6789 · Every month, 6 payments/ }));
   expect(await screen.findByText('Next payment', { selector: '.caps' })).toBeInTheDocument();
   expect(screen.getByText('Lim M*** L***')).toBeInTheDocument();
+  expect(screen.getByText('••• 6789 · Every month, 6 payments')).toBeInTheDocument();
   // Two plans can go to one person, so the question names this one.
   await userEvent.click(screen.getByRole('button', { name: 'Stop this plan' }));
   expect(screen.getByRole('dialog', { name: 'Stop this repeating payment?' })).toHaveTextContent('S$50.00 every month to Lim M*** L***. No more will be sent.');

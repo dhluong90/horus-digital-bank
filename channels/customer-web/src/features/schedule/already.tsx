@@ -6,7 +6,7 @@ import { formatMoney } from '../../money';
 import { maskedName } from '../duplicate/DuplicateWarning';
 import { isYearly } from './plan';
 import { usePlanName } from './planName';
-import { formatDayMonth } from './schedule';
+import { formatDate } from './schedule';
 
 /** Who the payment on Review goes to: an account with the name the customer sees, or a biller of the bank's list. */
 export type To = { name: string; accountNumber: string } | { biller: Biller };
@@ -41,7 +41,7 @@ export function useAlreadyScheduled(to: To, amount: Money, day: string): string 
     ...(plans.isSuccess ? plans.data : []).flatMap((p) => (p.status === 'ACTIVE' && p.nextRun && sameMoney(p.amount, amount) && planTo(p, to) ? [{ day: p.nextRun, who: nameOf(p), yearly: isYearly(p) }] : [])),
     ...alike.filter((o) => o.day === day || asked[moved.indexOf(o)]?.data?.scheduledFor === day).map((o) => ({ day: o.day, who: o.who, yearly: false })),
   ].sort((a, b) => a.day.localeCompare(b.day))[0];
-  return found ? t('sched.already', { amount: formatMoney(amount), name: found.who, date: formatDayMonth(found.day, found.yearly) }) : null;
+  return found ? t('sched.already', { amount: formatMoney(amount), name: found.who, date: formatDate(found.day, found.yearly) }) : null;
 }
 
 /** The hint on Review. */
