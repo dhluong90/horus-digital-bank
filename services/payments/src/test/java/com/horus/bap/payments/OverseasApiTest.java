@@ -537,6 +537,42 @@ class OverseasApiTest {
         assertThat(sent.getValue().overseas().chargeBearer()).isEqualTo("SHAR");
     }
 
+    /** The rate is fresh, the name check cannot be used: the order ends and gives its limit back, it does not wait for ever. */
+    private void endsUnsent(int n) throws Exception {
+        call(n, ":submit-to-hub", "s" + n, null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.reasonCode").value("PROXY_LOOKUP_EXPIRED"));
+        call(n, ":submit-to-hub", "s" + n + "-again", null).andExpect(status().is4xxClientError());
+        verify(hub, never()).submit(anyString(), any());
+    }
+
+    private String indianOrder(int n) throws Exception {
+        String lookup = resolveIndianMobile();
+        hubQuotes("XB_PAYNOW", "INR", 2_000_000, 32_199, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_XB_PAYNOW", "IN", "INR", 2_000_000).andExpect(status().isOk()));
+        createOrder(n, "SG_XB_PAYNOW", 32_249, paynowCreditor(q, lookup)).andExpect(status().isCreated());
+        return lookup;
+    }
+
+    private void confirmName(String lookup) throws Exception {
+        mvc.perform(post("/api/v1/proxy-lookups/" + lookup + ":confirm").with(service()).header("Idempotency-Key", "k1")).andExpect(status().isOk());
+    }
+
+    @Test
+    void aPayNowOrderAbroadWhoseNameCheckWasNeverConfirmedEndsUnsent() throws Exception {
+        indianOrder(1);
+        authorise(1, "R**** K*****");
+        endsUnsent(1);
+    }
+
+    @Test
+    void aPayNowOrderAbroadWhosePayeeChangedEndsUnsent() throws Exception {
+        confirmName(indianOrder(1));
+        authorise(1, "R**** K*****");
+        when(hub.lookupProxy("bank-a", "FOREIGN_MOBILE", INDIA_MOBILE)).thenReturn(new ProxyFound("HUB-PXL-2", "A**** S*****", "HDFCINBB",
+                Instant.now().plus(10, ChronoUnit.MINUTES)));
+        endsUnsent(1);
+    }
+
     @Test
     void aPayNowOrderWithoutTheNameCheckOrWithAnotherCountrysLookupIsRefused() throws Exception {
         String lookup = resolveIndianMobile();

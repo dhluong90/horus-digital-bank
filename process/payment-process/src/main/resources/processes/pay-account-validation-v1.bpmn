@@ -333,7 +333,10 @@
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind == 'BILLER'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="flow-method-overseas" sourceRef="creditor-method-gw" targetRef="build-overseas-result">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind == 'OVERSEAS'</bpmn:conditionExpression>
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind == 'OVERSEAS' and lookupId == ''</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="flow-method-overseas-link" sourceRef="creditor-method-gw" targetRef="confirm-proxy">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind == 'OVERSEAS' and lookupId != ''</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="flow-method-onus" sourceRef="creditor-method-gw" targetRef="fetch-credit-facts"/>
 
