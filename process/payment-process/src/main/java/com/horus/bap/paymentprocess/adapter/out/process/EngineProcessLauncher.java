@@ -179,7 +179,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("creditorBank", c.overseasBank() == null ? "" : c.overseasBank());
         vars.put("creditorBankIds", c.overseasBankIds());
         vars.put("payeeId", c.payeeId() == null ? "" : c.payeeId());
-        vars.put("lookupId", c.proxyLookupId() == null ? "" : c.proxyLookupId());
+        vars.put("lookupId", c.nameCheckId() == null ? "" : c.nameCheckId());
         vars.put("proxyLookupId", c.proxyLookupId() == null ? "" : c.proxyLookupId());
         vars.put("qrRef", c.qrRef() == null ? "" : c.qrRef());
         vars.put("billerCode", c.billerCode() == null ? "" : c.billerCode());

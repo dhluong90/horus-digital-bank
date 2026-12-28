@@ -26,6 +26,8 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
     public static final String OVERSEAS_COUNTRY = "overseasCountry";
     public static final String OVERSEAS_ROUTE = "overseasRoute";
     public static final String OVERSEAS_BANK = "overseasBank";
+    /** The name check of a PayNow link abroad; absent for a beneficiary with an account. */
+    public static final String OVERSEAS_LOOKUP = "overseasLookup";
     /** Prefix of one attribute per bank identifier (name, BIC, clearing code), each of which screening asks about. */
     public static final String OVERSEAS_BANK_ID_PREFIX = "overseasBankId.";
     public static final String OVERSEAS_ACCOUNT_MASKED = "overseasAccountMasked";
@@ -168,6 +170,9 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         attrs.put(OVERSEAS_COUNTRY, to.country());
         attrs.put(OVERSEAS_ROUTE, route);
         attrs.put(OVERSEAS_BANK, to.bankLabel());
+        if (to.proxyLookupId() != null) {
+            attrs.put(OVERSEAS_LOOKUP, to.proxyLookupId());
+        }
         to.bankIdentifiers().forEach((k, v) -> attrs.put(OVERSEAS_BANK_ID_PREFIX + k, v));
         attrs.put(OVERSEAS_ACCOUNT_MASKED, to.maskedAccount());
         attrs.put(OVERSEAS_QUOTE_ID, to.quoteId());
@@ -200,6 +205,11 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
             }
         });
         return out;
+    }
+
+    /** The name check the payment is made on: its own, or the one of a PayNow link abroad; null when it has none. */
+    public String nameCheckId() {
+        return proxyLookupId != null ? proxyLookupId : attrs.get(OVERSEAS_LOOKUP);
     }
 
     public String overseasBank() {
