@@ -91,6 +91,7 @@ let instructions = [];
 let mandates = [];
 /** Direct-debit commands by Idempotency-Key: a replay answers what the first one did, as payments-bff does. */
 const mandateKeys = new Map();
+const planKeys = new Map();
 /** Payment n (from 1) of a plan, before the calendar: counted from the first day asked for, a short month ends on its last day. */
 const planDay = (first, frequency, interval, n) => {
   const d = new Date(`${first}T00:00:00Z`);
@@ -170,6 +171,7 @@ function reset() {
   usedToday = 0;
   usedByType.clear();
   mandateKeys.clear();
+  planKeys.clear();
   customerLimits = [
     { limitType: 'SG_P2P', currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.SG_P2P), limit: sgd(200000), used: sgd(25000) },
     { limitType: 'SG_FAMILY_ALLOWANCE', displayName: NAMES.SG_FAMILY_ALLOWANCE, currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.SG_FAMILY_ALLOWANCE), limit: sgd(200000), used: sgd(0) },
@@ -308,7 +310,7 @@ createServer(async (req, res) => {
     const day = new URL(req.url, EDGE).searchParams.get('date') ?? '';
     const sent = [];
     const plans = instructions.filter((i) => i.order && i.status === 'ACTIVE' && i.nextRun <= day);
-    for (const p of [...payments.values()].filter((x) => x.runsOn && x.runsOn <= day && x.status === 'PENDING')) { delete p.runsOn; delete p.scheduledFor; sent.push({ paymentId: p.paymentId, amount: p.amount }); finishFast(p); }
+    for (const p of [...payments.values()].filter((x) => x.runsOn && x.runsOn <= day && x.status === 'PENDING')) { if (p.amountOnDay) p.amount = p.amountOnDay; delete p.amountOnDay; delete p.runsOn; delete p.scheduledFor; sent.push({ paymentId: p.paymentId, amount: p.amount }); finishFast(p); }
     for (const i of plans) { if (i.nextOccurrence > 1) sent.push({ instructionId: i.instructionId, amount: i.amount }); advance(i); }
     return json(res, 200, { sent });
   }
@@ -342,6 +344,7 @@ createServer(async (req, res) => {
     if (prior) return json(res, 202, { paymentId: prior, status: 'PENDING' }, { Location: `/v1/payments/${prior}`, 'Idempotency-Replayed': 'true' });
     const rec = b.recurrence;
     if (rec && (!rec.frequency || !b.requestedExecutionDate || (rec.count && rec.endDate) || (rec.count !== undefined && (rec.count < 1 || rec.count > 999)) || (rec.interval !== undefined && (rec.interval < 1 || rec.interval > 12)))) return problem(res, 400, 'VALIDATION_FAILED', 'Validation failed');
+    if (rec?.endDate && rec.endDate < b.requestedExecutionDate) return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', {}, undefined, { violations: [{ field: 'schedule.recurrence.endDate', code: 'INVALID' }] });
     const paymentId = `pmt_${ulid()}`;
     keys.set(key, paymentId);
     const proxied = b.type === 'PAYNOW_PROXY' || b.type === 'SGQR' || PAID_LIKE_PAYNOW.has(b.type);
@@ -648,7 +651,13 @@ createServer(async (req, res) => {
     cancelWaiting(p);
     res.writeHead(204); return res.end();
   }
-  const pub = ({ first: _f, order: _o, ...i }) => i;
+  const pub = ({ first: _f, order: _o, skipped: _s, ...i }) => i;
+  /** The answer to a change of a plan, kept for the same key. */
+  const done = (idem, i, cancelledOccurrence) => {
+    const answer = { ...pub(i), ...(cancelledOccurrence ? { cancelledOccurrence } : {}) };
+    planKeys.set(idem, structuredClone(answer));
+    return json(res, 200, answer);
+  };
   // The single payments that wait, soonest first: the payee masked, a biller in full.
   if (path === '/v1/payments/scheduled' && req.method === 'GET') {
     const query = new URL(req.url, EDGE).searchParams;
@@ -665,6 +674,9 @@ createServer(async (req, res) => {
   const am = path.match(/^\/v1\/payments\/standing-instructions\/(sti_\w+):change-amount$/);
   if (am && req.method === 'POST') {
     const b = await body(req);
+    const idem = req.headers['idempotency-key'];
+    if (!idem) return problem(res, 400, 'VALIDATION_FAILED', 'Idempotency-Key required');
+    if (planKeys.has(idem)) return json(res, 200, planKeys.get(idem), { 'Idempotency-Replayed': 'true' });
     const i = instructions.find((x) => x.instructionId === am[1]);
     if (!i) return problem(res, 404, 'STANDING_INSTRUCTION_NOT_FOUND', 'Not found');
     if (b.amount.currency !== i.amount.currency) return problem(res, 400, 'VALIDATION_FAILED', 'Validation failed');
@@ -678,21 +690,33 @@ createServer(async (req, res) => {
       tokens.delete(b.stepUpToken);
     }
     i.amount = b.amount;
+    // The payment's own page tells the old amount until its day; the plan tells the new one, and that is what goes.
     const first = waitingFirst(i);
-    if (first) first.amount = b.amount;
-    return json(res, 200, pub(i));
+    if (first) first.amountOnDay = b.amount;
+    return done(idem, i);
   }
   if (path === '/v1/payments/standing-instructions' && req.method === 'GET') return json(res, 200, { data: instructions.map(pub) });
   const im = path.match(/^\/v1\/payments\/standing-instructions\/(sti_\w+):(skip|stop)$/);
   if (im && req.method === 'POST') {
+    const { occurrence } = await body(req);
+    const idem = req.headers['idempotency-key'];
+    if (!idem) return problem(res, 400, 'VALIDATION_FAILED', 'Idempotency-Key required');
+    if (planKeys.has(idem)) return json(res, 200, planKeys.get(idem), { 'Idempotency-Replayed': 'true' });
     const i = instructions.find((x) => x.instructionId === im[1]);
     if (!i) return problem(res, 404, 'STANDING_INSTRUCTION_NOT_FOUND', 'Not found');
-    if (i.status !== 'ACTIVE') return problem(res, 409, 'STANDING_INSTRUCTION_STATE_CONFLICT', 'Conflict');
+    const stopping = im[2] === 'stop';
+    if (stopping && i.status === 'STOPPED') return done(idem, i);
+    // The payment the customer saw has started, or was skipped before: the next one is not touched. Only a skip made before is named.
+    if (!stopping && occurrence < i.nextOccurrence) return done(idem, i, i.skipped?.includes(occurrence) ? occurrence : undefined);
+    if (i.status !== 'ACTIVE' || (!stopping && occurrence > i.nextOccurrence)) return problem(res, 409, 'STANDING_INSTRUCTION_STATE_CONFLICT', 'Conflict');
     const first = waitingFirst(i);
     if (first) cancelWaiting(first);
-    if (im[2] === 'stop') { i.status = 'STOPPED'; delete i.nextRun; return json(res, 200, pub(i)); }
+    // A stop names only a first payment that it cancelled.
+    if (stopping) { i.status = 'STOPPED'; delete i.nextRun; return done(idem, i, first ? 1 : undefined); }
+    const skipped = i.nextOccurrence;
+    i.skipped = [...(i.skipped ?? []), skipped];
     advance(i);
-    return json(res, 200, pub(i));
+    return done(idem, i, skipped);
   }
   // ---- Direct debits (#313, #314): the contract of pull request #509 ----
   if (path === '/v1/payments/direct-debits' && req.method === 'GET') return json(res, 200, { directDebits: mandates });

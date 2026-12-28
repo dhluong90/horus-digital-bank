@@ -36,7 +36,7 @@ const accounts: Account[] = [
 const payee = { payeeId: 'pye_1', name: 'Mei Lin', bankCode: 'DBSSSGSG', accountId: '1234567890', createdAt: '2026-12-01T00:00:00Z', newPayee: false } as unknown as Payee;
 const proxyPayee = { payeeId: 'pye_2', name: 'Mei Lin', proxyType: 'MOBILE', proxyValue: '+6591234567', createdAt: '2026-12-01T00:00:00Z', newPayee: false } as unknown as Payee;
 const mandate = (over: object) => ({ mandateId: 'mdt_1', accountId: 'a1', billerId: 'b1', billerName: 'City Water', requestedLimit: sgd(30000), requestedAt: '2026-12-01T00:00:00Z', requestExpiresAt: '2099-12-08T00:00:00Z', suspended: false, cancelling: false, recentDebits: [], ...over });
-const firstPlan = { instructionId: 'sti_1', status: 'ACTIVE', paymentType: 'SG_BILL', fromAccountId: 'a1', amount: sgd(5000), payeeLabel: 'SUNRISE', frequency: 'MONTHLY', nextRun: '2027-01-05', startDate: '2027-01-05' };
+const firstPlan = { instructionId: 'sti_1', status: 'ACTIVE', paymentType: 'SG_BILL', fromAccountId: 'a1', amount: sgd(5000), payeeLabel: 'SUNRISE', frequency: 'MONTHLY', nextOccurrence: 3, nextRun: '2027-01-05', startDate: '2027-01-05' };
 
 const later = (ms: number) => new Date(Date.now() + ms).toISOString();
 const challenge = () => ({ challengeId: 'sup_1', action: 'X', method: 'SMS_OTP', status: 'PENDING', expiresAt: later(300_000), attemptsRemaining: 3 });
@@ -503,7 +503,7 @@ describe('skipping one payment of a plan', () => {
     await press(/S\$50\.00/);
     await press(/^Skip/);
   };
-  const skipped = () => HttpResponse.json({ ...plan, nextRun: '2027-02-05' });
+  const skipped = () => HttpResponse.json({ ...plan, nextOccurrence: 4, nextRun: '2027-02-05', cancelledOccurrence: 3 });
   // The dates name their year only when it is not this one.
   beforeEach(() => void vi.useFakeTimers({ now: new Date('2026-12-28T03:00:00Z'), toFake: ['Date'] }));
   afterEach(() => void vi.useRealTimers());
@@ -519,7 +519,8 @@ describe('skipping one payment of a plan', () => {
     await press('Skip this payment');
     await screen.findByText('Skipped. Next payment Fri, 5 Feb 2027.');
     expect(seen).toHaveLength(2);
-    expect(seen[1]?.key).toBe(seen[0]?.key);
+    expect(seen[1]).toEqual(seen[0]);
+    expect(JSON.parse(seen[0]?.text ?? '')).toEqual({ occurrence: 3 });
   });
 
   it.each([['nothing was tried yet', []], ['the bank refused the try', [() => problem(409, 'STATE_CONFLICT')]]] as Array<[string, Array<() => Response>]>)('closes when the plan moves on and %s', async (_, answers) => {

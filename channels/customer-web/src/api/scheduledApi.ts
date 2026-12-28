@@ -25,15 +25,18 @@ export function useStandingInstructions() {
 
 type PlanAction = 'skip' | 'stop';
 
-/** Skip the next payment of a plan, or stop the plan. Neither asks for step-up (D-122). One key per intent. */
+/**
+ * Skip the next payment of a plan, or stop the plan. Neither asks for step-up (D-122). One key per intent. A skip names the payment the
+ * customer saw, so it never reaches the one after it. The answer's `cancelledOccurrence` is the payment that will not go.
+ */
 export function usePlanAction(action: PlanAction) {
   const qc = useQueryClient();
-  return useMutation<StandingInstruction, ApiError, { instructionId: string; idempotencyKey: string }>({
-    mutationFn: async ({ instructionId, idempotencyKey }) => {
+  return useMutation<StandingInstruction, ApiError, { instructionId: string; idempotencyKey: string; occurrence?: number | undefined }>({
+    mutationFn: async ({ instructionId, idempotencyKey, occurrence }) => {
       const params = { path: { instructionId }, header: { 'Idempotency-Key': idempotencyKey } };
       const { data, error, response } =
         action === 'skip'
-          ? await paymentsApi.POST('/v1/payments/standing-instructions/{instructionId}:skip', { params })
+          ? await paymentsApi.POST('/v1/payments/standing-instructions/{instructionId}:skip', { params, ...(occurrence ? { body: { occurrence } } : {}) })
           : await paymentsApi.POST('/v1/payments/standing-instructions/{instructionId}:stop', { params });
       if (!data) throw toApiError(error, response.status);
       return data;
@@ -61,22 +64,24 @@ export function useChangePlanAmount() {
 /** One try at skipping a plan's payment of one date. */
 export interface SkipTry {
   key: string;
+  /** The number of the payment, as the plan showed it: the same key always goes out with the same request. */
+  occurrence?: number | undefined;
   /** The last word on it is missing: it may have been done. */
   lost: boolean;
 }
 
 /**
- * The skip command does not name the date it means, so the app ties each key to one: the same date always goes out under the
- * same key, however often its sheet is opened. Kept in memory for this visit; signing out clears it.
+ * One key for one payment of a plan, told by its date: the same date always goes out under the same key, however often its sheet is
+ * opened. Kept in memory for this visit; signing out clears it.
  */
 export function useSkipTries() {
   const qc = useQueryClient();
   return {
-    of(instructionId: string, date: string): SkipTry {
+    of(instructionId: string, date: string, occurrence?: number): SkipTry {
       const queryKey = schedKeys.skip(instructionId, date);
       const known = qc.getQueryData<SkipTry>(queryKey);
       if (known) return known;
-      const first: SkipTry = { key: crypto.randomUUID(), lost: false };
+      const first: SkipTry = { key: crypto.randomUUID(), lost: false, occurrence };
       qc.setQueryDefaults(queryKey, { gcTime: Infinity });
       qc.setQueryData(queryKey, first);
       return first;

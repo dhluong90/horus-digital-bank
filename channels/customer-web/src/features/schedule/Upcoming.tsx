@@ -238,12 +238,12 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
   const skip = usePlanAction('skip');
   const stop = usePlanAction('stop');
   // The skip sheet holds the date it was opened for: reading the plans again must not turn it into a skip of the next one.
-  const [sheet, setSheet] = useState<null | { what: 'skip'; date: string } | { what: 'stop'; dueToday: boolean }>(null);
+  const [sheet, setSheet] = useState<null | { what: 'skip'; date: string } | { what: 'stop'; date: string }>(null);
   const skipping = useAttempt('change');
   const stopping = useAttempt('change');
   const tries = useSkipTries();
   const asked = useRef<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ words: string; icon: 'check' | 'info' } | null>(null);
   const [editing, setEditing] = useState(false);
   const stopKey = useRef(crypto.randomUUID());
   const plan = plans.data?.find((p) => p.instructionId === id);
@@ -266,9 +266,11 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
         plan={plan}
         who={name}
         onBack={() => setEditing(false)}
-        onSaved={(amount) => {
+        onSaved={(amount, after) => {
           setEditing(false);
-          setNote(t('up.amount.done', { amount: formatMoney(amount) }));
+          // The payment that was next when the customer started has gone out meanwhile, with the old amount.
+          const started = (after.nextOccurrence ?? 0) > (plan.nextOccurrence ?? 0) && after.nextRun;
+          setNote({ words: started ? t('up.amount.doneFrom', { amount: formatMoney(amount), date: dayOf(started) }) : t('up.amount.done', { amount: formatMoney(amount) }), icon: 'check' });
         }}
       />
     );
@@ -278,25 +280,27 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
     if (asked.current === date) skipping.clear();
     else skipping.fresh();
     asked.current = date;
-    tries.of(id, date);
+    tries.of(id, date, plan.nextOccurrence);
     setNote(null);
     setSheet({ what: 'skip', date });
   };
   // The plan has moved past the date on the sheet. Only a try with no answer may still go again, and only while its date is
-  // ahead: its key can bring back that answer. Any other try would skip the next payment instead.
+  // ahead: its key can bring back that answer. For any other try there is nothing left to skip.
   const lost = sheet?.what === 'skip' && tries.of(id, sheet.date).lost;
   const moved = sheet?.what === 'skip' && next !== sheet.date && !skip.isPending && (!lost || sheet.date <= todayIso());
   const movedNote = moved ? [lost ? t('up.skip.unsure') : '', next ? t('up.skip.moved', { date: dayOf(next) }) : ''].filter(Boolean).join(' ') : '';
 
   const doSkip = (date: string) => {
     skipping.clear();
+    const { key, occurrence } = tries.of(id, date);
     skip.mutate(
-      { instructionId: id, idempotencyKey: tries.of(id, date).key },
+      { instructionId: id, idempotencyKey: key, occurrence },
       {
         onSuccess: (after) => {
           tries.setLost(id, date, false);
           setSheet(null);
-          setNote(after.nextRun ? t('up.skip.done', { date: dayOf(after.nextRun) }) : t('up.skip.doneLast'));
+          if (after.cancelledOccurrence) setNote({ words: after.nextRun ? t('up.skip.done', { date: dayOf(after.nextRun) }) : t('up.skip.doneLast'), icon: 'check' });
+          else setNote({ words: [t('up.skip.started', { date: dayOf(date) }), after.nextRun ? t('up.skip.moved', { date: dayOf(after.nextRun) }) : ''].filter(Boolean).join(' '), icon: 'info' });
         },
         onError: (e) => {
           if (isUnknown(e)) tries.setLost(id, date, true);
@@ -306,12 +310,13 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
       },
     );
   };
-  // Stopping does not call back a payment that has started. The plan tells only the next one not started, so its day is all there is to go by.
-  const doStop = (dueToday: boolean) => {
+  // Stopping does not call back a payment that has started. The answer names a first payment it cancelled; for a later one it says
+  // nothing either way, so then the day is all there is to go by.
+  const doStop = (date: string) => {
     stopping.clear();
     stop.mutate(
       { instructionId: id, idempotencyKey: stopKey.current },
-      { onSuccess: () => onStopped(name, dueToday), onError: (e) => stopping.fail(e, refusal(e)) },
+      { onSuccess: (after) => onStopped(name, !after.cancelledOccurrence && date <= todayIso()), onError: (e) => stopping.fail(e, refusal(e)) },
     );
   };
 
@@ -330,8 +335,8 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
         </div>
         {note || movedNote ? (
           <p className="sline" role="status">
-            <Icon name={note ? 'check' : 'info'} />
-            <span>{note ?? movedNote}</span>
+            <Icon name={note?.icon ?? 'info'} />
+            <span>{note?.words ?? movedNote}</span>
           </p>
         ) : null}
         {live && next ? (
@@ -368,7 +373,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
                 </span>
                 <Icon name="chev" />
               </button>
-              <button type="button" className="lrow" onClick={() => { stopping.fresh(); setNote(null); setSheet({ what: 'stop', dueToday: next <= todayIso() }); }}>
+              <button type="button" className="lrow" onClick={() => { stopping.fresh(); setNote(null); setSheet({ what: 'stop', date: next }); }}>
                 <span className="tile">
                   <Icon name="x" />
                 </span>
@@ -386,14 +391,14 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
       {sheet?.what === 'skip' && !moved ? (
         <ConfirmSheet id="skip-h" title={t('up.skip.title', { date: dayOf(sheet.date) })} body={t('up.skip.body')} doLabel={t('up.skip.do')} keepLabel={t('up.skip.keep')} pending={skip.isPending} attempt={skipping} onDo={() => doSkip(sheet.date)} onKeep={() => setSheet(null)} />
       ) : sheet?.what === 'stop' ? (
-        <ConfirmSheet id="stop-h" title={t('up.stop.title')} body={`${t('up.stop.which', { amount: formatMoney(plan.amount), rhythm: planRhythm(plan).toLowerCase(), name })} ${t(sheet.dueToday ? 'up.stop.today' : 'up.stop.after')}`} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={stopping} onDo={() => doStop(sheet.dueToday)} onKeep={() => setSheet(null)} />
+        <ConfirmSheet id="stop-h" title={t('up.stop.title')} body={`${t('up.stop.which', { amount: formatMoney(plan.amount), rhythm: planRhythm(plan).toLowerCase(), name })} ${t(sheet.date <= todayIso() ? 'up.stop.today' : 'up.stop.after')}`} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} attempt={stopping} onDo={() => doStop(sheet.date)} onKeep={() => setSheet(null)} />
       ) : null}
     </div>
   );
 }
 
 /** A new amount for the payments still to come. Lowering is saved at once; the bank asks for a confirmation to raise it (D-122). */
-function PlanAmount({ plan, who, onBack, onSaved }: { plan: StandingInstruction; who: string; onBack: () => void; onSaved: (amount: Money) => void }) {
+function PlanAmount({ plan, who, onBack, onSaved }: { plan: StandingInstruction; who: string; onBack: () => void; onSaved: (amount: Money, after: StandingInstruction) => void }) {
   const { currency } = plan.amount;
   const [text, setText] = useState(toAmountInput(plan.amount));
   const [confirming, setConfirming] = useState(false);
@@ -410,7 +415,7 @@ function PlanAmount({ plan, who, onBack, onSaved }: { plan: StandingInstruction;
     change.mutate(
       { instructionId: plan.instructionId, amount, idempotencyKey: key.current },
       {
-        onSuccess: () => onSaved(amount),
+        onSuccess: (after) => onSaved(amount, after),
         onError: (e) => {
           // The plan's amount was lowered elsewhere in the meantime, so this one now raises it.
           if (e.code === 'STEP_UP_REQUIRED') setConfirming(true);
@@ -427,8 +432,7 @@ function PlanAmount({ plan, who, onBack, onSaved }: { plan: StandingInstruction;
         line={t('up.amount.raise', { amount: formatMoney(amount) })}
         binding={{ instructionId: plan.instructionId, currency, amountMinor: String(amount.amountMinor) }}
         onToken={async (stepUpToken, idempotencyKey) => {
-          await change.mutateAsync({ instructionId: plan.instructionId, amount, idempotencyKey, stepUpToken });
-          onSaved(amount);
+          onSaved(amount, await change.mutateAsync({ instructionId: plan.instructionId, amount, idempotencyKey, stepUpToken }));
         }}
         onCancel={() => setConfirming(false)}
       />

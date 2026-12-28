@@ -267,6 +267,24 @@ test('a first payment that is skipped does not go, and a new amount holds for a 
   expect(await sentBy(page, first)).toEqual([4000]);
 });
 
+test('a first payment that starts while the customer looks at the plan is not skipped or lowered, and the app says so', async ({ page }) => {
+  await signIn(page);
+  await bookMonthly(page).then((first) => sentBy(page, first));
+  await press(page, /^Skip /);
+  await press(page, 'Skip this payment');
+  await expect(page.getByRole('status')).toContainText(/The payment of .* had already started, so it was not skipped\. The next payment is now /);
+  await snap(page, '25-skip-too-late');
+  await signIn(page);
+  const first = await bookMonthly(page);
+  await press(page, /^Change the amount/);
+  expect(await sentBy(page, first)).toEqual([5000]);
+  for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
+  await page.keyboard.type('40');
+  await press(page, 'Save');
+  await expect(page.getByText(/Saved\. Payments from .* on are S\$40\.00\. The one before had already started\./)).toBeVisible();
+  await snap(page, '26-amount-after-start');
+});
+
 test('a repeat that ends before its first payment cannot be reviewed, and the screen says why', async ({ page }) => {
   await signIn(page);
   await payPayee(page, /Landlord/);

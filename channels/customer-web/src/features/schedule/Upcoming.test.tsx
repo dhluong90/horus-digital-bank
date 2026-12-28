@@ -97,3 +97,48 @@ it.each([
   expect(!!screen.queryByText(words)).toBe(told);
   expect(!!screen.queryByText('Not moved')).toBe(!told);
 });
+
+/** A plan as the customer sees it on the 12th, and the bank's answer to one change of it on the 13th. */
+const changeOn13 = async (answer: object, press: string[]) => {
+  vi.useFakeTimers({ now: new Date('2027-01-12T04:00:00Z'), toFake: ['Date'] });
+  const plan = { instructionId: 'sti_1', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', amount: sgd(5000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2027-01-13' };
+  const asked: unknown[] = [];
+  server.use(
+    http.get('*/v1/payments/scheduled', () => HttpResponse.json({ data: [], hasNext: false })),
+    http.get('*/v1/payments/standing-instructions', () => HttpResponse.json({ data: [plan] })),
+    http.post('*/v1/payments/standing-instructions/*', async ({ request }) => {
+      const text = await request.text();
+      asked.push(text ? JSON.parse(text) : null);
+      return HttpResponse.json({ ...plan, nextRun: undefined, ...answer });
+    }),
+  );
+  open();
+  await userEvent.click(await screen.findByRole('button', { name: /Every month/ }));
+  for (const [i, name] of press.entries()) {
+    if (i === press.length - 1) vi.setSystemTime(new Date('2027-01-12T17:00:00Z'));
+    if (name.startsWith('{')) await userEvent.keyboard(name);
+    else await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }));
+  }
+  return asked;
+};
+
+it('a skip that comes too late says so, and names the payment the customer saw', async () => {
+  const asked = await changeOn13({ nextOccurrence: 2, nextRun: '2027-02-15' }, ['Skip Wed, 13 Jan', 'Skip this payment']);
+  expect(await screen.findByRole('status')).toHaveTextContent('The payment of Wed, 13 Jan had already started, so it was not skipped. The next payment is now Mon, 15 Feb.');
+  expect(asked).toEqual([{ occurrence: 1 }]);
+});
+
+it.each([
+  ['cancelled with the plan', { status: 'STOPPED', cancelledOccurrence: 1 }, false],
+  ['already started', { status: 'STOPPED', nextOccurrence: 2 }, true],
+])('stopping on the first day, first payment %s: says what the bank answered', async (_what, answer, going) => {
+  await changeOn13(answer, ['Stop this plan', 'Stop payments']);
+  await screen.findByRole('heading', { name: 'Your payments have stopped' });
+  expect(!!screen.queryByText(/Today’s payment may already be on its way/)).toBe(going);
+  expect(!!screen.queryByText('Not moved')).toBe(!going);
+});
+
+it('a new amount that misses a payment already started says from which day it counts', async () => {
+  await changeOn13({ amount: sgd(500), nextOccurrence: 2, nextRun: '2027-02-15' }, ['Change the amount', '{Backspace}', 'Save']);
+  expect(await screen.findByRole('status')).toHaveTextContent('Payments from Mon, 15 Feb on are');
+});
