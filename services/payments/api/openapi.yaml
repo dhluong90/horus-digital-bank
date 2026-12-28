@@ -2721,7 +2721,7 @@ paths:
       tags:
       - callback-holds
       summary: List call-back holds (operator)
-      description: 'For the operator who makes the call: who, how much, what scored, the two times, oldest first. Needs `payments:callback-ops`, held by no BFF client (D-101). Never returned to a customer channel.
+      description: 'For the operator who makes the call: who, how much, what scored, the two times, oldest first. Needs the maker or the checker role (D-158) and `payments:callback-ops`, held by no BFF client (D-101). Never returned to a customer channel.
 
         '
       security:
@@ -2769,7 +2769,7 @@ paths:
       tags:
       - callback-holds
       summary: Read one call-back hold (operator)
-      description: The hold of one payment with its audit-relevant facts. Needs `payments:callback-ops`.
+      description: The hold of one payment with its audit-relevant facts. Needs the maker or the checker role (D-158) and `payments:callback-ops`.
       security:
       - oidc:
         - payments:callback-ops
@@ -3227,7 +3227,7 @@ paths:
       tags:
       - kill-switch
       summary: List proposed kill switch changes
-      description: Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session only.
+      description: Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session with the maker or the checker role only (D-158).
       security:
       - oidc:
         - payments:operator
@@ -3318,7 +3318,7 @@ paths:
       tags:
       - kill-switch
       summary: Read a proposed kill switch change
-      description: Returns one change with who proposed and who decided it. Operator session only.
+      description: Returns one change with who proposed and who decided it. Operator session with the maker or the checker role only (D-158).
       security:
       - oidc:
         - payments:operator
@@ -3470,7 +3470,7 @@ paths:
       summary: List the kill switches in force
       description: >-
         Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now.
-        A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session only.
+        A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session with the maker or the checker role only (D-158).
       security:
       - oidc:
         - payments:operator
@@ -3496,7 +3496,7 @@ paths:
       tags:
       - payment-controls
       summary: Read immutable audit entries for kill switch and operator block changes
-      description: Returns control audit entries ordered newest-first for the caller's tenant.
+      description: Returns control audit entries ordered newest-first for the caller's tenant. Needs an operator session with the maker or the checker role (D-158).
       security:
       - oidc:
         - payments:read
@@ -6034,7 +6034,7 @@ paths:
       - repair-cases
       summary: List repair cases
       description: >-
-        The four-eyes queue, oldest first, in pages. Needs a payments operations role (viewer, maker or checker) and the scope `svc:payments.ops.read`. Tenant comes from the token.
+        The four-eyes queue, oldest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158). Tenant comes from the token.
       security:
       - oidc:
         - svc:payments.ops.read
@@ -6150,7 +6150,7 @@ paths:
       - repair-cases
       summary: Read a repair case
       description: >-
-        The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised.
+        The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
       security:
       - oidc:
         - svc:payments.ops.read
@@ -6634,7 +6634,7 @@ paths:
       - ops-trace
       summary: See every step of a payment
       description: >-
-        One list in time order: the process steps, the rule decisions with the rule set and version that decided, the hub calls and answers, and the audit events. Names are masked. Opening a trace is audited with the person and the role (D-128).
+        One list in time order: the process steps, the rule decisions with the rule set and version that decided, the hub calls and answers, and the audit events. Names are masked. Where a colleague wrote a note, `detail` holds the text for a maker or a checker and `note recorded` for a viewer (D-158). Rule steps show stage, rule set and version. Opening a trace is audited with the person and the role (D-128).
       security:
       - oidc:
         - svc:payments.ops.read
@@ -6676,7 +6676,7 @@ paths:
       - ops-trace
       summary: Export the evidence of a payment
       description: >-
-        Names are masked and a reason is required (D-128). `unmasked: true` needs a checker and the check scope (`403 UNMASKED_EXPORT_FORBIDDEN`); its body is not kept for replay, so a repeat of the key builds the evidence again and is audited again. Audited with the person, the role, the reason and a SHA-256 fingerprint of the content.
+        The file is internal to the bank and says so in `notice`. Names are masked, notes read `note recorded`, and a reason is required (D-128, D-158). `unmasked: true` gives the names and the notes (a money-back request still reads `note recorded`, and a decision on a held payment has no reason) and needs a checker and the check scope (`403 UNMASKED_EXPORT_FORBIDDEN`); its body is not kept for replay, so a repeat of the key builds the evidence again and is audited again. Audited with the person, the role, the reason and a SHA-256 fingerprint of the content.
       security:
       - oidc:
         - svc:payments.ops.read
@@ -6868,6 +6868,63 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
+  /api/v1/ops/match-days/missed:
+    get:
+      operationId: listMissedMatchDays
+      tags:
+      - reconciliation
+      summary: Days the daily match did not run
+      description: >-
+        The daily timer matches the day before at a time the bank sets and tries again while the hub's report is missing or not complete. A day it gave up on, with no run since (an operator may still match it by hand), is listed here, newest first, at most 10. The operations page shows each as "The match for 27 Dec did not run". Reads only.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The days that did not run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - businessDate
+                      - dueAt
+                      - attempts
+                      - reason
+                      - gaveUpAt
+                      properties:
+                        businessDate:
+                          type: string
+                          format: date
+                        dueAt:
+                          type: string
+                          format: date-time
+                        attempts:
+                          type: integer
+                          format: int32
+                        reason:
+                          type: string
+                          description: A short code or fixed text, such as `HUB_REPORT_INCOMPLETE`; never a customer's data.
+                        gaveUpAt:
+                          type: string
+                          format: date-time
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
       - IDENTITY_UNAVAILABLE
   /api/v1/ops/match-runs/{runId}:
     parameters:
@@ -7098,7 +7155,7 @@ paths:
       - reconciliation
       summary: List money cases
       description: >-
-        Newest first, in pages.
+        Newest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
       security:
       - oidc:
         - svc:payments.ops.read
@@ -7158,7 +7215,7 @@ components:
             svc:payments.held-decisions: Propose, read and decide on a payment held for a check; the maker and checker roles on an operator session only (D-148, D-149)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
             svc:payments.screening-exempt: Service token scope (#309, D-110). Records that an own-account payment skipped name screening. Held by payment-process-svc only, never by a BFF client.
-            svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
+            svc:payments.ops.read: Search, trace and read the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128). Repair cases and money cases also need the maker or the checker role (D-158)
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
             svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions
@@ -7922,6 +7979,10 @@ components:
       properties:
         fileName:
           type: string
+        notice:
+          type: string
+          description: The line at the head of every evidence file, set by the bank. It says the file is internal.
+          example: Internal to the bank. Do not give to the customer.
         paymentId:
           type: string
         exportedAt:
