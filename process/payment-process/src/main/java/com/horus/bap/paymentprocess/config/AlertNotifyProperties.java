@@ -11,12 +11,13 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * How each kind of {@code payments.alert.raised.v1} reaches the customer. A kind is told on the channel and template set here; a kind with no
- * entry, or one switched off, is not sent (the customer still reads it from the alert list). The words come from the alert itself (title and
- * body), so this holds no customer text.
+ * entry, or one switched off, is not sent (the customer still reads it from the alert list). A phone's lock screen and an email
+ * are read by others too, so a kind with a {@code text} sends that general text, without the amount and the payee; they are in the app.
  *
  * @param groupId the Kafka consumer group of the alert consumer
  * @param retryBackoffs waits between tries of a transient failure (customer or notify down, 5xx, timeout); when they run out the event is parked
- * @param kinds   per kind (CREDIT_RECEIVED, PAYMENT_RETURNED, RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED)
+ * @param kinds   per kind (CREDIT_RECEIVED, PAYMENT_RETURNED, RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED,
+ *                PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED); the topic of an alert that has one
  */
 @Validated
 @ConfigurationProperties("payment-process.alert-notify")
@@ -33,9 +34,10 @@ public record AlertNotifyProperties(@NotBlank @DefaultValue("payment-process-ale
      * @param enabled  whether this kind is sent to the customer
      * @param channel  PUSH, EMAIL, SMS or PUSH_AND_EMAIL
      * @param template the template name the notification adapter renders; the alert kind when left out
+     * @param text     the general text to send, with no amount and no name; the alert's own title and body when left out
      */
     public record Route(@DefaultValue("true") boolean enabled,
                         @NotNull @Pattern(regexp = "PUSH|EMAIL|SMS|PUSH_AND_EMAIL") @DefaultValue("PUSH") String channel,
-                        String template) {
+                        String template, String text) {
     }
 }

@@ -19,7 +19,7 @@ final class HttpSupport {
 
     record MoneyDto(String currency, long amountMinor) {
         static MoneyDto of(Money m) {
-            return new MoneyDto(m.currency().getCurrencyCode(), m.minorUnits());
+            return m == null ? null : new MoneyDto(m.currency().getCurrencyCode(), m.minorUnits());
         }
 
         Money toMoney() {

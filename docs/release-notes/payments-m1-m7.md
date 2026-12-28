@@ -94,6 +94,13 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - A payment to a PayNow proxy is scored only from a confirmed name check of the same customer; a lookup that is unknown, not confirmed or of another customer keeps the step failing.
 - Migration V57 adds the column `kind` to the read audit (`REGISTERED_NAME` for older rows, `PAYEE` for a read of the proxy).
 
+## Upgrade note: alerts about plans, limits and Money Lock (#741)
+
+- If #716, #701 or #717 is not installed yet, keep their order: all `payments` replicas, `payments-bff`, then `payment-process`. Keep the time between them short: an alert of the new kinds raised in between is in the alerts list, but no message is sent for it. If they are already installed, install `payment-process` before `payments`.
+- Replace all copies of `payments` without a long pause. An older copy cannot read the new alerts, so the alerts list fails for a customer who has one, during the update and after a rollback. Payments are not affected.
+- Only changes after the upgrade raise an alert.
+- Alerts write Singapore dollars as `S$`. Alerts stored before the upgrade keep `SGD`.
+
 ## Daily match with the hub (#734)
 
 - The match of our orders with the hub's report now runs by itself each morning for the day before: `PAYMENTS_OPS_MATCHSCHEDULE_TIME` (default `06:00` in `PAYMENTS_BUSINESS_ZONE`), `_ENABLED` to switch it off. It catches up at most 3 days after downtime, never before the timer first saw the bank, and tries again every 15 minutes for 2 hours when the hub's report is missing or not closed. A day it gave up on shows on the match page as "did not run" until someone matches it. The run is started by the system. Payments contract 0.41.0 (additive), migration V60.

@@ -52,9 +52,11 @@ public class MoneyLockService implements MoneyLockUseCase {
     private final Transactions tx;
     private final Clock clock;
     private final MoneyLockPolicy policy;
+    private final AlertService alerts;
 
     public MoneyLockService(MoneyLockStore store, CoreLiens liens, CoreAccounts accounts, CustomerStepUp stepUp,
-                            MoneyLockEvents events, Transactions tx, Clock clock, MoneyLockPolicy policy) {
+                            MoneyLockEvents events, Transactions tx, Clock clock, MoneyLockPolicy policy, AlertService alerts) {
+        this.alerts = alerts;
         this.store = store;
         this.liens = liens;
         this.accounts = accounts;
@@ -201,6 +203,7 @@ public class MoneyLockService implements MoneyLockUseCase {
                 store.audit(new MoneyLockAudit(lock.tenantId(), lock.lockId(), Action.RELEASED_BY_CORE, MoneyLockAudit.CORE,
                         lock.unlockAuthRef(), lock.unlockAuthMethod(), "the core reports the lien is no longer active", now));
                 events.released(released, "CORE", correlationId);
+                alerts.moneyLockReleased(released, now, correlationId);
             }
             return null;
         });
@@ -307,6 +310,7 @@ public class MoneyLockService implements MoneyLockUseCase {
                     MoneyLockAudit.SYSTEM, lock.unlockAuthRef(), lock.unlockAuthMethod(),
                     released ? "core released the lien" : "the lien had already lapsed at the core", at));
             events.released(freed, by, null);
+            alerts.moneyLockReleased(freed, at, null);
             return true;
         });
     }
