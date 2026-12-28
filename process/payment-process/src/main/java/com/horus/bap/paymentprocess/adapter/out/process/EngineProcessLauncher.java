@@ -173,7 +173,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("scamFacts", Map.of());
         vars.put("scamSignals", Map.of());
         vars.put("scamDecision", Map.of("scamHint", "NONE"));
-        vars.put("holdState", Map.of());
+        vars.put("holdState", Map.of("status", "", "ended", false));
         // The device the customer pays from (the verified token named it) and the cooling-off result (#302).
         vars.put("deviceId", c.deviceId() == null ? "" : c.deviceId());
         vars.put("coolingFacts", Map.of());
@@ -181,9 +181,9 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("screening", Map.of());
         vars.put("screeningRule", Map.of());
         vars.put("review", Map.of("action", "", "released", false, "occurrence", 1, "scope", "FULL"));
-        vars.put("stops", Map.of());
+        vars.put("stops", Map.of("stopped", false, "reasonCode", ""));
         vars.put("auth", Map.of());
-        vars.put("stepExpire", Map.of());
+        vars.put("stepExpire", Map.of("notConfirmed", false));
         vars.put("stepSign", Map.of());
         vars.put("signRefusal", Map.of("count", 0, "exhausted", false));
         return vars;

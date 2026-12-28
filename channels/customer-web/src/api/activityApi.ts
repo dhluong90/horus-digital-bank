@@ -1,3 +1,4 @@
+import { FRESH_MS } from './queries';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { ApiError, paymentsApi, toApiError } from './client';
 import type { Money } from './types';
@@ -252,6 +253,8 @@ export function useAlerts() {
 export function useReceipt(paymentId: string) {
   return useQuery<Receipt, ApiError>({
     queryKey: receiptKey(paymentId),
+    staleTime: FRESH_MS,
+    refetchOnWindowFocus: 'always',
     retry: false,
     queryFn: async () => {
       const { data, error, response } = await paymentsApi.GET('/v1/payments/{paymentId}/receipt', { params: { path: { paymentId } } });

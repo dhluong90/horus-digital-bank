@@ -65,6 +65,7 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
 afterEach(() => {
   cleanup();
+  server.resetHandlers();
   vi.unstubAllGlobals();
   FakeEventSource.reset();
 });
@@ -374,6 +375,55 @@ describe('an open page follows its payment abroad (#658)', () => {
     expect(reads).toBe(before);
     server.events.removeAllListeners();
     await waitFor(() => expect(screen.getByRole('heading', { name: 'With another bank' })).toBeInTheDocument());
+  });
+});
+
+describe('a refresh that fails never takes away what the customer sees (#721)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    Object.assign(state, { type: 'SG_SWIFT_OUT', status: 'SENT', tracking: { steps: [SENT, AT_BANK], late: false } });
+  });
+  const tooMany = () => server.use(http.get('*/v1/payments/*', () => HttpResponse.json({ type: 'about:blank', title: 'Too Many Requests', status: 429, code: 'RATE_LIMITED' }, { status: 429, headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '30' } })));
+  const refocus = () => act(() => void window.dispatchEvent(new Event('visibilitychange')));
+
+  it('the details stay and say that they may be old', async () => {
+    await openDetails(/Overseas bank transfer/);
+    await screen.findByRole('heading', { name: 'With another bank' });
+    tooMany();
+    refocus();
+    expect(await screen.findByText(/could not refresh this/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'With another bank' })).toBeInTheDocument();
+    expect(screen.getByText('US$1,000.00')).toBeInTheDocument();
+    expect(screen.queryByText(/could not open this payment/i)).not.toBeInTheDocument();
+    expect(track()).toBeInTheDocument();
+  });
+
+  it('so do the tracking, the details after Back, and the list; a good answer takes the line away', async () => {
+    const user = await openDetails(/Overseas bank transfer/);
+    await user.click(await screen.findByRole('button', { name: 'Track this payment' }));
+    await screen.findByRole('list', { name: 'Where it is' });
+    tooMany();
+    refocus();
+    expect(await screen.findByText(/could not refresh this/i)).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Where it is' })).getAllByRole('listitem')).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('heading', { name: 'With another bank' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('button', { name: /Overseas bank transfer/ })).toBeInTheDocument();
+    server.resetHandlers();
+    refocus();
+    await waitFor(() => expect(screen.queryByText(/could not refresh this/i)).not.toBeInTheDocument());
+  });
+
+  it('with nothing to show yet, the page says so and offers another try', async () => {
+    tooMany();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ActivityHub root="activity" accounts={accounts} startAt={PMT} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('We could not open this payment')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });
 

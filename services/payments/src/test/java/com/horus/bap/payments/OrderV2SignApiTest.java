@@ -151,7 +151,7 @@ class OrderV2SignApiTest {
 
     private void pendingAuth(String paymentId, String e2e) throws Exception {
         validated(paymentId, e2e, 100000);
-        call(paymentId, ":request-authorisation", "r-" + paymentId, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        call(paymentId, ":request-authorisation", "r-" + paymentId, "{}").andExpect(jsonPath("$.status").value("PENDING_AUTH"));
     }
 
     private void validated(String paymentId, String e2e, long amountMinor) throws Exception {
@@ -276,7 +276,7 @@ class OrderV2SignApiTest {
         long signedForMinor = 100000;
         long orderBMinor = 310000;
         validated(S2, "E2E-S2", orderBMinor);
-        call(S2, ":request-authorisation", "r-" + S2, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        call(S2, ":request-authorisation", "r-" + S2, "{}").andExpect(jsonPath("$.status").value("PENDING_AUTH"));
         when(iam.consume(anyString(), anyString(), anyString(), eq(TOKEN), anyString(), anyMap())).thenAnswer(inv -> {
             Map<String, String> binding = inv.getArgument(5);
             return Long.toString(signedForMinor).equals(binding.get("amountMinor")) ? CONSUMED : new Refused("STEP_UP_INVALID");
@@ -439,7 +439,7 @@ class OrderV2SignApiTest {
     @Test
     void aSignedSgd5000TransferIsAuthorised() throws Exception {
         validated(S1, "E2E-S1", 500000);
-        call(S1, ":request-authorisation", "r-" + S1, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        call(S1, ":request-authorisation", "r-" + S1, "{}").andExpect(jsonPath("$.status").value("PENDING_AUTH"));
         when(iam.consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(CONSUMED);
         sign(S1, "s-1").andExpect(status().isOk());
 

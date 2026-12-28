@@ -197,6 +197,13 @@ public class OrderV2Service implements OrderV2UseCase {
         this.holdTimes = times;
     }
 
+    private volatile NameCheckRenewal nameCheckRenewal;
+
+    /** Wires the renewed name check of a released payment (#701). Not set in unit tests that release nothing. */
+    public void useNameCheckRenewal(NameCheckRenewal renewal) {
+        this.nameCheckRenewal = renewal;
+    }
+
     private volatile OverseasOrders overseas;
 
     /** Wires the overseas creditor of M6 (#333 to #335): the corridor profile and the firm quote. Not set where no overseas type exists. */
@@ -439,7 +446,7 @@ public class OrderV2Service implements OrderV2UseCase {
 
     /**
      * A new order is refused while the payment type is switched off, the customer froze payments or an operator blocked the
-     * customer (#305). Only creation asks: an order that already exists, including one at the hub, is never touched. The answer
+     * customer (#305). Of the orders that exist, only a released one is asked about again, just before it is sent (#701). The answer
      * fails closed: when the controls cannot be read, no order is made and the caller is told to try again.
      */
     private void refuseWhenStopped(Create c) {
@@ -640,7 +647,7 @@ public class OrderV2Service implements OrderV2UseCase {
             case VALIDATE, CLEAR_REVIEW -> o -> o.validated(t.creditorDisplayName(), now);
             case HOLD_FOR_REVIEW -> o -> o.move(OrderStateV2.PENDING_REVIEW, "payments.order.screening-hold.v2", now);
             case BLOCK, REFUSE_HELD -> o -> o.blocked(t.reasonCode(), now);
-            case REQUEST_AUTHORISATION -> o -> o.move(OrderStateV2.PENDING_AUTH, "payments.order.pending-auth.v2", now);
+            case REQUEST_AUTHORISATION -> o -> o.awaitingCustomer(t.limitReservationId(), now);
             case EXPIRE -> o -> o.expired(now);
             case REJECT -> o -> o.rejected(t.reasonCode(), t.reasonMessage(), now);
         };
@@ -664,8 +671,22 @@ public class OrderV2Service implements OrderV2UseCase {
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not INITIATED.");
         }
+        if (t.step() == Step.REQUEST_AUTHORISATION && t.limitReservationId() != null) {
+            Change asked = apply(order, step); // the state is checked first, so a wrong state is not hidden behind the limit
+            try {
+                limits.pinWhileWaiting(tenantId, t.limitReservationId(), paymentId, order.partyId());
+            } catch (LimitReservationLapsed e) {
+                throw conflict(e.getMessage());
+            }
+            return view(commitOne(asked, correlationId, false));
+        }
         // No channel transition settles or returns an order, so the return hooks of commit() have nothing to do here.
         return view(commitOne(apply(order, step), correlationId, t.waitsForDecision()));
+    }
+
+    @Override
+    public Optional<Instant> rateEndsAt(PaymentOrderV2 order) {
+        return "OVERSEAS".equals(order.creditorKind()) ? overseas().quoteExpiry(order) : Optional.empty();
     }
 
     // ---- signing with the customer's step-up (#381) -----------------------------------------------------------------
@@ -874,7 +895,11 @@ public class OrderV2Service implements OrderV2UseCase {
 
     @Override
     public View submitToHub(String tenantId, String paymentId, String key, String correlationId) {
-        recheckProxyPayee(tenantId, paymentId);
+        NameCheckRenewal renewal = nameCheckRenewal;
+        Optional<NameCheckRenewal.Asked> asked = renewal == null ? Optional.empty() : renewal.ask(load(tenantId, paymentId));
+        if (asked.isEmpty()) {
+            recheckProxyPayee(tenantId, paymentId);
+        }
         Claim claim = tx.inTransaction(() -> {
             PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
             SubmissionV2 s = order.submission();
@@ -902,6 +927,16 @@ public class OrderV2Service implements OrderV2UseCase {
                         ? "The rate expired before the payment was sent. Nothing was sent. Ask for a new rate."
                         : "The payment has no firm rate. Nothing was sent.", null, null, now), correlationId), null);
             }
+            if (asked.isEmpty() && renewal != null && renewal.due(order)) {
+                throw conflict("Order " + paymentId + " changed while it was being sent; nothing was sent.");
+            }
+            // The hub was asked for some seconds: a stop set meanwhile is read here, before the order counts as sent.
+            NameCheckRenewal.Reason refusal = asked.map(a -> stoppedNow(order) ? a.stopped() : a)
+                    .flatMap(a -> renewal.settle(order, key, a, now)).orElse(null);
+            if (refusal != null) {
+                return new Claim(commit(next.refusedByHub(NameCheckRenewal.REFUSED_CODE, NameCheckRenewal.REFUSED_TEXT, null, null, now),
+                        correlationId), null, refusal);
+            }
             Route route = route(order); // after the state check, so a state error is not hidden behind a missing lookup
             try {
                 limits.pinForSubmission(tenantId, order.limitReservationId(), paymentId);
@@ -914,6 +949,7 @@ public class OrderV2Service implements OrderV2UseCase {
         if (claim == null) {
             return get(tenantId, paymentId);
         }
+        asked.ifPresent(a -> renewal.report(claim.order(), a, claim.nameCheckRefusal()));
         if (claim.route() == null) {
             return get(tenantId, paymentId); // refused before the hub: the order is already FAILED
         }
@@ -944,11 +980,24 @@ public class OrderV2Service implements OrderV2UseCase {
         return result;
     }
 
+    /** Whether a kill switch, a freeze or an operator block stops this order now. Fails closed: controls that cannot be read send nothing. */
+    private boolean stoppedNow(PaymentOrderV2 order) {
+        try {
+            return gate.refusal(order.tenantId(), order.partyId(), order.paymentType()).isPresent();
+        } catch (RuntimeException e) {
+            LOG.warn("order {} not sent: the payment controls could not be read ({})", order.paymentId(), e.toString());
+            throw ProblemException.unavailable("PAYMENT_CONTROLS_UNAVAILABLE",
+                    "The payment controls could not be read, so nothing was sent. Repeat the call.");
+        }
+    }
+
     /**
-     * #384: a PROXY order routes by the hub's own lookup reference, which stays good for the lookup's lifetime. If the proxy changed
-     * owner since the customer confirmed the name, the hub would pay the new owner. Where the payment type needs a name check, ask
-     * the hub once more before claiming the order (at most {@code maxRechecksPerOrder} times per order, then 409 without a hub call), outside any transaction, and refuse with 409 PROXY_LOOKUP_MISMATCH when the
-     * masked name differs from the confirmed one or the proxy no longer resolves. Nothing is sent. The call is bound to an order
+     * #384: a PROXY order routes by the hub's own lookup reference, which stays good for the lookup's lifetime and pays the account it was
+     * resolved to, also when the proxy moved since (hub contract 1.5.0). The customer meant the proxy's owner, so where the payment type
+     * needs a name check, ask the hub once more before claiming the order (at most {@code maxRechecksPerOrder} times per order, then 409
+     * without a hub call), outside any transaction, and refuse with 409 PROXY_LOOKUP_MISMATCH when the masked name differs from the
+     * confirmed one or the proxy no longer resolves. Nothing is sent. A released order is renewed instead ({@link NameCheckRenewal}). The
+     * call is bound to an order
      * the customer already confirmed, so it is not counted in the party's lookup budget (#364). An order already claimed
      * (a repeat of the same submit) skips the check.
      */
@@ -1123,7 +1172,10 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     /** The order claimed for submission and where it goes, both read in the claim's transaction. */
-    private record Claim(PaymentOrderV2 order, Route route) {
+    private record Claim(PaymentOrderV2 order, Route route, NameCheckRenewal.Reason nameCheckRefusal) {
+        Claim(PaymentOrderV2 order, Route route) {
+            this(order, route, null);
+        }
     }
 
     /**

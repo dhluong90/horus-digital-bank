@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Account, HeldPayment } from '../../api/types';
+import type { ToConfirm } from '../../api/toConfirm';
+import type { Again } from '../confirm/again';
 import type { Alert } from '../../api/activityApi';
 import { AbroadTracking } from './AbroadDetail';
 import { ActivityList, type Opened } from './ActivityList';
@@ -26,6 +28,11 @@ interface Props {
   accounts: Account[];
   held?: HeldPayment[];
   heldLoading?: boolean;
+  toConfirm?: ToConfirm[];
+  waitingStale?: boolean;
+  /** A payment to open at once, on top of the list. */
+  startAt?: string | null;
+  onAgain?: (again: Again) => void;
   /** Leaving the root of `alerts` (back or Done) closes it. */
   onExit?: () => void;
   /** An alert about a plan, a limit or a Money Lock opens that screen. */
@@ -35,8 +42,8 @@ interface Props {
 }
 
 /** The M4 customer screens: activity, alerts, one payment, its receipt, and asking for it back. One screen at a time, back goes one step. */
-export function ActivityHub({ root, accounts, held = [], heldLoading = false, onExit, onOpenScreen, onSubview }: Props) {
-  const [stack, setStack] = useState<Screen[]>([]);
+export function ActivityHub({ root, accounts, held = [], heldLoading = false, toConfirm = [], waitingStale = false, startAt = null, onAgain, onExit, onOpenScreen, onSubview }: Props) {
+  const [stack, setStack] = useState<Screen[]>(startAt ? [{ k: 'payment', paymentId: startAt }] : []);
   const top: Screen = stack[stack.length - 1] ?? { k: 'root' };
   useEffect(() => {
     onSubview?.(stack.length > 0);
@@ -50,7 +57,7 @@ export function ActivityHub({ root, accounts, held = [], heldLoading = false, on
 
   switch (top.k) {
     case 'payment':
-      return <PaymentDetail paymentId={top.paymentId} accounts={accounts} onBack={pop} onTrack={() => push({ k: 'tracking', paymentId: top.paymentId })} onReceipt={() => push({ k: 'receipt', paymentId: top.paymentId })} onAsk={() => push({ k: 'ask', paymentId: top.paymentId })} onCase={() => push({ k: 'case', paymentId: top.paymentId })} onDone={toRoot} />;
+      return <PaymentDetail paymentId={top.paymentId} accounts={accounts} onBack={pop} onTrack={() => push({ k: 'tracking', paymentId: top.paymentId })} onReceipt={() => push({ k: 'receipt', paymentId: top.paymentId })} onAsk={() => push({ k: 'ask', paymentId: top.paymentId })} onCase={() => push({ k: 'case', paymentId: top.paymentId })} onDone={toRoot} onAgain={onAgain} />;
     case 'tracking':
       return <AbroadTracking paymentId={top.paymentId} onBack={pop} onDone={toRoot} />;
     case 'receipt':
@@ -69,7 +76,7 @@ export function ActivityHub({ root, accounts, held = [], heldLoading = false, on
       return root === 'alerts' ? (
         <AlertsView onBack={() => onExit?.()} onOpenPayment={(paymentId) => push({ k: 'payment', paymentId })} onOpenAlert={(alert) => push({ k: 'alert', alert })} onOpenScreen={(s) => onOpenScreen?.(s)} />
       ) : (
-        <ActivityList accounts={accounts} held={held} heldLoading={heldLoading} onOpen={open} />
+        <ActivityList accounts={accounts} held={held} heldLoading={heldLoading} toConfirm={toConfirm} waitingStale={waitingStale} onOpen={open} />
       );
   }
 }

@@ -131,6 +131,44 @@ describe('a payment that came back (#658)', () => {
   });
 });
 
+describe.each(['REJECTED', 'BLOCKED', 'FAILED', 'EXPIRED'])('a payment that was not sent: %s', (status) => {
+  const unsent = { ...payment, status, settledAt: undefined, progress: { headline: 'Not sent', detail: 'The payment was not sent and no money moved.' } };
+  const receiptIs = (p: object) => server.use(http.get('*/v1/payments/:paymentId/receipt', () => HttpResponse.json({ payment: p, fromAccountId: '100-1' })));
+
+  it('its row and its details show no step and no debit', async () => {
+    receiptIs(unsent);
+    server.use(
+      http.get('*/v1/payments/accounts/:accountId/activity', () => HttpResponse.json({ data: [], inProgress: [unsent], hasNext: false })),
+      http.get('*/v1/payments/:paymentId', () => HttpResponse.json({ paymentId: PMT, status, reasonCode: 'HUB_REJECTED' })),
+    );
+    renderHub();
+    const row = await screen.findByRole('button', { name: /Ben L/ });
+    expect.soft(row.textContent).toMatch(/[^−]S\$250\.00$/);
+    await userEvent.click(row);
+    expect(await screen.findByRole('heading', { name: /not sent$/i })).toBeInTheDocument();
+    expect.soft(screen.queryByRole('list', { name: 'Payment' })).not.toBeInTheDocument();
+    expect.soft(screen.queryByText(/^Sent/)).not.toBeInTheDocument();
+    expect.soft(document.querySelector('.amtbig')?.textContent).toMatch(/^[^−]*S\$250\.00[^−]*$/);
+    expect.soft(screen.getAllByRole('button').map((b) => b.textContent)).not.toContain('Receipt');
+  });
+
+  it('its receipt does not carry the tick of a sent payment', async () => {
+    const icon = async (p: object) => {
+      receiptIs(p);
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <ReceiptView paymentId={PMT} accounts={accounts} onBack={() => undefined} onDone={() => undefined} />
+        </QueryClientProvider>,
+      );
+      await screen.findByRole('article');
+      const svg = document.querySelector('.rcpt .st svg')?.outerHTML;
+      cleanup();
+      return svg;
+    };
+    expect(await icon(unsent)).not.toBe(await icon(payment));
+  });
+});
+
 describe('who was paid', () => {
   const open = async (over: object) => {
     const mine = { ...payment, ...over };

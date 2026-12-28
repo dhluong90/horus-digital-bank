@@ -121,7 +121,7 @@ function Bar({ area, detail }: { area: AreaId; detail?: string | undefined }) {
       {canSearch ? (
         <form className="find" role="search" onSubmit={submit}>
           <Icon name="search" size="sm" />
-          <input aria-label={t('find.label')} placeholder={t('find.placeholder')} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input data-no-unsent aria-label={t('find.label')} placeholder={t('find.placeholder')} value={q} onChange={(e) => setQ(e.target.value)} />
         </form>
       ) : null}
       <span className="tenant">

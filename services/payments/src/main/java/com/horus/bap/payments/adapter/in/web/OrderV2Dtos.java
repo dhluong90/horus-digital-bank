@@ -55,6 +55,10 @@ final class OrderV2Dtos {
     record AuthorisationV2(String authorisationRef, String authMethod, Instant signedAt) {
     }
 
+    /** Optional body of {@code :request-authorisation}: the reservation to keep until the order ends (#716). */
+    record RequestAuthorisationV2(String limitReservationId) {
+    }
+
     record AuthoriseV2(String limitReservationId, String holdReference) {
     }
 
@@ -77,12 +81,20 @@ final class OrderV2Dtos {
                       String endToEndId, LocalDate requestedExecutionDate, ScheduleDto schedule, MoneyV2 projectedDailyTotal,
                       String limitReservationId, String holdReference, boolean hubPending, SubmissionDto submission, String reasonCode, String reasonMessage,
                       String isoReasonCode, AuthorisationV2 authorisation, Instant createdAt, Instant updatedAt, Instant authorisedAt,
-                      Instant settledAt, Instant holdEndsAt) {
+                      Instant settledAt, Instant holdEndsAt, Instant validUntil) {
         /** The same order with the end of its hold for a check (#674); only a service caller reading a held order gets it. */
         OrderV2Dto withHoldEndsAt(Instant endsAt) {
             return new OrderV2Dto(paymentId, status, paymentType, partyId, debtorAccount, amount, creditor, creditorDisplayName, remittance,
                     uetr, endToEndId, requestedExecutionDate, schedule, projectedDailyTotal, limitReservationId, holdReference, hubPending,
-                    submission, reasonCode, reasonMessage, isoReasonCode, authorisation, createdAt, updatedAt, authorisedAt, settledAt, endsAt);
+                    submission, reasonCode, reasonMessage, isoReasonCode, authorisation, createdAt, updatedAt, authorisedAt, settledAt, endsAt, validUntil);
+        }
+
+        /** The same order with the time its rate ends (#716); only a service caller gets it. */
+        OrderV2Dto withValidUntil(Instant until) {
+            return new OrderV2Dto(paymentId, status, paymentType, partyId, debtorAccount, amount, creditor, creditorDisplayName, remittance,
+                    uetr, endToEndId, requestedExecutionDate, schedule, projectedDailyTotal, limitReservationId, holdReference, hubPending,
+                    submission, reasonCode, reasonMessage, isoReasonCode, authorisation, createdAt, updatedAt, authorisedAt, settledAt, holdEndsAt,
+                    until);
         }
 
         static OrderV2Dto of(View v) {
@@ -97,7 +109,7 @@ final class OrderV2Dtos {
                             : new ScheduleDto(v.schedule().standingInstructionId(), v.schedule().occurrence()),
                     MoneyV2.of(v.projectedDailyTotal()), o.limitReservationId(), o.holdReference(),
                     o.hubPending(), SubmissionDto.of(o.submission()), o.reasonCode(), o.reasonMessage(), o.isoReasonCode(), auth,
-                    o.createdAt(), o.updatedAt(), o.authorisedAt(), o.settledAt(), null);
+                    o.createdAt(), o.updatedAt(), o.authorisedAt(), o.settledAt(), null, null);
         }
     }
 

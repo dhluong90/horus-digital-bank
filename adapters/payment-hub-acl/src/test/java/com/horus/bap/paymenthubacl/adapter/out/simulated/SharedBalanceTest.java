@@ -357,6 +357,22 @@ class SharedBalanceTest {
         assertThat(booksTotal()).isEqualTo(before); // nothing left the bank
     }
 
+    /** #701: the number moves to an account at another bank after the lookup; the lookup id still pays the account it was resolved to. */
+    @Test
+    void aLookupPaysTheAccountItWasResolvedToAlsoAfterTheNumberMoved() {
+        String lookup = paynowLookup(ROHAN);
+        hub.setProxy(TENANT, "MOBILE", ROHAN_MOBILE, "L** M** L***", "DBSSSGSG", null);
+        ProxyResolved now = (ProxyResolved) hub.lookupProxy(TENANT, new ProxyQuery("MOBILE", ROHAN_MOBILE, null));
+        assertThat(now.bankCode()).isEqualTo("DBSSSGSG");
+        assertThat(now.lookupId()).isNotEqualTo(lookup);
+
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, paynow("E2E-PN-5", 2_500, lookup));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-PN-5", HubStatus.ACSC));
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 2500",
+                "CREDIT " + ack.hubReference() + " 2500 on " + ROHAN);
+    }
+
     @Test
     void aReplayedPayNowSubmissionBooksNothingTwice() {
         String lookup = paynowLookup(ROHAN);

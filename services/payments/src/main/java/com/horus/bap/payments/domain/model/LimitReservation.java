@@ -63,6 +63,16 @@ public record LimitReservation(
         return pinnedAt != null;
     }
 
+    /** Reserved for this payment of this party; a reservation that names no payment belongs to none. */
+    public boolean belongsTo(String payment, String party) {
+        return payment.equals(paymentId) && partyId.equals(party);
+    }
+
+    /** Names a payment, and not this one. */
+    public boolean namesAnother(String payment) {
+        return paymentId != null && !paymentId.equals(payment);
+    }
+
     /** Still counted in the limit counter. */
     public boolean isCounted() {
         return status == ReservationStatus.RESERVED || status == ReservationStatus.CONSUMED;

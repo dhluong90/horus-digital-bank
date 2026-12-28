@@ -46,6 +46,19 @@ for bad in 0 721; do
   fi
   grep -q "heldPayment.expiryHours: HOURS_INVALID" "$tmp/err" || { echo "FAIL: no HOURS_INVALID for $bad" >&2; exit 1; }
 done
+# #716: the wait of a released payment and the time of the list reach the environment, and a value out of bounds is refused.
+sed -e 's/confirmMinutes: 120 /confirmMinutes: 45 /' "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/released.yaml"
+out="$("$repo_root/tools/apply-profile.sh" --emit-env "$tmp/released.yaml")"
+for expected in STEP_UP_AFTER_RELEASE_TIMEOUT=PT45M STEP_UP_NOT_CONFIRMED_LISTED_FOR=PT24H; do
+  grep -qx "$expected" <<<"$out" || { echo "FAIL: expected $expected in:" >&2; echo "$out" >&2; exit 1; }
+done
+for bad in 4 1441; do
+  sed -e "s/confirmMinutes: 120 /confirmMinutes: $bad /" "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/releasedbad.yaml"
+  if "$repo_root/tools/apply-profile.sh" --emit-env "$tmp/releasedbad.yaml" >/dev/null 2>"$tmp/err"; then
+    echo "FAIL: releasedPayment.confirmMinutes $bad was accepted" >&2; exit 1
+  fi
+  grep -q "releasedPayment.confirmMinutes: MINUTES_INVALID" "$tmp/err" || { echo "FAIL: no MINUTES_INVALID for $bad" >&2; exit 1; }
+done
 # The values must reach the running service: the env file made from the 24 h profile, resolved by compose for payment-process.
 if command -v docker >/dev/null 2>&1; then
   "$repo_root/tools/apply-profile.sh" --emit-env "$tmp/h24.yaml" > "$tmp/profile.env"

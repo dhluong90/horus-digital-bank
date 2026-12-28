@@ -51,6 +51,10 @@ export function signed(money: Money, direction: 'DEBIT' | 'CREDIT'): string {
 export const MOVED = new Set(['SETTLED', 'COMPLETED', 'RETURNED']);
 export const isMoved = (p: ActPayment): boolean => MOVED.has(p.status);
 
+/** Nothing was sent and nothing will be: such a payment never shows a step or a debit. */
+const NOT_SENT: ReadonlySet<string> = new Set(['REJECTED', 'BLOCKED', 'FAILED', 'EXPIRED']);
+export const isNotSent = (status: string | undefined): boolean => status !== undefined && NOT_SENT.has(status);
+
 export const when = (iso: string | undefined): string => (iso ? formatInstant(iso) : '');
 export const clock = (iso: string | undefined): string => (iso ? formatTime(iso) : '');
 

@@ -352,6 +352,23 @@ class HeldPaymentDecisionApiTest {
         reject(daniel(), "n2", valid).andExpect(status().isOk()).andExpect(jsonPath("$.nameCheckEnded").doesNotExist());
     }
 
+    /** #701: a check the hub made and the customer confirmed is renewed after the release, unless there is no full name to compare. */
+    @Test
+    void anEndedNameCheckThatWillBeRenewedIsNotShownAsEnded() throws Exception {
+        held(pmt("ND"));
+        nameCheckEndsIn(pmt("ND"), -1);
+        jdbc.sql("UPDATE pay_order SET payment_type = 'SG_P2P' WHERE payment_id = ?").param(pmt("ND")).update();
+        jdbc.sql("UPDATE pay_proxy_lookup SET method = 'PAYNOW_MOBILE', hub_lookup_id = 'HUB-1', bank_code = 'DBSSSGSG', "
+                + "payee_name_registered = 'Tan Ah Kow' WHERE lookup_id = ?").param("pxl_" + pmt("ND")).update();
+        String id = proposed(pmt("ND"), "RELEASE");
+        mvc.perform(get(URL + "/" + id).with(daniel())).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.nameCheckEnded").value(false));
+
+        jdbc.sql("UPDATE pay_proxy_lookup SET payee_name_registered = NULL WHERE lookup_id = ?").param("pxl_" + pmt("ND")).update();
+        mvc.perform(get(URL + "/" + id).with(daniel())).andExpect(jsonPath("$.nameCheckEnded").value(true));
+        jdbc.sql("UPDATE pay_proxy_lookup SET expires_at = now() + interval '10 minutes' WHERE lookup_id = ?").param("pxl_" + pmt("ND")).update();
+        mvc.perform(get(URL + "/" + id).with(daniel())).andExpect(jsonPath("$.nameCheckEnded").value(true));
+    }
+
     @Test
     void nobodyDecidesTheirOwnProposalEvenWithBothRoles() throws Exception {
         held(pmt("05"));

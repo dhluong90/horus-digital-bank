@@ -13,10 +13,11 @@ public interface PaymentProcess {
 
     /**
      * Hands the customer's one-time step-up token to the payment waiting in PENDING_AUTH. The process passes it to payments, which
-     * spends it at iam; this service never calls iam consume. Refusals: 404 PAYMENT_NOT_FOUND, 409 PAYMENT_NOT_PENDING,
+     * spends it at iam; this service never calls iam consume. Refusals: 404 PAYMENT_NOT_FOUND, 409 PAYMENT_NOT_PENDING or
+     * DEVICE_NOT_ALLOWED_YET (this device is too new for a payment another one started),
      * 422 STEP_UP_INVALID (not a token), 503 STEP_UP_UNAVAILABLE.
      */
-    void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken);
+    void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken, String deviceId);
 
     /**
      * Hands the customer's answer to the repeat-payment warning to the payment waiting for it (#303): true sends it on, false ends it
@@ -30,7 +31,7 @@ public interface PaymentProcess {
      * The customer's own payments that are held for a call-back, newest first (#304). Called with a token exchanged for the customer's
      * (ADR-0011); the customer is never named in a header. 503 SERVICE_UNAVAILABLE when the exchange fails: nothing is listed.
      */
-    java.util.List<com.horus.bap.paymentsbff.domain.model.HeldPayment> listHeld(String tenantId, String customerId);
+    com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer listHeld(String tenantId, String customerId);
 
     /** The creditor as payment-process stores it, unmasked. For the step-up binding only; never returned to the app. */
     record StoredCreditor(String accountNumber, String bankCode, String proxyLookupId, String creditorRef,

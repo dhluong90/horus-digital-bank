@@ -292,13 +292,18 @@ final class Dtos {
     record ProxyLookupDto(String lookupId, String partyId, String method, String proxyType, String proxyValue,
                           String bankCode, String accountNumber, String payeeNameMasked,
                           boolean onUs, String status, Instant expiresAt, Instant createdAt, Instant confirmedAt,
-                          QrDetailsDto qr) {
+                          QrDetailsDto qr, Boolean renewable) {
         static ProxyLookupDto of(ProxyLookup l) {
+            return of(l, null);
+        }
+
+        /** {@code renewable} is for the bank's own services; null leaves it out. */
+        static ProxyLookupDto of(ProxyLookup l, Boolean renewable) {
             boolean resolved = !l.isRecordMode();
             return new ProxyLookupDto(
                 l.lookupId(), l.partyId(), l.method(), l.proxyType(), resolved ? l.maskedProxyValue() : l.proxyValue(),
                 resolved ? null : l.bankCode(), resolved ? null : l.accountNumber(), l.payeeNameMasked(),
-                l.onUs(), l.status().name(), l.expiresAt(), l.createdAt(), l.confirmedAt(), QrDetailsDto.of(l.qr()));
+                l.onUs(), l.status().name(), l.expiresAt(), l.createdAt(), l.confirmedAt(), QrDetailsDto.of(l.qr()), renewable);
         }
     }
 

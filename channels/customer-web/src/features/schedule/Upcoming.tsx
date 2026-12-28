@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useRef, useState, type ReactNode } from 'react';
 import { ApiError, isTooMany, isUnknown } from '../../api/client';
 import { useBillers } from '../../api/billsApi';
@@ -122,7 +123,7 @@ function UpcomingList({ onOpen, onPay, onBack }: { onOpen: (s: Sel) => void; onP
   const active = (plans.data ?? []).filter((p) => p.status === 'ACTIVE' && p.nextRun);
   const singles = once.data ?? [];
 
-  if (plans.isError) {
+  if (plans.isLoadingError) {
     return (
       <div className="view">
         <AppBar title={t('up.title')} onBack={onBack} />
@@ -150,6 +151,7 @@ function UpcomingList({ onOpen, onPay, onBack }: { onOpen: (s: Sel) => void; onP
       <div className="view">
         <AppBar title={t('up.title')} onBack={onBack} />
         <div className="content">
+          <StaleNote of={[plans]} />
           <div className="emptyst">
             <span className="tile">
               <Icon name="clock" />
@@ -177,6 +179,7 @@ function UpcomingList({ onOpen, onPay, onBack }: { onOpen: (s: Sel) => void; onP
     <div className="view">
       <AppBar title={t('up.title')} onBack={onBack} />
       <div className="content">
+        <StaleNote of={[plans]} />
         <h2 className="pagetitle">{t('up.line1')}</h2>
         <p className="pagesub">{t('up.line2')}</p>
         <ul className="arows">{rows.map((r) => r.node)}</ul>
