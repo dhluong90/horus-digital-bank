@@ -299,8 +299,10 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             // The acknowledgement is a hub status too: emit it once, like a pushed one (review of #270, S3).
             apply(tenantId, HubMessage.status("ack:" + a.hubReference() + ":" + a.ackStatus(), endToEndId, a.hubReference(),
                     a.ackStatus(), null, null, a.acknowledgedAt()));
-            answers.complete(tenantId, SUBMIT, key, 202, answer);
         });
+        // The acknowledgement is kept first; then the answer to the key. If another request took the key over meanwhile, the
+        // known acknowledgement stays and this call answers "in progress".
+        tx.executeWithoutResult(s -> answers.complete(tenantId, SUBMIT, key, 202, answer));
         return answer;
     }
 
