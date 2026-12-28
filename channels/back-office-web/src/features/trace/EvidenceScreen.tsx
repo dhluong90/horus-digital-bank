@@ -10,7 +10,7 @@ import { word } from '../../labels';
 import { formatMoney } from '../../money';
 import { formatWhen } from '../../time';
 import { useExportEvidence, useIntentKey, useTrace } from '../../api/queries';
-import type { Schemas } from '../../api/client';
+import { ApiError, type Schemas } from '../../api/client';
 import { countByKind, KINDS, ruleVersion } from './traceModel';
 
 /** Saves the evidence the API returned as a file. The server holds the audit event and the fingerprint. */
@@ -38,6 +38,7 @@ export function EvidenceScreen({ paymentId }: { paymentId: string }) {
   const counts = countByKind(steps);
   const rules = steps.map(ruleVersion).filter((r) => r !== null);
   const done = exporter.data;
+  const reasonRefused = exporter.error instanceof ApiError && exporter.error.problem.violations?.[0]?.field === 'reason';
   const canUnmask = me.scopes.has(SCOPE.check);
 
   const list = (
@@ -103,7 +104,17 @@ export function EvidenceScreen({ paymentId }: { paymentId: string }) {
         <Icon name="down" size="sm" />
         {t('evidence.download')}
       </button>
-      <ProblemNote error={exporter.error} testId="export-problem" />
+      {reasonRefused ? (
+        <div className="note stop" role="alert" data-testid="export-problem">
+          <Icon name="warn" />
+          <div>
+            <b>{t('evidence.refused')}</b>
+            <div>{t('evidence.refusedReason')}</div>
+          </div>
+        </div>
+      ) : (
+        <ProblemNote error={exporter.error} testId="export-problem" />
+      )}
       {done ? (
         <div className="note" data-testid="logged">
           <Icon name="eye" size="sm" />

@@ -92,6 +92,8 @@ export function Booking(props: Props) {
         binding={{ paymentId }}
         {...coverOf(status, { to: who, account: props.account, firstDay: props.plan?.firstDay ? formatDate(props.plan.firstDay, props.yearly) : undefined, repeats: props.plan?.repeats, first: props.firstPayment })}
         doing="schedule"
+        reading={q.isFetching}
+        reread={() => void q.refetch()}
         onToken={async (token, key, left) => {
           await deliverToPayment(paymentId, token, key, left);
           // Quick again: the bank takes the code within seconds.

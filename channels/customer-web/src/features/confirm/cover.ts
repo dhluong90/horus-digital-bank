@@ -8,6 +8,8 @@ export interface Cover {
   amount: Money;
   to?: string;
   account?: string;
+  /** The account the money comes from, when the bank's answer names it (a payment opened again from Activity). */
+  from?: string;
   /** A plan: its first day and how it repeats, as the customer read them on Review. */
   firstDay?: string;
   repeats?: string;
@@ -18,6 +20,7 @@ export interface Cover {
 interface Who {
   to?: string | undefined;
   account?: string | undefined;
+  from?: string | undefined;
   firstDay?: string | undefined;
   repeats?: string | undefined;
   first?: boolean | undefined;
@@ -27,11 +30,15 @@ interface Who {
 
 const present = (v: string | undefined) => (v && v.trim() !== '' ? v : undefined);
 
+/** A payment's sheet may take a code only when it shows the amount and who is paid. */
+export const hasDetails = (c: Cover | undefined): c is Cover => !!c && !!present(c.to);
+
 /** The rows of a cover, in the order they are shown, with the empty ones left out. */
-export function coverRows(c: Cover): Array<{ key: 'amount' | 'to' | 'account' | 'firstDay' | 'repeats'; value: string }> {
+export function coverRows(c: Cover): Array<{ key: 'amount' | 'to' | 'account' | 'from' | 'firstDay' | 'repeats'; value: string }> {
   return [
     ...(present(c.to) ? [{ key: 'to' as const, value: c.to as string }] : []),
     ...(present(c.account) ? [{ key: 'account' as const, value: c.account as string }] : []),
+    ...(present(c.from) ? [{ key: 'from' as const, value: c.from as string }] : []),
     ...(present(c.firstDay) ? [{ key: 'firstDay' as const, value: c.firstDay as string }] : []),
     ...(present(c.repeats) ? [{ key: 'repeats' as const, value: c.repeats as string }] : []),
   ];
@@ -50,6 +57,7 @@ export function coverOf(
     amount: status.amount as Money,
     ...(present(to) ? { to: to as string } : {}),
     ...(present(who.account) ? { account: who.account as string } : {}),
+    ...(present(who.from) ? { from: who.from as string } : {}),
     ...(present(who.firstDay) ? { firstDay: who.firstDay as string } : {}),
     ...(present(who.repeats) ? { repeats: who.repeats as string } : {}),
     ...(who.first ? { first: true } : {}),
