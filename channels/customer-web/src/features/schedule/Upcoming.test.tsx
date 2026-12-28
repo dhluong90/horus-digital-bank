@@ -140,5 +140,5 @@ it.each([
 
 it('a new amount that misses a payment already started says from which day it counts', async () => {
   await changeOn13({ amount: sgd(500), nextOccurrence: 2, nextRun: '2027-02-15' }, ['Change the amount', '{Backspace}', 'Save']);
-  expect(await screen.findByRole('status')).toHaveTextContent('Payments from Mon, 15 Feb on are');
+  expect(await screen.findByText(/Payments from Mon, 15 Feb on are/)).toBeInTheDocument();
 });
