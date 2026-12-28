@@ -1116,9 +1116,7 @@ public class OrderV2Service implements OrderV2UseCase {
     public View submitToHub(String tenantId, String paymentId, String key, String correlationId) {
         NameCheckRenewal renewal = nameCheckRenewal;
         Optional<NameCheckRenewal.Asked> asked = renewal == null ? Optional.empty() : renewal.ask(load(tenantId, paymentId));
-        if (asked.isEmpty()) {
-            recheckProxyPayee(tenantId, paymentId);
-        }
+        boolean payeeGone = asked.isEmpty() && payeeAbroadGone(tenantId, paymentId);
         Claim claim = tx.inTransaction(() -> {
             PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
             SubmissionV2 s = order.submission();
@@ -1145,6 +1143,11 @@ public class OrderV2Service implements OrderV2UseCase {
                 return new Claim(commit(next.refusedByHub(code, "FX_QUOTE_EXPIRED".equals(code)
                         ? "The rate expired before the payment was sent. Nothing was sent. Ask for a new rate."
                         : "The payment has no firm rate. Nothing was sent.", null, null, now), correlationId), null);
+            }
+            if ("OVERSEAS".equals(order.creditorKind()) && proxied(order) && (payeeGone || usableLookup(order).isEmpty())) {
+                // The name check can no longer carry this payment and nothing renews it: the order ends here instead of waiting for ever.
+                return new Claim(commit(next.refusedByHub(NameCheckRenewal.REFUSED_CODE, NameCheckRenewal.REFUSED_TEXT, null, null, now),
+                        correlationId), null);
             }
             if (asked.isEmpty() && renewal != null && renewal.due(order)) {
                 throw conflict("Order " + paymentId + " changed while it was being sent; nothing was sent.");
@@ -1198,6 +1201,32 @@ public class OrderV2Service implements OrderV2UseCase {
         }
         rememberFirstPayment(claim.order());
         return result;
+    }
+
+    /**
+     * Asks the hub again who is behind the PayNow link, as {@link #recheckProxyPayee} does. For a payment abroad a changed payee answers true,
+     * so the caller ends the order; every other order keeps the 409.
+     */
+    private boolean payeeAbroadGone(String tenantId, String paymentId) {
+        try {
+            recheckProxyPayee(tenantId, paymentId);
+            return false;
+        } catch (ProblemException e) {
+            if ("PROXY_LOOKUP_MISMATCH".equals(e.code()) && "OVERSEAS".equals(load(tenantId, paymentId).creditorKind())) {
+                return true;
+            }
+            throw e;
+        }
+    }
+
+    /** The order's name check while it may still route a payment: confirmed and not past its end. */
+    private Optional<ProxyLookup> usableLookup(PaymentOrderV2 o) {
+        try {
+            return Optional.of(lookups.get(o.tenantId(), o.creditorField("proxyLookupId")))
+                    .filter(l -> l.status() == ProxyLookupStatus.CONFIRMED && clock.instant().isBefore(l.expiresAt()));
+        } catch (ProxyLookupNotFound e) {
+            return Optional.empty();
+        }
     }
 
     /** Whether a kill switch, a freeze or an operator block stops this order now. Fails closed: controls that cannot be read send nothing. */
