@@ -75,6 +75,8 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
           binding={{ paymentId, caseVersion: signing.caseVersion }}
           signing={{ amount: debit, to: view.nameMasked ?? '', ...(view.accountMasked ? { account: view.accountMasked } : {}) }}
           doing="payment"
+          reading={read.isFetching}
+          reread={() => void read.refetch()}
           onToken={async (token, key, left) => {
             await deliverToPayment(paymentId, token, key, left);
             setConfirmed(true);
