@@ -70,12 +70,17 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone, onAg
     // Abroad the customer first sees the beneficiary as the bank holds it, and signs that.
     return <Order paymentId={p.paymentId} route={route} debit={p.amount} onNewRate={onAgain} onTrack={onTrack} onExit={() => setStep('details')} onPhoneTooNew={phoneTooNew} />;
   }
-  if (step === 'confirm' && auth.data) {
+  // The account the money comes from, as the details below name it.
+  const from = accounts.find((a) => a.accountId === receipt.fromAccountId);
+  if (step === 'confirm') {
     return (
       <ConfirmItsYou
         action="PAYMENT_ORDER_SIGN"
         binding={{ paymentId: p.paymentId }}
-        {...coverOf(auth.data, { to: name, signingTo: methodLabel(p) })}
+        {...coverOf(auth.data, { to: name, signingTo: methodLabel(p), from: from ? `${from.name} ••• ${from.maskedNumber}` : undefined })}
+        reading={auth.isFetching}
+        reread={() => void auth.refetch()}
+        {...(listed ? { by: limitText(listed.confirmBy) } : {})}
         doing="payment"
         onToken={async (token, key, left) => {
           await deliverToPayment(p.paymentId, token, key, left);
@@ -114,7 +119,6 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone, onAg
       </div>
     );
   }
-  const from = accounts.find((a) => a.accountId === receipt.fromAccountId);
   const confirmed = step === 'confirmed';
   const by = listed && !confirmed ? limitText(listed.confirmBy) : null;
   return (
