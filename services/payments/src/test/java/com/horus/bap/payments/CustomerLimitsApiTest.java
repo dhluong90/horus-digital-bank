@@ -262,7 +262,9 @@ class CustomerLimitsApiTest {
                 .andExpect(jsonPath("$.pendingLimit").doesNotExist());
 
         assertThat(audit()).isEqualTo("LOWERED,RAISE_REQUESTED,RAISE_CANCELLED,LOWERED");
-        assertThat(events("payments.alert.raised.v1")).isZero(); // the customer did all of this on the screen
+        // Told of the raise that was asked for (#759); a refused step-up, a lower limit and a dropped raise tell nothing.
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT kind FROM pay_alert").query(String.class).single()).isEqualTo("LIMIT_RAISE_REQUESTED");
     }
 
     @Test

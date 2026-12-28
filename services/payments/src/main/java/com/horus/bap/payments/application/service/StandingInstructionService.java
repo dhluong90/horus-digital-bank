@@ -138,7 +138,8 @@ public class StandingInstructionService implements StandingInstructionUseCase {
         });
     }
 
-    /** Its day came while it waits for the customer's code. It still ends by itself, and then the customer is not told that it was not sent. */
+    /** Its day came while it waits for the customer's code. It still ends by itself, and then the customer is told that the plan was
+     * not set up instead of that the payment was not sent. */
     private void noteSkipOfUnconfirmed(String tenantId, String instructionId, String partyId, int occurrence) {
         String detail = "occurrence " + occurrence;
         if (occurrence == 1 && !store.audited(tenantId, instructionId, SKIP_ASKED_AFTER_START, detail)

@@ -34,6 +34,18 @@ const openActivity = async (page: Page) => {
   await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
 };
 
+test('a payment that was not sent stays in the list and opens (#752)', async ({ page }) => {
+  await signIn(page);
+  await openActivity(page);
+  const row = page.getByRole('button', { name: /Mei L/ });
+  await expect(row).toContainText('Not sent');
+  await expect(row).toContainText('S$1,003.00');
+  await expect(row).not.toContainText('−');
+  await snap(page, '25-ac-not-sent');
+  await row.click();
+  await expect(page.getByRole('heading', { name: 'Not sent', exact: true })).toBeVisible();
+});
+
 test('activity lists one account, pages 20 at a time and switches account', async ({ page }) => {
   await signIn(page);
   await openActivity(page);
@@ -201,6 +213,7 @@ test('an alert about a plan, a limit or a Money Lock opens the screen it is abou
     ['A repeating payment was stopped', 'Upcoming'],
     ['A repeating payment was skipped', 'Upcoming'],
     ['A scheduled payment was cancelled', 'Upcoming'],
+    ['A repeating payment was not set up', 'Upcoming'],
   ] as const) {
     await openAlert(title);
     await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();

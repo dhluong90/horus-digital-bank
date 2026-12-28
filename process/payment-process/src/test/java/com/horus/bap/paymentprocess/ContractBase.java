@@ -99,6 +99,11 @@ public abstract class ContractBase {
                 .defaultRequest(post("/").with(satish)).build());
 
         jdbc.sql("DELETE FROM prc_idempotency").update();
+        // request_started / request_in_progress: Satish's start that made the first payment, and one still running.
+        jdbc.sql("INSERT INTO prc_idempotency (tenant_id, operation, idem_key, request_hash, status, response_status, response_body) VALUES "
+                + "('bank-a', 'startPayment:C-1001', 'k-contract-started', 'h', 'COMPLETED', 202, "
+                + "'{\"paymentId\":\"pmt_01JD00000000000000000000C1\",\"status\":\"PENDING\"}'), "
+                + "('bank-a', 'startPayment:C-1001', 'k-contract-running', 'h', 'IN_PROGRESS', NULL, NULL)").update();
         jdbc.sql("DELETE FROM prc_duplicate_prompt WHERE payment_id = '" + REPEAT + "'").update();
         jdbc.sql("DELETE FROM prc_callback_hold WHERE payment_id IN ('" + HELD + "', '" + HELD_OTHER + "')").update();
         jdbc.sql("DELETE FROM prc_payment_case WHERE payment_id IN ('" + HELD + "', '" + HELD_OTHER + "')").update();

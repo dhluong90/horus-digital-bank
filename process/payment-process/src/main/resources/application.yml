@@ -297,5 +297,6 @@ payment-process:
       SCHEDULED_PAYMENT_CANCELLED:
         channel: PUSH_AND_EMAIL
         text: "A scheduled payment was cancelled. If this was not you, open Alerts in the app to see which one, and contact us."
-      # The process of the payment has told this one already (pay-notify-v1); it is raised for the alert list only.
+      # The process of the payment has told these already (pay-notify-v1 or the message that it was not confirmed); they are raised for the alert list only.
       PLAN_PAYMENT_FAILED: { enabled: false, channel: PUSH }
+      PLAN_NOT_SET_UP: { enabled: false, channel: PUSH }

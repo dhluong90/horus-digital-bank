@@ -817,13 +817,13 @@ public class OrderV2Service implements OrderV2UseCase {
         // No channel transition settles or returns an order, so the return hooks of commit() have nothing to do here.
         PaymentOrderV2 moved = commitOne(apply(order, step), correlationId, t.waitsForDecision());
         if (neverApproved(moved)) {
-            stopUnconfirmedPlan(moved, now, correlationId);
+            stopUnconfirmedPlan(moved, order.status(), now, correlationId);
         }
         return view(moved);
     }
 
     /** Nobody could approve the first payment of a plan, so nobody approved the plan: it stops with the payment (D-122). */
-    private void stopUnconfirmedPlan(PaymentOrderV2 ended, Instant now, String correlationId) {
+    private void stopUnconfirmedPlan(PaymentOrderV2 ended, OrderStateV2 previous, Instant now, String correlationId) {
         if (!scheduling.on()) {
             return;
         }
@@ -831,6 +831,10 @@ public class OrderV2Service implements OrderV2UseCase {
         scheduling.instructions().linkOf(tenantId, ended.paymentId()).filter(l -> l.occurrence() == 1)
                 .flatMap(l -> scheduling.instructions().findForUpdate(tenantId, l.standingInstructionId()))
                 .filter(StandingInstruction::active).ifPresent(plan -> {
+                    PlanAlerts alerts = planAlerts.get();
+                    if (alerts != null) {
+                        alerts.notSetUp(plan, ended, previous, correlationId);
+                    }
                     StandingInstruction stopped = plan.stopped(now);
                     scheduling.instructions().update(stopped, "STOPPED", "system:payments", PLAN_NOT_CONFIRMED, now);
                     scheduling.instructions().purgeReference(tenantId, plan.instructionId());

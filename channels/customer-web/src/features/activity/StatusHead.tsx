@@ -1,7 +1,7 @@
 import type { ActPayment } from '../../api/activityApi';
 import { Icon } from '../../components/Icon';
 import { t } from '../../i18n';
-import { isMoved } from './format';
+import { isMoved, isNotSent } from './format';
 
 /** What the status tile shows: green once the money has moved for good, grey while waiting or when nothing was sent. */
 export function StatusHead({ payment }: { payment: ActPayment }) {
@@ -12,7 +12,7 @@ export function StatusHead({ payment }: { payment: ActPayment }) {
   return (
     <div className="sthead" role="status">
       <span className={moved ? 'sttile moved' : 'sttile'}>
-        <Icon name={moved ? 'check' : 'clock'} />
+        <Icon name={moved ? 'check' : isNotSent(payment.status) ? 'info' : 'clock'} />
       </span>
       <div>
         <h2>{over ? t('os.rejected.title') : headline}</h2>

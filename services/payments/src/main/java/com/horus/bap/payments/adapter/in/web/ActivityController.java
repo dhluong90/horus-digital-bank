@@ -65,7 +65,10 @@ class ActivityController {
         }
     }
 
-    record ActivityPage(List<ItemDto> data, List<PaymentDto> inProgress, String nextCursor, boolean hasNext,
+    record NotSentDto(Instant at, PaymentDto payment) {
+    }
+
+    record ActivityPage(List<ItemDto> data, List<PaymentDto> inProgress, List<NotSentDto> notSent, String nextCursor, boolean hasNext,
                         LocalDate earliestAvailableDate) {
     }
 
@@ -93,7 +96,8 @@ class ActivityController {
         Caller caller = Caller.current();
         ActivityUseCase.Page p = read(() -> activity.activity(caller.tenantId(), caller.requireCustomer(), accountId, cursor, limit));
         return noStore(new ActivityPage(p.data().stream().map(ItemDto::of).toList(),
-                p.inProgress().stream().map(PaymentDto::of).toList(), p.nextCursor(), p.hasNext(), p.earliestAvailableDate()));
+                p.inProgress().stream().map(PaymentDto::of).toList(),
+                p.notSent().stream().map(x -> new NotSentDto(x.at(), PaymentDto.of(x.payment()))).toList(), p.nextCursor(), p.hasNext(), p.earliestAvailableDate()));
     }
 
     @GetMapping("/api/v1/accounts/{accountId}/activity/entry")

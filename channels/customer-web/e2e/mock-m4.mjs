@@ -12,7 +12,7 @@ const WORDS = {
   SETTLED: ['Sent', 'The money reached the receiving bank.'],
   UNKNOWN: ['Checking your payment', 'Do not pay again. We will tell you.'],
   SENT: ['On its way', 'The payment network has it. This usually takes a few seconds.'],
-  FAILED: ['Not sent', 'The payment could not be completed. No money moved.'],
+  FAILED: ['Not sent', 'The payment was not sent and no money moved.'],
   RETURNED: ['It came back', 'The money is back in your account.'],
   AUTHORISED: ['Checking your payment', 'We are checking it before it goes. No money has moved yet.'],
   EXPIRED: ['The time to confirm has passed', 'Nothing was sent.'],
@@ -33,6 +33,7 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
       [pid(2), order(2, 'RETURNED', 'SG_P2P', 'Siti R***', 12000, at(1, 14, 10), at(1, 14, 40))],
       [pid(3), order(3, 'UNKNOWN', 'SG_P2P', 'Island Telco', 4800, at(0, 9, 18))],
       [pid(4), order(4, 'SETTLED', 'BILL_PAYMENT', 'Sunrise Utilities', 9215, at(1, 9, 2), at(1, 9, 2))],
+      [pid(7), order(7, 'REJECTED', 'SG_FAST_ACCOUNT', 'Mei L***', 100300, at(1, 15, 30))],
       [pid(5), order(5, 'REJECTED', 'SG_P2P', 'Ben L***', 8000, at(1, 7))],
       [pid(6), order(6, 'SETTLED', 'SG_P2P', 'Ben L***', 6000, at(6, 12), at(6, 12))],
     ]);
@@ -61,6 +62,7 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
       { alertId: 'alt_11', kind: 'PAYMENT_RETURNED', topic: 'PLAN_STOPPED', title: 'A repeating payment was stopped', body: 'S$500.00 to Tan W*** M*** will not be sent any more. If this was not you, contact us.', accountId: '100-200001-1', createdAt: at(6, 7) },
       { alertId: 'alt_12', kind: 'PAYMENT_RETURNED', topic: 'PLAN_PAYMENT_SKIPPED', title: 'A repeating payment was skipped', body: 'S$80.00 to Ben L***, due on 18 Dec 2026, will not be sent. No more payments are left in this plan. If this was not you, contact us.', accountId: '100-200001-1', createdAt: at(6, 6) },
       { alertId: 'alt_13', kind: 'PAYMENT_RETURNED', topic: 'SCHEDULED_PAYMENT_CANCELLED', title: 'A scheduled payment was cancelled', body: 'S$120.00 to Siti R***, due on 21 Dec 2026, will not be sent. If this was not you, contact us.', accountId: '100-200001-1', createdAt: at(6, 5) },
+      { alertId: 'alt_14', kind: 'PAYMENT_RETURNED', topic: 'PLAN_NOT_SET_UP', title: 'A repeating payment was not set up', body: 'S$500.00 to Tan W*** M*** was not confirmed. Nothing was sent. No later payments will be sent. If you still want this plan, set it up again.', accountId: '100-200001-1', createdAt: at(6, 4) },
     ];
     recalls = new Map([[pid(6), { recallId: 'rcl_0', status: 'REFUSED', caseReference: 'RC-1000', requestedAt: at(5, 12), answeredAt: at(4, 7), reason: 'MISTAKE' }]]);
     nextCaseId = 1;
@@ -90,7 +92,8 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
       const data = all.slice(from, from + PAGE);
       const more = from + PAGE < all.length;
       const inProgress = from === 0 && m[1] === '100-200001-1' ? [...far.filter((p) => p.status === 'UNKNOWN' || p.status === 'SENT'), orders.get(pid(3))] : [];
-      return json(res, 200, { data, inProgress, hasNext: more, ...(more ? { nextCursor: String(from + PAGE) } : {}) }, { 'Cache-Control': 'no-store' }), true;
+      const notSent = from === 0 && m[1] === '100-200001-1' ? [{ at: at(1, 15, 30), payment: orders.get(pid(7)) }] : [];
+      return json(res, 200, { data, inProgress, notSent, hasNext: more, ...(more ? { nextCursor: String(from + PAGE) } : {}) }, { 'Cache-Control': 'no-store' }), true;
     }
     m = path.match(/^\/v1\/payments\/accounts\/([^/]+)\/activity\/entry$/);
     if (req.method === 'GET' && m) {

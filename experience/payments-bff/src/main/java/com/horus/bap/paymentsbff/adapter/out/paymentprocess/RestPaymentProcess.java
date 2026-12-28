@@ -258,6 +258,35 @@ public class RestPaymentProcess implements PaymentProcess {
         throw new TokenExchange.Refused("no_customer_token");
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record RequestKeyDto(String state, String paymentId) {
+    }
+
+    @Override
+    public RequestKeyRead readRequestKey(String tenantId, String customerId, String requestKey) {
+        try {
+            RequestKeyDto r = client.get().uri("/process/v1/payments/requests/{key}", requestKey)
+                    .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(RequestKeyDto.class);
+            if (r == null || r.state() == null) {
+                throw new Unavailable("payment-process answered a request key without a state", null);
+            }
+            RequestKeyState state;
+            try {
+                state = RequestKeyState.valueOf(r.state());
+            } catch (IllegalArgumentException unknown) {
+                throw new Unavailable("payment-process answered an unknown request key state", null);
+            }
+            if (state == RequestKeyState.STARTED && (r.paymentId() == null || r.paymentId().isBlank())) {
+                throw new Unavailable("payment-process answered STARTED without a payment id", null);
+            }
+            return new RequestKeyRead(state, state == RequestKeyState.STARTED ? r.paymentId() : null);
+        } catch (RestClientResponseException e) {
+            throw refused(e);
+        } catch (ResourceAccessException e) {
+            throw new Unavailable("payment-process unreachable", e);
+        }
+    }
+
     @Override
     public Optional<PaymentStatus> find(String tenantId, String customerId, String paymentId) {
         try {
