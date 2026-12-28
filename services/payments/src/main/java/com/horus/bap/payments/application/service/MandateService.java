@@ -17,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,9 +54,10 @@ public class MandateService implements MandateUseCase, MandateNoticeUseCase {
     private final Clock clock;
     private final Actions actions;
     private final int recentDebits;
+    private final ZoneId zone;
 
     public MandateService(MandateHub hub, MandateStore store, CustomerStepUp stepUp, MandateEvents events, AlertService alerts, Transactions tx,
-                          Clock clock, Actions actions, int recentDebits) {
+                          Clock clock, Actions actions, int recentDebits, ZoneId zone) {
         this.hub = hub;
         this.store = store;
         this.stepUp = stepUp;
@@ -64,6 +67,7 @@ public class MandateService implements MandateUseCase, MandateNoticeUseCase {
         this.clock = clock;
         this.actions = actions;
         this.recentDebits = recentDebits;
+        this.zone = zone;
     }
 
     // ---- reads ----------------------------------------------------------------------------------------------------------
@@ -188,6 +192,13 @@ public class MandateService implements MandateUseCase, MandateNoticeUseCase {
                 return false;
             }
             events.requested(tenantId, mandate, eventId);
+            Instant now = clock.instant();
+            Instant expires = mandate.requestExpiresAt();
+            if (expires != null && now.isBefore(expires)) {
+                // A request that ends at midnight can last be answered the day before.
+                alerts.mandateRequested(tenantId, mandate.customerId(), mandate.mandateId(), mandate.accountId(), mandate.billerName(),
+                        expires.minusNanos(1).atZone(zone).toLocalDate(), now, eventId);
+            }
             return true;
         }));
     }

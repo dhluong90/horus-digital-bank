@@ -30,7 +30,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Build and unit tests
-        run: mvn -B -ntp verify
+        # Every module that can run does, so one round shows all failures; any failure still fails the step.
+        run: mvn -B -ntp --fail-at-end verify
 
   mock-core:
     runs-on: ubuntu-latest

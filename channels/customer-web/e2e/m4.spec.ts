@@ -195,12 +195,24 @@ test('an alert about a plan, a limit or a Money Lock opens the screen it is abou
     ['We did not make a repeating payment', 'Upcoming'],
     ['Your higher limit has started', 'Limits'],
     ['Your locked money is available again', 'Money Lock'],
+    ['A higher limit was requested', 'Limits'],
+    ['An unlock of your money was requested', 'Money Lock'],
+    ['New direct debit request', 'Direct debits'],
+    ['A repeating payment was stopped', 'Upcoming'],
+    ['A repeating payment was skipped', 'Upcoming'],
+    ['A scheduled payment was cancelled', 'Upcoming'],
+    ['A repeating payment was not set up', 'Upcoming'],
   ] as const) {
     await openAlert(title);
     await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back' }).first().click();
     await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
   }
+  await openAlert('We could not get this payment back');
+  await expect(page.getByText('S$60.00').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Not sent' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await openAlert('We could not send a repeating payment');
   await expect(page.getByRole('heading', { name: 'Not sent' })).toBeVisible();
   await expect(page.getByText('Ben L***').first()).toBeVisible();

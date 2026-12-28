@@ -94,12 +94,39 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - A payment to a PayNow proxy is scored only from a confirmed name check of the same customer; a lookup that is unknown, not confirmed or of another customer keeps the step failing.
 - Migration V57 adds the column `kind` to the read audit (`REGISTERED_NAME` for older rows, `PAYEE` for a read of the proxy).
 
+## Upgrade note: later payments of a repeating plan (#732, #740)
+
+- Later payments of repeating plans did not start before this version. Now they do. Install in this order: all `payments` replicas (0.47.0), `payments-bff`, then `payment-process`. It also holds when #716, #701 and #717 are already installed, and goes before the order in the note on alerts (#741) if you install both together; that note says what happens to an alert raised in between.
+- **The first sweep, about a minute after `payment-process` starts, takes up the starts that failed before.** It pays the ones due in the last 3 days (`PAYMENTS_SCHEDULING_CATCH_UP_DAYS`) and tells the customer about each older one, one message for each payment.
+- Look at the list before you install, in the database of `payment-process`: `SELECT tenant_id, party_id, instruction_id, occurrence, claimed_at FROM prc_occurrence_start WHERE payment_id IS NULL AND party_id IS NOT NULL ORDER BY claimed_at;` Warn your service desk if it is long.
+- A payment made for a later date asks for the customer's code at once, not on its day. A switch, freeze or block set before its day then stops it, and the customer is told; one that needed no code is still sent (#653). Payments that already wait keep the old way.
+- Until the first payment of a plan starts, the plan shows it as the next payment. Skip, stop and a new amount now hold for it too. A first payment that already waits when you install is sent with the new amount, but its limit is counted for the amount it was made with.
+
 ## Upgrade note: alerts about plans, limits and Money Lock (#741)
 
 - If #716, #701 or #717 is not installed yet, keep their order: all `payments` replicas, `payments-bff`, then `payment-process`. Keep the time between them short: an alert of the new kinds raised in between is in the alerts list, but no message is sent for it. If they are already installed, install `payment-process` before `payments`.
 - Replace all copies of `payments` without a long pause. An older copy cannot read the new alerts, so the alerts list fails for a customer who has one, during the update and after a rollback. Payments are not affected.
 - Only changes after the upgrade raise an alert.
 - Alerts write Singapore dollars as `S$`. Alerts stored before the upgrade keep `SGD`.
+
+## Upgrade note: more customer alerts (#759)
+
+- Install in the order given for #741. An older `payment-process` does not send the new alerts and does not come back to them.
+- Every message that leaves the app now has a general text. A bank that added an alert kind of its own under `payment-process.alert-notify.kinds` must give it a `text`, or the service does not start.
+- A bank with its own notification adapter: `amount` and `payeeNameMasked` are now empty in every message, also in the one about the result of a payment. The adapter gets these templates for the first time: `PAYMENT_RECEIVED`, `PAYMENT_RETURNED` (as an alert), `PAYMENT_RECALL_REFUSED`, `MANDATE_REQUESTED`, `LIMIT_RAISE_REQUESTED`, `MONEY_LOCK_UNLOCK_REQUESTED`. Teach it these names before the update: an alert that the adapter refuses with a 4xx is not sent, and it is not sent again later.
+- Money received and money returned are now sent to the phone. To keep them in the app only, set `enabled: false` for `CREDIT_RECEIVED` and `PAYMENT_RETURNED`.
+- From this version the alerts list leaves out a kind it does not know. After a rollback to an older version it fails for a customer who has a new alert, as described for #741.
+
+## Upgrade note: alerts on a stop, a skip and a cancel (#771)
+
+- Install in the order given for #741. An older `payment-process` does not send these alerts and does not come back to them.
+- A bank can change the channel and the words of these alerts, not switch them off: `payment-process` does not start with `enabled: false` for `PLAN_STOPPED`, `PLAN_PAYMENT_SKIPPED` or `SCHEDULED_PAYMENT_CANCELLED`.
+- A bank with its own notification adapter gets these three names as new templates. Teach it the names before the update.
+
+## Upgrade note: a repeating payment that was not set up (#774)
+
+- A plan whose first payment nobody confirmed raises `PLAN_NOT_SET_UP` in the alerts list. The phone gets nothing extra. Only plans that end after the upgrade raise it.
+- An older app shows the title and text of the alert. After a rollback of `payments` the alerts list leaves it out.
 
 ## Daily match with the hub (#734)
 

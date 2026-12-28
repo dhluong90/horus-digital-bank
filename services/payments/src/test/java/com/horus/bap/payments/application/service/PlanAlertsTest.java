@@ -135,4 +135,105 @@ class PlanAlertsTest {
         alerts.orderChanged(order(OrderStateV2.FAILED, "HUB", 1, today.plusDays(2)), OrderStateV2.AUTHORISED, "c"); // set for a later day
         assertThat(told).hasSize(1);
     }
+
+    @Test
+    void aStopASkipAndACancelAreEachToldOnceWithoutAnAmountOfMoney() {
+        StandingInstruction stopped = plan(Status.STOPPED, 4);
+        alerts.stopped(stopped, "c");
+        alerts.stopped(stopped, "c");
+        alerts.skipped(plan(Status.ACTIVE, 4), 3, "c");
+        PaymentOrderV2 order = order(OrderStateV2.REJECTED, "CANCELLED_BY_CUSTOMER", 1, LocalDate.of(2027, 3, 12));
+        alerts.orderChanged(order, OrderStateV2.SCHEDULED, "c"); // the change of state itself tells nothing
+        alerts.cancelled(order, "c");
+
+        assertThat(told).extracting(a -> a.kind().topic() + "|" + a.title() + "|" + a.body()).containsExactly(
+                "PLAN_STOPPED|A repeating payment was stopped|S$500.00 to Tan W*** M*** will not be sent any more. If this was not you, contact us.",
+                "PLAN_PAYMENT_SKIPPED|A repeating payment was skipped|S$500.00 to Tan W*** M***, due on 1 Mar 2027, will not be sent. If this was not you, contact us.",
+                "SCHEDULED_PAYMENT_CANCELLED|A scheduled payment was cancelled|S$100.00 to Tan W*** M***, due on 12 Mar 2027, will not be sent. "
+                        + "If this was not you, contact us.");
+        alerts.skipped(plan(Status.COMPLETED, 5), 4, "c");
+        assertThat(told.get(3).body()).endsWith(", due on 1 Mar 2027, will not be sent. No more payments are left in this plan. "
+                + "If this was not you, contact us.");
+        assertThat(told).allSatisfy(a -> {
+            assertThat(a.amount()).isNull();
+            assertThat(a.kind().contractKind()).isEqualTo("PAYMENT_RETURNED");
+        });
+    }
+
+    /** Not confirmed in time, too many wrong codes (both end as EXPIRED here), or a device that is too new: the plan ends with its first payment. */
+    @Test
+    void aFirstPaymentNobodyConfirmedSaysThatThePlanWasNotSetUp() {
+        LocalDate later = LocalDate.of(2027, 3, 1);
+        for (PaymentOrderV2 o : List.of(order(OrderStateV2.EXPIRED, null, 1, later), order(OrderStateV2.REJECTED, "COOLING_OFF_ACTIVE", 1, later))) {
+            when(o.createdAt()).thenReturn(Instant.parse("2027-02-20T02:00:00Z"));
+            told.clear();
+            alerts.orderChanged(o, OrderStateV2.PENDING_AUTH, "c");
+            assertThat(told).singleElement().satisfies(a -> assertThat(a.body()).isEqualTo("S$100.00 to Tan W*** M*** was due on 1 Mar 2027. "
+                    + "Nothing was sent. This repeating payment was not set up. No later payments will be sent. "
+                    + "If you still want to pay it, make the payment yourself."));
+        }
+    }
+
+    /** Another refusal of the first payment, or a later payment not confirmed, leaves the plan running. */
+    @Test
+    void aPlanThatGoesOnIsNotSaidToHaveEnded() {
+        LocalDate later = LocalDate.of(2027, 3, 1);
+        PaymentOrderV2 refused = order(OrderStateV2.REJECTED, "LIMIT_EXCEEDED", 1, later);
+        when(refused.createdAt()).thenReturn(Instant.parse("2027-02-20T02:00:00Z"));
+        alerts.orderChanged(refused, OrderStateV2.INITIATED, "c");
+        alerts.orderChanged(order(OrderStateV2.EXPIRED, null, 2, later), OrderStateV2.PENDING_AUTH, "c");
+        assertThat(told).hasSize(2).allSatisfy(a -> assertThat(a.body()).doesNotContain("not set up"));
+    }
+
+    /** #774: the payment ended before its day, or started today, or only a skip was asked: no other alert says that the plan is gone. */
+    @Test
+    void aPlanThatEndsUnconfirmedIsToldOnceWhenNoOtherAlertSaysIt() {
+        LocalDate today = LocalDate.of(2027, 3, 1);
+        PaymentOrderV2 before = order(OrderStateV2.EXPIRED, null, 1, LocalDate.of(2027, 3, 12));
+        PaymentOrderV2 sameDay = order(OrderStateV2.EXPIRED, null, 1, today);
+        PaymentOrderV2 tooNew = order(OrderStateV2.REJECTED, "COOLING_OFF_ACTIVE", 1, today);
+        for (PaymentOrderV2 o : List.of(before, sameDay, tooNew)) {
+            told.clear();
+            ends(o);
+            ends(o);
+            assertNotSetUp();
+        }
+    }
+
+    @Test
+    void aFirstPaymentThatRunsOutAfterASkipWasAskedSaysThatThePlanWasNotSetUp() {
+        PaymentOrderV2 onItsDay = order(OrderStateV2.EXPIRED, null, 1, LocalDate.of(2027, 3, 1));
+        when(onItsDay.createdAt()).thenReturn(Instant.parse("2027-02-20T02:00:00Z"));
+        when(plans.audited(T, "si_1", StandingInstructionService.SKIP_ASKED_AFTER_START, "occurrence 1")).thenReturn(true);
+        ends(onItsDay);
+        assertNotSetUp();
+    }
+
+    @Test
+    void thePaymentsOwnAlertThatSaysItIsNotFollowedByASecondOne() {
+        PaymentOrderV2 onItsDay = order(OrderStateV2.EXPIRED, null, 1, LocalDate.of(2027, 3, 1));
+        when(onItsDay.createdAt()).thenReturn(Instant.parse("2027-02-20T02:00:00Z"));
+        ends(onItsDay);
+        assertThat(told).singleElement().satisfies(a -> {
+            assertThat(a.kind()).isEqualTo(PaymentAlert.Kind.PLAN_PAYMENT_FAILED);
+            assertThat(a.body()).contains("This repeating payment was not set up.");
+        });
+    }
+
+    /** What the order service does when the first payment of an active plan ends unconfirmed. */
+    private void ends(PaymentOrderV2 first) {
+        alerts.orderChanged(first, OrderStateV2.PENDING_AUTH, "c");
+        alerts.notSetUp(plan(Status.ACTIVE, 2), first, OrderStateV2.PENDING_AUTH, "c");
+    }
+
+    private void assertNotSetUp() {
+        assertThat(told).singleElement().satisfies(a -> {
+            assertThat(a.kind().topic()).isEqualTo("PLAN_NOT_SET_UP");
+            assertThat(a.kind().contractKind()).isEqualTo("PAYMENT_RETURNED");
+            assertThat(a.amount()).isNull();
+            assertThat(a.title()).isEqualTo("A repeating payment was not set up");
+            assertThat(a.body()).isEqualTo("S$100.00 to Tan W*** M*** was not confirmed. Nothing was sent. No later payments will be sent. "
+                    + "If you still want this plan, set it up again.");
+        });
+    }
 }

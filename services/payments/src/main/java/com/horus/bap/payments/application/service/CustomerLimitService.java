@@ -176,6 +176,7 @@ public class CustomerLimitService implements CustomerLimitUseCase {
             audit(next, Action.RAISE_REQUESTED, customerId, row.daily(), requested, effectiveAt, proof.authorisationRef(), proof.authMethod(), now);
             CustomerLimit stored = store.find(tenantId, customerId, limitType).orElseThrow();
             events.raiseRequested(stored, correlationId);
+            alerts.limitRaiseRequested(tenantId, customerId, limitType, requested, now, correlationId);
             return stored;
         });
     }

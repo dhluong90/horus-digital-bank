@@ -220,6 +220,14 @@ class CustomerLimitsApiTest {
         assertThat(jdbc.sql("SELECT pending_auth_ref FROM pay_customer_limit").query(String.class).single()).isEqualTo(REF);
         assertThat(events("payments.customer-limit.raise-requested.v1")).isEqualTo(1);
 
+        // The customer is told at once, while the raise can still be cancelled.
+        assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body || '|' || coalesce(amount_minor::text, '-') FROM pay_alert")
+                .query(String.class).single()).isEqualTo(SATISH + "|LIMIT_RAISE_REQUESTED|A higher limit was requested|We received a request to raise "
+                + "your PayNow limit to S$1,000.00 a day. It starts after a waiting time. "
+                + "If this was not you, choose \"Keep my current limit\" in Limits and contact us.|-");
+        set(SATISH, "k-3", 100_000, TOKEN).andExpect(status().isOk());
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
+
         // The wait elapses: the next payment already counts the higher limit, before any job has run.
         jdbc.sql("UPDATE pay_customer_limit SET pending_effective_at = now() - interval '1 minute', pending_requested_at = now() - interval '25 hours'")
                 .update();
@@ -233,8 +241,8 @@ class CustomerLimitsApiTest {
         assertThat(service.applyDue(10)).isZero();
 
         // The customer is told once that it counts now, without a figure that reads as money moved.
-        assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
-        assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body || '|' || coalesce(amount_minor::text, '-') FROM pay_alert")
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body || '|' || coalesce(amount_minor::text, '-') FROM pay_alert WHERE kind = 'LIMIT_RAISED'")
                 .query(String.class).single()).isEqualTo(SATISH + "|LIMIT_RAISED|Your higher limit has started|Your PayNow limit went up to "
                 + "S$1,000.00 a day. If you did not ask for this, lower it in Limits and contact us.|-");
     }
@@ -254,7 +262,9 @@ class CustomerLimitsApiTest {
                 .andExpect(jsonPath("$.pendingLimit").doesNotExist());
 
         assertThat(audit()).isEqualTo("LOWERED,RAISE_REQUESTED,RAISE_CANCELLED,LOWERED");
-        assertThat(events("payments.alert.raised.v1")).isZero(); // the customer did all of this on the screen
+        // Told of the raise that was asked for (#759); a refused step-up, a lower limit and a dropped raise tell nothing.
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT kind FROM pay_alert").query(String.class).single()).isEqualTo("LIMIT_RAISE_REQUESTED");
     }
 
     @Test

@@ -72,6 +72,15 @@ public class JdbcStepUpRequirements implements StepUpRequirements {
     }
 
     @Override
+    public void notNeeded(String tenantId, String paymentId) {
+        jdbc.sql("""
+                INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at)
+                VALUES (:t, :p, :k, 'OK', :now) ON CONFLICT (tenant_id, payment_id) DO NOTHING
+                """).param("t", tenantId).param("p", paymentId).param("k", Requirement.NONE)
+                .param("now", Timestamp.from(clock.instant())).update();
+    }
+
+    @Override
     public Optional<Requirement> find(String tenantId, String paymentId) {
         return jdbc.sql("SELECT auth_kind, reason_code FROM prc_step_up_requirement WHERE tenant_id = :t AND payment_id = :p")
                 .param("t", tenantId).param("p", paymentId)
