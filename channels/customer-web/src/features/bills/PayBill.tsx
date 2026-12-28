@@ -470,7 +470,7 @@ function ReviewStep(props: {
     create.mutate(
       {
         idempotencyKey: key,
-        body: { type: 'BILL', fromAccountId: from.accountId, amount, billerCode: biller.billerCode, billReference: props.reference, ...scheduleFields(schedule) },
+        body: { type: 'BILL', fromAccountId: from.accountId, amount, billerCode: biller.billerCode, billReference: props.reference, ...scheduleFields(schedule, review.day) },
       },
       {
         onSuccess: (a) => props.onAccepted(a.paymentId),
