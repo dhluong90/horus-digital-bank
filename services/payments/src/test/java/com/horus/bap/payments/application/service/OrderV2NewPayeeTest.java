@@ -1,0 +1,211 @@
+package com.horus.bap.payments.application.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
+import com.horus.bap.payments.application.port.out.BillerDirectory;
+import com.horus.bap.payments.application.port.out.CoreAccounts;
+import com.horus.bap.payments.application.port.out.PayeeRegistry;
+import com.horus.bap.payments.application.port.out.PayeeRegistry.PayeeRecord;
+import com.horus.bap.payments.application.port.out.StandingInstructionStore;
+import com.horus.bap.payments.application.port.out.Transactions;
+import com.horus.bap.payments.domain.model.AccountFacts;
+import com.horus.bap.payments.domain.model.ProxyLookup;
+import com.horus.bap.payments.domain.model.ProxyLookupStatus;
+import com.horus.bap.payments.domain.model.QrFacts;
+import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
+import com.horus.bap.payments.domain.model.v2.OrderStateV2;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Payments does not authorise one cent to a new payee without the customer's signature (D-122), whoever calls it. Satish (C-1001) pays;
+ * a payee is known only when he saved it and already confirmed a payment to it.
+ */
+class OrderV2NewPayeeTest {
+
+    static final String TENANT = OrderV2SubmitCrashTest.TENANT;
+    static final String LIM = OrderV2SubmitCrashTest.LIM;
+    static final Instant T0 = OrderV2SubmitCrashTest.T0;
+    static final String PAYEE = "pye_01JD0000000000000000000001";
+    static final String MOBILE = "+6591234567";
+    static final String OWN = "100-200002-1";
+    static final String ROHAN = "100-300001-1";
+    static final Map<String, Object> TO_DBS = Map.of("kind", "ACCOUNT", "accountNumber", "0123456789", "bankCode", "DBSSSGSG");
+    static final Map<String, Object> TO_PAYNOW = Map.of("kind", "PROXY", "proxyLookupId", "pxl_1");
+    static final Map<String, Object> TO_QR = Map.of("kind", "PROXY", "proxyLookupId", "pxl_qr");
+
+    final OrderV2SubmitCrashTest.InMemoryOrders store = new OrderV2SubmitCrashTest.InMemoryOrders();
+    final PayeeRegistry payees = mock(PayeeRegistry.class);
+    final ProxyLookupUseCase lookups = mock(ProxyLookupUseCase.class);
+    final CoreAccounts core = mock(CoreAccounts.class);
+    final StandingInstructionStore plans = mock(StandingInstructionStore.class);
+    final Transactions tx = new Transactions() {
+        @Override
+        public <T> T inTransaction(Supplier<T> work) {
+            return work.get();
+        }
+    };
+    final OrderV2Service service = new OrderV2Service(store, new OrderV2SubmitCrashTest.NoEvents(), new OrderV2SubmitCrashTest.ScriptedHub(),
+            new OrderV2SubmitCrashTest.NoHolds(), new OrderV2SubmitCrashTest.RecordingLimits(), tx,
+            new OrderV2Policy(Map.of(), Set.of(), Map.of(), Duration.ofMinutes(15), Duration.ofSeconds(60), false, Duration.ofHours(2),
+                    Duration.ofMinutes(1)),
+            Clock.fixed(T0, ZoneOffset.UTC), ZoneId.of("Asia/Singapore"), (t, c, k, token, a, b) -> {
+                throw new AssertionError("nothing is signed here");
+            }, "PAYMENT_ORDER_SIGN", lookups, payees, (t, p, type) -> Optional.empty(), BillerDirectory.NONE, null,
+            new Scheduling(Map.of("SG_FAST_ACCOUNT", "BANK"), BusinessCalendar.everyDay(), 90, plans, () -> "sin_1"));
+
+    @BeforeEach
+    void facts() {
+        service.useAccounts(core);
+        when(core.facts(TENANT, OWN)).thenReturn(Optional.of(new AccountFacts(OWN, "C-1001", "SAVINGS", "SGD", "ACTIVE", List.of())));
+        when(core.facts(TENANT, ROHAN)).thenReturn(Optional.of(new AccountFacts(ROHAN, "C-1002", "SAVINGS", "SGD", "ACTIVE", List.of())));
+        when(lookups.get(TENANT, "pxl_1")).thenReturn(lookup("pxl_1", null));
+        when(lookups.get(TENANT, "pxl_qr")).thenReturn(lookup("pxl_qr", new QrFacts("PAYNOW_MOBILE", "Ah Hock Noodles", null, null)));
+    }
+
+    private static ProxyLookup lookup(String id, QrFacts qr) {
+        return new ProxyLookup(TENANT, id, "C-1001", "PAYNOW_MOBILE", "MOBILE", MOBILE, "DBSSSGSG", null, "BEN L***", false,
+                ProxyLookupStatus.CONFIRMED, T0.plusSeconds(600), T0, T0, "HUB-PXL-1", qr);
+    }
+
+    /** One cent, checked and ready to be authorised. */
+    private PaymentOrderV2 validated(String paymentId, String type, String payeeId, Map<String, Object> creditor) {
+        PaymentOrderV2 o = PaymentOrderV2.create(TENANT, paymentId, type, "C-1001", payeeId, "100-200001-1", Money.ofMinor("SGD", 1), creditor,
+                null, null, "7c9e6679-7425-40de-944b-e07fc1f90ae7", "E2E-" + paymentId, null, LocalDate.of(2026, 12, 9), T0)
+                .validated("B** L***", T0).order();
+        store.insert(o, "Satish Kumar");
+        return o;
+    }
+
+    private void sign(PaymentOrderV2 o) {
+        store.update(o.awaitingCustomer(LIM, T0).order().signed("sup_1", "PASSKEY", T0, T0).order());
+    }
+
+    private void refused(String paymentId) {
+        assertThatThrownBy(() -> service.authorise(TENANT, paymentId, LIM, null, "corr-1")).as(paymentId)
+                .isInstanceOfSatisfying(ProblemException.class, e -> assertThat(e.code()).isEqualTo("CONTROL_OUTCOME_MISSING"));
+        assertThat(store.find(TENANT, paymentId).orElseThrow().status()).isEqualTo(OrderStateV2.VALIDATED);
+    }
+
+    private void authorised(String paymentId) {
+        service.authorise(TENANT, paymentId, LIM, null, "corr-1");
+        assertThat(store.find(TENANT, paymentId).orElseThrow().authorisedAt()).as(paymentId).isNotNull();
+    }
+
+    private void saved(PayeeRecord p) {
+        when(payees.find(TENANT, "C-1001", PAYEE)).thenReturn(Optional.of(p));
+    }
+
+    @Test
+    void oneCentToAPayeeThatIsNotSavedIsRefusedUnsignedHoweverItIsPaid() {
+        validated("p-account", "SG_FAST_ACCOUNT", null, TO_DBS);
+        validated("p-paynow", "SG_P2P", null, TO_PAYNOW);
+        validated("p-qr", "SG_P2P", null, TO_QR);
+        validated("p-abroad", "SG_SWIFT_OUT", null, Map.of("kind", "OVERSEAS", "country", "US"));
+        refused("p-account");
+        refused("p-paynow");
+        refused("p-qr");
+        refused("p-abroad");
+    }
+
+    @Test
+    void aPayeeThatWasPaidButNotSavedIsAskedAgain() {
+        sign(validated("p-1", "SG_FAST_ACCOUNT", null, TO_DBS));
+        authorised("p-1");
+        validated("p-2", "SG_FAST_ACCOUNT", null, TO_DBS);
+        refused("p-2");
+    }
+
+    /** A repeated call keeps the signature: nobody is asked twice for one payment. */
+    @Test
+    void aSignedPaymentIsAuthorisedOnTheFirstAndOnARepeatedCall() {
+        sign(validated("p-1", "SG_P2P", null, TO_PAYNOW));
+        authorised("p-1");
+        authorised("p-1");
+    }
+
+    @Test
+    void aSavedPayeeThatWasConfirmedBeforeIsNotAsked() {
+        saved(new PayeeRecord(PAYEE, "C-1001", "0123456789", "DBSSSGSG", null, null, false));
+        validated("p-1", "SG_FAST_ACCOUNT", PAYEE, TO_DBS);
+        authorised("p-1");
+
+        saved(new PayeeRecord(PAYEE, "C-1001", null, null, "MOBILE", MOBILE, false));
+        validated("p-2", "SG_P2P", PAYEE, TO_PAYNOW);
+        authorised("p-2");
+        validated("p-3", "SG_P2P", PAYEE, TO_QR);
+        refused("p-3"); // a QR code is new each time, whoever it names
+    }
+
+    @Test
+    void anOwnAccountIsKnownByItsOwnerInTheCoreNotByThePaymentType() {
+        for (String type : List.of("INTERNAL_TRANSFER", "OWN_TRANSFER", "SG_INTERNAL_OWN")) {
+            validated("own-" + type, type, null, Map.of("kind", "ACCOUNT", "accountNumber", OWN));
+            authorised("own-" + type);
+            validated("rohan-" + type, type, null, Map.of("kind", "ACCOUNT", "accountNumber", ROHAN));
+            refused("rohan-" + type);
+            validated("unknown-" + type, type, null, Map.of("kind", "ACCOUNT", "accountNumber", "100-999999-9"));
+            refused("unknown-" + type);
+            // The same digits at another bank are not the customer's account here.
+            validated("bank-" + type, type, null, Map.of("kind", "ACCOUNT", "accountNumber", OWN, "bankCode", "DBSSSGSG"));
+            refused("bank-" + type);
+        }
+    }
+
+    @Test
+    void whenTheCoreCannotSayWhoOwnsTheAccountTheCallIsRepeatedLater() {
+        CoreAccounts down = mock(CoreAccounts.class);
+        when(down.facts(TENANT, OWN)).thenThrow(mock(CoreAccounts.CoreUnavailable.class));
+        service.useAccounts(down);
+        validated("p-1", "INTERNAL_TRANSFER", null, Map.of("kind", "ACCOUNT", "accountNumber", OWN));
+        assertThatThrownBy(() -> service.authorise(TENANT, "p-1", LIM, null, "corr-1"))
+                .isInstanceOfSatisfying(ProblemException.class, e -> assertThat(e.code()).isEqualTo("CORE_UNAVAILABLE"));
+        service.useAccounts(core);
+        authorised("p-1");
+    }
+
+    @Test
+    void aBillerFromTheBanksListKeepsItsOwnRule() {
+        validated("p-1", "SG_BILL", null, Map.of("kind", "BILLER", "billerCode", "SPSERV"));
+        authorised("p-1");
+        verify(core, never()).facts(anyString(), any());
+    }
+
+    @Test
+    void aLaterPaymentOfAPlanUsesTheApprovalOfItsFirstPayment() {
+        PaymentOrderV2 first = validated("p-1", "SG_FAST_ACCOUNT", null, TO_DBS);
+        validated("p-2", "SG_FAST_ACCOUNT", null, TO_DBS);
+        when(plans.linkOf(TENANT, "p-1")).thenReturn(Optional.of(new OrderV2UseCase.Schedule(null, "sin_1", 1)));
+        when(plans.linkOf(TENANT, "p-2")).thenReturn(Optional.of(new OrderV2UseCase.Schedule(null, "sin_1", 2)));
+        when(plans.orderOf(TENANT, "sin_1", 1)).thenReturn(Optional.of("p-1"));
+
+        refused("p-1"); // the first payment asks
+        refused("p-2"); // and nothing of the plan runs before it was confirmed
+        sign(first);
+        authorised("p-1");
+        authorised("p-2");
+    }
+}

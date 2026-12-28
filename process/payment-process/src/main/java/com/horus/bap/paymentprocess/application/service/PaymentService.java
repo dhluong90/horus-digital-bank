@@ -188,8 +188,10 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         // The payload waits in the vault under an opaque reference; the case and the process only hold the reference.
         String qrRef = isBlank(c.qrPayload()) ? null
                 : qrVault.put(c.tenantId(), paymentId, c.qrPayload(), clock.instant().plus(qrPayloadTtl));
+        // A QR code is a new payee each time, so a saved payee named with one is not kept.
+        String payeeId = qrRef == null ? c.payeeId() : null;
         return PaymentCase.openProxy(c.tenantId(), paymentId, c.customerId(), c.paymentType(), c.debtorAccountId(),
-                c.proxyLookupId().trim(), qrRef, c.amount(), c.remittanceInformation(),
+                c.proxyLookupId().trim(), qrRef, payeeId, c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 

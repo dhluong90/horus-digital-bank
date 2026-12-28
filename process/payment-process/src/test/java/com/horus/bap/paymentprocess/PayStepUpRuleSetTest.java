@@ -119,6 +119,16 @@ class PayStepUpRuleSetTest {
         assertThat(r.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
     }
 
+    /** One cent to a new payee asks for the code, whatever the way to pay; the same cent to a known payee does not. */
+    @Test
+    void aNewPayeeAsksFromTheFirstCent(RuleSetUnderTest rules) {
+        for (String type : java.util.List.of("INTERNAL_TRANSFER", "SG_P2P", "SG_FAMILY_ALLOWANCE", "SG_FAST", "SG_FAST_ACCOUNT")) {
+            assertThat(rules.evaluate(inputs(type, 1, true, 100_000, "NONE")).matchedRuleIds()).as(type).containsExactly("SU-NEW-PAYEE-FLAG");
+            assertThat(rules.evaluate(inputs(type, 1, false, 100_000, "NONE")).matchedRuleIds()).as(type)
+                    .containsExactly("SU-DEFAULT-NOT-REQUIRED");
+        }
+    }
+
     @Test
     void lowValueEstablishedPayeeDoesNotRequireStepUp(RuleSetUnderTest rules) {
         DecisionResult r = rules.evaluate(inputs("SG_P2P", 50_000, false, 120, "NONE"));

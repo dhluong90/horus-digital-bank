@@ -2,6 +2,7 @@ package com.horus.bap.paymentprocess.adapter.out.process;
 
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
+import com.horus.bap.paymentprocess.domain.model.CreditorKind;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
@@ -166,8 +167,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
                 overseas.paynowCrossBorder().minorUnits()));
         vars.put("swiftOutDailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor(overseas.swiftOut().currency().getCurrencyCode(),
                 overseas.swiftOut().minorUnits()));
-        vars.put("payeeNew", c.payeeId() != null && !c.payeeId().isBlank()
-                && payees.isNew(c.tenantId(), c.customerId(), c.payeeId()));
+        vars.put("payeeNew", payeeNew(c));
         vars.put("payeeAgeHours", 100000);
         vars.put("scamHint", "NONE");
         vars.put("scamFacts", Map.of());
@@ -187,6 +187,23 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("stepSign", Map.of());
         vars.put("signRefusal", Map.of("count", 0, "exhausted", false));
         return vars;
+    }
+
+    /**
+     * A payee is known when the customer has saved it and already confirmed a payment to it; every other payee is new (D-122). Own accounts
+     * (their owner was read when the case was opened) and billers from the bank's list are not new payees; a later payment of a plan uses
+     * the approval given when the plan was made.
+     */
+    private boolean payeeNew(PaymentCase c) {
+        if (c.payeeId() != null && !c.payeeId().isBlank()) {
+            return payees.isNew(c.tenantId(), c.customerId(), c.payeeId());
+        }
+        Integer occurrence = c.schedule().occurrence();
+        if (occurrence != null && occurrence > 1) {
+            return false;
+        }
+        return types.find(c.paymentType()).map(PaymentTypeCatalog.Settings::creditor)
+                .map(k -> k != CreditorKind.OWN_ACCOUNT && k != CreditorKind.BILLER).orElse(true);
     }
 
     private static String postingScheme(String paymentType) {
