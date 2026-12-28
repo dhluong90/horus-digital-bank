@@ -14,6 +14,8 @@ async function transfer(page: Page, digits: string) {
   await page.getByRole('button', { name: 'Transfer' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   for (const d of digits) await page.getByRole('button', { name: d === '.' ? 'Decimal point' : d, exact: true }).click();
+  // This kind of payment cannot wait for a later day.
+  await expect(page.getByText('Sent straight away')).toHaveCount(0);
   await page.getByRole('button', { name: 'Review' }).click();
 }
 

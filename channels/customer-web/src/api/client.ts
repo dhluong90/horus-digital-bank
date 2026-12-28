@@ -36,7 +36,7 @@ export class NotSentError extends Error {
 export const isTooMany = (e: unknown): boolean => e instanceof ApiError && e.problem.status === 429;
 
 /** The bank is still working on it, or could not say how it ended. */
-const OPEN_CODES = new Set(['IDEMPOTENCY_IN_FLIGHT', 'MANDATE_RESULT_UNKNOWN', 'PAYMENT_NOT_PENDING']);
+const OPEN_CODES = new Set(['IDEMPOTENCY_IN_FLIGHT', 'MANDATE_RESULT_UNKNOWN', 'PAYMENT_NOT_PENDING', 'IDEMPOTENCY_KEY_REUSE_MISMATCH']);
 
 /** The bank says it could not read the payee's name, so it started nothing. */
 const NOT_STARTED_CODES = new Set(['NAME_CHECK_UNAVAILABLE']);

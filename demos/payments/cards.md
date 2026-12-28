@@ -15,7 +15,7 @@ One card before each capability. Title of 6 words or fewer, a 2-line outcome, th
 | 9 | Kill switch and screening | Two operators switch a payment type off and it is refused.<br>A screening hit blocks or holds the order. | AT-11 |
 | 10 | Money Lock | Locked funds cannot be sent.<br>Unlocking needs a check and a 48-hour wait. | AT-12 |
 | 11 | Pay bills | A utility bill and the bank's own card are paid.<br>A wrong reference is refused before anything is sent. | AT-13 |
-| 12 | Pay later and repeat | A scheduled payment re-checks every limit on its day and is refused after a cap change.<br>A monthly plan makes orders, and one can be skipped. | AT-14 |
+| 12 | Pay later and repeat | A scheduled payment re-checks every limit on its day and is refused after a cap change.<br>In the app, a monthly payment to a saved payee is set up, skipped once and stopped. | AT-14 |
 | 13 | Direct debit with eDDA | The customer approves a direct debit with a limit and is alerted to each debit.<br>After cancel the next debit is refused. | AT-15 |
 | 14 | Always know where money is | A payment the hub holds reads "Pending", then "Sent".<br>The bank asks the hub for the outcome and never sends twice. | AT-16 |
 | 15 | Ask for money back | The customer recalls a payment and an operator approves.<br>The hub returns it, the order is RETURNED and he is alerted. | AT-17 |

@@ -152,7 +152,7 @@ function Signed() {
     return <TransferFlow again={again} accounts={accounts} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'account' && accounts.length >= 1) {
-    return <PayAccount again={again} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
+    return <PayAccount again={again} accounts={accounts} payee={payTarget} onExit={close} onUpcoming={() => { setAgain(null); setPayTarget(null); setOverlay('upcoming'); }} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if ((overlay === 'paynow' || overlay === 'qr') && accounts.length >= 1) {
     return <PayProxy again={again} mode={overlay === 'qr' ? 'qr' : 'proxy'} paymentType={overlay === 'paynow' ? payType : null} accounts={accounts} payee={payTarget} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
@@ -167,7 +167,7 @@ function Signed() {
     return <PayBill again={again} accounts={accounts} onExit={close} onUpcoming={() => { setAgain(null); setOverlay('upcoming'); }} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
   }
   if (overlay === 'upcoming') {
-    return <Upcoming accounts={accounts} onPay={() => setOverlay('bills')} onExit={close} />;
+    return <Upcoming accounts={accounts} onPayAccount={() => setOverlay('account')} onPayBill={() => setOverlay('bills')} onExit={close} />;
   }
   if (overlay === 'giro' && giro) {
     return <DirectDebits accounts={accounts} onExit={close} />;

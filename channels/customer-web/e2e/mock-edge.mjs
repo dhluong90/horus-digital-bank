@@ -75,6 +75,8 @@ let moneyLocks = [];
 let releasedLocks = [];
 const challenges = new Map();
 const tokens = new Set();
+/** What each token was confirmed for: the action and its binding. */
+const tokenFor = new Map();
 const stepUpPaid = new Set();
 let usedToday = 0;
 // Customer limits (#308, screens 04 to 10): payments computes every figure; the stand-in only holds them. Raising needs a step-up token and waits.
@@ -110,14 +112,48 @@ let instructions = [];
 let mandates = [];
 /** Direct-debit commands by Idempotency-Key: a replay answers what the first one did, as payments-bff does. */
 const mandateKeys = new Map();
-const addMonth = (iso) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + 1); return d.toISOString().slice(0, 10); };
+const planKeys = new Map();
+/** Payment n (from 1) of a plan, before the calendar: counted from the first day asked for, a short month ends on its last day. */
+const planDay = (first, frequency, interval, n) => {
+  const d = new Date(`${first}T00:00:00Z`);
+  const by = (n - 1) * interval;
+  if (frequency === 'WEEKLY') { d.setUTCDate(d.getUTCDate() + 7 * by); return d.toISOString().slice(0, 10); }
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + by * (frequency === 'YEARLY' ? 12 : 1));
+  d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+  return d.toISOString().slice(0, 10);
+};
+/** The working day payment n runs, or undefined when the plan has ended before it. */
+const planRun = (i, n) => { const day = planDay(i.first, i.frequency, i.interval, n); return (i.count && n > i.count) || (i.endDate && day > i.endDate) ? undefined : workingDay(day); };
+const dayIn = (tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
+/** The bank's calendar of the stand-in: Saturday and Sunday go to Monday. */
+const workingDay = (iso) => { const d = new Date(`${iso}T00:00:00Z`); while (d.getUTCDay() % 6 === 0) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+const MAX_DAYS_AHEAD = 366;
+const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+/** The first payment of a plan while it still waits for its day: it is the plan's next one, so stop, skip and a new amount reach it. */
+const waitingFirst = (i) => { const p = i.nextOccurrence === 1 ? payments.get(i.order) : undefined; return p?.runsOn && p.status === 'PENDING' ? p : undefined; };
+const cancelWaiting = (p) => { delete p.runsOn; Object.assign(p, { status: 'REJECTED', reasonCode: 'SCHEDULE_CANCELLED', reasonMessage: 'Cancelled.' }); };
+/** Moves a plan past its next payment, as after a skip or a run. */
+const advance = (i) => { i.nextOccurrence += 1; const next = planRun(i, i.nextOccurrence); if (next) i.nextRun = next; else { i.status = 'COMPLETED'; delete i.nextRun; } };
+/** Like payments: only a day after today waits. A plan dated today makes its first payment at once. */
+const waits = (p) => !!p.scheduledFor && workingDay(p.scheduledFor) > dayIn('Asia/Singapore');
 /** A payment for a later day waits PENDING with the day it was asked for; a repeat also starts a plan the server lists. */
 function markScheduled(p) {
+  // Payments refuses the day when it makes the order, so the payment ends REJECTED.
+  const today = dayIn('Asia/Singapore');
+  const refused = p.scheduledFor < today ? 'EXECUTION_DATE_IN_PAST' : p.scheduledFor > addDays(today, MAX_DAYS_AHEAD) ? 'EXECUTION_DATE_TOO_FAR' : null;
+  if (refused) { Object.assign(p, { status: 'REJECTED', reasonCode: refused, reasonMessage: 'Not sent.' }); return push(p); }
   p.status = 'PENDING';
+  delete p.authentication;
+  if (waits(p)) p.runsOn = workingDay(p.scheduledFor);
   if (p.recurrence) {
     const r = p.recurrence;
-    instructions.unshift({ instructionId: `sti_${ulid()}`, status: 'ACTIVE', paymentType: p.type, fromAccountId: p.fromAccountId, amount: p.amount, payeeLabel: p.billerCode, frequency: r.frequency, interval: r.interval ?? 1, ...(r.count ? { count: r.count } : {}), ...(r.endDate ? { endDate: r.endDate } : {}), nextOccurrence: 1, nextRun: p.scheduledFor });
+    instructions.unshift({ instructionId: `sti_${ulid()}`, status: 'ACTIVE', paymentType: p.type, fromAccountId: p.fromAccountId, amount: p.amount, payeeLabel: p.billerCode ?? `••••${p.creditor.accountNumber.slice(-4)}`, payeeName: BILLERS.find((x) => x.billerCode === p.billerCode)?.billerName ?? maskName(payeeOf(p)), frequency: r.frequency, interval: r.interval ?? 1, ...(r.count ? { count: r.count } : {}), ...(r.endDate ? { endDate: r.endDate } : {}), nextOccurrence: waits(p) ? 1 : 2, first: p.scheduledFor, order: p.paymentId });
+    const run = planRun(instructions[0], instructions[0].nextOccurrence);
+    if (run) instructions[0].nextRun = run; else instructions[0].status = 'COMPLETED';
   }
+  if (!waits(p)) return finishFast(p);
   push(p);
 }
 const payments = new Map();
@@ -156,6 +192,7 @@ function reset() {
   usedToday = 0;
   usedByType.clear();
   mandateKeys.clear();
+  planKeys.clear();
   customerLimits = [
     { limitType: 'SG_P2P', currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.SG_P2P), limit: sgd(200000), used: sgd(25000) },
     { limitType: 'SG_FAMILY_ALLOWANCE', displayName: NAMES.SG_FAMILY_ALLOWANCE, currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.SG_FAMILY_ALLOWANCE), limit: sgd(200000), used: sgd(0) },
@@ -175,6 +212,7 @@ function reset() {
   registrations = [];
   challenges.clear();
   tokens.clear();
+  tokenFor.clear();
   stepUpPaid.clear();
   payments.clear();
   keys.clear();
@@ -182,7 +220,8 @@ function reset() {
   m4.reset();
   m6.reset();
   instructions = [
-    { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFA', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(50000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2026-12-18', runs: ['2026-12-18', '2027-01-18', '2027-02-18', '2027-03-18', '2027-04-18', '2027-05-18'] },
+    { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFA', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(50000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2026-12-18', first: '2026-12-18' },
+    { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFB', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(12000), payeeLabel: '••••4321', payeeName: 'Ben L***', frequency: 'MONTHLY', interval: 1, count: 12, nextOccurrence: 1, nextRun: '2026-12-22', first: '2026-12-22' },
   ];
   mandates = [
     { mandateId: 'mdt_greatline', status: 'PENDING_APPROVAL', accountId: '100-200001-1', billerId: 'GREATLINE', billerName: 'Greatline Insurance', billerReference: 'Policy 8841 2207', requestedLimit: sgd(30000), requestedAt: '2026-12-14T09:00:00Z', requestExpiresAt: '2026-12-21T09:00:00Z', suspended: false, cancelling: false, recentDebits: [] },
@@ -290,9 +329,19 @@ createServer(async (req, res) => {
   }
   if (path.startsWith('/__m6/') && await m6.handle(req, res, { path, url, json, problem, body, payments, keys, accounts: () => accounts })) return;
   if (path.startsWith('/__m4/')) { await m4.handle(req, res, { path, url, json, problem, body }); return; }
+  // Test hook: the bank's day comes. Every waiting payment and every plan due by then is sent; the answer lists what went out.
+  if (req.method === 'POST' && path === '/__run-day') {
+    const day = new URL(req.url, EDGE).searchParams.get('date') ?? '';
+    const sent = [];
+    const plans = instructions.filter((i) => i.order && i.status === 'ACTIVE' && i.nextRun <= day);
+    for (const p of [...payments.values()].filter((x) => x.runsOn && x.runsOn <= day && x.status === 'PENDING')) { if (p.amountOnDay) p.amount = p.amountOnDay; delete p.amountOnDay; delete p.runsOn; delete p.scheduledFor; sent.push({ paymentId: p.paymentId, amount: p.amount }); finishFast(p); }
+    for (const i of plans) { if (i.nextOccurrence > 1) sent.push({ instructionId: i.instructionId, amount: i.amount }); advance(i); }
+    return json(res, 200, { sent });
+  }
   // Test hook: the day a scheduled payment runs and a check refuses it.
   if (req.method === 'POST' && path === '/__refuse-scheduled') {
     const last = [...payments.values()].reverse().find((p) => p.scheduledFor && p.status === 'PENDING');
+    if (last) delete last.runsOn;
     if (last) Object.assign(last, { status: 'REJECTED', reasonCode: new URL(req.url, EDGE).searchParams.get('reason') === 'funds' ? 'INSUFFICIENT_FUNDS' : 'LIMIT_EXCEEDED', reasonMessage: 'Not sent.', limit: { daily: sgd(20000), usedToday: sgd(0), remaining: sgd(20000), resetsAt: nextSgMidnight() } });
     return json(res, 204, {});
   }
@@ -323,6 +372,9 @@ createServer(async (req, res) => {
     const b = await body(req);
     const prior = keys.get(key);
     if (prior) return json(res, 202, { paymentId: prior, status: 'PENDING' }, { Location: `/v1/payments/${prior}`, 'Idempotency-Replayed': 'true' });
+    const rec = b.recurrence;
+    if (rec && (!rec.frequency || !b.requestedExecutionDate || (rec.count && rec.endDate) || (rec.count !== undefined && (rec.count < 1 || rec.count > 999)) || (rec.interval !== undefined && (rec.interval < 1 || rec.interval > 12)))) return problem(res, 400, 'VALIDATION_FAILED', 'Validation failed');
+    if (rec?.endDate && rec.endDate < b.requestedExecutionDate) return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', {}, undefined, { violations: [{ field: 'schedule.recurrence.endDate', code: 'INVALID' }] });
     const wrong = b.type === 'SG_FAST_ACCOUNT' ? refuseCreditor(b) : null;
     if (wrong) return problem(res, wrong[0], wrong[1], 'Unprocessable');
     const paymentId = `pmt_${ulid()}`;
@@ -391,6 +443,8 @@ createServer(async (req, res) => {
     const p = payments.get(m[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
     const { inCheck: _inCheck, released: _released, expired: _expired, confirmBy: _confirmBy, ...read } = p;
+    // The day shows once nothing is left to confirm, as payment-process does it.
+    if (waits(p) && !p.runsOn && p.status === 'PENDING') delete read.scheduledFor;
     return json(res, 200, read, p.status === 'PENDING' ? { 'Retry-After': '1' } : {});
   }
   // Held for a call-back (#304): newest first, with the words the BFF fixes. The payee is not named.
@@ -583,6 +637,7 @@ createServer(async (req, res) => {
     if (b.proof !== STEP_UP_CODE) return problem(res, 422, 'STEP_UP_PROOF_INVALID', 'Wrong', {});
     const stepUpToken = `sut_${ulid()}`;
     tokens.add(stepUpToken);
+    tokenFor.set(stepUpToken, { action: c.action, binding: c.binding });
     return json(res, 200, { challengeId: vm[1], status: 'VERIFIED', stepUpToken, authMethod: 'SMS_OTP', tokenExpiresAt: new Date(Date.now() + 120000).toISOString() });
   }
   const sm = path.match(/^\/v1\/payments\/(pmt_\w+)\/step-up$/);
@@ -629,22 +684,76 @@ createServer(async (req, res) => {
   if (cm && req.method === 'POST') {
     const p = payments.get(cm[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
-    if (!p.scheduledFor || p.status !== 'PENDING') return problem(res, 409, 'PAYMENT_NOT_SCHEDULED', 'Not scheduled');
-    Object.assign(p, { status: 'REJECTED', reasonCode: 'SCHEDULE_CANCELLED', reasonMessage: 'Cancelled.' });
+    if (!p.runsOn || p.status !== 'PENDING') return problem(res, 409, 'PAYMENT_NOT_SCHEDULED', 'Not scheduled');
+    cancelWaiting(p);
     res.writeHead(204); return res.end();
   }
-  const pub = ({ runs: _r, ...i }) => i;
+  const pub = ({ first: _f, order: _o, skipped: _s, ...i }) => i;
+  /** The answer to a change of a plan, kept for the same key. */
+  const done = (idem, i, cancelledOccurrence) => {
+    const answer = { ...pub(i), ...(cancelledOccurrence ? { cancelledOccurrence } : {}) };
+    planKeys.set(idem, structuredClone(answer));
+    return json(res, 200, answer);
+  };
+  // The single payments that wait, soonest first: the payee masked, a biller in full.
+  if (path === '/v1/payments/scheduled' && req.method === 'GET') {
+    const query = new URL(req.url, EDGE).searchParams;
+    const limit = Number(query.get('limit') ?? 20);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) return problem(res, 400, 'VALIDATION_FAILED', 'Validation failed');
+    const place = (p) => `${p.runsOn}|${p.paymentId}`;
+    const after = Buffer.from(query.get('cursor') ?? '', 'base64url').toString();
+    const left = [...payments.values()].filter((p) => p.runsOn && !p.recurrence && p.status === 'PENDING').sort((a, b) => place(a).localeCompare(place(b))).filter((p) => place(p).localeCompare(after) > 0);
+    const page = left.slice(0, limit);
+    const data = page.map((p) => ({ paymentId: p.paymentId, paymentType: p.type, status: 'SCHEDULED', fromAccountId: p.fromAccountId, amount: p.amount, payeeName: BILLERS.find((x) => x.billerCode === p.billerCode)?.billerName ?? maskName(payeeOf(p)), runsOn: p.runsOn, createdAt: p.createdAt, progress: progress('SCHEDULED') }));
+    const hasNext = left.length > limit;
+    return json(res, 200, { data, hasNext, ...(hasNext ? { nextCursor: Buffer.from(place(page.at(-1))).toString('base64url') } : {}) }, { 'Cache-Control': 'no-store' });
+  }
+  const am = path.match(/^\/v1\/payments\/standing-instructions\/(sti_\w+):change-amount$/);
+  if (am && req.method === 'POST') {
+    const b = await body(req);
+    const idem = req.headers['idempotency-key'];
+    if (!idem) return problem(res, 400, 'VALIDATION_FAILED', 'Idempotency-Key required');
+    if (planKeys.has(idem)) return json(res, 200, planKeys.get(idem), { 'Idempotency-Replayed': 'true' });
+    const i = instructions.find((x) => x.instructionId === am[1]);
+    if (!i) return problem(res, 404, 'STANDING_INSTRUCTION_NOT_FOUND', 'Not found');
+    if (b.amount.currency !== i.amount.currency) return problem(res, 400, 'VALIDATION_FAILED', 'Validation failed');
+    if (i.status !== 'ACTIVE') return problem(res, 409, 'STANDING_INSTRUCTION_STATE_CONFLICT', 'Conflict');
+    if (b.amount.amountMinor > i.amount.amountMinor) {
+      if (!b.stepUpToken) return problem(res, 422, 'STEP_UP_REQUIRED', 'Step-up required');
+      const made = tokens.has(b.stepUpToken) ? tokenFor.get(b.stepUpToken) : undefined;
+      const wanted = { instructionId: i.instructionId, currency: b.amount.currency, amountMinor: String(b.amount.amountMinor) };
+      const fits = made?.action === 'STANDING_INSTRUCTION_AMOUNT_RAISE' && Object.keys(made.binding ?? {}).length === 3 && Object.entries(wanted).every(([k, v]) => made.binding[k] === v);
+      if (!fits) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
+      tokens.delete(b.stepUpToken);
+    }
+    i.amount = b.amount;
+    // The payment's own page tells the old amount until its day; the plan tells the new one, and that is what goes.
+    const first = waitingFirst(i);
+    if (first) first.amountOnDay = b.amount;
+    return done(idem, i);
+  }
   if (path === '/v1/payments/standing-instructions' && req.method === 'GET') return json(res, 200, { data: instructions.map(pub) });
   const im = path.match(/^\/v1\/payments\/standing-instructions\/(sti_\w+):(skip|stop)$/);
   if (im && req.method === 'POST') {
+    const { occurrence } = await body(req);
+    const idem = req.headers['idempotency-key'];
+    if (!idem) return problem(res, 400, 'VALIDATION_FAILED', 'Idempotency-Key required');
+    if (planKeys.has(idem)) return json(res, 200, planKeys.get(idem), { 'Idempotency-Replayed': 'true' });
     const i = instructions.find((x) => x.instructionId === im[1]);
     if (!i) return problem(res, 404, 'STANDING_INSTRUCTION_NOT_FOUND', 'Not found');
-    if (i.status !== 'ACTIVE') return problem(res, 409, 'STANDING_INSTRUCTION_STATE_CONFLICT', 'Conflict');
-    if (im[2] === 'stop') { i.status = 'STOPPED'; delete i.nextRun; return json(res, 200, pub(i)); }
-    i.nextOccurrence += 1;
-    const next = i.runs ? i.runs[i.nextOccurrence - 1] : addMonth(i.nextRun);
-    if (next) i.nextRun = next; else { i.status = 'COMPLETED'; delete i.nextRun; }
-    return json(res, 200, pub(i));
+    const stopping = im[2] === 'stop';
+    if (stopping && i.status === 'STOPPED') return done(idem, i);
+    // The payment the customer saw has started, or was skipped before: the next one is not touched. Only a skip made before is named.
+    if (!stopping && occurrence < i.nextOccurrence) return done(idem, i, i.skipped?.includes(occurrence) ? occurrence : undefined);
+    if (i.status !== 'ACTIVE' || (!stopping && occurrence > i.nextOccurrence)) return problem(res, 409, 'STANDING_INSTRUCTION_STATE_CONFLICT', 'Conflict');
+    const first = waitingFirst(i);
+    if (first) cancelWaiting(first);
+    // A stop names only a first payment that it cancelled.
+    if (stopping) { i.status = 'STOPPED'; delete i.nextRun; return done(idem, i, first ? 1 : undefined); }
+    const skipped = i.nextOccurrence;
+    i.skipped = [...(i.skipped ?? []), skipped];
+    advance(i);
+    return done(idem, i, skipped);
   }
   // ---- Direct debits (#313, #314): the contract of pull request #509 ----
   if (path === '/v1/payments/direct-debits' && req.method === 'GET') return json(res, 200, { directDebits: mandates });

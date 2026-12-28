@@ -95,7 +95,7 @@ The MVP demo steps are D1 to D5 in the roadmap; every MVP feature below is check
 
 | Id | Feature | Outcome |
 |---|---|---|
-| DBK-F-022 | Payments: Schedule a Payment for Later | Satish sets a payment for a future date or taps "Split it" on over-limit, and it runs with limits re-checked (D-008, D-072). |
+| DBK-F-022 | Payments: Schedule a Payment for Later | Satish sets a bill or a payment to an account for a later day, or repeats it, and it runs with limits re-checked (D-008, D-072). PayNow and own-account transfers cannot be scheduled in the app yet. |
 | DBK-F-045 | Protect: Warn on Duplicate Payments | A repeat payment to the same payee and amount within a configured window warns Satish and asks for explicit confirmation (G06, D-070). |
 | DBK-F-046 | Protect: Score Scam Velocity and Mule Payees | Rapid drain, transfer bursts, and mule-list payees trigger `pay-scam-signals` and `FraudPort` for hold-for-callback or block (G12, D-070). |
 | DBK-F-047 | Platform: Publish AML Monitoring Event Feed | After the MVP (#207). Planned: every final and hold state change publishes an event for the bank's MAS Notice 626 monitoring system (G14, D-070). |
