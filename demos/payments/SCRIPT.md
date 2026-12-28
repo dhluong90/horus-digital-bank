@@ -98,12 +98,12 @@ Steps:
 Expected: "Moving S$100.00" shows Checked, Sent, Arrived as they happen, then the receipt without a refresh: "Moved" S$100.00 to Savings, rows Time, From, To, "Everyday now S$4,900.00" and "Savings now S$10,100.00". There is no Note row: the receipt shows one only when the payment carries a note. Done returns Home with the same balances. The hub settled the order and the balances are read from the core.
 
 ### AT-02 Pay another bank's account
-Capability: the customer pays an account at another bank and the receipt shows the hub's reference.
+Capability: the customer pays an account at another bank, confirms it with the code, and the receipt shows the hub's reference.
 Scene: customer UI.
 Steps:
 1. Pay, then "To an account number". "Choose a bank": "DBS Bank Ltd". Account number `0123456789`. Continue. "Name on the account" `Lim Mei Ling`. Continue.
-2. Type `120`. Review. "Send S$120.00".
-3. No step-up opens: an account number that is not a saved payee goes straight to "Sent" (`channels/customer-web/e2e/payanyone.spec.ts` asserts this).
+2. Type `120`. Review shows "New payee. We will ask you to confirm it is you." "Send S$120.00".
+3. "Confirm it's you" opens: an account number that is not a saved payee is new each time. Enter `246810`.
 
 Expected: the screen reads "Sent" to Lim Mei Ling, with rows Time, Bank, Account and From, and "Save Lim Mei Ling as a payee". A moment after "Sent" a "Bank reference" row appears with the hub reference, for example `HUB-20261224-000002`. Everyday falls by S$120.00.
 
@@ -112,7 +112,7 @@ Capability: the customer sees the registered name, masked, before he confirms; a
 Scene: customer UI.
 Steps:
 1. Pay, then PayNow. Mobile `91112222`. "Check the name".
-2. Read the name. Continue, type `25`, Review, "Send S$25.00". Confirm with `246810` if asked.
+2. Read the name. Continue, type `25`, Review, "Send S$25.00". Enter `246810`: a PayNow number that is not a saved payee is new each time.
 3. Back to PayNow. Mobile `80000000` (not in the directory). "Check the name".
 
 Expected: step 1 shows `T** W** M***` and the masked number. The payment settles ("Sent"). Step 3 shows "That number is not on PayNow" and "No one has linked it for PayNow. Check it with them, or pay their account number." There is no name and no way to continue; the buttons are "Change the number" and "Back to home".
@@ -126,12 +126,12 @@ Steps:
 1. Pay, then "Scan or paste a QR". Paste into "QR code text":
    `00020101021226370009SG.PAYNOW010120210201912345K03010520400005303702540512.505802SG5919KOPI CORNER PTE LTD6009Singapore63044A40`
 2. "Read the code".
-3. Continue. "Send S$12.50".
+3. Continue. "Send S$12.50". Enter `246810`: a scanned code always asks for it.
 
 Expected: the merchant name Kopi Corner Pte Ltd is shown, with "The code sets this amount." The amount cannot be edited. The payment settles ("Sent"). No "Save as payee" link appears. The terminal run (AT-03) also shows a different amount refused with `QR_AMOUNT_MISMATCH`.
 
 ### AT-05 Payees and first-payment step-up
-Capability: the first payment to a new payee asks "Confirm it's you"; the second does not.
+Capability: the first payment to a saved payee asks "Confirm it's you"; the second does not.
 Scene: customer UI.
 Steps:
 1. Payees, "Add a payee". Name `Rohan at DBS`, bank "DBS Bank Ltd", account `5550001112`. Save payee. Enter `246810` (see the step-up code row).
@@ -149,7 +149,7 @@ Steps:
 1. As satish: Profile, "Receive with PayNow". "Nothing linked yet." Enter `91234567` in "Your mobile number or NRIC" (this is Satish's own number; any other number is refused "This is not your number"). "Link it", then enter `246810`.
 2. See "PayNow is linked". Done. The page shows `Mobile ****4567`.
 3. In a second private window sign in as `rohan` / `Rohan-demo-1`. Pay, PayNow, mobile `91234567`, "Check the name".
-4. As rohan continue, type `5`, Review, send, confirm with `246810` if asked. The receipt reads "Sent" to the masked name, with the row PayNow `********4567`. Then as satish Home: Everyday rises by S$5.00. No on-us PayNow number is seeded (issue #611), so this works only after step 2.
+4. As rohan continue, type `5`, Review, send, enter `246810`. The receipt reads "Sent" to the masked name, with the row PayNow `********4567`. Then as satish Home: Everyday rises by S$5.00. No on-us PayNow number is seeded (issue #611), so this works only after step 2.
 5. As satish: "Remove link". The page "Remove this link?" opens; press "Remove link" again. There is no step-up.
 6. As rohan: check the same number again.
 
@@ -226,29 +226,36 @@ Steps:
    tools/apply-profile.sh --emit-audit profiles/bank-a/profile.yaml
    ```
 3. Show `SG_FAMILY_ALLOWANCE` in `profiles/bank-a/profile.yaml` and the row `LIM-FAMILY-ALLOWANCE` in `process/payment-process/src/main/resources/rules/pay-limits.yaml` (S$500.00 a payment, S$2,000.00 a day).
-4. Define a helper that name-checks `+6591112222` and pays it with the family allowance type (the same calls as `tools/demo-pay-proxy-qr.sh`, step 1, with the type changed), then reads the payment back:
+4. Define a helper that name-checks `+6591112222` and pays it with the family allowance type (the same calls as `tools/demo-pay-proxy-qr.sh`, step 1, with the type changed), confirms it with the code when the payment waits for it, then reads the payment back:
    ```
    from=$(curl -s -b /tmp/jar localhost:8080/v1/accounts | jq -r '.data[] | select(.name=="Everyday") | .accountId')
-   fa() { # amount in cents -> the payment read back after 5 seconds
+   cmd() { curl -s -b /tmp/jar -H 'Content-Type: application/json' -H "Idempotency-Key: fa-su-$RANDOM$RANDOM" -d "$2" "localhost:8080/v1/payments/$1"; }
+   fa() { # amount in cents -> the payment read back after about 10 seconds
      lk=$(curl -s -b /tmp/jar -H 'Content-Type: application/json' -H "Idempotency-Key: fa-lk-$1-$RANDOM" \
        -d '{"method":"PAYNOW_MOBILE","value":"+6591112222"}' localhost:8080/v1/payments/proxy-lookups | jq -r .lookupId)
      id=$(curl -s -b /tmp/jar -H 'Content-Type: application/json' -H "Idempotency-Key: fa-$1-$RANDOM" \
        -d "{\"type\":\"FAMILY_ALLOWANCE\",\"fromAccountId\":\"$from\",\"lookupId\":\"$lk\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":$1}}" \
        localhost:8080/v1/payments | jq -r .paymentId)
-     sleep 5; curl -s -b /tmp/jar localhost:8080/v1/payments/$id | jq -c '{status,type,channelType,reasonCode,reasonMessage}'
+     sleep 5
+     if [ "$(curl -s -b /tmp/jar localhost:8080/v1/payments/$id | jq -r .status)" = PENDING_AUTH ]; then   # +6591112222 is not a saved payee
+       ch=$(cmd step-ups "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\"}}" | jq -r .challengeId)
+       tok=$(cmd "step-ups/$ch/verify" '{"proof":"246810"}' | jq -r .stepUpToken)
+       cmd "$id/step-up" "{\"stepUpToken\":\"$tok\"}" >/dev/null; sleep 5
+     fi
+     curl -s -b /tmp/jar localhost:8080/v1/payments/$id | jq -c '{status,type,channelType,reasonCode,reasonMessage}'
    }
    fa 50000
    ```
-5. Over the per-payment limit, then under it. Each call makes two requests and the edge allows 10 a minute, so wait between them:
+5. Over the per-payment limit, then under it. A call that is paid makes five commands and the edge allows 10 a minute, so wait between them:
    ```
-   sleep 20; fa 60000; fa 40000
+   sleep 60; fa 60000; fa 40000
    ```
 6. Over the daily limit. Use a different amount each time (the same amount twice to one payee is held for confirmation). S$500.00 and S$400.00 are paid; two more bring the day to S$1,870.00; the third is refused:
    ```
-   sleep 30; fa 49000; fa 48000; sleep 30; fa 47000
+   sleep 60; fa 49000; sleep 60; fa 48000; sleep 60; fa 47000
    ```
 7. Customer UI: wait 60 seconds, then sign in as `satish`. Pay, "Family allowance". Enter mobile `91112222`, "Check the name", "Continue", S$600, "Review", "Send S$600.00".
-8. Start again from Pay, "Family allowance", with S$100. Then open the payment in Activity.
+8. Start again from Pay, "Family allowance", with S$100, and enter `246810`. Then open the payment in Activity.
 
 Expected:
 - Step 1 prints `201`, then seven lines ending with `{"type":"FAMILY_ALLOWANCE","available":true}`.

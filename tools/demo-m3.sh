@@ -69,14 +69,22 @@ fi
 
 # ----------------------------------------------------------------------------------------------------------------------
 step "4. A future-dated payment waits (#311)"
+# The payee is not saved, so the customer confirms the payment with the code when it is made; it then waits for its day.
+book() { # key amountMinor date [extra json fields, starting with a comma] -> paymentId
+  local id; id="$(pay_dbs "$1" "$2" ",\"requestedExecutionDate\":\"$3\"${4:-}")"
+  [[ -n "$id" ]] || return 0
+  waitfor "$id" 15 '.status == "PENDING_AUTH"' >/dev/null && sign "$id" >/dev/null
+  waitfor "$id" 30 '.status == "PENDING" and .scheduledFor != null' >/dev/null
+  printf '%s' "$id"
+}
 sat="$(saturday_after 4)"
-ida="$(pay_dbs "m3-$run-s1" $((1100 + c1)) ",\"requestedExecutionDate\":\"$sat\"")"
+ida="$(book "m3-$run-s1" $((1100 + c1)) "$sat")"
 s="$(status "${ida:-x}")"
 expect "a payment dated $sat (a Saturday) waits (PENDING with scheduledFor), not sent" "$(waiting "$s")" "PENDING scheduledFor" "${ida:-none} $(jq -c '{status, scheduledFor}' <<<"$s" 2>/dev/null)"
 # The orders for checks 5 and 6 are placed now, a business day ahead.
 d10="$(weekday_in 10)"; d12="$(weekday_in 12)"
-idb="$(pay_dbs "m3-$run-s2" 6000 ",\"requestedExecutionDate\":\"$d10\"")"
-idc="$(pay_dbs "m3-$run-s3" $((500 + c1)) ",\"requestedExecutionDate\":\"$d12\"")"
+idb="$(book "m3-$run-s2" 6000 "$d10")"
+idc="$(book "m3-$run-s3" $((500 + c1)) "$d12")"
 api "$edge/v1/payments/scheduled?limit=100" >/dev/null
 runs="$(jq -r --arg id "${ida:-x}" '[.data[]? | select(.paymentId == $id)][0].runsOn // empty' <<<"$body")"
 if [[ -n "$runs" && "$runs" > "$sat" && "$(dow "$runs")" -lt 6 ]]; then ok "the Saturday date moved to the next business day" "requested $sat, runs on $runs"
@@ -114,7 +122,7 @@ expect "the cancelled payment reads REJECTED SCHEDULE_CANCELLED" "$(brief "$s")"
 # ----------------------------------------------------------------------------------------------------------------------
 step "7. A repeating plan (#312)"
 first="$(weekday_in 20)"; amt=$((2500 + c1))
-idr="$(pay_dbs "m3-$run-r1" "$amt" ",\"requestedExecutionDate\":\"$first\",\"recurrence\":{\"frequency\":\"MONTHLY\",\"interval\":1,\"count\":3}")"
+idr="$(book "m3-$run-r1" "$amt" "$first" ",\"recurrence\":{\"frequency\":\"MONTHLY\",\"interval\":1,\"count\":3}")"
 s="$(status "${idr:-x}")"
 expect "the first order of the plan waits (PENDING with scheduledFor)" "$(waiting "$s")" "PENDING scheduledFor" "${idr:-none} on $first"
 plan=""
