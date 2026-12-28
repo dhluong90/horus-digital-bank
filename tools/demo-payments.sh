@@ -164,7 +164,7 @@ scene_return_after_settle() {
   done
   expect "one RETURN entry is booked" "${returns:-0}" 1 "payment $id, amount $amt"
   for i in $(seq 1 30); do
-    alerts="$(alert_count ".kind == \"PAYMENT_RETURNED\" and .paymentId == \"$id\"")"
+    alerts="$(alert_count ".kind == \"PAYMENT_RETURNED\" and .topic == null and .paymentId == \"$id\"")"
     (( ${alerts:-0} >= 1 )) && break; sleep 2
   done
   expect "the customer is alerted once: PAYMENT_RETURNED" "${alerts:-0}" 1

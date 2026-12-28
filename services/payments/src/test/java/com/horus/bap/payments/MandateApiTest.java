@@ -253,7 +253,7 @@ class MandateApiTest {
         assertThat(consumer.handle(advice)).isTrue();
         assertThat(consumer.handle(advice)).isFalse();
         assertThat(events("payments.mandate-debit.advised.v1")).isEqualTo(1);
-        // The customer is alerted once: a stored alert and the event the BFF pushes; it stays off the alert list (as the recall alert).
+        // The customer is alerted once: a stored alert and the event payment-process sends; it stays off the alert list (as the recall alert).
         assertThat(jdbc.sql("SELECT body FROM pay_alert WHERE kind = 'MANDATE_DEBIT' AND party_id = 'C-1001' AND source_key = 'DBT-1'")
                 .query(String.class).list()).singleElement().asString().contains("S$120.00").contains("was taken");
         assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
@@ -262,6 +262,25 @@ class MandateApiTest {
         mvc.perform(get("/api/v1/mandates/MND-1").with(bffFor("C-1001"))).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.recentDebits[0].debitId").value("DBT-1")).andExpect(jsonPath("$.recentDebits[0].disputeClaim").value(true));
         mvc.perform(get("/api/v1/mandates/MND-1").with(bffFor("C-1002"))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void aNewRequestIsAnAlertWithTheOrganisationAndTheLastDayToAnswer() throws Exception {
+        MandateEventConsumer consumer = new MandateEventConsumer(notices, json);
+        String asked = """
+                {"id":"msg-9","type":"payment-hub.mandate.requested.v1","tenantid":"bank-a","data":{"mandateId":"MND-9","version":1,
+                 "customerId":"C-1001","accountId":"100-200001-1","billerId":"SPS","billerName":"SP Services","requestedAt":"2026-12-16T09:10:00Z",
+                 "requestExpiresAt":"2099-03-09T16:00:00Z"}}""";
+        assertThat(consumer.handle(asked)).isTrue();
+        assertThat(consumer.handle(asked)).isFalse();
+        // The request ends at midnight in Singapore, so the day before is the last one.
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].topic").value("MANDATE_REQUESTED"))
+                .andExpect(jsonPath("$.data[0].title").value("New direct debit request"))
+                .andExpect(jsonPath("$.data[0].body").value("SP Services asks to take payments from your account. The last day to answer is 9 Mar 2099."));
+        // A request that has ended already asks nothing of the customer.
+        assertThat(consumer.handle(asked.replace("msg-9", "msg-10").replace("MND-9", "MND-10").replace("2099-", "2026-"))).isTrue();
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
     }
 
     @Test

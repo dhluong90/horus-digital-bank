@@ -94,3 +94,10 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - Replace all copies of `payments` without a long pause. An older copy cannot read the new alerts, so the alerts list fails for a customer who has one, during the update and after a rollback. Payments are not affected.
 - Only changes after the upgrade raise an alert.
 - Alerts write Singapore dollars as `S$`. Alerts stored before the upgrade keep `SGD`.
+
+## Upgrade note: more customer alerts (#759)
+
+- Install `payment-process` before `payments`, as for #741. An older one does not send the new alerts and does not come back to them.
+- Every message that leaves the app now has a general text. A bank that added an alert kind of its own under `payment-process.alert-notify.kinds` must give it a `text`, or the service does not start.
+- Money received and money returned are now sent to the phone. To keep them in the app only, set `enabled: false` for `CREDIT_RECEIVED` and `PAYMENT_RETURNED`.
+- From this version the alerts list leaves out a kind it does not know. After a rollback to an older version it fails for a customer who has a new alert, as described for #741.

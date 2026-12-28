@@ -1,6 +1,5 @@
 package com.horus.bap.paymentprocess.application.service;
 
-import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.out.AlertDeadLetters;
 import com.horus.bap.paymentprocess.application.port.out.AlertNotices;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
@@ -52,17 +51,10 @@ public class AlertNotifier {
     private static final String UNKNOWN = "unknown";
 
     /**
-     * What to do with one kind (or topic) of alert. With a {@code text}, that general text is all that leaves the bank: the alert's own words,
-     * amount and payee stay in the app. Without one the alert's own title and body are sent.
+     * What to do with one kind (or topic) of alert. The general {@code text} is all that leaves the bank: the alert's own words, amount and
+     * payee stay in the app (D-162).
      */
     public record Route(boolean enabled, String channel, String template, String text) {
-        public Route(boolean enabled, String channel, String template) {
-            this(enabled, channel, template, null);
-        }
-
-        boolean general() {
-            return text != null && !text.isBlank();
-        }
     }
 
     private final CustomerGateway customers;
@@ -79,6 +71,11 @@ public class AlertNotifier {
         this.notices = Objects.requireNonNull(notices);
         this.json = Objects.requireNonNull(json);
         this.routes = Map.copyOf(routes);
+        routes.forEach((kind, r) -> {
+            if (r.enabled() && (r.text() == null || r.text().isBlank())) {
+                throw new IllegalArgumentException("alert-notify: " + kind + " is sent, so it needs a text");
+            }
+        });
         this.deadLetters = Objects.requireNonNull(deadLetters);
         this.retryBackoffs = List.copyOf(retryBackoffs);
         this.sleeper = Objects.requireNonNull(sleeper);
@@ -122,20 +119,8 @@ public class AlertNotifier {
         if (notices.told(tenant, eventId)) {
             return Result.DUPLICATE;
         }
-        String title = data.path("title").asString("");
-        String message = route.general() ? route.text() : title.isBlank() ? body : title + ": " + body;
-        Money amount = null;
-        JsonNode m = data.path("amount");
-        if (!route.general() && m.hasNonNull("currency") && m.hasNonNull("amountMinor")) {
-            try {
-                amount = Money.ofMinor(m.path("currency").asString(), m.path("amountMinor").asLong());
-            } catch (IllegalArgumentException e) {
-                return park(tenant, eventId, kind, "BAD_CURRENCY");
-            }
-        }
         String template = route.template() == null || route.template().isBlank() ? kind : route.template();
-        var command = new AlertCommand(party, route.channel(), kind, template, message, amount,
-                route.general() ? null : data.path("counterpartyNameMasked").asString(null), alertId);
+        var command = new AlertCommand(party, route.channel(), kind, template, route.text(), null, null, alertId);
         for (int attempt = 0;; attempt++) {
             try {
                 customers.sendAlert(tenant, "alert-" + alertId, command);

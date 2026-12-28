@@ -88,34 +88,45 @@ class AlertTextSentTest {
         customer.stop(0);
     }
 
-    private JsonNode sent(String topic) {
+    private JsonNode sent(String kind, String topic) {
         String event = """
                 {"specversion":"1.0","id":"e1","type":"payments.alert.raised.v1","tenantid":"bank-a","data":{"alertId":"alt_9",
-                 "partyId":"C-1001","kind":"PAYMENT_RETURNED","topic":"%s","title":"The title","body":"S$500.00 to Tan W*** M*** on 1 Mar 2027",
-                 "amount":{"currency":"SGD","amountMinor":50000},"counterpartyNameMasked":"Tan W*** M***"}}""".formatted(topic);
+                 "partyId":"C-1001","kind":"%s",%s"title":"The title","body":"S$500.00 to Tan W*** M*** on 1 Mar 2027",
+                 "amount":{"currency":"SGD","amountMinor":50000},"counterpartyNameMasked":"Tan W*** M***"}}""".formatted(kind, topic == null ? "" : "\"topic\":\"" + topic + "\",");
         assertThat(notifier.handleMessage(event)).isEqualTo(AlertNotifier.Result.SENT);
         assertThat(bodies).hasSize(1);
         return JSON.readTree(bodies.get(0));
     }
 
     @ParameterizedTest
-    @CsvSource(delimiter = '|', textBlock = """
-            PLAN_PAYMENT_MISSED | We did not make a repeating payment. Nothing was sent. Open Alerts in the app to see which one.
-            LIMIT_RAISED | Your higher limit has started. If you did not ask for this, open the app and contact us.
-            MONEY_LOCK_RELEASED | Your locked money is available again. If you did not ask for this, open the app and contact us.""")
-    void theMessageIsGeneralAndCarriesNoAmountAndNoName(String topic, String text) {
-        JsonNode body = sent(topic);
+    @CsvSource(delimiter = '|', nullValues = "-", textBlock = """
+            CREDIT_RECEIVED  | -                           | PAYMENT_RECEIVED            | You received money. Open Alerts in the app to see it.
+            PAYMENT_RETURNED | -                           | PAYMENT_RETURNED            | A payment came back to your account. Open Alerts in the app to see it.
+            RECALL_REQUESTED | -                           | PAYMENT_RECALL_REQUESTED    | We received a request to get a payment back. Open Activity in the app to see it. If this was not you, contact us.
+            PAYMENT_RETURNED | RECALL_REFUSED              | PAYMENT_RECALL_REFUSED      | We could not get a payment back. Open Alerts in the app to see which one.
+            REPAIR_RESOLVED  | -                           | PAYMENT_REPAIR_RESOLVED     | There is an update on your payment. Open Activity in the app to see it.
+            PAYMENT_RETURNED | MANDATE_REQUESTED           | MANDATE_REQUESTED           | You have a new direct debit request. Open Direct debits in the app to answer it.
+            MANDATE_DEBIT    | -                           | MANDATE_DEBIT               | There is news about a direct debit. Open Direct debits in the app to see it.
+            MANDATE_ENDED    | -                           | MANDATE_ENDED               | A direct debit has ended. Open Direct debits in the app to see it.
+            PAYMENT_RETURNED | LIMIT_RAISE_REQUESTED       | LIMIT_RAISE_REQUESTED       | A higher limit was requested. If this was not you, open the app and cancel it.
+            PAYMENT_RETURNED | MONEY_LOCK_UNLOCK_REQUESTED | MONEY_LOCK_UNLOCK_REQUESTED | An unlock of your locked money was requested. If this was not you, open the app and cancel it.
+            PAYMENT_RETURNED | PLAN_PAYMENT_MISSED         | PLAN_PAYMENT_MISSED         | We did not make a repeating payment. Nothing was sent. Open Alerts in the app to see which one.
+            PAYMENT_RETURNED | LIMIT_RAISED                | LIMIT_RAISED                | Your higher limit has started. If you did not ask for this, open the app and contact us.
+            PAYMENT_RETURNED | MONEY_LOCK_RELEASED         | MONEY_LOCK_RELEASED         | Your locked money is available again. If you did not ask for this, open the app and contact us.""")
+    void theMessageIsGeneralAndCarriesNoAmountAndNoName(String kind, String topic, String template, String text) {
+        JsonNode body = sent(kind, topic);
         assertThat(body.path("message").asString()).isEqualTo(text);
-        assertThat(body.path("template").asString()).isEqualTo(topic);
+        assertThat(body.path("template").asString()).isEqualTo(template);
         assertThat(body.path("reference").asString()).isEqualTo("alt_9");
         assertThat(body.hasNonNull("amount")).isFalse();
         assertThat(body.hasNonNull("payeeNameMasked")).isFalse();
-        assertThat(bodies.get(0)).doesNotContain("500").doesNotContain("50000").doesNotContain("Tan").doesNotContain("Mar");
+        assertThat(bodies.get(0)).doesNotContain("500").doesNotContain("Tan").doesNotContain("Mar");
     }
 
     @Test
-    void noGeneralTextNamesAnAmount() {
-        assertThat(props.kinds().values()).extracting(AlertNotifyProperties.Route::text).filteredOn(java.util.Objects::nonNull)
-                .hasSizeGreaterThanOrEqualTo(3).allSatisfy(t -> assertThat(t).doesNotContainPattern("[0-9$*{]"));
+    void everyKindThatIsSentHasATextWithoutAnAmount() {
+        assertThat(props.kinds().values()).filteredOn(AlertNotifyProperties.Route::enabled).hasSize(13)
+                .allSatisfy(r -> assertThat(r.text()).isNotBlank().doesNotContainPattern("[0-9$*{]"));
+        assertThat(props.kinds().get("PLAN_PAYMENT_FAILED").enabled()).isFalse(); // the payment's own process has told it
     }
 }

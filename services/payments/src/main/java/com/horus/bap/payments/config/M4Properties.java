@@ -162,6 +162,10 @@ public final class M4Properties {
      * @param limitRaisedText   {@code {limit}} is a name of {@code limitNames} or {@code limitNameOther}, {@code {amount}} the new daily limit
      * @param limitNames        what the app calls the limit of a payment type
      * @param lockReleasedText  {@code {amount}} is the amount that was locked
+     * @param limitRequestedText   {@code {limit}} and {@code {amount}} as in {@code limitRaisedText}
+     * @param unlockRequestedText  {@code {amount}} is the amount that is locked
+     * @param recallRefusedText    {@code {payment}} is the amount and payee; it gives no reason
+     * @param mandateRequestedText {@code {organisation}} is the biller or {@code mandateOrganisationOther}, {@code {date}} the last day to answer
      * @param currencySigns     how the app writes a currency; one that is not listed shows its code
      */
     @Validated
@@ -197,7 +201,19 @@ public final class M4Properties {
                          @NotBlank @DefaultValue("Your locked money is available again") String lockReleasedTitle,
                          @NotBlank @DefaultValue("The lock on {amount} has ended. "
                                  + "If you did not ask for this, lock it again in Money Lock and contact us.") String lockReleasedText,
-                         Map<String, String> currencySigns) {
+                         Map<String, String> currencySigns,
+                         @NotBlank @DefaultValue("A higher limit was requested") String limitRequestedTitle,
+                         @NotBlank @DefaultValue("We received a request to raise your {limit} to {amount} a day. It has not started yet. "
+                                 + "If this was not you, cancel it in Limits and contact us.") String limitRequestedText,
+                         @NotBlank @DefaultValue("An unlock was requested") String unlockRequestedTitle,
+                         @NotBlank @DefaultValue("We received a request to unlock {amount}. The money is still locked. "
+                                 + "If this was not you, cancel it in Money Lock and contact us.") String unlockRequestedText,
+                         @NotBlank @DefaultValue("We could not get this payment back") String recallRefusedTitle,
+                         @NotBlank @DefaultValue("{payment}. Open the payment to see your request.") String recallRefusedText,
+                         @NotBlank @DefaultValue("New direct debit request") String mandateRequestedTitle,
+                         @NotBlank @DefaultValue("{organisation} asks to take payments from your account. The last day to answer is {date}.")
+                         String mandateRequestedText,
+                         @NotBlank @DefaultValue("An organisation") String mandateOrganisationOther) {
 
         public Alerts {
             if (returnWording == null || returnWording.isEmpty()) {

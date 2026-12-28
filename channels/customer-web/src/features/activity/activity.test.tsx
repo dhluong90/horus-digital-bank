@@ -68,7 +68,7 @@ describe('alerts', () => {
     const row = (alertId: string, topic: string, title: string) => ({ alertId, kind: 'PAYMENT_RETURNED', topic, title, body: 'Nothing was sent.', createdAt: '2026-12-15T13:00:00Z' });
     server.use(
       http.get('*/v1/payments/alerts', () =>
-        HttpResponse.json({ data: [row('a1', 'PLAN_PAYMENT_MISSED', 'Missed'), row('a2', 'LIMIT_RAISED', 'Raised'), row('a3', 'MONEY_LOCK_RELEASED', 'Unlocked'), { ...row('a4', 'PLAN_PAYMENT_FAILED', 'Failed'), paymentId: PMT }], hasNext: false }),
+        HttpResponse.json({ data: [row('a1', 'PLAN_PAYMENT_MISSED', 'Missed'), row('a2', 'LIMIT_RAISED', 'Raised'), row('a3', 'MONEY_LOCK_RELEASED', 'Unlocked'), row('a5', 'LIMIT_RAISE_REQUESTED', 'Higher asked'), row('a6', 'MONEY_LOCK_UNLOCK_REQUESTED', 'Unlock asked'), row('a7', 'MANDATE_REQUESTED', 'Debit asked'), { ...row('a8', 'RECALL_REFUSED', 'Not back'), paymentId: PMT }, { ...row('a4', 'PLAN_PAYMENT_FAILED', 'Failed'), paymentId: PMT }], hasNext: false }),
       ),
     );
     const opened: string[] = [];
@@ -77,9 +77,12 @@ describe('alerts', () => {
         <ActivityHub root="alerts" accounts={accounts} onOpenScreen={(s) => opened.push(s)} />
       </QueryClientProvider>,
     );
-    for (const title of ['Missed', 'Raised', 'Unlocked']) await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
-    expect(opened).toEqual(['upcoming', 'limits', 'moneylock']);
-    await user.click(screen.getByRole('button', { name: /Failed/ }));
+    for (const title of ['Missed', 'Raised', 'Unlocked', 'Higher asked', 'Unlock asked', 'Debit asked']) await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
+    expect(opened).toEqual(['upcoming', 'limits', 'moneylock', 'limits', 'moneylock', 'giro']);
+    await user.click(screen.getByRole('button', { name: /Not back/ }));
+    expect(await screen.findByText('Ben L***')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(await screen.findByRole('button', { name: /Failed/ }));
     expect(await screen.findByText('Ben L***')).toBeInTheDocument();
   });
 });

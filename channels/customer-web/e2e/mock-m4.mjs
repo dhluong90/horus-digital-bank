@@ -50,6 +50,9 @@ export function createM4({ abroad = () => [] } = {}) {
       { alertId: 'alt_4', kind: 'PAYMENT_RETURNED', topic: 'PLAN_PAYMENT_FAILED', title: 'We could not send a repeating payment', body: 'S$80.00 to Ben L*** was due on 2 Dec 2026. Nothing was sent. If you still want to pay it, make the payment yourself.', paymentId: pid(5), accountId: '100-200001-1', amount: sgd(8000), counterpartyNameMasked: 'Ben L***', createdAt: at(1, 7) },
       { alertId: 'alt_5', kind: 'PAYMENT_RETURNED', topic: 'LIMIT_RAISED', title: 'Your higher limit has started', body: 'Your PayNow limit went up to S$5,000.00 a day. If you did not ask for this, lower it in Limits and contact us.', createdAt: at(2, 9) },
       { alertId: 'alt_6', kind: 'PAYMENT_RETURNED', topic: 'MONEY_LOCK_RELEASED', title: 'Your locked money is available again', body: 'The lock on S$2,000.00 has ended. If you did not ask for this, lock it again in Money Lock and contact us.', accountId: '100-200002-9', amount: sgd(200000), createdAt: at(2, 8) },
+      { alertId: 'alt_7', kind: 'PAYMENT_RETURNED', topic: 'LIMIT_RAISE_REQUESTED', title: 'A higher limit was requested', body: 'We received a request to raise your PayNow limit to S$5,000.00 a day. It has not started yet. If this was not you, cancel it in Limits and contact us.', createdAt: at(3, 9) },
+      { alertId: 'alt_8', kind: 'PAYMENT_RETURNED', topic: 'MONEY_LOCK_UNLOCK_REQUESTED', title: 'An unlock was requested', body: 'We received a request to unlock S$2,000.00. The money is still locked. If this was not you, cancel it in Money Lock and contact us.', accountId: '100-200002-9', createdAt: at(4, 8) },
+      { alertId: 'alt_9', kind: 'PAYMENT_RETURNED', topic: 'RECALL_REFUSED', title: 'We could not get this payment back', body: 'S$80.00 to Ben L***. Open the payment to see your request.', paymentId: pid(5), accountId: '100-200001-1', createdAt: at(4, 7) },
     ];
     recalls = new Map();
     nextCaseId = 1;

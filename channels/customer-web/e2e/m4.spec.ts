@@ -195,6 +195,8 @@ test('an alert about a plan, a limit or a Money Lock opens the screen it is abou
     ['We did not make a repeating payment', 'Upcoming'],
     ['Your higher limit has started', 'Limits'],
     ['Your locked money is available again', 'Money Lock'],
+    ['A higher limit was requested', 'Limits'],
+    ['An unlock was requested', 'Money Lock'],
   ] as const) {
     await openAlert(title);
     await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();
