@@ -87,7 +87,15 @@ function Signed() {
   // A type the bank added by configuration: PayNow opens under the bank's name and pays with that type (#682).
   const [payType, setPayType] = useState<ConfiguredType | null>(null);
   const [subview, setSubview] = useState(false);
-  const held = useHeldPayments();
+  // Home or Activity on screen, not a form or a page opened from them.
+  const seen = overlay === null && !subview && (tab === 'home' || tab === 'activity');
+  const held = useHeldPayments({ seen });
+  const qc = useQueryClient();
+  // Back on Home from another tab or page: a payment the bank let go meanwhile shows now, unless the list was read a few seconds ago.
+  const onHome = overlay === null && !subview && tab === 'home';
+  useEffect(() => {
+    if (onHome) void qc.refetchQueries({ queryKey: heldKey, type: 'active', stale: true });
+  }, [onHome, qc]);
   const waitingStale = held.isError || (!held.data && held.errorUpdateCount > 0);
   // Read only when a payment to confirm names a saved payee, to fill it in when the customer starts again.
   const payees = usePayees((held.data?.toConfirm ?? []).some((p) => p.payeeId !== ''));
@@ -118,7 +126,6 @@ function Signed() {
   const directDebits = useDirectDebits(giro);
 
   const accounts = home.data?.accounts ?? [];
-  const qc = useQueryClient();
   const close = () => {
     // A payment may have just been held: read the held list again when the customer is back.
     void qc.invalidateQueries({ queryKey: heldKey });
