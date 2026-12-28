@@ -64,7 +64,7 @@ jobs:
         if: always()
         run: |
           shopt -s nullglob
-          for f in demos/payments/recording/raw/logs/*.log; do sed -i -E '/^[[:space:]]*(PASS|OK|FAIL):/!d' "$f"; done
+          for f in demos/payments/recording/raw/logs/*.log; do sed -i -E -e '/^[[:space:]]*(PASS|OK|FAIL):/!d' -e 's/[a-z]+-listed //' -e 's/(names no reason).*/\1/' "$f"; done
       - name: Upload the clips
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
