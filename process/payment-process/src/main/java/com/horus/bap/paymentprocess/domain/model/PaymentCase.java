@@ -130,9 +130,17 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
     public static PaymentCase openProxy(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
                                         String proxyLookupId, String qrRef, Money amount, String remittanceInformation,
                                         String endToEndId, String uetr, Instant now) {
+        return openProxy(tenantId, paymentId, customerId, paymentType, debtorAccountId, proxyLookupId, qrRef, null, amount,
+                remittanceInformation, endToEndId, uetr, now);
+    }
+
+    /** As above, for a payment to a saved PayNow payee: {@code payeeId} is the customer's payee record, passed on to payments. */
+    public static PaymentCase openProxy(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
+                                        String proxyLookupId, String qrRef, String payeeId, Money amount, String remittanceInformation,
+                                        String endToEndId, String uetr, Instant now) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, null, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
-                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, null, proxyLookupId, qrRef);
+                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, payeeId, proxyLookupId, qrRef);
     }
 
     /**

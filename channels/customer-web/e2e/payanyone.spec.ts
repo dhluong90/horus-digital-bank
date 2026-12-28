@@ -124,19 +124,45 @@ test('pay an account at another bank: the name is typed, the result is pushed', 
   await snap(page, 'acct-05b-payee-saved');
 });
 
-test('pay an account at another bank without step-up', async ({ page }) => {
+test('an account that is not saved asks for the code each time, also for a small amount', async ({ page }) => {
   await signIn(page);
-  await openPayByAccount(page);
-  await chooseBank(page, 'DBS Bank Ltd');
-  await page.getByLabel('Account number').fill('0123456789');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Name on the account').fill('Lim Mei Ling');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await type(page, '120');
-  await page.getByRole('button', { name: 'Review' }).click();
-  await page.getByRole('button', { name: 'Send S$120.00' }).click();
+  for (const amount of ['1', '2']) {
+    await openPayByAccount(page);
+    await chooseBank(page, 'DBS Bank Ltd');
+    // The saved payee Landlord has this number; typed in, it is a new payee all the same.
+    await page.getByLabel('Account number').fill('0123456789');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByLabel('Name on the account').fill('Lim Mei Ling');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await type(page, amount);
+    await page.getByRole('button', { name: 'Review' }).click();
+    await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toBeVisible();
+    await page.getByRole('button', { name: `Send S$${amount}.00` }).click();
+    await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
+    await page.getByLabel('Code').fill(code);
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Done' }).click();
+  }
+});
+
+test('a saved payee that was already paid needs no code, until the amount is large', async ({ page }) => {
+  await signIn(page);
+  const pay = async (amount: string, button: string) => {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Payees' }).click();
+    await page.getByRole('button', { name: /Landlord/ }).click();
+    await page.locator('.dock').getByRole('button', { name: 'Pay', exact: true }).click();
+    await type(page, amount);
+    await page.getByRole('button', { name: 'Review' }).click();
+    await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toHaveCount(0);
+    await page.getByRole('button', { name: button }).click();
+  };
+  await pay('120', 'Send S$120.00');
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await pay('1000', 'Send S$1,000.00');
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
 });
 
 async function payDbs(page: Page, account: string, amount: string) {
@@ -150,6 +176,8 @@ async function payDbs(page: Page, account: string, amount: string) {
   await type(page, amount);
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: /^Send S\$/ }).click();
+  await page.getByLabel('Code').fill(code);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 }
 
 test('the other bank says the name does not match', async ({ page }) => {
@@ -184,6 +212,8 @@ test('pay a Harbour Bank account: the name comes from the bank', async ({ page }
   await type(page, '75');
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Send S$75.00' }).click();
+  await page.getByLabel('Code').fill(code);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Rohan N***').first()).toBeVisible();
 });

@@ -1124,7 +1124,7 @@ export interface components {
             amount: components["schemas"]["Money"];
             /** @description Optional note shown on the receipt */
             reference?: string;
-            /** @description Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, with `creditorAccount` as saved. Passed on so the first payment to a new payee asks for the customer's step-up. Only for `SG_FAST_ACCOUNT`. */
+            /** @description Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, for an account with `creditorAccount` as saved, for a PayNow payment with the `lookupId`. A payee is known when it is saved and already has a confirmed payment; every other payment to someone else asks for the customer's step-up, whatever the amount. Not for `SGQR`: a scanned code is a new payee each time. */
             payeeId?: string;
             /** @description The `lookupId` of the name check the customer confirmed (`POST /v1/payments/proxy-lookups`). Required for `PAYNOW_PROXY` and `SGQR`. No account number or bank code is sent. A used or expired name check is refused. */
             lookupId?: string;

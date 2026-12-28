@@ -9,7 +9,7 @@ import java.util.Optional;
  */
 public interface PayeeRegistry {
 
-    /** What the customer record says about one payee. {@code newPayee} stays true until a payment to it was signed with step-up. */
+    /** What the customer record says about one payee. {@code newPayee} stays true until a payment signed with step-up was sent to it. */
     record PayeeRecord(String payeeId, String partyId, String accountId, String bankCode, String proxyType, String proxyValue,
                        boolean newPayee) {
     }
@@ -17,7 +17,7 @@ public interface PayeeRegistry {
     /** Empty when the payee is unknown. @throws Unavailable when customer cannot be asked. */
     Optional<PayeeRecord> find(String tenantId, String partyId, String payeeId);
 
-    /** Remembers that a payment to this payee was signed with step-up. Idempotent; the key is stable per order. @throws Unavailable */
+    /** Remembers that a payment signed with step-up was sent to this payee. Idempotent; the key is stable per order. @throws Unavailable */
     void recordFirstPayment(String tenantId, String partyId, String payeeId, String idempotencyKey);
 
     class Unavailable extends RuntimeException {

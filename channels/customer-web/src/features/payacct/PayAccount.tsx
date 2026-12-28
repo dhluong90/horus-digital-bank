@@ -573,7 +573,7 @@ function ReviewStep(props: {
       {day ? <AlreadyScheduled to={{ name: props.name, accountNumber: props.accountNumber }} amount={amount} day={day} /> : null}
       {review.moved ? <p className="hint" role="status">{t('sched.dayMoved')}</p> : null}
       {later ? <p className="hint">{t('sched.shift')}</p> : null}
-      {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
+      {!payee || payee.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
       <FailureLine notice={attempt.notice} />
     </JourneyView>
   );

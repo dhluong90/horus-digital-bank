@@ -221,6 +221,8 @@ async function payJourneys(page: Page) {
   await page.getByText('Moving S$120.00').waitFor();
   await snap(page, '42-acct-sending');
   await page.unroute(/\/v1\/payments\/pmt_\w+$/);
+  await page.getByLabel('Code').fill('246810');
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await page.getByRole('button', { name: 'Done' }).waitFor({ timeout: 15_000 });
   await snap(page, '43-acct-sent');
   await page.unroute('**/v1/payments/stream');
@@ -236,6 +238,8 @@ async function payJourneys(page: Page) {
   await page.getByRole('button', { name: 'Review' }).click();
   await snap(page, '45-pn-review');
   await page.getByRole('button', { name: /^Send S\$/ }).click();
+  await page.getByLabel('Code').fill('246810');
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await page.getByRole('button', { name: 'Done' }).waitFor({ timeout: 15_000 });
   await snap(page, '46-pn-sent');
   await page.getByRole('button', { name: 'Done' }).click();

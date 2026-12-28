@@ -114,6 +114,7 @@ class NameCheckRenewalApiTest {
     @MockitoSpyBean KillSwitchStore killSwitches;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
+    @MockitoBean com.horus.bap.payments.application.port.out.CustomerStepUp stepUp;
 
     private String lookup;
 
@@ -121,7 +122,7 @@ class NameCheckRenewalApiTest {
     void anAuthorisedPaymentWhoseCheckHasEnded() throws Exception {
         jdbc.sql("ALTER TABLE pay_name_check_renewal DISABLE TRIGGER ALL").update();
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_proxy_lookup, pay_proxy_lookup_budget, pay_callback_hold, "
-                + "pay_held_payment_decision, pay_name_check_renewal").update();
+                + "pay_held_payment_decision, pay_name_check_renewal, pay_step_up_use").update();
         jdbc.sql("ALTER TABLE pay_name_check_renewal ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_control_audit DISABLE TRIGGER pay_control_audit_no_truncate").update();
         jdbc.sql("TRUNCATE pay_limit_counter, pay_limit_reservation, pay_payment_block, pay_payment_control, pay_control_audit, "
@@ -144,6 +145,10 @@ class NameCheckRenewalApiTest {
                 .formatted(P1, MOBILE, lookup)).andExpect(status().isCreated());
         send("/api/v1/proxy-lookups/" + lookup + ":confirm", "k1", null).andExpect(status().isOk());
         send(order(":validate"), "v1", "{\"creditorDisplayName\":\"TAN W** M***\"}").andExpect(status().isOk());
+        send(order(":request-authorisation"), "ra1", "{}").andExpect(status().isOk());
+        org.mockito.Mockito.when(stepUp.consume(anyString(), anyString(), anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyMap()))
+                .thenReturn(new com.horus.bap.payments.application.port.out.CustomerStepUp.Consumed("sup_" + P1, "PASSKEY", Instant.now()));
+        send(order(":sign"), "sg1", "{\"stepUpToken\":\"sut_newpayeenewpayeenewpayeenewpayeenew00000\"}").andExpect(status().isOk());
         send(order(":authorise"), "a1", "{\"limitReservationId\":\"" + reservation + "\"}").andExpect(status().isOk());
         jdbc.sql("UPDATE pay_proxy_lookup SET expires_at = now() - interval '1 hour'").update();
         hubFinds("HUB-NEW", "TAN WEI MING", "DBSSSGSG", "TAN W** M***");

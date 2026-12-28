@@ -67,6 +67,7 @@ class NoReadInTransactionTest {
     private final List<StartRequest> started = new ArrayList<>();
     private boolean accountsDown;
     private boolean customerDown;
+    private boolean paymentsDown;
 
     private final TransactionTemplate tx = new TransactionTemplate(new AbstractPlatformTransactionManager() {
         @Override
@@ -111,12 +112,23 @@ class NoReadInTransactionTest {
             if (customerDown) {
                 throw new DownstreamUnavailableException("customer", null);
             }
-            return Optional.of(new CustomerGateway.PayeeFacts("pye_1", "C-1001", false, ROHAN, "HORUSSGSG"));
+            return Optional.of(new CustomerGateway.PayeeFacts("pye_1", "C-1001", false, ROHAN, "HORUSSGSG", null));
+        });
+        when(customers.payeeFacts("bank-a", "C-1001", "pye_2")).thenAnswer(i -> {
+            asked("payee");
+            return Optional.of(new CustomerGateway.PayeeFacts("pye_2", "C-1001", false, null, null, "+6591234567"));
         });
         PaymentsGateway names = mock(PaymentsGateway.class);
         when(names.ownBankName(any(), any(), any(), any())).thenAnswer(i -> {
             asked("name");
             return new PaymentsGateway.OwnBankName("Rohan Nair", null);
+        });
+        when(names.proxyPayee("bank-a", "pxl_1")).thenAnswer(i -> {
+            asked("paynow");
+            if (paymentsDown) {
+                throw new DownstreamUnavailableException("payments", null);
+            }
+            return Optional.of(new PaymentsGateway.ProxyPayee("pxl_1", "bank-a", "C-1001", "CONFIRMED", "MOBILE", "+6591234567", null));
         });
         CaseStore cases = mock(CaseStore.class);
         when(cases.find(any(), any())).thenAnswer(i -> Optional.ofNullable(stored.get(i.<String>getArgument(1))));
@@ -135,9 +147,10 @@ class NoReadInTransactionTest {
         });
         PaymentTypeCatalog types = new PaymentTypeCatalog(Map.of(
                 "OWN_TRANSFER", new PaymentTypeCatalog.Settings("ON_US_ACCOUNT", CreditorKind.OWN_ACCOUNT),
+                "SG_P2P", new PaymentTypeCatalog.Settings("PROXY", CreditorKind.PROXY),
                 "SG_FAST_ACCOUNT", new PaymentTypeCatalog.Settings("SG_BANK_ACCOUNT", CreditorKind.OTHER_BANK_ACCOUNT)));
         payments = new PaymentService(cases,
-                new EngineProcessLauncher(engine, StageToggleProperties.defaults(), types, EngineProcessLauncher.payeeNewness(customers)),
+                new EngineProcessLauncher(engine, StageToggleProperties.defaults(), types, EngineProcessLauncher.payeeNewness(customers, names)),
                 accounts, null, () -> "pmt_1", Clock.systemUTC(), ZoneId.of("Asia/Singapore"), types, null, Duration.ofHours(1), null, null,
                 new PayeeNames(names, customers, Set.of("HORUSSGSG"), Clock.systemUTC()));
     }
@@ -153,6 +166,12 @@ class NoReadInTransactionTest {
 
     private static StartPayment toSavings(ScheduleSpec schedule) {
         return pay("OWN_TRANSFER", SAVINGS, null, null, schedule);
+    }
+
+    /** To the saved PayNow payee pye_2, by the name check pxl_1. */
+    private static StartPayment payNow(String qrPayload, ScheduleSpec schedule) {
+        return new StartPayment("bank-a", "C-1001", "SG_P2P", EVERYDAY, null, null, Money.ofMinor("SGD", 1), "Lunch", null, "pye_2", "pxl_1",
+                qrPayload, "MOBILE", null, null, null, schedule);
     }
 
     private static ScheduleSpec secondOfThePlan() {
@@ -171,6 +190,60 @@ class NoReadInTransactionTest {
         assertThat(reads).containsExactly("account " + EVERYDAY, "payee", "name", "payee");
         assertThat(started.getFirst().variables()).containsEntry("payeeNew", false).containsEntry("payeeId", "pye_1")
                 .containsEntry("creditorAccountId", ROHAN).containsEntry("creditorName", "Rohan Nair");
+    }
+
+    /** Two services answer whether a saved PayNow payee is new: customer has its number, payments has the number the name check was made for. */
+    @Test
+    void aPayNowPaymentToASavedPayeeAsksBothServicesFirst() {
+        request(payNow(null, null));
+        assertThat(reads).containsExactly("account " + EVERYDAY, "payee", "paynow");
+        assertThat(started.getFirst().variables()).containsEntry("payeeNew", false).containsEntry("payeeId", "pye_2")
+                .containsEntry("proxyLookupId", "pxl_1");
+    }
+
+    /** A QR code is new each time: the saved payee named with it is dropped before anybody is asked about it. */
+    @Test
+    void aScannedQrPaymentDropsTheSavedPayeeAndIsNew() {
+        var prepared = payments.prepare(payNow("00020101021126", null));
+        assertThat(reads).containsExactly("account " + EVERYDAY);
+        assertThat(prepared.payment().payeeId()).isNull();
+        assertThat(prepared.payeeNew()).isTrue();
+    }
+
+    @Test
+    void aLaterPayNowPaymentOfAPlanAsksBothServicesFirst() {
+        var plans = PaymentProcessConfig.occurrenceLaunch(payments, tx);
+        plans.start(payNow(null, secondOfThePlan()));
+        assertThat(reads).containsExactly("account " + EVERYDAY, "payee", "paynow");
+        assertThat(started.getFirst().variables()).containsEntry("payeeNew", false);
+
+        // Left behind by a crash before its process started: both are asked again, for the stored payment.
+        reads.clear();
+        instances.clear();
+        plans.start(payNow(null, secondOfThePlan()));
+        assertThat(reads).containsExactly("account " + EVERYDAY, "payee", "paynow");
+        assertThat(started).hasSize(2);
+        assertThat(started.getLast().variables()).containsEntry("payeeNew", false);
+    }
+
+    @Test
+    void aPayNowNameCheckThatCannotBeReadCountsAsNew() {
+        paymentsDown = true;
+        request(payNow(null, null));
+        assertThat(reads).containsExactly("account " + EVERYDAY, "payee", "paynow");
+        assertThat(started.getFirst().variables()).containsEntry("payeeNew", true);
+    }
+
+    /** The same saved payee, stored with another account: the answer read for the account of ours does not count for it. */
+    @Test
+    void theAnswerForOneAccountOfAPayeeIsNotUsedForAnother() {
+        var ours = payments.prepare(pay("SG_FAST_ACCOUNT", null, ExternalCreditor.unnamed(ROHAN, "HORUSSGSG"), "pye_1", secondOfThePlan()));
+        assertThat(ours.payeeNew()).isFalse();
+        PaymentCase theirs = payments.prepare(pay("SG_FAST_ACCOUNT", null, ExternalCreditor.of("0123456789", "DBSSSGSG", "Tan Mei Ling"),
+                "pye_1", secondOfThePlan())).payment();
+        stored.put(theirs.paymentId(), theirs);
+        tx.execute(s -> payments.start(ours));
+        assertThat(started.getFirst().variables()).containsEntry("creditorAccountId", "0123456789").containsEntry("payeeNew", true);
     }
 
     @Test

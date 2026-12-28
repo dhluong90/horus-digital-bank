@@ -116,12 +116,25 @@ class ScheduledPaymentsApiTest {
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
     @MockitoBean CustomerStepUp stepUp;
+    @MockitoBean com.horus.bap.payments.application.port.out.CoreAccounts core;
 
     @BeforeEach
     void setUp() {
         NOW.set(day("2026-12-16"));
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_standing_instruction, pay_step_up_use, pay_alert CASCADE").update();
         reset(stepUp);
+        accountBelongsTo("C-1001"); // the plans here go to the customer's own second account unless a test says otherwise
+    }
+
+    /** Who owns the credited account; the debited one is the customer's own. */
+    private void accountBelongsTo(String party) {
+        owner("acc_01JD00000000000000000000A1", "C-1001");
+        owner("100-300001-1", party);
+    }
+
+    private void owner(String account, String party) {
+        when(core.facts("bank-a", account)).thenReturn(java.util.Optional.of(new com.horus.bap.payments.domain.model.AccountFacts(
+                account, party, "SAVINGS", "SGD", "ACTIVE", java.util.List.of())));
     }
 
     /** 10:00 in Singapore on the date. */
@@ -828,6 +841,46 @@ class ScheduledPaymentsApiTest {
         create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", "{\"standingInstructionId\":\"" + sti + "\",\"occurrence\":2}")
                 .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("APPROVAL_MISSING"));
         assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(1L);
+    }
+
+    // ---- #762: the payee is another customer's account that is not saved -------------------------------------------------
+
+    @Test
+    void aPlanToAPayeeThatIsNotSavedMakesNoLaterPaymentWithoutAnApproval() throws Exception {
+        accountBelongsTo("C-2002");
+        String sti = planOf(pmt()); // never asked and never confirmed
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        read(sti, 2).andExpect(jsonPath("$.lastDue.approvalMissing").value(true));
+        create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", payment(sti, 2)).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("APPROVAL_MISSING"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(1L);
+    }
+
+    @Test
+    void aPlanToAPayeeThatIsNotSavedIsConfirmedOnceAndItsPaymentsAreAuthorisedWithoutAnother() throws Exception {
+        accountBelongsTo("C-2002");
+        String first = pmt();
+        String sti = planOf(first);
+        order(first, "request-authorisation", "").andExpect(status().isOk());
+        iamAccepts("chl-plan");
+        order(first, "sign", "{\"stepUpToken\":\"tok-1\"}").andExpect(status().isOk());
+        startFirst("2026-12-30");
+        authorisedUnasked(first);
+
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        String second = pmt();
+        create(second, "SG_INTERNAL_OWN", "2027-02-01", payment(sti, 2)).andExpect(status().isCreated());
+        authorisedUnasked(second);
+        verify(stepUp, org.mockito.Mockito.times(1)).consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap());
+    }
+
+    /** On the day the order is checked and authorised with the approval it already has. */
+    private void authorisedUnasked(String paymentId) throws Exception {
+        order(paymentId, "validate", "{\"payeeNameMasked\":\"R** N***\"}").andExpect(status().isOk());
+        order(paymentId, "authorise", "{\"limitReservationId\":\"lim_" + paymentId.substring(4) + "\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AUTHORISED"));
     }
 
     @Test

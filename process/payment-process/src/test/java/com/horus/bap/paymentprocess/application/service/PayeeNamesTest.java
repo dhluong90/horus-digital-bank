@@ -103,7 +103,7 @@ class PayeeNamesTest {
     }
 
     private void saved(String owner, String account, String bank) {
-        when(customers.payeeFacts("bank-a", "C-1001", "pye_1")).thenReturn(Optional.of(new PayeeFacts("pye_1", owner, false, account, bank)));
+        when(customers.payeeFacts("bank-a", "C-1001", "pye_1")).thenReturn(Optional.of(new PayeeFacts("pye_1", owner, false, account, bank, null)));
     }
 
     @Test

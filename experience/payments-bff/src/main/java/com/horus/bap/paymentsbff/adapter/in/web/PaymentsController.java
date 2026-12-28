@@ -81,8 +81,8 @@ class PaymentsController {
             creditor = overseasCreditor(b);
         } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type()) || proxyTypes.contains(b.type())) {
             boolean qr = "SGQR".equals(b.type());
-            if (blank(b.lookupId()) || b.toAccountId() != null || b.creditorAccount() != null || b.payeeId() != null || blank(b.qrPayload()) != !qr) {
-                throw ProblemException.validation("lookupId", qr ? "send lookupId and qrPayload from the scanned QR, and no account"
+            if (blank(b.lookupId()) || b.toAccountId() != null || b.creditorAccount() != null || qr && b.payeeId() != null || blank(b.qrPayload()) != !qr) {
+                throw ProblemException.validation("lookupId", qr ? "send lookupId and qrPayload from the scanned QR, and no account or payeeId"
                         : "send lookupId from the name check, and no account or qrPayload");
             }
         } else if ("BILL".equals(b.type())) {
@@ -98,7 +98,7 @@ class PaymentsController {
                 throw ProblemException.validation("lookupId", "a name check applies to a PayNow or QR payment only");
             }
             if (b.payeeId() != null) {
-                throw ProblemException.validation("payeeId", "a saved payee applies to a payment to another bank only");
+                throw ProblemException.validation("payeeId", "a saved payee applies to a payment to an account or a PayNow payment only");
             }
             if (b.toAccountId() == null || b.creditorAccount() != null) {
                 throw ProblemException.validation("toAccountId", "send toAccountId and no creditorAccount");

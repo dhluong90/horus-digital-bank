@@ -207,6 +207,13 @@ public class OrderV2Service implements OrderV2UseCase {
         this.nameCheckRenewal = renewal;
     }
 
+    private volatile CoreAccounts accounts;
+
+    /** Wires the core's account owners, to know a payment to the customer's own account. Not set: no account counts as the customer's own. */
+    public void useAccounts(CoreAccounts coreAccounts) {
+        this.accounts = coreAccounts;
+    }
+
     private volatile OverseasOrders overseas;
 
     /** Wires the overseas creditor of M6 (#333 to #335): the corridor profile and the firm quote. Not set where no overseas type exists. */
@@ -376,7 +383,7 @@ public class OrderV2Service implements OrderV2UseCase {
         if (raise.isPresent()) {
             return new PlanApproval(false, raise.get().authorisationRef(), null, raise.get().at());
         }
-        if (policy.signatureRequired(plan.paymentType(), plan.amount()) || first.authorisedAt() == null && neverPaidPayee(first)) {
+        if (policy.signatureRequired(plan.paymentType(), plan.amount()) || first.authorisedAt() == null && paysNewPayee(first)) {
             return PlanApproval.MISSING;
         }
         return PlanApproval.NOT_NEEDED;
@@ -388,14 +395,17 @@ public class OrderV2Service implements OrderV2UseCase {
                 || first.status() == OrderStateV2.REJECTED && DEVICE_TOO_NEW.equals(first.reasonCode()) && first.authorisationRef() == null;
     }
 
-    /** Whether the payee still needs a confirmed first payment. When customer cannot be asked the caller repeats, it is not a refusal. */
-    private boolean neverPaidPayee(PaymentOrderV2 first) {
+    /**
+     * Whether the payee of a plan's first payment is new, by the same rule as :authorise: only a saved payee with a confirmed payment, a
+     * biller or the customer's own account is not. When customer cannot be asked the caller repeats, it is not a refusal.
+     */
+    private boolean paysNewPayee(PaymentOrderV2 first) {
         if (blank(first.payeeId())) {
-            return false;
+            return payeeCheck(first) != PayeeCheck.NOT_APPLICABLE && !paysOwnAccount(first);
         }
         try {
             return payees.find(first.tenantId(), first.partyId(), first.payeeId())
-                    .filter(p -> first.partyId().equals(p.partyId()) && creditorIs(first, p) && !p.newPayee()).isEmpty();
+                    .filter(p -> first.partyId().equals(p.partyId()) && creditorIs(first, p) && !p.newPayee()).isEmpty() && !paysOwnAccount(first);
         } catch (PayeeRegistry.Unavailable e) {
             throw ProblemException.unavailable("PAYEE_CHECK_UNAVAILABLE", "The payee could not be checked, so nothing was made. Repeat the call.");
         }
@@ -885,15 +895,12 @@ public class OrderV2Service implements OrderV2UseCase {
                 throw stepUpInvalid();
             }
         };
-        View signed;
         try {
-            signed = signLocked(tenantId, paymentId, used, correlationId);
+            return signLocked(tenantId, paymentId, used, correlationId);
         } catch (RuntimeException e) {
             auditSpentUnsigned(order, used, e);
             throw e;
         }
-        rememberFirstPayment(order);
-        return signed;
     }
 
     /** The step-up is spent at iam; leave a trace, outside the failed transaction, that the order was not signed (#381 N1). */
@@ -927,26 +934,31 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     /**
-     * After the signature is committed, tells customer that a payment to this payee was signed with step-up, so the next payment to
-     * the same payee needs none. Outside any transaction; if customer cannot be reached the payee stays new and the next payment asks
-     * for step-up again, which is the safe side.
+     * Once a payment signed with step-up was handed to the hub, tells customer, so the next payment to the same payee needs no step-up. A
+     * payment the bank refuses in its own checks never gets here and leaves the payee new. Outside any transaction, and it never fails the
+     * payment, which is already sent: if customer cannot be reached the payee stays new and the next payment asks for step-up again.
      */
     private void rememberFirstPayment(PaymentOrderV2 order) {
-        if (payeeCheck(order) != PayeeCheck.FIRST_PAYMENT) {
+        if (order.authorisationRef() == null || blank(order.payeeId())) {
             return;
         }
         try {
+            if (payeeCheck(order) != PayeeCheck.FIRST_PAYMENT) {
+                return;
+            }
             payees.recordFirstPayment(order.tenantId(), order.partyId(), order.payeeId(), "first-payment:" + order.paymentId());
-        } catch (PayeeRegistry.Unavailable e) {
+        } catch (RuntimeException e) {
             LOG.warn("order {}: payee {} stays new, customer did not record the first payment ({})", order.paymentId(),
-                    order.payeeId(), e.getMessage());
+                    order.payeeId(), e.getClass().getSimpleName());
         }
     }
 
     /** What the customer record says about the payee an order names (ADR-0009). The client's {@code payeeId} is only a claim. */
     enum PayeeCheck {
-        /** No payeeId on the order: the amount floors and the rule set decide. */
+        /** A biller from the bank's list, with no saved payee: the amount floors and the rule set decide. */
         NOT_APPLICABLE,
+        /** An account, a PayNow number, a QR code or an account abroad that is not a saved payee: new every time. */
+        NOT_SAVED,
         /** The payee is the party's, its destination is the order's creditor, and no payment to it was signed yet. */
         FIRST_PAYMENT,
         /** Unknown, another party's, not the order's creditor, or customer cannot be asked: treated as a first payment, never as known. */
@@ -957,7 +969,7 @@ public class OrderV2Service implements OrderV2UseCase {
 
     PayeeCheck payeeCheck(PaymentOrderV2 order) {
         if (order.payeeId() == null || order.payeeId().isBlank()) {
-            return PayeeCheck.NOT_APPLICABLE;
+            return "BILLER".equals(order.creditorKind()) ? PayeeCheck.NOT_APPLICABLE : PayeeCheck.NOT_SAVED;
         }
         try {
             return payees.find(order.tenantId(), order.partyId(), order.payeeId())
@@ -981,7 +993,11 @@ public class OrderV2Service implements OrderV2UseCase {
         }
         if ("PROXY".equals(kind) && p.proxyValue() != null && lookups != null) {
             String lookupId = order.creditorField("proxyLookupId");
-            return lookupId != null && p.proxyValue().equals(lookups.get(order.tenantId(), lookupId).proxyValue());
+            if (lookupId == null) {
+                return false;
+            }
+            var lookup = lookups.get(order.tenantId(), lookupId);
+            return lookup.qr() == null && p.proxyValue().equals(lookup.proxyValue()); // a QR code is new each time, whoever it names
         }
         return false;
     }
@@ -1032,15 +1048,54 @@ public class OrderV2Service implements OrderV2UseCase {
     /**
      * #381 S2: payments, the acting service under ADR-0010, does not take the orchestrator's word that step-up was not needed.
      * From the payment type's configured floor, an order without the customer's signed step-up is refused, so a caller that
-     * skips {@code :request-authorisation} cannot authorise it. Below the floor the {@code pay-step-up} rule set of the
-     * orchestrator decides (new payee, scam hints); that residual is recorded in the service README.
+     * skips {@code :request-authorisation} cannot authorise it. The same holds from the first cent for a payee that is not known: one the
+     * customer has saved and already confirmed a payment to. Scam hints below the floor stay with the orchestrator's rule set.
      */
     private boolean firstPaymentSignatureDue(PaymentOrderV2 order) {
         if (order.authorisationRef() != null || order.status() != OrderStateV2.VALIDATED) {
             return false;
         }
         PayeeCheck check = payeeCheck(order);
-        return check == PayeeCheck.FIRST_PAYMENT || check == PayeeCheck.UNVERIFIED;
+        boolean known = check == PayeeCheck.ESTABLISHED || check == PayeeCheck.NOT_APPLICABLE;
+        return !known && !paysOwnAccount(order) && !laterPaymentOfApprovedPlan(order);
+    }
+
+    /**
+     * The core names the paying customer as the owner of both accounts at this bank, the credited and the debited one. The payment type and
+     * the debited account are only the caller's word.
+     */
+    private boolean paysOwnAccount(PaymentOrderV2 order) {
+        CoreAccounts core = accounts;
+        String account = order.creditorField("accountNumber");
+        if (core == null || !"ACCOUNT".equals(order.creditorKind()) || blank(account) || !blank(order.creditorField("bankCode"))) {
+            return false;
+        }
+        try {
+            return ownedByPayer(core, order, account) && ownedByPayer(core, order, order.debtorAccountId());
+        } catch (CoreAccounts.CoreUnavailable e) {
+            LOG.warn("order {} not authorised: the owner of the accounts could not be read ({})", order.paymentId(), e.getMessage());
+            throw ProblemException.unavailable("CORE_UNAVAILABLE", "The account could not be checked. Repeat the call.");
+        }
+    }
+
+    private static boolean ownedByPayer(CoreAccounts core, PaymentOrderV2 order, String account) {
+        return !blank(account) && core.facts(order.tenantId(), account)
+                .filter(f -> !blank(f.partyId()) && f.partyId().equals(order.partyId())).isPresent();
+    }
+
+    /**
+     * A later payment of a plan that has its approval, by the same answer that creation gave (D-122): the approval was given when the plan was
+     * made, or none was needed. Creation held the order to the plan's account, creditor and amount.
+     */
+    private boolean laterPaymentOfApprovedPlan(PaymentOrderV2 order) {
+        if (!scheduling.on()) {
+            return false;
+        }
+        var plans = scheduling.instructions();
+        return plans.linkOf(order.tenantId(), order.paymentId())
+                .filter(link -> link.occurrence() != null && link.occurrence() > 1)
+                .flatMap(link -> plans.find(order.tenantId(), link.standingInstructionId()))
+                .filter(plan -> order.partyId().equals(plan.partyId()) && !approvalOf(plan).missing()).isPresent();
     }
 
     private void requireSignatureWhenDue(PaymentOrderV2 order, boolean firstPaymentToPayee) {
@@ -1141,6 +1196,7 @@ public class OrderV2Service implements OrderV2UseCase {
         if (result == null) {
             throw ProblemException.unavailable("HUB_UNAVAILABLE", "The payment hub is unavailable; nothing was sent. Repeat the call.");
         }
+        rememberFirstPayment(claim.order());
         return result;
     }
 

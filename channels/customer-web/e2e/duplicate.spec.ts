@@ -63,6 +63,8 @@ test('Send it again asks once more, then the payment goes on', async ({ page }) 
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Send it again', exact: true }).click();
   await page.getByRole('button', { name: 'Yes, send it again' }).click();
+  await page.getByLabel('Code').fill(process.env['E2E_STEP_UP_CODE'] ?? '246810');
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 15_000 });
 });
 

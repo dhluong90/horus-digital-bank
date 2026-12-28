@@ -12,7 +12,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 ## Controls (M2)
 
 - **Limits that hold.** Two operators set a bank cap; a customer can only lower it, and raises wait 24 hours. PRs #481, #484. [Guide](../guides/payments/controls.md).
-- **Step-up by rule.** "Confirm it's you" for a new payee or a large amount, single use. PRs #473, #410.
+- **Step-up by rule.** "Confirm it's you" for every payment to a new payee, whatever the amount, and for a large amount; single use. A payee that is not saved is new each time (D-165). PRs #473, #410.
 - **Scam protection.** Repeat-payment warning, new-device cooling-off, scam score with call-back hold. PRs #482, #483, #486.
 - **Kill switch, block and screening.** Two operators switch off a type or a customer; true hits are blocked. Switches saved before #650 start to work after the update, and a bank with its own operator tool must read the new block field `orderPaymentType`: [read this first](../guides/payments/controls.md#stop-a-payment-type-or-one-customer). PRs #487, #652.
 - **Block one customer by number.** A maker sees the masked name first; only a checker approves or lifts the block. Without approval it ends after 24 hours. Refused from now on: a block without a customer number, one for longer than the bank's limit, and one with two end times. [Before you update](../guides/payments/controls.md). API only for now. Issue #666. [How](../guides/payments/controls.md#stop-a-payment-type-or-one-customer).
@@ -68,6 +68,11 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - The wait never outlives the accepted rate of an overseas payment; such a payment ends unsent and is started again.
   - Payments already waiting at the update keep the earlier time.
   - Keep the new-device cooling-off (`NEW_DEVICE_COOLING_OFF_ENABLED`) off until the customer's token carries the `device_id` claim. With it on and no claim, no payment can be confirmed.
+- **A code for every new payee** (#762, D-165). Install in this order: all `payment-process` replicas, publish the new `pay-step-up` rule set, then `payments`, `payments-bff` and the app. In any other order a payment to a payee that is not saved can end unsent with `CONTROL_OUTCOME_MISSING`.
+  - The updates for later payments of a plan (#732, #740), for alerts (#741, #759, #771) and for the payee's full name (#744) need `payments` before `payment-process`. Install them completely first, with a version that does not have #762 yet, and then this one. Do not install both in one step.
+  - A payment to a payee that is not saved, started before the update and authorised after it, ends unsent; the customer starts it again.
+  - The same happens on its day to a payment with a later date, or the first payment of a plan, that already waits for that date. Before the update, list the orders in status `SCHEDULED`, and ask the customers who pay a payee that is not saved, or was never paid, to cancel the payment and make it again after the update.
+  - `payments` now reads the owner of both accounts of an own transfer from the core when it authorises; with the core down the call answers `503 CORE_UNAVAILABLE` and is repeated.
 - **A released PayNow payment gets a fresh name check** (#701, D-156). Just before sending, `payments` looks the payee up again and sends only when it is the same person at the same bank; otherwise the payment ends unsent with the text of the name check. A QR payment keeps the end of its check. The installation order is the one above; update every `payments` replica before the bank lets PayNow payments go on; hub adapters must meet hub contract 1.5.0, where a `lookupId` pays the account it was resolved to. [Details](../../services/payments/README.md#paying-a-paynow-proxy)
 
 ## Known limits
