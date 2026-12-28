@@ -8593,7 +8593,8 @@ components:
             `LIMIT_RAISE_REQUESTED` and `MONEY_LOCK_UNLOCK_REQUESTED`: a higher limit or an unlock was asked for and can still be cancelled.
             `RECALL_REFUSED`: a payment asked back will not come back; `paymentId` names it. `MANDATE_REQUESTED`: an organisation asks for a new
             direct debit. `PLAN_STOPPED`, `PLAN_PAYMENT_SKIPPED` and `SCHEDULED_PAYMENT_CANCELLED`: a plan was stopped, one payment of it skipped or a
-            scheduled payment cancelled on request; `paymentId` names the cancelled payment.
+            scheduled payment cancelled on request; `paymentId` names the cancelled payment. `PLAN_NOT_SET_UP`: a plan ended because nobody
+            confirmed its first payment; `paymentId` names that payment.
         title:
           type: string
         body:

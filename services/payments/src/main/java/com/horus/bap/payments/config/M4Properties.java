@@ -167,6 +167,7 @@ public final class M4Properties {
      * @param unlockRequestedText  {@code {amount}} is the amount that is locked
      * @param recallRefusedText    {@code {payment}} is the amount and payee; it gives no reason
      * @param mandateRequestedText {@code {organisation}} is the biller or {@code mandateOrganisationOther}, {@code {date}} the last day to answer
+     * @param planNotConfirmedText the plan ended because nobody confirmed its first payment, and no {@code planNotSetUpText} was told
      * @param currencySigns     how the app writes a currency; one that is not listed shows its code
      */
     @Validated
@@ -227,7 +228,10 @@ public final class M4Properties {
                                  + "If this was not you, contact us.") String planSkippedLastText,
                          @NotBlank @DefaultValue("A scheduled payment was cancelled") String scheduledCancelledTitle,
                          @NotBlank @DefaultValue("{payment}, due on {date}, will not be sent. If this was not you, contact us.")
-                         String scheduledCancelledText) {
+                         String scheduledCancelledText,
+                         @NotBlank @DefaultValue("A repeating payment was not set up") String planNotConfirmedTitle,
+                         @NotBlank @DefaultValue("{payment} was not confirmed. Nothing was sent. No later payments will be sent. "
+                                 + "If you still want this plan, set it up again.") String planNotConfirmedText) {
 
         public Alerts {
             if (returnWording == null || returnWording.isEmpty()) {

@@ -179,7 +179,9 @@ class MoneyLockApiTest {
         mvc.perform(post("/api/v1/money-locks/" + id + ":cancel-unlock").with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-3"))
                 .andExpect(openApi().isValid(SPEC)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LOCKED"));
         // Told when it was asked for, once for each time.
-        unlock("bank-a", id, "k-4");
+        when(iam.consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap()))
+                .thenReturn(new Consumed("chl-second", "PASSKEY", Instant.parse("2026-12-12T09:06:00Z"))); // a new code, as each one counts once
+        unlock("bank-a", id, "k-4").andExpect(status().isOk());
         assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body FROM pay_alert").query(String.class).list())
                 .hasSize(2).containsOnly("C-1001|MONEY_LOCK_UNLOCK_REQUESTED|An unlock of your money was requested|We received a request to unlock S$5,000.00. "
                         + "It unlocks after a waiting time. If this was not you, choose \"Keep it locked\" in Money Lock and contact us.");
