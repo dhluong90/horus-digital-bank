@@ -364,6 +364,17 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    com.horus.bap.paymentprocess.application.port.out.StartedRequests startedRequests(JdbcClient jdbc, ObjectMapper json) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcStartedRequests(jdbc, json);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.in.RequestKeyReads requestKeyReads(
+            com.horus.bap.paymentprocess.application.port.out.StartedRequests requests) {
+        return new com.horus.bap.paymentprocess.application.service.RequestKeyReadService(requests);
+    }
+
+    @Bean
     PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
                                   Clock clock, LimitProperties limit, PaymentTypeProperties types,
                                   com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault,

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.28.0
+  version: 0.32.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -192,6 +192,63 @@ paths:
       - BENEFICIARY_INCOMPLETE
       - NAME_CHECK_REQUIRED
       - PAYMENT_DECLINED
+      - IDENTITY_UNAVAILABLE
+  /v1/payments/requests/{requestKey}:
+    get:
+      operationId: getPaymentRequest
+      tags:
+      - payments
+      summary: What became of a request key
+      description: >-
+        For an app that lost the answer to a start: what became of the `Idempotency-Key` it sent to `POST /v1/payments`.
+        `STARTED`: a payment exists under the key and the answer carries its id; it may since have been refused, so read the payment for
+        the result. `IN_PROGRESS`: the first request with the key is still running, or it stopped on the way; the state stays until the
+        same request is repeated. `NONE`: no payment has been made under this key so far; a request still on its way can change that. It is also the answer after a start that was refused before anything was stored.
+        Always 200 and never cached. The customer and the tenant come from the token only, so another customer's key, or the same key in
+        another tenant, is `NONE`. It changes nothing: it never frees or takes over a key. An error means the answer is not known yet: the app asks again and does not send the payment again under a new key.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: requestKey
+        in: path
+        required: true
+        description: The `Idempotency-Key` of the start.
+        schema:
+          type: string
+          maxLength: 128
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: What the key holds.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRequestState'
+              examples:
+                started:
+                  value:
+                    state: STARTED
+                    paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
+                inProgress:
+                  value:
+                    state: IN_PROGRESS
+                none:
+                  value:
+                    state: NONE
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
       - IDENTITY_UNAVAILABLE
   /v1/payments/methods:
     get:
@@ -3993,6 +4050,20 @@ components:
           x-extensible-enum:
           - LUHN
           description: An extra check-digit rule, when the biller has one.
+    PaymentRequestState:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          enum:
+          - STARTED
+          - IN_PROGRESS
+          - NONE
+        paymentId:
+          type: string
+          description: The payment made under the key. Present only when `state` is `STARTED`.
     BillerList:
       type: object
       required:

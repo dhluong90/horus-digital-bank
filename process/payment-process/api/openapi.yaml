@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.15.0
+  version: 0.19.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -175,6 +175,62 @@ paths:
           $ref: '#/components/responses/Problem403'
         '503':
           $ref: '#/components/responses/Problem503'
+  /process/v1/payments/requests/{requestKey}:
+    get:
+      operationId: getPaymentRequest
+      tags:
+      - payments
+      summary: What became of a request key
+      description: >-
+        For an app that lost the answer to a start: what became of the `Idempotency-Key` it sent to `POST /process/v1/payments`.
+        `STARTED`: a payment exists under the key and the answer carries its id; it may since have been refused, so read the payment for
+        the result. `IN_PROGRESS`: the first request with the key is still running, or it stopped on the way; the state stays until the
+        same request is repeated. `NONE`: no payment has been made under this key so far; a request still on its way can change that. It is also the answer after a start that was refused before anything was stored.
+        Always 200 and never cached. The customer and the tenant come from the token only, so another customer's key, or the same key in
+        another tenant, is `NONE`. It changes nothing: it never frees or takes over a key. Called with the scope `svc:payment.read` and the customer named in the verified header, like the case read.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: requestKey
+        in: path
+        required: true
+        description: The `Idempotency-Key` of the start.
+        schema:
+          type: string
+          maxLength: 128
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: What the key holds.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRequestState'
+              examples:
+                started:
+                  value:
+                    state: STARTED
+                    paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
+                inProgress:
+                  value:
+                    state: IN_PROGRESS
+                none:
+                  value:
+                    state: NONE
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - IDENTITY_UNAVAILABLE
   /process/v1/payments/{paymentId}:
     get:
       operationId: getPaymentCase
@@ -556,6 +612,20 @@ components:
       properties:
         paymentId:
           type: string
+    PaymentRequestState:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          enum:
+          - STARTED
+          - IN_PROGRESS
+          - NONE
+        paymentId:
+          type: string
+          description: The payment made under the key. Present only when `state` is `STARTED`.
     HeldPaymentList:
       type: object
       required:

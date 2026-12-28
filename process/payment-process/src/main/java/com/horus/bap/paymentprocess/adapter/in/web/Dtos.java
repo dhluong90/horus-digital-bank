@@ -184,6 +184,10 @@ final class Dtos {
     record StepUpAccepted(String paymentId) {
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record RequestState(String state, String paymentId) {
+    }
+
     record Accepted(String paymentId, String status, String uetr) {
         static Accepted of(PaymentCase c) {
             return new Accepted(c.paymentId(), c.status().name(), c.uetr());

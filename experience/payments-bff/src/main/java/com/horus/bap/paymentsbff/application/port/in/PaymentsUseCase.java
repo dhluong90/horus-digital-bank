@@ -11,6 +11,9 @@ public interface PaymentsUseCase {
     /** Empty when the payment does not exist or belongs to someone else. */
     java.util.Optional<PaymentStatus> status(String tenantId, String customerId, String paymentId);
 
+    /** What became of the request key the app sent to start a payment; see {@code PaymentProcess.readRequestKey}. */
+    com.horus.bap.paymentsbff.application.port.out.PaymentProcess.RequestKeyRead requestKey(String tenantId, String customerId, String requestKey);
+
     /** The customer's step-up token for a payment waiting in PENDING_AUTH; the server decided that step-up is needed. The device is
      * the one of the verified session, null when it names none. */
     void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken, String deviceId);
