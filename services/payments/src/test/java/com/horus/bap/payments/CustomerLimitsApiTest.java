@@ -223,7 +223,8 @@ class CustomerLimitsApiTest {
         // The customer is told at once, while the raise can still be cancelled.
         assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body || '|' || coalesce(amount_minor::text, '-') FROM pay_alert")
                 .query(String.class).single()).isEqualTo(SATISH + "|LIMIT_RAISE_REQUESTED|A higher limit was requested|We received a request to raise "
-                + "your PayNow limit to S$1,000.00 a day. It has not started yet. If this was not you, cancel it in Limits and contact us.|-");
+                + "your PayNow limit to S$1,000.00 a day. It starts after a waiting time. "
+                + "If this was not you, choose \"Keep my current limit\" in Limits and contact us.|-");
         set(SATISH, "k-3", 100_000, TOKEN).andExpect(status().isOk());
         assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
 

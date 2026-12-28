@@ -85,9 +85,11 @@ public record OpsProperties(@Valid @NotNull @DefaultValue Roles roles, @Valid @N
     /**
      * @param minReason   shortest reason an export needs (D-128); @param maxReason the longest
      * @param fileSuffix  the suffix of the evidence file name
+     * @param notice      the line at the head of every evidence file (D-158)
      */
     public record Evidence(@Min(3) @Max(200) @DefaultValue("8") int minReason, @Min(20) @Max(2000) @DefaultValue("500") int maxReason,
-                           @NotBlank @DefaultValue("-evidence.json") String fileSuffix) {
+                           @NotBlank @DefaultValue("-evidence.json") String fileSuffix,
+                           @NotBlank @DefaultValue("Internal to the bank. Do not give to the customer.") String notice) {
     }
 
     /**

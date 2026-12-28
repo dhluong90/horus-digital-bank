@@ -105,11 +105,11 @@ class AlertTextSentTest {
             RECALL_REQUESTED | -                           | PAYMENT_RECALL_REQUESTED    | We received a request to get a payment back. Open Activity in the app to see it. If this was not you, contact us.
             PAYMENT_RETURNED | RECALL_REFUSED              | PAYMENT_RECALL_REFUSED      | We could not get a payment back. Open Alerts in the app to see which one.
             REPAIR_RESOLVED  | -                           | PAYMENT_REPAIR_RESOLVED     | There is an update on your payment. Open Activity in the app to see it.
-            PAYMENT_RETURNED | MANDATE_REQUESTED           | MANDATE_REQUESTED           | You have a new direct debit request. Open Direct debits in the app to answer it.
-            MANDATE_DEBIT    | -                           | MANDATE_DEBIT               | There is news about a direct debit. Open Direct debits in the app to see it.
+            PAYMENT_RETURNED | MANDATE_REQUESTED           | MANDATE_REQUESTED           | You have a new direct debit request. Open Direct debits in the app to check it. If you do not know who it is from, decline it.
+            MANDATE_DEBIT    | -                           | MANDATE_DEBIT               | There is an update on a direct debit. Open Direct debits in the app to see it.
             MANDATE_ENDED    | -                           | MANDATE_ENDED               | A direct debit has ended. Open Direct debits in the app to see it.
-            PAYMENT_RETURNED | LIMIT_RAISE_REQUESTED       | LIMIT_RAISE_REQUESTED       | A higher limit was requested. If this was not you, open the app and cancel it.
-            PAYMENT_RETURNED | MONEY_LOCK_UNLOCK_REQUESTED | MONEY_LOCK_UNLOCK_REQUESTED | An unlock of your locked money was requested. If this was not you, open the app and cancel it.
+            PAYMENT_RETURNED | LIMIT_RAISE_REQUESTED       | LIMIT_RAISE_REQUESTED       | A higher limit was requested. If this was not you, open Limits in the app to stop it, and contact us.
+            PAYMENT_RETURNED | MONEY_LOCK_UNLOCK_REQUESTED | MONEY_LOCK_UNLOCK_REQUESTED | An unlock of your money was requested. If this was not you, open Money Lock in the app to stop it, and contact us.
             PAYMENT_RETURNED | PLAN_PAYMENT_MISSED         | PLAN_PAYMENT_MISSED         | We did not make a repeating payment. Nothing was sent. Open Alerts in the app to see which one.
             PAYMENT_RETURNED | LIMIT_RAISED                | LIMIT_RAISED                | Your higher limit has started. If you did not ask for this, open the app and contact us.
             PAYMENT_RETURNED | MONEY_LOCK_RELEASED         | MONEY_LOCK_RELEASED         | Your locked money is available again. If you did not ask for this, open the app and contact us.""")

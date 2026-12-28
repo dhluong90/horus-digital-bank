@@ -277,7 +277,8 @@ class MandateApiTest {
         mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].topic").value("MANDATE_REQUESTED"))
                 .andExpect(jsonPath("$.data[0].title").value("New direct debit request"))
-                .andExpect(jsonPath("$.data[0].body").value("SP Services asks to take payments from your account. The last day to answer is 9 Mar 2099."));
+                .andExpect(jsonPath("$.data[0].body").value("SP Services asks to take payments from your account. The last day to answer is 9 Mar 2099. "
+                        + "If you do not know them, decline it."));
         // A request that has ended already asks nothing of the customer.
         assertThat(consumer.handle(asked.replace("msg-9", "msg-10").replace("MND-9", "MND-10").replace("2099-", "2026-"))).isTrue();
         assertThat(events("payments.alert.raised.v1")).isEqualTo(1);

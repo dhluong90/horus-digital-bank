@@ -259,19 +259,19 @@ payment-process:
         text: "There is an update on your payment. Open Activity in the app to see it."
       MANDATE_REQUESTED:
         channel: PUSH_AND_EMAIL
-        text: "You have a new direct debit request. Open Direct debits in the app to answer it."
+        text: "You have a new direct debit request. Open Direct debits in the app to check it. If you do not know who it is from, decline it."
       MANDATE_DEBIT:
         channel: PUSH
-        text: "There is news about a direct debit. Open Direct debits in the app to see it."
+        text: "There is an update on a direct debit. Open Direct debits in the app to see it."
       MANDATE_ENDED:
         channel: PUSH_AND_EMAIL
         text: "A direct debit has ended. Open Direct debits in the app to see it."
       LIMIT_RAISE_REQUESTED:
         channel: PUSH_AND_EMAIL
-        text: "A higher limit was requested. If this was not you, open the app and cancel it."
+        text: "A higher limit was requested. If this was not you, open Limits in the app to stop it, and contact us."
       MONEY_LOCK_UNLOCK_REQUESTED:
         channel: PUSH_AND_EMAIL
-        text: "An unlock of your locked money was requested. If this was not you, open the app and cancel it."
+        text: "An unlock of your money was requested. If this was not you, open Money Lock in the app to stop it, and contact us."
       PLAN_PAYMENT_MISSED:
         channel: PUSH_AND_EMAIL
         text: "We did not make a repeating payment. Nothing was sent. Open Alerts in the app to see which one."

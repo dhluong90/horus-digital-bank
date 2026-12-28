@@ -181,8 +181,8 @@ class MoneyLockApiTest {
         // Told when it was asked for, once for each time.
         unlock("bank-a", id, "k-4");
         assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body FROM pay_alert").query(String.class).list())
-                .hasSize(2).containsOnly("C-1001|MONEY_LOCK_UNLOCK_REQUESTED|An unlock was requested|We received a request to unlock S$5,000.00. "
-                        + "The money is still locked. If this was not you, cancel it in Money Lock and contact us.");
+                .hasSize(2).containsOnly("C-1001|MONEY_LOCK_UNLOCK_REQUESTED|An unlock of your money was requested|We received a request to unlock S$5,000.00. "
+                        + "It unlocks after a waiting time. If this was not you, choose \"Keep it locked\" in Money Lock and contact us.");
         // One lock event, two unlock requests and one cancel, each in the outbox and the audit trail.
         assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type LIKE 'payments.money-lock.%'").query(Integer.class).single())
                 .isEqualTo(4);
