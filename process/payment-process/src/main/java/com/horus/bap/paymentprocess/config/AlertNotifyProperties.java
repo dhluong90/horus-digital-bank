@@ -27,13 +27,21 @@ public record AlertNotifyProperties(@NotBlank @DefaultValue("payment-process-ale
                                     @DefaultValue({"500ms", "2s", "5s"}) java.util.List<java.time.Duration> retryBackoffs,
                                     Map<String, @Valid Route> kinds) {
 
+    /** A stop, a skip and a cancel are always told (D-122): the customer may not be the one who did it. */
+    private static final java.util.Set<String> ALWAYS_SENT = java.util.Set.of("PLAN_STOPPED", "PLAN_PAYMENT_SKIPPED", "SCHEDULED_PAYMENT_CANCELLED");
+
     public AlertNotifyProperties {
         retryBackoffs = retryBackoffs == null ? java.util.List.of() : java.util.List.copyOf(retryBackoffs);
         kinds = kinds == null ? Map.of() : Map.copyOf(kinds);
+        kinds.forEach((kind, route) -> {
+            if (!route.enabled() && ALWAYS_SENT.contains(kind)) {
+                throw new IllegalArgumentException("alert-notify: " + kind + " cannot be switched off");
+            }
+        });
     }
 
     /**
-     * @param enabled  whether this kind is sent to the customer
+     * @param enabled  whether this kind is sent to the customer; the service does not start when a stop, a skip or a cancel is switched off
      * @param channel  PUSH, EMAIL, SMS or PUSH_AND_EMAIL
      * @param template the template name the notification adapter renders; the alert kind when left out
      * @param text     the general text to send, with no amount and no name; the service does not start when a kind that is sent has none

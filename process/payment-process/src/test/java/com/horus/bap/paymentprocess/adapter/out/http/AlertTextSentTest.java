@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.adapter.out.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.in.process.SubprocessProcessSteps;
@@ -27,8 +28,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -181,5 +184,26 @@ class AlertTextSentTest {
         String rules = new ClassPathResource("rules/pay-notification.yaml").getContentAsString(StandardCharsets.UTF_8);
         assertThat(rules.lines().filter(l -> l.strip().startsWith("message:"))).hasSize(6)
                 .allSatisfy(l -> assertThat(l).matches(" *message: \"'[A-Za-z ,.-]+'\""));
+    }
+
+    /** D-122: a bank may choose the channel and the words of these three, not whether they are sent. */
+    @ParameterizedTest
+    @ValueSource(strings = {"PLAN_STOPPED", "PLAN_PAYMENT_SKIPPED", "SCHEDULED_PAYMENT_CANCELLED"})
+    void aStopASkipAndACancelCannotBeSwitchedOff(String kind) throws Exception {
+        assertThatThrownBy(() -> withSetting(kind, "enabled", "false")).rootCause().hasMessage("alert-notify: " + kind + " cannot be switched off");
+        assertThat(withSetting(kind, "channel", "SMS").kinds().get(kind)).satisfies(r -> {
+            assertThat(r.enabled()).isTrue();
+            assertThat(r.channel()).isEqualTo("SMS");
+            assertThat(r.text()).isNotBlank();
+        });
+        assertThat(withSetting("CREDIT_RECEIVED", "enabled", "false").kinds().get("CREDIT_RECEIVED").enabled()).isFalse();
+    }
+
+    /** The settings of {@code application.yml} with one of them changed by the bank. */
+    private static AlertNotifyProperties withSetting(String kind, String name, String value) throws Exception {
+        var env = new StandardEnvironment();
+        new YamlPropertySourceLoader().load("app", new ClassPathResource("application.yml")).forEach(env.getPropertySources()::addLast);
+        env.getPropertySources().addFirst(new MapPropertySource("bank", Map.of("payment-process.alert-notify.kinds." + kind + "." + name, value)));
+        return Binder.get(env).bind("payment-process.alert-notify", AlertNotifyProperties.class).get();
     }
 }

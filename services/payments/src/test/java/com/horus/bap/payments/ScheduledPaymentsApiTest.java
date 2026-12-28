@@ -887,7 +887,19 @@ class ScheduledPaymentsApiTest {
         String first = pmt();
         unconfirmedOnItsDay(first);
         runsOut(first);
-        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: S$500.00").contains("30 Dec 2026");
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: S$500.00").contains("30 Dec 2026")
+                .contains("This repeating payment was not set up. No later payments will be sent.");
+    }
+
+    @Test
+    void aFirstPaymentRefusedOnItsDayForANewDeviceSaysThatThePlanWasNotSetUp() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        startFirst("2026-12-30");
+        order(first, "reject", "{\"reasonCode\":\"COOLING_OFF_ACTIVE\",\"reasonMessage\":\"Not open yet.\"}").andExpect(status().isOk());
+        assertThat(audits(sti, "STOPPED")).isEqualTo(1);
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: ")
+                .contains("This repeating payment was not set up. No later payments will be sent.");
     }
 
     /** Skipping a first payment that was confirmed and has started changes nothing, so a failure of it is still told. */

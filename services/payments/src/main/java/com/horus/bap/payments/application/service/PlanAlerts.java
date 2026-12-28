@@ -93,8 +93,13 @@ public class PlanAlerts {
     }
 
     private void tell(StandingInstruction plan, int occurrence, PaymentOrderV2 failed, String correlationId) {
-        boolean last = plan.status() == StandingInstruction.Status.COMPLETED && occurrence == plan.nextOccurrence() - 1;
-        alerts.planPaymentNotMade(plan, occurrence, dueOn(plan, occurrence), failed, payeeOf(plan), last, clock.instant(), correlationId);
+        AlertService.PlanAfter after = AlertService.PlanAfter.GOES_ON;
+        if (plan.status() == StandingInstruction.Status.COMPLETED && occurrence == plan.nextOccurrence() - 1) {
+            after = AlertService.PlanAfter.NONE_LEFT;
+        } else if (occurrence == 1 && plan.active() && failed != null && OrderV2Service.neverApproved(failed)) {
+            after = AlertService.PlanAfter.NOT_SET_UP; // the plan is stopped next, in the same transaction
+        }
+        alerts.planPaymentNotMade(plan, occurrence, dueOn(plan, occurrence), failed, payeeOf(plan), after, clock.instant(), correlationId);
     }
 
     private LocalDate dueOn(StandingInstruction plan, int occurrence) {

@@ -113,20 +113,23 @@ public class AlertService implements AlertUseCase {
                 accountId, null, null, endedBy, null, props.mandateEndedTitle(), body, at, null), correlationId);
     }
 
+    /** What is left of a plan after a payment that was not made. */
+    enum PlanAfter { GOES_ON, NONE_LEFT, NOT_SET_UP }
+
     /**
      * A payment of a repeating plan was not made: {@code failed} is null when it never started, else the payment that did not go
      * through, told with its own amount: the plan may have another one by now.
      * Once per plan and occurrence; call inside a transaction. The amount and payee of a payment that never started are in the words only,
      * so no client shows them as money that moved. It names no reason: the payment's own screen says what may be said.
      */
-    public boolean planPaymentNotMade(StandingInstruction plan, int occurrence, LocalDate dueOn, PaymentOrderV2 failed, String payeeMasked,
-                                      boolean last, Instant at, String correlationId) {
+    boolean planPaymentNotMade(StandingInstruction plan, int occurrence, LocalDate dueOn, PaymentOrderV2 failed, String payeeMasked,
+                                      PlanAfter after, Instant at, String correlationId) {
         boolean made = failed != null;
         Kind kind = made ? Kind.PLAN_PAYMENT_FAILED : Kind.PLAN_PAYMENT_MISSED;
         Money amount = made ? failed.amount() : plan.amount();
         String payment = shown(amount) + (payeeMasked == null ? "" : " to " + payeeMasked);
-        String body = fill(props.planPaymentText(), Map.of("payment", payment, "date", DAY.format(dueOn)))
-                + (last ? " " + props.planLastText() : "");
+        String body = fill(after == PlanAfter.NOT_SET_UP ? props.planNotSetUpText() : props.planPaymentText(),
+                Map.of("payment", payment, "date", DAY.format(dueOn))) + (after == PlanAfter.NONE_LEFT ? " " + props.planLastText() : "");
         String source = plan.instructionId() + ":" + occurrence;
         return raise(new PaymentAlert(plan.tenantId(), id(plan.tenantId(), kind, source), plan.partyId(), kind, source,
                 made ? failed.paymentId() : null, plan.debtorAccountId(), made ? amount : null, made ? payeeMasked : null, null, null,
@@ -196,10 +199,10 @@ public class AlertService implements AlertUseCase {
 
     /** One payment of a plan was skipped on request (D-122). Once per plan and occurrence; call inside a transaction. */
     public boolean planPaymentSkipped(StandingInstruction plan, int occurrence, LocalDate dueOn, String payeeMasked, Instant at, String correlationId) {
+        String text = plan.status() == StandingInstruction.Status.COMPLETED ? props.planSkippedLastText() : props.planSkippedText();
         return notice(plan.tenantId(), plan.partyId(), Kind.PLAN_PAYMENT_SKIPPED, plan.instructionId() + ":" + occurrence, null,
-                plan.debtorAccountId(), props.planSkippedTitle(), fill(props.planSkippedText(), Map.of("payment",
-                        payment(plan.amount(), payeeMasked), "date", DAY.format(dueOn)))
-                        + (plan.status() == StandingInstruction.Status.COMPLETED ? " " + props.planLastText() : ""), at, correlationId);
+                plan.debtorAccountId(), props.planSkippedTitle(), fill(text, Map.of("payment", payment(plan.amount(), payeeMasked), "date",
+                        DAY.format(dueOn))), at, correlationId);
     }
 
     /** A scheduled payment was cancelled on request before its day (D-122). Once per payment; call inside a transaction. */

@@ -364,7 +364,7 @@ Answered by Mai as product owner for use cases, on #307 and Tiến's M2 assumpti
 | D-161 | A new direct debit request raises one alert (#759, amends D-121) | It names the organisation and the last day to answer, and opens Direct debits. The reminder before the request lapses comes later. Decided by the product manager as product owner for this use case. |
 | D-162 | A message that leaves the app has a general text (#741, #759) | Push, SMS and email carry no amount, name or date, also not in separate fields, because others can read a phone or a mailbox. The text names the screen to open. The details are in the app. Decided by the product manager as product owner for this use case. |
 | D-163 | Alerts are sent by `payment-process` (#759, amends D-051 and D-091) | `payments-bff` never pushed them. Money received and money returned are sent now too. `payments-bff` keeps the push of the payment status. Decided by the product manager as product owner for this use case. |
-| D-164 | Alerts on skip, stop and cancel come later (#759, amends D-122) | The customer sees the change on the screen and in Upcoming. The alerts follow in #771 and are needed before a pilot. **Done** with #771. Decided by the product manager as product owner for this use case. |
+| D-164 | Alerts on skip, stop and cancel come later (#759, amends D-122) | The customer sees the change on the screen and in Upcoming. The alerts follow in #771 and are needed before a pilot. **Done** with #771: the bank can change their words and channel, not switch them off. A plan the system ends because nobody confirmed its first payment gets no second alert; the alert of that payment says that the plan was not set up. Decided by the product manager as product owner for this use case. |
 
 ## Parked
 

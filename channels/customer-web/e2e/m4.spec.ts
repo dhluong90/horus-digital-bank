@@ -199,6 +199,8 @@ test('an alert about a plan, a limit or a Money Lock opens the screen it is abou
     ['An unlock of your money was requested', 'Money Lock'],
     ['New direct debit request', 'Direct debits'],
     ['A repeating payment was stopped', 'Upcoming'],
+    ['A repeating payment was skipped', 'Upcoming'],
+    ['A scheduled payment was cancelled', 'Upcoming'],
   ] as const) {
     await openAlert(title);
     await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();

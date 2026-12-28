@@ -159,6 +159,7 @@ public final class M4Properties {
      *
      * @param planPaymentText   a payment of a repeating plan that was not made; {@code {payment}} is the amount and payee, {@code {date}} its day
      * @param planLastText      added when no payment of the plan is left
+     * @param planNotSetUpText  as {@code planPaymentText}, when it was the first payment, nobody confirmed it and the plan ended with it
      * @param limitRaisedText   {@code {limit}} is a name of {@code limitNames} or {@code limitNameOther}, {@code {amount}} the new daily limit
      * @param limitNames        what the app calls the limit of a payment type
      * @param lockReleasedText  {@code {amount}} is the amount that was locked
@@ -193,6 +194,8 @@ public final class M4Properties {
                          @NotBlank @DefaultValue("{payment} was due on {date}. Nothing was sent. "
                                  + "If you still want to pay it, make the payment yourself.") String planPaymentText,
                          @NotBlank @DefaultValue("No more payments are left in this plan.") String planLastText,
+                         @NotBlank @DefaultValue("{payment} was due on {date}. Nothing was sent. This repeating payment was not set up. "
+                                 + "No later payments will be sent. If you still want to pay it, make the payment yourself.") String planNotSetUpText,
                          @NotBlank @DefaultValue("Your higher limit has started") String limitRaisedTitle,
                          @NotBlank @DefaultValue("Your {limit} went up to {amount} a day. "
                                  + "If you did not ask for this, lower it in Limits and contact us.") String limitRaisedText,
@@ -217,11 +220,13 @@ public final class M4Properties {
                          String mandateRequestedText,
                          @NotBlank @DefaultValue("An organisation") String mandateOrganisationOther,
                          @NotBlank @DefaultValue("A repeating payment was stopped") String planStoppedTitle,
-                         @NotBlank @DefaultValue("{payment} will not repeat any more. If this was not you, contact us.") String planStoppedText,
+                         @NotBlank @DefaultValue("{payment} will not be sent any more. If this was not you, contact us.") String planStoppedText,
                          @NotBlank @DefaultValue("A repeating payment was skipped") String planSkippedTitle,
-                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be made. If this was not you, contact us.") String planSkippedText,
+                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be sent. If this was not you, contact us.") String planSkippedText,
+                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be sent. No more payments are left in this plan. "
+                                 + "If this was not you, contact us.") String planSkippedLastText,
                          @NotBlank @DefaultValue("A scheduled payment was cancelled") String scheduledCancelledTitle,
-                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be made. If this was not you, contact us.")
+                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be sent. If this was not you, contact us.")
                          String scheduledCancelledText) {
 
         public Alerts {
