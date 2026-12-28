@@ -588,7 +588,7 @@ test.describe('R2b a blocked customer', () => {
     expect(await limitsNow(page), 'every limit and what is used of it, as before').toEqual(limits);
     await openLimits(page);
     await limitsAgree(page, {});
-    await notSentInActivity(page, id, 'S$15.00', 'at11-2-not-sent-in-activity');
+    await refusedAtTheStart(page, id, 'S$15.00', 'at11-2-no-row-in-activity');
   });
 });
 
@@ -1352,7 +1352,7 @@ test.describe('S an account later and every month', () => {
     await snap(page, 'at14-6-account-goes-on');
     await home(page);
     await review(page, '44', 8, false);
-    const again = page.getByText(/^You already have S\$44\.00 to .+ on \d+ \w+( \d{4})?\.$/);
+    const again = page.getByText(/^You already have S\$44\.00 to .+ on \w{3}, \d+ \w+( \d{4})?\.$/); // with the day of the week, as the screen writes a day (#751)
     await expect(again).toBeVisible({ timeout: 15_000 });
     console.log('AT-14 again: ' + (await again.innerText()));
     await expect(page.getByRole('button', { name: 'Schedule S$44.00' }), 'it does not stop the customer').toBeEnabled();
@@ -1606,7 +1606,7 @@ test.describe('payment type stopped while the form is open', () => {
       const answer = await (await page.request.get(`/v1/payments/${id}`)).json() as { status: string; reasonCode?: string };
       expect(answer).toMatchObject({ status: 'REJECTED', reasonCode: 'PAYMENT_TYPE_SUSPENDED' });
       moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
-      await notSentInActivity(page, id, 'S$16.00', 'switch-0-not-sent-in-activity');
+      await refusedAtTheStart(page, id, 'S$16.00', 'switch-0-no-row-in-activity');
     } finally {
       typeSwitch('resume');
     }
@@ -1723,6 +1723,23 @@ function orderTypes(page: Page) {
 }
 const payRow = async (page: Page, name: RegExp) => { await pay(page); await page.locator('button.prow').filter({ hasText: name }).first().click(); };
 const openActivity = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Activity' }).click();
+/**
+ * A payment refused at the start is not kept as an order, so Activity has no row of it (#781, a later release). The screen before said
+ * "Nothing was sent"; here the list has been read from the bank and the payment is in no part of it.
+ */
+async function refusedAtTheStart(page: Page, id: string, shown: string, shot: string) {
+  await home(page);
+  const read = page.waitForResponse((r) => r.request().method() === 'GET' && /\/v1\/payments\/accounts\/[^/]+\/activity$/.test(new URL(r.url()).pathname), { timeout: 15_000 });
+  await openActivity(page);
+  const answer = await read;
+  expect(answer.status()).toBe(200);
+  const list = (await answer.json()) as { data: unknown[] };
+  expect(Array.isArray(list.data), 'the list was read').toBe(true);
+  expect(JSON.stringify(list), 'the refused payment is in no part of the list').not.toContain(id);
+  await expect(page.getByRole('heading', { name: 'In progress', exact: true }), 'the list is on the screen').toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button').filter({ hasText: new RegExp(`(?<!\\d)${shown.replace(/[$.]/g, '\\$&')}(?!\\d)`) }), 'no row of it').toHaveCount(0);
+  await snap(page, shot);
+}
 async function notSentInActivity(page: Page, id: string, shown: string, shot: string) {
   if (!has(755)) { console.log(`NOT ASKED FOR (#752): ${shown} in Activity as "Not sent"`); return; }
   await home(page);
@@ -1991,6 +2008,13 @@ test.describe('APP every row and every type', () => {
     console.log(`APP abroad check: ${await reads(page)}`);
     await page.getByRole('button', { name: 'Confirm and pay' }).click();
     const arrived = page.getByText('Arrived', { exact: true });
+    let last = '';
+    page.on('response', async (r) => {
+      if (!/\/v1\/payments\/pmt_[A-Z0-9]+$/.test(new URL(r.url()).pathname)) return;
+      const b = await r.json().catch(() => null) as { status?: string; reasonCode?: string; hold?: unknown } | null;
+      const now = `${r.status()} ${b?.status ?? '-'} ${b?.reasonCode ?? '-'}${b?.hold ? ' waits for the bank' : ''}`;
+      if (now !== last) { last = now; console.log(`STATE abroad: ${now}`); }
+    });
     await askedForCode(page);
     await expect(arrived.first()).toBeVisible({ timeout: 40_000 });
     const minor = Number((pays ?? '0').replace(/[^\d]/g, ''));

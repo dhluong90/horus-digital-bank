@@ -124,11 +124,11 @@ block() {
        for s in no-answer hub-reject return-after-settle inbound-credit edda-request fx-expiry; do step "scene-$s" tools/demo-payments.sh scene "$s"; done
        rest; ui R4 ""; rest; ui R4-faults "" ;;
     7) bank_stack || return; ui APP 75000; ui APP-offered ""; bo menu ;;
-    8) bank_stack || return; ui FAMILY 75000; rest; step scene-config-change tools/demo-payments.sh scene config-change; rest; ui CHANGED ""; rest
+    8) bank_stack || return; step scene-config-change tools/demo-payments.sh scene config-change; rest; ui CHANGED ""; rest; ui FAMILY 75000; rest
        ui BACK-ASK 75000; bo money-back; rest; ui BACK-READ 75000 ;;
     10) bank_stack || return; ui PAYNOW-CHECK 75000; step short-confirm short_confirm; rest; ui TIME-UP "" ;;
     11) bank_stack || return; step earlier-payments earlier_payments; rest; ui PAYNOW-CALL "" ;;
-    12) bank_stack || return; ui X-bills 80000; rest; sh_ tools/demo-step-up.sh; rest; ui X-billsused "" ;;
+    12) bank_stack || return; ui X-bills 80000; rest; ui X-billsused ""; bank_stack || return; sh_ tools/demo-step-up.sh ;;
     13) step dev-keys dev_keys; sh_ tools/demo-m2.sh; put_specs; bo R3 ;;       # builds and starts its own clean stack from the profile
     14) bank_stack || return; sh_ tools/demo-m3.sh ;;
     15) bank_stack || return; sh_ docs/acceptance/mvp-run/on-its-day.sh ;;

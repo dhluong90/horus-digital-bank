@@ -62,9 +62,14 @@ seeded="$(used)"   # the demo data has bank transfers of today
 expect_re "4. the limit of today can be read" "$seeded" '^[0-9]+$'
 expect "nothing of these amounts is booked yet" "$(legs "$everyday" DEBIT "$once"), $(legs "$everyday" DEBIT "$repeat"), $(legs "$everyday" DEBIT "$new")" "0 0, 0 0, 0 0" "balance $b0"
 
+# The demo data also has a bank transfer of the day before. It is read from the stored orders, not from the answer that is checked.
+before="$(pgq "select coalesce(sum(amount_minor), 0) from payments.pay_order where payment_id like 'pmt_01JD%SEED%' and debtor_account_id = '$everyday' and payment_type like 'SG_FAST%' and business_date = '$yesterday'")"
+expect_re "4. the demo data's transfers of $yesterday can be read" "$before" '^[0-9]+$'
+[[ "$before" =~ ^[0-9]+$ ]] || before=0
+
 step "The bank's day is $yesterday"
 in_zone "-18:00"; expect "payments runs on the day before" "$?" 0 "PAYMENTS_BUSINESS_ZONE=-18:00, days off $free_days"
-u0="$(used)"; expect "4. on the day before, the transfers of $today do not count" "$u0" 0 "used today: $u0, on $today: $seeded"
+u0="$(used)"; expect "4. on the day before, the transfers of $today do not count" "$u0" "$before" "used today: $u0, on $today: $seeded"
 ida="$(place once "$once" saved "$today")"
 s="$(waitfor "${ida:-x}" 60 '.scheduledFor != null or .status != "PENDING"')"
 expect "1. the payment to a saved payee waits for its day" "$(jq -r '"\(.status) \(.scheduledFor)"' <<<"$s")" "PENDING $today" "${ida:-none}"
@@ -72,7 +77,7 @@ idb="$(place repeat "$repeat" saved "$yesterday" ',"recurrence":{"frequency":"DA
 s="$(waitfor "${idb:-x}" 90 '.status == "COMPLETED" or .status == "REJECTED" or .status == "PENDING_AUTH"')"
 expect "2. the first payment of the plan is sent at once" "$(brief "$s")" COMPLETED "${idb:-none}"
 expect "2. the first payment is booked once" "$(wait_legs "$repeat" "1 1" 30)" "1 1" "debits of $repeat, different references"
-expect "4. the first payment of the plan counts on its own day" "$(used)" "$repeat"
+expect "4. the first payment of the plan counts on its own day" "$(used)" "$((before + repeat))" "$before of the demo data, $repeat of the plan"
 p="$(plan)"; plan_id="$(jq -r '.instructionId // empty' <<<"$p")"
 expect "2. the second payment of the plan is for $today" "$(jq -r '"\(.status) \(.nextOccurrence) \(.nextRun)"' <<<"$p")" "ACTIVE 2 $today" "$plan_id"
 idc="$(place new "$new" new "$today")"
