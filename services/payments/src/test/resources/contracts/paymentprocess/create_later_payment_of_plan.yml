@@ -1,0 +1,48 @@
+# payment-process -> payments (#732). The order of a later payment names the plan, the number and the plan's own date; without the date payments refuses it.
+name: create_later_payment_of_plan
+description: The second payment of Satish's S$500.00 rent plan is taken as an order for its own date
+request:
+  method: POST
+  url: /api/v2/payment-orders
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-plan-second
+  body:
+    paymentId: pmt_01JD0000000000000000000CP2
+    paymentType: SG_FAST_ACCOUNT
+    partyId: C-1001
+    debtorAccount:
+      accountId: 100-200001-1
+    amount:
+      currency: SGD
+      amountMinor: 50000
+    creditor:
+      kind: ACCOUNT
+      accountNumber: "0123456789"
+      bankCode: DBSSSGSG
+      name: Tan Mei Ling
+    remittance:
+      unstructured: Rent
+    uetr: 7c9e6679-7425-40de-944b-e07fc1f90ae8
+    endToEndId: E2EPLANSECOND
+    requestedExecutionDate: "2026-07-01"
+    schedule:
+      standingInstructionId: sti_01JD0000000000000000000CP1
+      occurrence: 2
+response:
+  status: 201
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD0000000000000000000CP2
+    status: INITIATED
+    projectedDailyTotal:
+      currency: SGD
+      amountMinor: 50000
+    schedule:
+      standingInstructionId: sti_01JD0000000000000000000CP1
+      occurrence: 2
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

@@ -13,7 +13,8 @@ import java.util.Set;
 /**
  * Tells the customer that a payment of a repeating plan was not made (D-122): it never started, or it started on its day and did not go
  * through. A stop, a skip and a cancel are told when they are asked for, so a customer also learns of one that was not theirs. The payment
- * that then does not happen is not told again: a plan they stopped, a payment they cancelled or chose not to repeat.
+ * that then does not happen is not told again: a plan they stopped, a payment they cancelled or chose not to repeat, a first
+ * payment they no longer wanted before they had confirmed it.
  */
 public class PlanAlerts {
 
@@ -70,7 +71,14 @@ public class PlanAlerts {
                 // The first payment of a plan that starts today is on the customer's screen as it is made.
                 .filter(link -> link.occurrence() > 1 || madeForALaterDay(order))
                 .ifPresent(link -> plans.find(order.tenantId(), link.standingInstructionId())
+                        .filter(plan -> previous != OrderStateV2.PENDING_AUTH || !givenUpUnconfirmed(plan, link.occurrence()))
                         .ifPresent(plan -> tell(plan, link.occurrence(), order, correlationId)));
+    }
+
+    /** On its own day the first payment still waits for the customer's code, and the customer stopped the plan or asked to skip it (#740). */
+    private boolean givenUpUnconfirmed(StandingInstruction plan, int occurrence) {
+        return occurrence == 1 && (plan.status() == StandingInstruction.Status.STOPPED || plans.audited(plan.tenantId(), plan.instructionId(),
+                StandingInstructionService.SKIP_ASKED_AFTER_START, "occurrence 1"));
     }
 
     /** It was not due yet: the customer stopped or skipped it, or never confirmed it. */

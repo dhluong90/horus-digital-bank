@@ -432,7 +432,7 @@ export interface paths {
         put?: never;
         /**
          * Ask the customer to sign with step-up
-         * @description VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`. Added by #716 (D-155): with `limitReservationId` the order keeps the reservation, which then lasts as long as the wait; every end of the order gives it back. A reservation that already ended answers `409 PAYMENT_STATE_CONFLICT` and nothing changes.
+         * @description VALIDATED to PENDING_AUTH, or SCHEDULED to PENDING_AUTH before the day of an order for a later date (D-122); from its day on that order answers `409 PAYMENT_STATE_CONFLICT` until it is validated. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`. Added by #716 (D-155): with `limitReservationId` the order keeps the reservation, which then lasts as long as the wait; every end of the order gives it back. A reservation that already ended answers `409 PAYMENT_STATE_CONFLICT` and nothing changes.
          */
         post: operations["requestPaymentOrderAuthorisationV2"];
         delete?: never;
@@ -452,7 +452,7 @@ export interface paths {
         put?: never;
         /**
          * Sign the order with the customer's step-up
-         * @description PENDING_AUTH to VALIDATED with the customer's verified step-up (#381, ADR-0010). The caller sends only the one-time `stepUpToken`. `payments` rebuilds the binding from the stored order (paymentId, debtorAccountId, creditorRef, currency, amountMinor) and spends the token at iam `consumeStepUp` with its own service token (`svc:iam.step-up.consume`, the order's party on behalf). It records the `authorisationRef` and `authMethod` that iam answers; no caller supplies them. An `authorisationRef` signs one order once: a second use, on this or any other order, answers `422 STEP_UP_INVALID`. A token iam refuses (another amount, another order, expired, already used) answers `422 STEP_UP_INVALID` and the order stays PENDING_AUTH. When iam cannot be reached or answers 5xx, nothing is signed: `503 STEP_UP_UNAVAILABLE`, the order stays PENDING_AUTH and the call may be repeated with the same key. For an overseas order `creditorRef` is the keyed digest stored when the order was accepted (`OVERSEAS1:<kid>:<hex>`, ADR-0014), never the beneficiary's account or IBAN; when the key it was made with is no longer held, or the order holds no digest, the answer is the same `503 STEP_UP_UNAVAILABLE` and there is no fallback to a plain binding. A finished order answers `409 PAYMENT_STATE_CONFLICT` and the token is not spent. Emits `payments.order.signed.v2`. A replay with the same key answers the first result and does not call iam again.
+         * @description PENDING_AUTH to VALIDATED with the customer's verified step-up (#381, ADR-0010), or back to SCHEDULED for an order that was asked before its day: the signature stays on the order and is not asked for again (D-122). The caller sends only the one-time `stepUpToken`. `payments` rebuilds the binding from the stored order (paymentId, debtorAccountId, creditorRef, currency, amountMinor) and spends the token at iam `consumeStepUp` with its own service token (`svc:iam.step-up.consume`, the order's party on behalf). It records the `authorisationRef` and `authMethod` that iam answers; no caller supplies them. An `authorisationRef` signs one order once: a second use, on this or any other order, answers `422 STEP_UP_INVALID`. A token iam refuses (another amount, another order, expired, already used) answers `422 STEP_UP_INVALID` and the order stays PENDING_AUTH. When iam cannot be reached or answers 5xx, nothing is signed: `503 STEP_UP_UNAVAILABLE`, the order stays PENDING_AUTH and the call may be repeated with the same key. For an overseas order `creditorRef` is the keyed digest stored when the order was accepted (`OVERSEAS1:<kid>:<hex>`, ADR-0014), never the beneficiary's account or IBAN; when the key it was made with is no longer held, or the order holds no digest, the answer is the same `503 STEP_UP_UNAVAILABLE` and there is no fallback to a plain binding. A finished order answers `409 PAYMENT_STATE_CONFLICT` and the token is not spent. Emits `payments.order.signed.v2`. A replay with the same key answers the first result and does not call iam again.
          */
         post: operations["signPaymentOrderV2"];
         delete?: never;
@@ -472,7 +472,7 @@ export interface paths {
         put?: never;
         /**
          * Expire an unsigned order
-         * @description PENDING_AUTH to EXPIRED when the step-up window passes. Emits `payments.order.expired.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
+         * @description PENDING_AUTH to EXPIRED when the step-up window passes. A repeating payment whose first order expires is stopped with it (D-122). Emits `payments.order.expired.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
          */
         post: operations["expirePaymentOrderV2"];
         delete?: never;
@@ -551,7 +551,7 @@ export interface paths {
         };
         /**
          * List a customer's one-off scheduled payments
-         * @description The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment (those are listed under `/api/v1/standing-instructions`). `partyId` names the customer the caller acts for; only that customer's payments are returned, so another customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next working day (D-111); the day the customer asked for is on the order. The payee name is masked, except a biller and the merchant of a scanned QR. Page with `cursor` from `nextCursor`.
+         * @description The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment. A plan's first payment is never here, also while it waits for its day: `/api/v1/standing-instructions` carries it as the plan's next payment, so no payment is in both lists. `partyId` names the customer the caller acts for; only that customer's payments are returned, so another customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next working day (D-111); the day the customer asked for is on the order. The payee name is masked, except a biller and the merchant of a scanned QR. Page with `cursor` from `nextCursor`.
          */
         get: operations["listScheduledPayments"];
         put?: never;
@@ -571,7 +571,7 @@ export interface paths {
         };
         /**
          * List a customer's repeating payments
-         * @description Newest first. `partyId` names the customer the caller acts for; only that customer's instructions are returned.
+         * @description Newest first. `partyId` names the customer the caller acts for; only that customer's instructions are returned. This list carries every payment of a plan that is still to come, the first one included: while it waits for its day the plan is `ACTIVE` with `nextOccurrence` 1. `/api/v1/scheduled-payments` leaves it out.
          */
         get: operations["listStandingInstructions"];
         put?: never;
@@ -613,7 +613,7 @@ export interface paths {
         put?: never;
         /**
          * Skip the next payment of a repeating payment
-         * @description The next occurrence is not paid and the plan carries on with the one after (it counts toward `count`). When it was the last, the instruction is `COMPLETED`. An instruction that is not `ACTIVE` answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.skipped.v1` and writes an audit row.
+         * @description The next occurrence is not paid and the plan carries on with the one after (it counts toward `count`). When it was the last, the instruction is `COMPLETED`. While the first payment waits for its day it is the next one: its order is cancelled in the same transaction. `occurrence` names the payment the customer saw as next. When that one has started meanwhile it is made, nothing is skipped, and the answer names the one after it without `cancelledOccurrence`; without `occurrence`, whichever is next is skipped. An instruction that is not `ACTIVE`, one whose first payment still waits for the customer's confirmation, and an `occurrence` after the next one answer `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.skipped.v1` and writes an audit row.
          */
         post: operations["skipStandingInstruction"];
         delete?: never;
@@ -633,7 +633,7 @@ export interface paths {
         put?: never;
         /**
          * Change the amount of a repeating payment
-         * @description Changes the amount of the payments not yet started (D-122); a payment already made or already scheduled is not touched. Only the amount changes here: a change of payee, account, frequency or number of payments is a new plan. The instruction must be `ACTIVE`, else `409 STANDING_INSTRUCTION_STATE_CONFLICT`; another customer's instruction is `404`. The currency must be that of the plan, else `422 VALIDATION_FAILED`. The same amount changes nothing. A lower amount needs no step-up and is audited as `AMOUNT_LOWERED`. A raise needs the customer's one-time `stepUpToken`, spent at iam `consumeStepUp` with the action `STANDING_INSTRUCTION_AMOUNT_RAISE` (property `payments.step-up-rule.plan-amount-raise-action`) bound to the instruction and the new amount; it is not stored. Without a token the answer is `422 STEP_UP_REQUIRED`; a token iam refuses is `422 STEP_UP_INVALID`; iam not reachable is `503 STEP_UP_UNAVAILABLE` and nothing changes. Emits `payments.standing-instruction.amount-changed.v1` (the customer is told) and writes an audit row in the same transaction. A replay with the same key answers the first result.
+         * @description Changes the amount of the payments not yet started (D-122), the first one included while it waits for its day; a payment that has started is not touched. While the first payment still waits for the customer's confirmation the answer is `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Only the amount changes here: a change of payee, account, frequency or number of payments is a new plan. The instruction must be `ACTIVE`, else `409 STANDING_INSTRUCTION_STATE_CONFLICT`; another customer's instruction is `404`. The currency must be that of the plan, else `422 VALIDATION_FAILED`. The same amount changes nothing. A lower amount needs no step-up and is audited as `AMOUNT_LOWERED`. A raise needs the customer's one-time `stepUpToken`, spent at iam `consumeStepUp` with the action `STANDING_INSTRUCTION_AMOUNT_RAISE` (property `payments.step-up-rule.plan-amount-raise-action`) bound to the instruction and the new amount; it is not stored. Without a token the answer is `422 STEP_UP_REQUIRED`; a token iam refuses is `422 STEP_UP_INVALID`; iam not reachable is `503 STEP_UP_UNAVAILABLE` and nothing changes. Emits `payments.standing-instruction.amount-changed.v1` (the customer is told) and writes an audit row in the same transaction. A replay with the same key answers the first result.
          */
         post: operations["changeStandingInstructionAmount"];
         delete?: never;
@@ -653,7 +653,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a repeating payment
-         * @description No occurrence is made from now on. A payment already made, or an order already scheduled, is not touched (cancel a scheduled order by its own id). Stopping a stopped instruction changes nothing. A completed one answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.stopped.v1` and writes an audit row.
+         * @description No occurrence is made from now on. A first payment that still waits for its day, or for the customer's confirmation before it, is cancelled in the same transaction and the answer says `cancelledOccurrence` 1. A payment that has started goes on, and the answer has no `cancelledOccurrence`. Stopping a stopped instruction changes nothing. A completed one answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.stopped.v1` and writes an audit row.
          */
         post: operations["stopStandingInstruction"];
         delete?: never;
@@ -673,7 +673,7 @@ export interface paths {
         put?: never;
         /**
          * Report an announced occurrence that could not be started
-         * @description The Process layer calls this when an occurrence it was told to pay cannot be started (the plan was stopped meanwhile, or the creditor cannot repeat). It writes an audit row and emits `payments.standing-instruction.occurrence-missed.v1`, which carries a mandatory customer alert. Repeating the same report changes nothing. An occurrence that was never announced, or already has a payment, answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+         * @description The Process layer calls this when an occurrence it was told to pay cannot be started (the plan was stopped meanwhile, or the creditor cannot repeat). It writes an audit row and emits `payments.standing-instruction.occurrence-missed.v1`, which carries a mandatory customer alert. Repeating the same report changes nothing. An occurrence that was never announced, or already has a payment, answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. The report is final: from then on an order for that occurrence is refused with `422 OCCURRENCE_REPORTED_MISSED`.
          */
         post: operations["reportMissedOccurrence"];
         delete?: never;
@@ -4536,6 +4536,15 @@ export interface components {
             /** @description The customer acting. Only the customer who owns the instruction may change it. */
             partyId: string;
         };
+        StandingInstructionSkip: {
+            /** @description The customer acting. Only the customer who owns the instruction may change it. */
+            partyId: string;
+            /**
+             * Format: int32
+             * @description The `nextOccurrence` the customer saw. When that payment has started meanwhile, nothing is skipped. Left out, whichever payment is next is skipped.
+             */
+            occurrence?: number;
+        };
         MissedOccurrence: {
             partyId: string;
             /** @description Why the occurrence was not started, as a code, for example `PLAN_STOPPED` or `CREDITOR_CANNOT_REPEAT`. */
@@ -4556,6 +4565,8 @@ export interface components {
             debtorAccount: components["schemas"]["DebtorAccount"];
             amount: components["schemas"]["Money"];
             creditor: components["schemas"]["Creditor"];
+            /** @description The payee's name as the customer confirmed it with the first payment, for "Upcoming": the same rule as `payeeName` of a scheduled payment. A person or company is masked (`Ben L***`); a biller shows in full. Left out when no name was stored. */
+            payeeName?: string;
             remittance?: string;
             recurrence: components["schemas"]["RecurrenceRule"];
             /**
@@ -4565,7 +4576,7 @@ export interface components {
             firstDate: string;
             /**
              * Format: int32
-             * @description The number of the next payment that has not started yet.
+             * @description The number of the next payment that has not started yet. It is 1 while the first payment waits for its day.
              */
             nextOccurrence: number;
             /**
@@ -4573,10 +4584,30 @@ export interface components {
              * @description The day that payment runs, after the calendar moved it. Absent once the instruction is stopped or complete.
              */
             nextRun?: string;
+            /**
+             * Format: int32
+             * @description The number of the payment that this skip or stop cancelled. Only on the answer to `:skip` and `:stop`; absent when the call cancelled no payment, so the one the customer saw has started.
+             */
+            cancelledOccurrence?: number;
+            lastDue?: components["schemas"]["LastDueOccurrence"];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /** @description The payment of the plan that was announced last, or the one named by `occurrence`. Only on the read of one instruction; absent when that payment was not announced: while only the first one has come, or when the customer skipped it. An order can be made for every announced payment that is `payable`, once each. */
+        LastDueOccurrence: {
+            /** Format: int32 */
+            occurrence: number;
+            /**
+             * Format: date
+             * @description The plan's own date for it, after the calendar moved it. The order of this payment must name it as `requestedExecutionDate`.
+             */
+            executionDate: string;
+            /** @description False once the date is further back than the catch-up window, or the payment was reported as missed. No order can be made for it then. */
+            payable: boolean;
+            /** @description True when this payment needs an approval the customer never gave for the plan (D-122). No order can be made for it, `422 APPROVAL_MISSING`. */
+            approvalMissing?: boolean;
         };
         StandingInstructionList: {
             data: components["schemas"]["StandingInstruction"][];
@@ -4608,7 +4639,7 @@ export interface components {
             interval: number;
             /**
              * Format: date
-             * @description No occurrence after this date. Absent with no `count` means until cancelled.
+             * @description No occurrence after this date. Absent with no `count` means until cancelled. A date before `requestedExecutionDate` is refused, `422 VALIDATION_FAILED`.
              */
             endDate?: string;
             /**
@@ -6159,6 +6190,8 @@ export interface operations {
         parameters: {
             query: {
                 partyId: string;
+                /** @description The number of an announced payment. `lastDue` then describes this payment instead of the one announced last. */
+                occurrence?: number;
             };
             header?: {
                 /** @description Set by the edge, passed unchanged (AP-15). */
@@ -6194,7 +6227,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StandingInstructionActor"];
+                "application/json": components["schemas"]["StandingInstructionSkip"];
             };
         };
         responses: {

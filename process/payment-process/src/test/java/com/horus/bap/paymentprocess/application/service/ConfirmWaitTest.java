@@ -50,6 +50,10 @@ class ConfirmWaitTest {
         final Map<String, End> ends = new HashMap<>();
 
         @Override
+        public void notNeeded(String tenantId, String paymentId) {
+        }
+
+        @Override
         public Instant open(String tenantId, String paymentId, Requirement requirement, Instant confirmBy) {
             by.putIfAbsent(paymentId, confirmBy);
             return by.get(paymentId);

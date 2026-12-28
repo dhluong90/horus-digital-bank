@@ -61,6 +61,22 @@ class BpmnSubprocessLinterTest {
     }
 
     @Test
+    void theConfirmAheadSubprocessKeepsTheSubprocessRules() throws Exception {
+        String xml = new org.springframework.core.io.ClassPathResource("processes/pay-approve-ahead-v1.bpmn")
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(linter.lintSubprocess(xml)).isEmpty();
+    }
+
+    /** #740: the customer can change the amount while a payment waits for its day, so no later step may use the one the case started with. */
+    @Test
+    void everyStepAfterTheWaitTakesTheAmountFromTheOrder() throws Exception {
+        String xml = new org.springframework.core.io.ClassPathResource("processes/payment-order.bpmn")
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String afterTheWait = xml.substring(xml.indexOf("<bpmn:serviceTask id=\"refresh-order\""));
+        assertThat(afterTheWait).contains("${instance.order.amountMinor}").doesNotContain("${instance.amount");
+    }
+
+    @Test
     void invalidSubprocessKeyFailsWithLintKeyVersion() {
         String bad = CONFORMING_SUBPROCESS.replace("pay-sample-v1", "sample_process");
         List<Violation> violations = linter.lintSubprocess(bad);

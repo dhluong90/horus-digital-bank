@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -63,6 +64,14 @@ final class PaymentProcessDrain {
         } finally {
             SecurityContextHolder.clearContext();
         }
+    }
+
+    /** Waits until the case of a payment for a later date listens for its day: before that the process reads the order itself (#740). */
+    void awaitListening(JdbcClient jdbc, String paymentId) {
+        String instance = cases.find(TENANT, paymentId).map(PaymentCase::instanceId).orElseThrow();
+        await("the case of " + paymentId + " listens for its day").atMost(TIMEOUT).pollInterval(Duration.ofMillis(50))
+                .until(() -> jdbc.sql("select count(*) from pre_event_subscription where instance_id = :i and event_name = :e")
+                        .param("i", instance).param("e", "payments.order.activated.v2").query(Integer.class).single() == 1);
     }
 
     /** Waits for every payment tracked so far, then forgets them. */

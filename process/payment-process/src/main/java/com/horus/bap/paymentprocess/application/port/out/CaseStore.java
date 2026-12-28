@@ -15,6 +15,9 @@ public interface CaseStore {
     /** Writes the status, reason, limit decision, hold, journal and completion time of the case. */
     void update(PaymentCase paymentCase);
 
+    /** The customer changed the amount while the payment waited for its day (#740): the open case shows and counts the new one. */
+    void changeAmount(String tenantId, String paymentId, Money amount);
+
     void setInstanceId(String tenantId, String paymentId, String instanceId);
 
     /**

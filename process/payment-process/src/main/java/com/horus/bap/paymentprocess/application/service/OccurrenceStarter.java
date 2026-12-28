@@ -5,12 +5,15 @@ import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.StartPaym
 import com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts;
 import com.horus.bap.paymentprocess.application.port.out.StandingInstructions;
 import com.horus.bap.paymentprocess.application.port.out.StandingInstructions.Instruction;
+import com.horus.bap.paymentprocess.application.port.out.StandingInstructions.LastDue;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
+import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.ScheduleSpec;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -38,19 +41,32 @@ public class OccurrenceStarter {
         SKIPPED
     }
 
+    /** Stores the case and starts its process in one transaction, so a start that fails leaves nothing behind. */
+    @FunctionalInterface
+    public interface Launch {
+        PaymentCase start(StartPayment command);
+    }
+
     private final StandingInstructions instructions;
     private final OccurrenceStarts starts;
     private final PaymentUseCase payments;
+    private final Launch launch;
+    private final Consumer<String> missed;
     private final ObjectMapper json;
     private final String limitChannel;
     private final Duration lease;
 
-    /** @param limitChannel the channel of the bank's caps that applies to a payment no customer is making, MOBILE, WEB or empty (the strictest) */
-    public OccurrenceStarter(StandingInstructions instructions, OccurrenceStarts starts, PaymentUseCase payments, ObjectMapper json,
-                             String limitChannel, Duration lease) {
+    /**
+     * @param limitChannel the channel of the bank's caps that applies to a payment no customer is making, MOBILE, WEB or empty (the strictest)
+     * @param missed       told the reason of every payment that will not be made, so staff see it as a figure
+     */
+    public OccurrenceStarter(StandingInstructions instructions, OccurrenceStarts starts, PaymentUseCase payments, Launch launch,
+                             ObjectMapper json, String limitChannel, Duration lease, Consumer<String> missed) {
         this.instructions = Objects.requireNonNull(instructions);
         this.starts = Objects.requireNonNull(starts);
         this.payments = Objects.requireNonNull(payments);
+        this.launch = Objects.requireNonNull(launch);
+        this.missed = Objects.requireNonNull(missed);
         this.json = Objects.requireNonNull(json);
         this.lease = Objects.requireNonNull(lease);
         this.limitChannel = limitChannel == null || limitChannel.isBlank() ? null : limitChannel;
@@ -109,33 +125,51 @@ public class OccurrenceStarter {
             return Result.DUPLICATE;
         }
         try {
-            Instruction i = instructions.find(tenant, id, party).orElse(null);
-            if (i == null || !i.runnable() || !party.equals(i.partyId())) {
-                // The plan was stopped (or is gone) between the announcement and the start: the customer is told this occurrence will not run.
+            // A start that died after the case was stored left the case behind: it runs, so there is nothing to start or to report.
+            PaymentCase already = existing(tenant, party, id, occurrence);
+            if (already != null && already.instanceId() != null) {
+                starts.started(tenant, id, occurrence, already.paymentId());
+                return Result.STARTED;
+            }
+            Instruction i = instructions.find(tenant, id, party, occurrence).orElse(null);
+            if (i == null) {
                 starts.started(tenant, id, occurrence, NOT_PAID);
-                if (i != null) {
-                    instructions.reportMissed(tenant, id, party, occurrence, "PLAN_STOPPED");
-                }
-                LOG.info("occurrence {} of {} not started: the instruction is gone or stopped", occurrence, id);
+                LOG.warn("occurrence {} of {} not started: payments knows no such plan of this customer", occurrence, id);
                 return Result.SKIPPED;
             }
-            StartPayment start = startOf(tenant, i, occurrence);
+            if (!i.runnable() || !party.equals(i.partyId())) {
+                // The plan was stopped between the announcement and the start: the customer is told this occurrence will not run.
+                return notPaid(tenant, id, party, occurrence, "PLAN_STOPPED");
+            }
+            LastDue last = i.lastDue();
+            if (last == null || last.occurrence() != occurrence) {
+                // Payments has not said which date this payment has (an older version names the one announced last): ask again later.
+                throw new IllegalStateException("payments names no date for this payment yet");
+            }
+            if (!last.payable()) {
+                return notPaid(tenant, id, party, occurrence, "START_PAST_CATCH_UP");
+            }
+            if (Boolean.TRUE.equals(last.approvalMissing())) {
+                return notPaid(tenant, id, party, occurrence, "APPROVAL_MISSING"); // nobody is there to confirm it on the day (D-122)
+            }
+            StartPayment start = startOf(tenant, i, last);
             if (start == null) {
-                starts.started(tenant, id, occurrence, NOT_PAID);
-                instructions.reportMissed(tenant, id, party, occurrence, "CREDITOR_KIND_NOT_REPEATABLE");
-                LOG.warn("occurrence {} of {} not started: creditor kind {} cannot repeat", occurrence, id, i.creditor().get("kind"));
-                return Result.SKIPPED;
+                return notPaid(tenant, id, party, occurrence, "CREDITOR_KIND_NOT_REPEATABLE");
             }
             if (start.billerCode() != null && start.billReference() == null) {
                 String ref = instructions.billReference(tenant, id, party).orElse(null);
                 if (ref == null) {
-                    starts.started(tenant, id, occurrence, NOT_PAID);
-                    instructions.reportMissed(tenant, id, party, occurrence, "PLAN_STOPPED");
-                    return Result.SKIPPED;
+                    return notPaid(tenant, id, party, occurrence, "PLAN_STOPPED");
                 }
                 start = withReference(start, ref);
             }
-            String paymentId = payments.start(start).paymentId();
+            String paymentId;
+            try {
+                paymentId = launch.start(start).paymentId();
+            } catch (PaymentFailure refused) {
+                // The bank would refuse the same request from the customer (the account closed, the type switched off): trying again changes nothing.
+                return notPaid(tenant, id, party, occurrence, refused.code());
+            }
             starts.started(tenant, id, occurrence, paymentId);
             return Result.STARTED;
         } catch (RuntimeException e) {
@@ -145,16 +179,33 @@ public class OccurrenceStarter {
         }
     }
 
+    private PaymentCase existing(String tenant, String party, String id, int occurrence) {
+        try {
+            return payments.get(tenant, party, PaymentService.occurrenceId(tenant, id, occurrence));
+        } catch (CaseNotFound none) {
+            return null;
+        }
+    }
+
+    /** Reported first and marked after, so a report that did not reach payments is made again. Repeating it changes nothing there. */
+    private Result notPaid(String tenant, String id, String party, int occurrence, String reason) {
+        instructions.reportMissed(tenant, id, party, occurrence, reason);
+        starts.started(tenant, id, occurrence, NOT_PAID);
+        missed.accept(reason);
+        LOG.error("occurrence {} of {} will not be paid: {}; reported to payments as missed", occurrence, id, reason);
+        return Result.SKIPPED;
+    }
+
     private static StartPayment withReference(StartPayment s, String reference) {
         return new StartPayment(s.tenantId(), s.customerId(), s.paymentType(), s.debtorAccountId(), s.creditorAccountId(),
                 s.creditorAccount(), s.amount(), s.remittanceInformation(), s.endToEndId(), s.payeeId(), s.proxyLookupId(), s.qrPayload(),
                 s.channel(), s.deviceId(), s.billerCode(), reference, s.schedule());
     }
 
-    private StartPayment startOf(String tenant, Instruction i, int occurrence) {
+    private StartPayment startOf(String tenant, Instruction i, LastDue due) {
         Map<String, Object> c = i.creditor();
         String kind = String.valueOf(c.get("kind"));
-        ScheduleSpec schedule = new ScheduleSpec(null, null, null, null, null, null, i.instructionId(), occurrence);
+        ScheduleSpec schedule = new ScheduleSpec(due.executionDate(), null, null, null, null, null, i.instructionId(), due.occurrence());
         return switch (kind) {
             case "ACCOUNT" -> {
                 String bank = text(c, "bankCode");

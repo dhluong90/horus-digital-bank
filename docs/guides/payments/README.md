@@ -90,7 +90,7 @@ Each script prints one PASS or FAIL line per check.
 | Script | Shows | Fresh stack |
 |---|---|---|
 | `tools/demo-m2.sh` | 55 checks: limits, scam holds, kill switch, cooling-off | builds its own fresh stack (`down -v`) |
-| `tools/demo-m3.sh` | 31 checks: bills, scheduled payments, GIRO | no, but not after `demo-m6.sh` |
+| `tools/demo-m3.sh` | 40 checks: bills, scheduled payments, GIRO | no, but not after `demo-m6.sh` |
 | `tools/demo-m4.sh` | 18 checks: pending, recall, return, alerts | no |
 | `tools/demo-m5.sh` | 25 checks: repair, trace, match; the seeded case resolves once | once per seed |
 | `tools/demo-m6.sh` | Overseas rate, order, sign, tracking | yes, and run it last |

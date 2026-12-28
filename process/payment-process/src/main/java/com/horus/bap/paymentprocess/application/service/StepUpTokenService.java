@@ -32,12 +32,14 @@ public class StepUpTokenService implements StepUpTokens {
     private final Clock clock;
     private final Duration keep;
     private final StepUpRequirements requirements;
+    private final StepUpStepsService.Windows windows;
     private final Duration listedFor;
     private final CoolingOffSteps devices;
 
     public StepUpTokenService(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator, String tokenPrefix,
                               StepUpTokenVault vault, Clock clock, Duration keep, StepUpRequirements requirements, Duration listedFor,
-                              CoolingOffSteps devices) {
+                              CoolingOffSteps devices, StepUpStepsService.Windows windows) {
+        this.windows = windows;
         this.devices = devices;
         this.listedFor = listedFor;
         this.requirements = requirements;
@@ -115,6 +117,11 @@ public class StepUpTokenService implements StepUpTokens {
     @Override
     public java.util.Optional<StepUpRequirements.Requirement> requirement(String tenantId, String paymentId) {
         return requirements.find(tenantId, paymentId);
+    }
+
+    @Override
+    public boolean stillToDecide(String tenantId, String paymentId, java.time.Instant createdAt) {
+        return clock.instant().isBefore(createdAt.plus(windows.forTenant(tenantId, false))) && requirements.find(tenantId, paymentId).isEmpty();
     }
 
     @Override
