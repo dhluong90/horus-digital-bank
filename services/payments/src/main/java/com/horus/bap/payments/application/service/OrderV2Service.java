@@ -179,6 +179,7 @@ public class OrderV2Service implements OrderV2UseCase {
     // ---- create and read --------------------------------------------------------------------------------------------
 
     private volatile OrderReturnHooks returnHooks;
+    private volatile java.util.function.Supplier<PlanAlerts> planAlerts = () -> null;
     private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderRepairHooks> repairHooks = () -> null;
 
     /** Wires the repair queue of #328: an order that becomes UNKNOWN opens a case, and one that leaves UNKNOWN closes it. Looked up at use, so the queue may depend on this service. */
@@ -216,6 +217,11 @@ public class OrderV2Service implements OrderV2UseCase {
             throw ProblemException.unprocessable("CREDITOR_KIND_NOT_ALLOWED", "Creditor not allowed", "This bank does not pay overseas.");
         }
         return o;
+    }
+
+    /** Tells the customer when a payment of a repeating plan did not go through. */
+    public void usePlanAlerts(java.util.function.Supplier<PlanAlerts> alerts) {
+        this.planAlerts = alerts;
     }
 
     /** Wires the return handling of #320: an early return is held, and an applied one alerts the customer. Not set in unit tests. */
@@ -1296,6 +1302,10 @@ public class OrderV2Service implements OrderV2UseCase {
             events.orderV2Changed(COMPENSATED, c.order(), null, correlationId);
         }
         if (c.order() != null && c.order().status() != c.previous()) {
+            PlanAlerts plans = planAlerts.get();
+            if (plans != null) {
+                plans.orderChanged(c.order(), c.previous(), correlationId);
+            }
             var hooks = repairHooks.get();
             if (hooks != null && c.order().status() == OrderStateV2.UNKNOWN) {
                 hooks.orderUnknown(c.order().tenantId(), c.order().paymentId(), c.order().reasonCode(), correlationId);

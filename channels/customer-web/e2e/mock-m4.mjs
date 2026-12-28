@@ -34,6 +34,7 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
       [pid(3), order(3, 'UNKNOWN', 'SG_P2P', 'Island Telco', 4800, at(0, 9, 18))],
       [pid(4), order(4, 'SETTLED', 'BILL_PAYMENT', 'Sunrise Utilities', 9215, at(1, 9, 2), at(1, 9, 2))],
       [pid(5), order(5, 'REJECTED', 'SG_FAST_ACCOUNT', 'Mei L***', 100300, at(1, 15, 30))],
+      [pid(6), order(6, 'REJECTED', 'SG_P2P', 'Ben L***', 8000, at(1, 7))],
     ]);
     const e = (id, dir, minor, when, extra = {}) => ({ entryId: id, direction: dir, amount: sgd(minor), postedAt: when, bookingDate: when.slice(0, 10), ...extra });
     entries = {
@@ -49,6 +50,10 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
     alerts = [
       { alertId: 'alt_1', kind: 'CREDIT_RECEIVED', title: 'Money received', body: 'Tan W*** J*** sent you S$50.00.', accountId: '100-200001-1', amount: sgd(5000), counterpartyNameMasked: 'Tan W*** J***', createdAt: at(0, 9, 19) },
       { alertId: 'alt_2', kind: 'PAYMENT_RETURNED', title: 'It came back', body: 'S$120.00 is back in Everyday. The account could not receive it.', paymentId: pid(2), accountId: '100-200001-1', amount: sgd(12000), counterpartyNameMasked: 'Siti R***', createdAt: at(0, 9, 15) },
+      { alertId: 'alt_3', kind: 'PAYMENT_RETURNED', topic: 'PLAN_PAYMENT_MISSED', title: 'We did not make a repeating payment', body: 'S$500.00 to Tan W*** M*** was due on 1 Dec 2026. Nothing was sent. If you still want to pay it, make the payment yourself.', accountId: '100-200001-1', createdAt: at(1, 8) },
+      { alertId: 'alt_4', kind: 'PAYMENT_RETURNED', topic: 'PLAN_PAYMENT_FAILED', title: 'We could not send a repeating payment', body: 'S$80.00 to Ben L*** was due on 2 Dec 2026. Nothing was sent. If you still want to pay it, make the payment yourself.', paymentId: pid(6), accountId: '100-200001-1', amount: sgd(8000), counterpartyNameMasked: 'Ben L***', createdAt: at(1, 7) },
+      { alertId: 'alt_5', kind: 'PAYMENT_RETURNED', topic: 'LIMIT_RAISED', title: 'Your higher limit has started', body: 'Your PayNow limit went up to S$5,000.00 a day. If you did not ask for this, lower it in Limits and contact us.', createdAt: at(2, 9) },
+      { alertId: 'alt_6', kind: 'PAYMENT_RETURNED', topic: 'MONEY_LOCK_RELEASED', title: 'Your locked money is available again', body: 'The lock on S$2,000.00 has ended. If you did not ask for this, lock it again in Money Lock and contact us.', accountId: '100-200002-9', amount: sgd(200000), createdAt: at(2, 8) },
     ];
     recalls = new Map();
     nextCaseId = 1;
