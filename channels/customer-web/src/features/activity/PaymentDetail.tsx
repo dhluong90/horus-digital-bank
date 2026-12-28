@@ -13,6 +13,8 @@ import { markSeen } from '../confirm/seen';
 import { againOf, type Again } from '../confirm/again';
 import { WaitingDetail } from '../confirm/WaitingDetail';
 import { routeOfType } from '../overseas/logic';
+import { HoldView } from '../hold/HoldView';
+import { holdOf } from '../../api/types';
 import { clock, isNotSent, methodLabel } from './format';
 import { LoadError } from './LoadError';
 import { StatusHead } from './StatusHead';
@@ -80,6 +82,9 @@ export function PaymentDetail({
     }
     waited.current = waits;
   }, [waits]);
+  // Held for a check: the same page as when it was sent. The list of held payments says so first; the payment itself, for one abroad.
+  const heldHere = useHeldPayments().data?.held.find((x) => x.paymentId === paymentId)?.hold ?? (abroad && order?.status === 'PENDING' ? holdOf(order) : null);
+  if (heldHere && !(p && FINAL.has(p.status))) return <HoldView hold={heldHere} onDone={onDone} />;
   // Before the error below: a failed read must not take the code step away from under the customer.
   if (q.data && waits) return <WaitingDetail receipt={q.data} accounts={accounts} onBack={onBack} onTrack={onTrack} onDone={onDone} onAgain={startNew ?? onDone} />;
   // The bank gives every such ending the words for a time that passed. After too many wrong codes, or when the reason is not known, say

@@ -92,6 +92,8 @@ export const overseasEn = {
   'os.arrived.title': 'Arrived',
   'os.arrived.line': '{amount} reached {name}.',
   'os.sending': 'Sending',
+  'os.slow': 'This is taking longer than usual. Your money is safe. You can leave this page: the result will show in Activity.',
+  'os.slow.leave': 'Done',
   'os.rejected.title': 'It was not sent',
   'os.rejected.default': 'The payment was not sent and no money moved.',
   'os.returned.title': 'It came back',

@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchPayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
+import { holdOf } from '../../api/types';
+import { HoldView } from '../hold/HoldView';
 import { useReceipt } from '../../api/activityApi';
 import { useOverseasPayment, useTracking, type OverseasCreditorView } from '../../api/overseasApi';
 import { Dock } from '../../components/Chrome';
@@ -110,19 +112,41 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
     );
   }
 
+  // Held for a check: the status stays PENDING and carries the hold, as for a payment at home. The words are the same, and nothing says why.
+  const hold = state === 'PENDING' ? holdOf(status) : null;
+  if (hold) return <HoldView hold={hold} onDone={onExit} />;
+
   if (state === 'COMPLETED') return <Result paymentId={paymentId} route={route} debit={debit} name={maskedName} gets={gets} foundSent={afterCheck && !confirmed} canRequote={canRequote} onNewRate={onNewRate} onTrack={onTrack} onExit={onExit} />;
 
-  return <SendingView />;
+  return <SendingView onExit={onExit} />;
 }
 
-const SendingView = () => (
-  <div className="view">
-    <div className="proc" role="status" aria-live="polite">
-      <div className="caps accent">{t('transfer.sendingKicker')}</div>
-      <h2>{t('os.sending')}</h2>
+/** After this long on "Sending" the customer is told it is slow and may leave: the result then waits in Activity. */
+export const SLOW_MS = 10_000;
+
+const SendingView = ({ onExit }: { onExit: () => void }) => {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const id = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => clearTimeout(id);
+  }, []);
+  return (
+    <div className="view">
+      <div className="proc" role="status" aria-live="polite">
+        <div className="caps accent">{t('transfer.sendingKicker')}</div>
+        <h2>{t('os.sending')}</h2>
+        {slow ? <p className="slow">{t('os.slow')}</p> : null}
+      </div>
+      {slow ? (
+        <Dock>
+          <button type="button" className="btn primary" onClick={onExit}>
+            {t('os.slow.leave')}
+          </button>
+        </Dock>
+      ) : null}
     </div>
-  </div>
-);
+  );
+};
 
 /**
  * What became of an order the bank took. It stays open, and opens again with Back from the tracking, while the money is still on its
@@ -140,7 +164,7 @@ function Result({ paymentId, route, debit, name: nameShown, gets: getsShown, fou
 
   if (where?.state === 'NOT_SENT') return <NotSent line={where.line} canRequote={canRequote} onNewRate={onNewRate} onExit={onExit} />;
   // The instant route may have arrived already: say nothing until that is known. A bank transfer takes days either way.
-  if (!where && route === 'PAYNOW_XB' && tracking.isPending && tracking.failureCount === 0) return <SendingView />;
+  if (!where && route === 'PAYNOW_XB' && tracking.isPending && tracking.failureCount === 0) return <SendingView onExit={onExit} />;
 
   const moving = !where || where.state === 'MOVING';
   const justSent = moving && !where?.note && route === 'SWIFT';

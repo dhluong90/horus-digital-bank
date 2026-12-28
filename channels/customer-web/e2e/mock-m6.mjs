@@ -33,7 +33,7 @@ const CORRIDORS = [
 const READ_TYPE = 'SG_FAST_ACCOUNT';
 
 export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challenges, ulid }) {
-  let quotes, orders, issued, holdSeconds, slowNetwork, noApproval;
+  let quotes, orders, issued, holdSeconds, slowNetwork, noApproval, callBack, stall;
   /**
    * What payments-bff pushes of a payment abroad: that it waits for the customer, completed or was refused, with the type its read has,
    * and `payment.tracking` with only the payment's id when it passed a step (#659). A late payment and a return are not pushed: an open
@@ -47,6 +47,8 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
     holdSeconds = null;
     slowNetwork = false;
     noApproval = false;
+    callBack = false;
+    stall = false;
   }
   reset();
 
@@ -213,6 +215,14 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
       if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid'), true;
       tokens.delete(b.stepUpToken);
       p.status = 'PENDING';
+      // The bank holds the payment for a call before it goes on: it stays PENDING and carries the hold, as at home.
+      if (callBack) {
+        Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), contact: { phoneMasked: '+65 •••• 0001', bankName: 'Harbour Bank' } } });
+        setTimeout(() => push(p), 300);
+        return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` }), true;
+      }
+      // A payment that stays PENDING for another reason: nothing says why, and nothing moves.
+      if (stall) return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` }), true;
       setTimeout(() => {
         submit(o, p, accounts);
       }, 300);
@@ -229,6 +239,19 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
     // A bank whose rules send a payment abroad without a code; and how many orders the bank holds, and how many of them it sent.
     if (m === 'POST' && path === '/__m6/no-approval') { noApproval = true; return json(res, 204, {}), true; }
     if (m === 'GET' && path === '/__m6/orders') return json(res, 200, { made: orders.size, sent: [...orders.values()].filter((o) => o.network === 'SENT' || payments.get(o.paymentId).status === 'COMPLETED').length }), true;
+    // The bank holds the next confirmed payment for a call; then lets it go on, or ends it.
+    if (m === 'POST' && path === '/__m6/call-back') { callBack = true; return json(res, 204, {}), true; }
+    if (m === 'POST' && path === '/__m6/stall') { stall = true; return json(res, 204, {}), true; }
+    if (m === 'POST' && (path === '/__m6/call-back-release' || path === '/__m6/call-back-cancel')) {
+      for (const o of orders.values()) {
+        const p = payments.get(o.paymentId);
+        if (!p.hold) continue;
+        delete p.hold;
+        if (path.endsWith('release')) submit(o, p, accounts);
+        else { Object.assign(p, { status: 'REJECTED', reasonCode: 'HOLD_CANCELLED', reasonMessage: 'The bank could not reach you in time. Nothing was sent.' }); push(p); }
+      }
+      return json(res, 204, {}), true;
+    }
     if (m === 'POST' && path === '/__m6/slow') { slowNetwork = true; return json(res, 204, {}), true; }
     if (m === 'POST' && (path === '/__m6/settle' || path === '/__m6/refuse')) {
       for (const o of orders.values()) {

@@ -32,10 +32,10 @@ export function noticeLine(hold: HeldPayment['hold']): string {
 const titleOf = (type: string) => (type === 'OWN_TRANSFER' ? t('held.row.transfer') : t('held.row.title'));
 
 /** Screen 27: a held payment in Activity. The amount leaves the account, so it reads as a minus, and the status is plain text under it. */
-export function HeldRow({ payment }: { payment: HeldPayment }) {
+export function HeldRow({ payment, onOpen }: { payment: HeldPayment; onOpen?: () => void }) {
   const out = { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) };
-  return (
-    <li className="row held-row">
+  const body = (
+    <>
       <span className="ic-arch">
         <Icon name="clock" />
       </span>
@@ -47,6 +47,17 @@ export function HeldRow({ payment }: { payment: HeldPayment }) {
         <MoneyInline money={out} />
         <span className="st">{t('held.row.status')}</span>
       </span>
+    </>
+  );
+  return (
+    <li className="row held-row">
+      {onOpen ? (
+        <button type="button" className="rowbtn" onClick={onOpen}>
+          {body}
+        </button>
+      ) : (
+        body
+      )}
     </li>
   );
 }
