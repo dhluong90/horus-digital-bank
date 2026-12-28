@@ -312,7 +312,7 @@ class MoneyLockServiceTest {
             return stepUpAnswer;
         };
         return new MoneyLockService(store, core, core, iam, events, tx, clock,
-                new MoneyLockPolicy(enabled, Duration.ofHours(48), "MONEY_LOCK_UNLOCK", Duration.ofMinutes(2), Duration.ofMinutes(5)));
+                new MoneyLockPolicy(enabled, Duration.ofHours(48), "MONEY_LOCK_UNLOCK", Duration.ofMinutes(2), Duration.ofMinutes(5)), org.mockito.Mockito.mock(AlertService.class));
     }
 
     @BeforeEach

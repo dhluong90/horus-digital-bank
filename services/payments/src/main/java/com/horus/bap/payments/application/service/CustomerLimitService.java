@@ -50,11 +50,13 @@ public class CustomerLimitService implements CustomerLimitUseCase {
     private final ZoneId businessZone;
     private final CustomerLimitPolicy policy;
     private final LimitTypes types;
+    private final AlertService alerts;
 
     public CustomerLimitService(CustomerLimitStore store, BankLimitStore bankCaps, LimitStore counters, CustomerStepUp stepUp,
                                 CustomerLimitEvents events, Transactions tx, Clock clock, ZoneId businessZone, CustomerLimitPolicy policy,
-                                LimitTypes types) {
+                                LimitTypes types, AlertService alerts) {
         this.types = types;
+        this.alerts = alerts;
         this.store = store;
         this.bankCaps = bankCaps;
         this.counters = counters;
@@ -174,6 +176,7 @@ public class CustomerLimitService implements CustomerLimitUseCase {
             audit(next, Action.RAISE_REQUESTED, customerId, row.daily(), requested, effectiveAt, proof.authorisationRef(), proof.authMethod(), now);
             CustomerLimit stored = store.find(tenantId, customerId, limitType).orElseThrow();
             events.raiseRequested(stored, correlationId);
+            alerts.limitRaiseRequested(tenantId, customerId, limitType, requested, now, correlationId);
             return stored;
         });
     }
@@ -228,6 +231,8 @@ public class CustomerLimitService implements CustomerLimitUseCase {
                 row.pendingAuthRef(), row.pendingAuthMethod(), now);
         CustomerLimit stored = store.find(row.tenantId(), row.partyId(), row.limitType()).orElseThrow();
         events.raiseApplied(stored, row.daily(), correlationId);
+        alerts.limitRaised(stored.tenantId(), stored.partyId(), stored.limitType(), stored.daily(), row.pendingEffectiveAt(), now,
+                correlationId);
         return stored;
     }
 

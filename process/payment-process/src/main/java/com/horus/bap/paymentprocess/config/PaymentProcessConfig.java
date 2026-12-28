@@ -249,7 +249,7 @@ class PaymentProcessConfig {
             com.horus.bap.paymentprocess.application.port.out.AlertDeadLetters deadLetters) {
         var routes = new java.util.HashMap<String, com.horus.bap.paymentprocess.application.service.AlertNotifier.Route>();
         props.kinds().forEach((kind, r) -> routes.put(kind,
-                new com.horus.bap.paymentprocess.application.service.AlertNotifier.Route(r.enabled(), r.channel(), r.template())));
+                new com.horus.bap.paymentprocess.application.service.AlertNotifier.Route(r.enabled(), r.channel(), r.template(), r.text())));
         return new com.horus.bap.paymentprocess.application.service.AlertNotifier(customers, notices, json, routes, deadLetters,
                 props.retryBackoffs(), d -> Thread.sleep(d.toMillis()));
     }
@@ -276,9 +276,17 @@ class PaymentProcessConfig {
     com.horus.bap.paymentprocess.application.service.OccurrenceStarter occurrenceStarter(
             com.horus.bap.paymentprocess.application.port.out.StandingInstructions instructions,
             com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts starts, PaymentUseCase payments, ObjectMapper json,
-            OrderEventsProperties props) {
-        return new com.horus.bap.paymentprocess.application.service.OccurrenceStarter(instructions, starts, payments, json,
-                props.occurrenceLimitChannel(), props.occurrenceClaimLease());
+            OrderEventsProperties props, PlatformTransactionManager tm, io.micrometer.core.instrument.MeterRegistry metrics) {
+        TransactionTemplate tx = new TransactionTemplate(tm);
+        return new com.horus.bap.paymentprocess.application.service.OccurrenceStarter(instructions, starts, payments,
+                command -> tx.execute(s -> payments.start(command)), json, props.occurrenceLimitChannel(), props.occurrenceClaimLease(),
+                reason -> metrics.counter("payment.plan_occurrences.missed", "reason", reason).increment());
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.adapter.in.scheduling.UnstartedOccurrencesGauge unstartedOccurrencesGauge(
+            com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts starts, io.micrometer.core.instrument.MeterRegistry registry) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.UnstartedOccurrencesGauge(starts, registry);
     }
 
     @Bean
@@ -291,8 +299,9 @@ class PaymentProcessConfig {
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnProperty(prefix = "payment-process.events", name = "consumer-enabled", havingValue = "true")
     com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep occurrenceSweep(
-            com.horus.bap.paymentprocess.application.service.OccurrenceStarter starter, OrderEventsProperties props) {
-        return new com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep(starter, props.occurrenceSweepInterval());
+            com.horus.bap.paymentprocess.application.service.OccurrenceStarter starter, OrderEventsProperties props,
+            com.horus.bap.paymentprocess.adapter.in.scheduling.UnstartedOccurrencesGauge gauge) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep(starter, props.occurrenceSweepInterval(), gauge);
     }
 
     @Bean
@@ -397,8 +406,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock) {
-        return new OrderV2StepsService(orders, customers, wait::policyFor, clock);
+    OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock, CaseStore cases) {
+        return new OrderV2StepsService(orders, customers, wait::policyFor, clock, cases);
     }
 
     @Bean
@@ -414,7 +423,7 @@ class PaymentProcessConfig {
                               StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock, StepUpRequirements requirements,
                               com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps devices) {
         return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX, requirements,
-                stepUp.notConfirmedListedFor(), devices);
+                stepUp.notConfirmedListedFor(), devices, stepUp::windowFor);
     }
 
     @Bean
@@ -467,6 +476,11 @@ class PaymentProcessConfig {
     @Bean
     ServiceAdapter expireOrderStep(StepUpSteps steps) {
         return OrderV2ProcessSteps.expireOrder(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler stepUpNotNeededAheadStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.notNeededAhead(steps);
     }
 
     @Bean

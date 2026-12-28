@@ -110,7 +110,7 @@ class CustomerLimitsApiTest {
     void clean() {
         jdbc.sql("ALTER TABLE pay_customer_limit_audit DISABLE TRIGGER pay_customer_limit_audit_no_truncate").update();
         jdbc.sql("TRUNCATE pay_customer_limit, pay_customer_limit_audit, pay_bank_limit_cap, pay_limit_counter, pay_limit_reservation, "
-                + "pay_idempotency, pay_outbox, pay_step_up_use").update();
+                + "pay_idempotency, pay_outbox, pay_step_up_use, pay_alert").update();
         jdbc.sql("ALTER TABLE pay_customer_limit_audit ENABLE TRIGGER pay_customer_limit_audit_no_truncate").update();
         reset(iam);
         when(iam.consume(anyString(), anyString(), anyString(), anyString(), eq("CUSTOMER_LIMIT_RAISE"), anyMap()))
@@ -220,6 +220,14 @@ class CustomerLimitsApiTest {
         assertThat(jdbc.sql("SELECT pending_auth_ref FROM pay_customer_limit").query(String.class).single()).isEqualTo(REF);
         assertThat(events("payments.customer-limit.raise-requested.v1")).isEqualTo(1);
 
+        // The customer is told at once, while the raise can still be cancelled.
+        assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body || '|' || coalesce(amount_minor::text, '-') FROM pay_alert")
+                .query(String.class).single()).isEqualTo(SATISH + "|LIMIT_RAISE_REQUESTED|A higher limit was requested|We received a request to raise "
+                + "your PayNow limit to S$1,000.00 a day. It starts after a waiting time. "
+                + "If this was not you, choose \"Keep my current limit\" in Limits and contact us.|-");
+        set(SATISH, "k-3", 100_000, TOKEN).andExpect(status().isOk());
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
+
         // The wait elapses: the next payment already counts the higher limit, before any job has run.
         jdbc.sql("UPDATE pay_customer_limit SET pending_effective_at = now() - interval '1 minute', pending_requested_at = now() - interval '25 hours'")
                 .update();
@@ -231,6 +239,12 @@ class CustomerLimitsApiTest {
         assertThat(jdbc.sql("SELECT daily_minor || ':' || coalesce(pending_daily_minor::text, '-') FROM pay_customer_limit")
                 .query(String.class).single()).isEqualTo("100000:-");
         assertThat(service.applyDue(10)).isZero();
+
+        // The customer is told once that it counts now, without a figure that reads as money moved.
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT party_id || '|' || kind || '|' || title || '|' || body || '|' || coalesce(amount_minor::text, '-') FROM pay_alert WHERE kind = 'LIMIT_RAISED'")
+                .query(String.class).single()).isEqualTo(SATISH + "|LIMIT_RAISED|Your higher limit has started|Your PayNow limit went up to "
+                + "S$1,000.00 a day. If you did not ask for this, lower it in Limits and contact us.|-");
     }
 
     @Test
@@ -248,6 +262,7 @@ class CustomerLimitsApiTest {
                 .andExpect(jsonPath("$.pendingLimit").doesNotExist());
 
         assertThat(audit()).isEqualTo("LOWERED,RAISE_REQUESTED,RAISE_CANCELLED,LOWERED");
+        assertThat(events("payments.alert.raised.v1")).isZero(); // the customer did all of this on the screen
     }
 
     @Test

@@ -7,9 +7,15 @@ import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.api.StartRequest;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 /**
  * Starts the {@code payment-order} process in the embedded Process Engine, in the caller's transaction. What differs between
@@ -23,6 +29,9 @@ public class EngineProcessLauncher implements ProcessLauncher {
 
     /** The validation method of a type the catalogue does not list: a payment to an account at this bank. */
     static final String DEFAULT_METHOD_KIND = "ON_US_ACCOUNT";
+
+    /** Holds processes:start only (application.yml). */
+    private static final String PLAN_START_ROLE = "ROLE_PAYMENT_PLAN_START";
 
     private final ProcessEngine engine;
     private final StageToggleProperties stages;
@@ -86,8 +95,29 @@ public class EngineProcessLauncher implements ProcessLauncher {
 
     @Override
     public String start(PaymentCase c, String limitChannel) {
-        return engine.start(StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId()).withVariables(variables(c, limitChannel))
-                .withIdempotencyKey("pay:" + c.paymentId())).id();
+        StartRequest request = StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId()).withVariables(variables(c, limitChannel))
+                .withIdempotencyKey("pay:" + c.paymentId());
+        SecurityContext previous = SecurityContextHolder.getContext();
+        if (previous.getAuthentication() != null || !laterPaymentOfAPlan(c)) {
+            return engine.start(request).id();
+        }
+        // A later payment of a plan starts on its day with nobody signed in (#732). For this one call the engine sees the tenant and the
+        // customer of the stored case, with the right to start a process and no other.
+        try {
+            SecurityContext scoped = SecurityContextHolder.createEmptyContext();
+            Jwt jwt = Jwt.withTokenValue("internal-plan-start").header("alg", "none").claim("tenant_id", c.tenantId())
+                    .claim("customer_id", c.customerId()).claim("sub", "payment-process-plan-start").build();
+            scoped.setAuthentication(new JwtAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority(PLAN_START_ROLE))));
+            SecurityContextHolder.setContext(scoped);
+            return engine.start(request).id();
+        } finally {
+            SecurityContextHolder.setContext(previous);
+        }
+    }
+
+    private static boolean laterPaymentOfAPlan(PaymentCase c) {
+        var schedule = c.schedule();
+        return schedule.standingInstructionId() != null && schedule.occurrence() != null;
     }
 
     /**
@@ -168,6 +198,9 @@ public class EngineProcessLauncher implements ProcessLauncher {
                 overseas.swiftOut().minorUnits()));
         vars.put("payeeNew", c.payeeId() != null && !c.payeeId().isBlank()
                 && payees.isNew(c.tenantId(), c.customerId(), c.payeeId()));
+        // A later payment of a plan runs under the approval stored with the plan (D-122): payments refuses its order when there is none. The
+        // case's own occurrence says so; no request of a customer can name one.
+        vars.put("ahead", Map.of("outcome", laterPaymentOfAPlan(c) ? "APPROVED" : "", "reasonCode", ""));
         vars.put("payeeAgeHours", 100000);
         vars.put("scamHint", "NONE");
         vars.put("scamFacts", Map.of());

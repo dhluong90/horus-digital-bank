@@ -319,6 +319,10 @@ class PaymentController {
         if (r != null && (r.frequency() == null || r.frequency().isBlank())) {
             throw ProblemException.validation("schedule.recurrence.frequency", "is required");
         }
+        if (r != null && r.endDate() != null && b.requestedExecutionDate() != null && r.endDate().isBefore(b.requestedExecutionDate())) {
+            // Said now, while the customer is here (#740): the order is made later, and payments would refuse it then.
+            throw ProblemException.validation("schedule.recurrence.endDate", "must not be before the first payment");
+        }
         return new com.horus.bap.paymentprocess.domain.model.ScheduleSpec(b.requestedExecutionDate(), r == null ? null : r.frequency(),
                 r == null ? null : r.interval(), r == null ? null : r.count(), r == null ? null : r.endDate(),
                 r == null ? null : r.businessDayRule(), null, null);
@@ -402,6 +406,9 @@ class PaymentController {
                 ? duplicates.waiting(caller.tenantId(), paymentId).map(Dtos.DuplicateDto::of).orElse(null) : null;
         var hold = found.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
                 ? holds.find(caller.tenantId(), paymentId).filter(h -> "HELD".equals(h.status())).map(Dtos.HoldDto::of).orElse(null) : null;
-        return CaseDto.of(found, awaiting, requirement, duplicate, hold);
+        CaseDto view = CaseDto.of(found, awaiting, requirement, duplicate, hold);
+        boolean undecided = "PENDING".equals(view.status()) && view.scheduledFor() != null && found.schedule().occurrence() == null
+                && stepUps.stillToDecide(caller.tenantId(), paymentId, found.createdAt());
+        return undecided ? view.withoutScheduledFor() : view;
     }
 }

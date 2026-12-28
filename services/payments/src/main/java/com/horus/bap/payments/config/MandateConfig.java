@@ -48,9 +48,10 @@ class MandateConfig {
 
     @Bean
     MandateService mandateService(MandateHub hub, MandateStore store, CustomerStepUp stepUp, MandateEvents events, AlertService alerts,
-                                  Transactions tx, Clock clock, MandateProperties p) {
+                                  Transactions tx, Clock clock, MandateProperties p, PaymentsProperties payments) {
         return new MandateService(hub, store, stepUp, events, alerts, tx, clock,
-                new MandateService.Actions(p.approveAction(), p.raiseLimitAction(), p.cancelAction()), p.recentDebits());
+                new MandateService.Actions(p.approveAction(), p.raiseLimitAction(), p.cancelAction()), p.recentDebits(),
+                java.time.ZoneId.of(payments.businessZone()));
     }
 
     @Bean
