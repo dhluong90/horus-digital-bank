@@ -90,10 +90,10 @@ expect "one RETURN entry of S\$$(printf '%d.%02d' $((amt / 100)) $((amt % 100)))
 alerts=0
 for _ in $(seq 1 30); do
   api "$edge/v1/payments/alerts?limit=100" >/dev/null
-  alerts="$(jq -r --arg id "$id" '[.data[]? | select(.kind == "PAYMENT_RETURNED" and .paymentId == $id)] | length' <<<"$body")"
+  alerts="$(jq -r --arg id "$id" '[.data[]? | select(.kind == "PAYMENT_RETURNED" and .topic == null and .paymentId == $id)] | length' <<<"$body")"
   (( ${alerts:-0} >= 1 )) && break; sleep 2
 done
-expect "the customer is alerted once: PAYMENT_RETURNED" "${alerts:-0}" 1 "$(jq -c '[.data[]? | select(.kind == "PAYMENT_RETURNED")][0] | {title, body}' <<<"$body")"
+expect "the customer is alerted once: PAYMENT_RETURNED" "${alerts:-0}" 1 "$(jq -c '[.data[]? | select(.kind == "PAYMENT_RETURNED" and .topic == null)][0] | {title, body}' <<<"$body")"
 text="$(receipt_text "$id")"
 if [[ "$text" == *RETURNED* && "$text" == *"It came back"* ]]; then ok "the receipt reads the returned state in words" "$(grep -m1 'It came back' <<<"$text")"
 else bad "the receipt reads the returned state in words" "receipt text: $(tr '\n' '|' <<<"$text" | cut -c1-300)"; fi
@@ -101,6 +101,8 @@ else bad "the receipt reads the returned state in words" "receipt text: $(tr '\n
 # ----------------------------------------------------------------------------------------------------------------------
 step "8 to 10. Money arriving"
 credit=$((5000 + run % 900)); msg="m4-$run-in"
+received() { notifyq C-1001 | jq -r '[.items[]? | select(.template == "PAYMENT_RECEIVED")] | length' 2>/dev/null; }
+told="$(received)"; told="${told:-0}"
 hub POST /hub/v1/simulator/credits "{\"hubMessageId\":\"$msg\",\"accountId\":\"$hubacct\",\"amount\":$(money "$credit"),\"counterpartyNameMasked\":\"T** W*** M***\",\"serviceLevel\":\"INSTANT\"}" >/dev/null
 expect "the hub accepts the credit advice" "$http" 202
 n=0
@@ -110,6 +112,12 @@ for _ in $(seq 1 30); do
   (( ${n:-0} >= 1 )) && break; sleep 2
 done
 expect "the customer is alerted: CREDIT_RECEIVED with the sender masked" "$n $(jq -r --argjson a "$credit" '[.data[]? | select(.kind == "CREDIT_RECEIVED" and .amount.amountMinor == $a)][0].counterpartyNameMasked // empty' <<<"$body")" "1 T** W*** M***"
+sent=0
+for _ in $(seq 1 30); do
+  sent=$(( $(received || echo 0) - told )); (( sent >= 1 )) && break; sleep 2
+done
+expect "one message goes to the phone, with no amount and no name" "$sent $(notifyq C-1001 | jq -r '[.items[]? | select(.template == "PAYMENT_RECEIVED")][-1] | "\(.amount == null) \(.payeeNameMasked == null) \(.message)"')" \
+  "1 true true You received money. Open Alerts in the app to see it."
 hub POST /hub/v1/simulator/credits "{\"hubMessageId\":\"$msg\",\"accountId\":\"$hubacct\",\"amount\":$(money "$credit"),\"counterpartyNameMasked\":\"T** W*** M***\",\"serviceLevel\":\"INSTANT\"}" >/dev/null
 sleep 6
 api "$edge/v1/payments/alerts?limit=100" >/dev/null

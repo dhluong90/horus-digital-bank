@@ -1011,6 +1011,7 @@ components:
             endDate:
               type: string
               format: date
+              description: No payment after this date. A date before `requestedExecutionDate` is refused, `422 VALIDATION_FAILED`.
             businessDayRule:
               type: string
               x-extensible-enum:

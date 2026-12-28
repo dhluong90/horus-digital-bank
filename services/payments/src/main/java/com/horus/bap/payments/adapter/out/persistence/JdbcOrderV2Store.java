@@ -41,13 +41,15 @@ public class JdbcOrderV2Store implements OrderV2Store {
         try {
             jdbc.sql("INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_account_id, creditor_account_id, "
                         + "amount_minor, currency, remittance_info, end_to_end_id, uetr, status, business_date, created_at, updated_at, "
-                        + "api_version, payee_id, debtor_name, creditor, creditor_reference, requested_execution_date) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now(), 2, ?, ?, ?::jsonb, ?, ?)")
+                        + "api_version, payee_id, debtor_name, creditor, creditor_reference, requested_execution_date, "
+                        + "authorisation_ref, auth_method, signed_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now(), 2, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)")
                 .params(o.tenantId(), o.paymentId(), o.paymentType(), o.partyId(), o.debtorAccountId(), creditorKey(o),
                         o.amount().minorUnits(), o.amount().currency().getCurrencyCode(), o.remittance(), o.endToEndId(), o.uetr(),
                         o.status().name(), Date.valueOf(o.businessDate()),
                         o.payeeId(), debtorName, json.writeValueAsString(o.creditor()), o.creditorReference(),
-                        o.requestedExecutionDate() == null ? null : Date.valueOf(o.requestedExecutionDate()))
+                        o.requestedExecutionDate() == null ? null : Date.valueOf(o.requestedExecutionDate()),
+                        o.authorisationRef(), o.authMethod(), o.signedAt() == null ? null : Timestamp.from(o.signedAt()))
                 .update();
         } catch (org.springframework.dao.DuplicateKeyException e) {
             if (e.getMessage() != null && (e.getMessage().contains("pay_order_proxy_lookup_once") || e.getMessage().contains("pay_order_xb_lookup_once"))) {
@@ -144,6 +146,15 @@ public class JdbcOrderV2Store implements OrderV2Store {
                     + "AND creditor ->> 'kind' = 'OVERSEAS' AND jsonb_exists_any(creditor -> 'beneficiary', ARRAY['nameEnc', 'addressEnc', 'accountNumberEnc', 'ibanEnc'])")
                     .params(o.tenantId(), o.paymentId()).update();
         }
+    }
+
+    @Override
+    public void updateAmount(PaymentOrderV2 o) {
+        jdbc.sql("UPDATE pay_order SET amount_minor = ?, authorisation_ref = ?, auth_method = ?, signed_at = ?, updated_at = ? "
+                        + "WHERE tenant_id = ? AND payment_id = ?")
+                .params(o.amount().minorUnits(), o.authorisationRef(), o.authMethod(), ts(o.signedAt()), ts(o.updatedAt()), o.tenantId(),
+                        o.paymentId())
+                .update();
     }
 
     @Override

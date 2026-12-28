@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useSession } from '../../auth/AuthContext';
 import { SCOPE } from '../../config';
 import { Icon } from '../../components/Icon';
@@ -7,9 +7,10 @@ import { Empty, Kv, LoadError, ProblemNote, Skeleton, Status } from '../../compo
 import { t } from '../../i18n';
 import { word } from '../../labels';
 import { formatMoney } from '../../money';
+import { newKey } from '../../api/client';
 import { navigate } from '../../router';
 import { formatBusinessDate, formatClock } from '../../time';
-import { useIntentKey, useMatchItems, useMatchRuns, useOpenMoneyCaseFromMatch, useOpenRepairFromMatch, useRunMatch, type MatchItem, type MatchRun } from '../../api/queries';
+import { useIntentKey, useMatchItems, useMatchRuns, useMissedMatchDays, useOpenMoneyCaseFromMatch, useOpenRepairFromMatch, useRunMatch, type MatchItem, type MatchRun } from '../../api/queries';
 import { needsWorkOf } from '../home/useCounts';
 
 function itemRef(i: MatchItem): string {
@@ -20,11 +21,19 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
   const me = useSession();
   const canRun = me.scopes.has(SCOPE.make) || me.scopes.has(SCOPE.check);
   const runs = useMatchRuns();
+  const missed = useMissedMatchDays();
   const run = runs.data?.data.find((r) => r.runId === runId) ?? (runId ? undefined : runs.data?.data[0]);
   const [everyLine, setEveryLine] = useState(false);
   const [day, setDay] = useState('');
   const runMatch = useRunMatch();
-  const intent = useIntentKey();
+  // One request key for each day: a retry of the same day repeats its key, another day gets its own.
+  const dayKeys = useRef(new Map<string, string>());
+  const keyOf = (d: string) => {
+    let k = dayKeys.current.get(d);
+    if (!k) { k = newKey(); dayKeys.current.set(d, k); }
+    return k;
+  };
+  const matched = (d: string) => dayKeys.current.delete(d);
 
   const list = (
     <>
@@ -38,7 +47,7 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
           onSubmit={(e) => {
             e.preventDefault();
             if (!day) return;
-            runMatch.mutate({ businessDate: day, key: intent.key() }, { onSuccess: (r) => { intent.done(); navigate(`/match/${r.runId}`); } });
+            runMatch.mutate({ businessDate: day, key: keyOf(day) }, { onSuccess: (r) => { matched(day); navigate(`/match/${r.runId}`); } });
           }}
         >
           <div className="field" style={{ flex: 1, minWidth: 0 }}>
@@ -51,6 +60,33 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
         </form>
       ) : null}
       <ProblemNote error={runMatch.error} />
+      {missed.error ? (
+        <div className="note stop" role="alert" data-testid="missed-failed">
+          <Icon name="warn" size="sm" />
+          <span>{t('match.missedFailed')}</span>
+        </div>
+      ) : null}
+      {missed.data?.data.map((m) => (
+        <div key={m.businessDate} className="row" data-testid="missed-day">
+          <b>{formatBusinessDate(m.businessDate)}</b>
+          <Status tone="bad">{t('match.didNotRun')}</Status>
+          <span className="sub">
+            {canRun ? (
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={runMatch.isPending}
+                onClick={() => runMatch.mutate({ businessDate: m.businessDate, key: keyOf(m.businessDate) }, { onSuccess: (r) => { matched(m.businessDate); navigate(`/match/${r.runId}`); } })}
+                data-testid="match-this-day"
+              >
+                {t('match.matchThisDay')}
+              </button>
+            ) : (
+              <small>{t('match.whoCanMatch')}</small>
+            )}
+          </span>
+        </div>
+      ))}
       {runs.isLoading ? <Skeleton rows={3} /> : null}
       {runs.error ? <LoadError error={runs.error} /> : null}
       {runs.data?.data.map((r) => {
@@ -81,6 +117,7 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
 function Run({ run, list, everyLine, setEveryLine }: { run: MatchRun; list: React.ReactNode; everyLine: boolean; setEveryLine: (v: boolean) => void }) {
   const me = useSession();
   const canMake = me.scopes.has(SCOPE.make);
+  const readsCases = canMake || me.scopes.has(SCOPE.check);
   const items = useMatchItems(run.runId, !everyLine);
   const [pick, setPick] = useState<string | null>(null);
   const rows = items.data?.data ?? [];
@@ -111,7 +148,9 @@ function Run({ run, list, everyLine, setEveryLine }: { run: MatchRun; list: Reac
       </div>
       {selected.classification ? <Kv k={t('match.class')}>{word('match.class', selected.classification)}</Kv> : null}
       {selected.detail ? <p className="hint">{selected.detail}</p> : null}
-      {selected.repairCaseId ? (
+      {selected.repairCaseId && !readsCases ? (
+        <Status tone="wait">{t('match.repairCaseOpen')}</Status>
+      ) : selected.repairCaseId ? (
         <a className="btn primary block" href={`/repair/${selected.repairCaseId}`} onClick={(e) => { e.preventDefault(); navigate(`/repair/${encodeURIComponent(selected.repairCaseId ?? '')}`); }} data-testid="to-repair">
           <Icon name="tool" size="sm" />
           {t('match.openCase')}

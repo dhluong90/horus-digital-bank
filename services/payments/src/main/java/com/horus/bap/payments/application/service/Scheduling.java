@@ -11,14 +11,15 @@ import java.util.function.Supplier;
  * @param modes         payment type to NONE, ONE_OFF or RECURRING; a type not listed is NONE
  * @param calendar      the working days a date rolls to
  * @param maxDaysAhead  how far ahead an order may be dated
+ * @param catchUpDays   how many days late an announced payment of a plan is still made
  * @param instructions  where standing instructions live
  * @param instructionIds makes the id of a new standing instruction
  */
-public record Scheduling(Map<String, String> modes, BusinessCalendar calendar, int maxDaysAhead,
+public record Scheduling(Map<String, String> modes, BusinessCalendar calendar, int maxDaysAhead, int catchUpDays,
                          StandingInstructionStore instructions, Supplier<String> instructionIds) {
 
     /** No scheduling at all: a dated order is refused. For tests and services that do not schedule. */
-    public static final Scheduling OFF = new Scheduling(Map.of(), BusinessCalendar.everyDay(), 0, null, () -> {
+    public static final Scheduling OFF = new Scheduling(Map.of(), BusinessCalendar.everyDay(), 0, 0, null, () -> {
         throw new IllegalStateException("scheduling is off");
     });
 
@@ -28,6 +29,10 @@ public record Scheduling(Map<String, String> modes, BusinessCalendar calendar, i
 
     public String modeOf(String paymentType) {
         return modes.getOrDefault(paymentType, "NONE");
+    }
+
+    AnnouncedPayments announced() {
+        return new AnnouncedPayments(instructions, calendar, catchUpDays);
     }
 
     public boolean on() {

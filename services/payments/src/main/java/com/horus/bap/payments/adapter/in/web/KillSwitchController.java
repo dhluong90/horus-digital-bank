@@ -35,7 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 class KillSwitchController {
 
-    private static final String OPERATOR = " and @operatorSession.allows(authentication)";
+    private static final String OPERATOR = OpsAuth.BY_MAKER_OR_CHECKER;
 
     private final KillSwitchUseCase switches;
     private final IdempotentExecutor idempotent;

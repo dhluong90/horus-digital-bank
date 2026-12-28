@@ -330,6 +330,9 @@ public class RecallService implements RecallUseCase {
             store.update(next);
             store.audit(tenantId, recallId, action, operatorId, why == null ? null : "note recorded", now);
             events.recall(eventType, next, correlationId);
+            if (to == Status.REJECTED) {
+                tellRefused(next, now, correlationId);
+            }
             return next;
         });
     }
@@ -369,6 +372,7 @@ public class RecallService implements RecallUseCase {
                     store.update(done);
                     store.audit(tenantId, recallId, "REFUSED_BY_HUB", "payments-svc", r.code(), now);
                     events.recall("refused", done, correlationId);
+                    tellRefused(done, now, correlationId);
                     return done;
                 }
                 case HubRecalls.Unavailable u -> {
@@ -424,8 +428,17 @@ public class RecallService implements RecallUseCase {
             store.update(done);
             store.audit(tenantId, c.recallId(), accepted ? "ACCEPTED_BY_HUB" : "REFUSED_BY_HUB", "payment-hub", reasonCode, now);
             events.recall(accepted ? "accepted" : "refused", done, correlationId);
+            if (!accepted) {
+                tellRefused(done, clock.instant(), correlationId);
+            }
             return true;
         });
+    }
+
+    /** An accepted request needs no alert here: the money coming back raises its own. */
+    private void tellRefused(Recall c, Instant now, String correlationId) {
+        orders.find(c.tenantId(), c.paymentId()).ifPresent(order -> alerts.recallRefused(c.tenantId(), c.partyId(), c.recallId(), c.paymentId(),
+                order.debtorAccountId(), order.amount(), now, correlationId));
     }
 
     private static ProblemException fourEyes() {

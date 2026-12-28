@@ -62,6 +62,31 @@ function renderHub() {
   );
 }
 
+describe('alerts', () => {
+  it('opens the screen an alert is about, and never the money-received screen for a plan, a limit or a lock', async () => {
+    const user = userEvent.setup();
+    const row = (alertId: string, topic: string, title: string) => ({ alertId, kind: 'PAYMENT_RETURNED', topic, title, body: 'Nothing was sent.', createdAt: '2026-12-15T13:00:00Z' });
+    server.use(
+      http.get('*/v1/payments/alerts', () =>
+        HttpResponse.json({ data: [row('a1', 'PLAN_PAYMENT_MISSED', 'Missed'), row('a2', 'LIMIT_RAISED', 'Raised'), row('a3', 'MONEY_LOCK_RELEASED', 'Unlocked'), row('a5', 'LIMIT_RAISE_REQUESTED', 'Higher asked'), row('a6', 'MONEY_LOCK_UNLOCK_REQUESTED', 'Unlock asked'), row('a7', 'MANDATE_REQUESTED', 'Debit asked'), row('a9', 'PLAN_STOPPED', 'Plan stopped'), row('a10', 'PLAN_PAYMENT_SKIPPED', 'One skipped'), { ...row('a11', 'SCHEDULED_PAYMENT_CANCELLED', 'One cancelled'), paymentId: PMT }, { ...row('a12', 'PLAN_NOT_SET_UP', 'Not set up'), paymentId: PMT }, { ...row('a8', 'RECALL_REFUSED', 'Not back'), paymentId: PMT }, { ...row('a4', 'PLAN_PAYMENT_FAILED', 'Failed'), paymentId: PMT }], hasNext: false }),
+      ),
+    );
+    const opened: string[] = [];
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ActivityHub root="alerts" accounts={accounts} onOpenScreen={(s) => opened.push(s)} />
+      </QueryClientProvider>,
+    );
+    for (const title of ['Missed', 'Raised', 'Unlocked', 'Higher asked', 'Unlock asked', 'Debit asked', 'Plan stopped', 'One skipped', 'One cancelled', 'Not set up']) await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
+    expect(opened).toEqual(['upcoming', 'limits', 'moneylock', 'limits', 'moneylock', 'giro', 'upcoming', 'upcoming', 'upcoming', 'upcoming']);
+    await user.click(screen.getByRole('button', { name: /Not back/ }));
+    expect(await screen.findByText('Ben L***')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(await screen.findByRole('button', { name: /Failed/ }));
+    expect(await screen.findByText('Ben L***')).toBeInTheDocument();
+  });
+});
+
 describe('activity per account (D-118) and paging (D-116)', () => {
   it('opens on the main account, pages by the server cursor and reloads for another account', async () => {
     const user = userEvent.setup();

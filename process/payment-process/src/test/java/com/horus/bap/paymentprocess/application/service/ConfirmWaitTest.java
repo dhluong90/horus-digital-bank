@@ -50,6 +50,10 @@ class ConfirmWaitTest {
         final Map<String, End> ends = new HashMap<>();
 
         @Override
+        public void notNeeded(String tenantId, String paymentId) {
+        }
+
+        @Override
         public Instant open(String tenantId, String paymentId, Requirement requirement, Instant confirmBy) {
             by.putIfAbsent(paymentId, confirmBy);
             return by.get(paymentId);
@@ -221,7 +225,7 @@ class ConfirmWaitTest {
                 throw new DownstreamUnavailableException("customer is down", null);
             }
             assertThat(a[2]).isEqualTo(new AlertCommand("C-1001", "PUSH", "PAYMENT_WAITING", "payment-waiting", "Your payment is waiting.",
-                    null, null, null));
+                    null));
             return new SentAlert("alt_1", "SENT");
         });
         new ConfirmMessages(customers, TEXTS, List.of(Duration.ZERO, Duration.ZERO), d -> { })

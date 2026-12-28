@@ -35,6 +35,7 @@ function seed() {
   const now = Date.now();
   S = {
     seq: 100,
+    missed: [],
     audit: [],
     cases: [
       { caseId: 'rc_0042', paymentId: 'pay_01JH0042', kind: 'PAYMENT_UNKNOWN', reasonCode: 'HUB_NO_ANSWER', reasonText: 'We sent this payment once at 11:02 pm. The hub did not answer within 30 seconds.', status: 'OPEN', amount: sgd(25000), openedAt: iso(now - 10.5 * HOUR), rejectCount: 0, flaggedForSupervisor: false, hubChecks: [], audit: [{ action: 'OPENED', actor: 'system', actorName: 'System', actorRole: 'SYSTEM', at: iso(now - 10.5 * HOUR) }] },
@@ -151,7 +152,7 @@ async function api(req, res, url) {
 
   // ---- repair
   if (path === '/api/v1/repair-cases' && method === 'GET') {
-    if (!need(res, u, READ)) return;
+    if (!need(res, u, READ) || !needRole(res, u, 'maker', 'checker')) return;
     const st = q.get('status');
     const data = S.cases.filter((c) => !st || c.status === st).map(view);
     return json(res, 200, { data });
@@ -160,7 +161,7 @@ async function api(req, res, url) {
     const c = S.cases.find((x) => x.caseId === m[1]);
     const verb = m[2];
     if (!verb && method === 'GET') {
-      if (!need(res, u, READ)) return;
+      if (!need(res, u, READ) || !needRole(res, u, 'maker', 'checker')) return;
       if (!c) return problem(res, 404, 'REPAIR_CASE_NOT_FOUND', 'Not found', 'No such repair case.');
       return json(res, 200, { repairCase: view(c), hubChecks: c.hubChecks, audit: c.audit, failedReasons: FAILED_REASONS });
     }
@@ -200,7 +201,7 @@ async function api(req, res, url) {
           return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', detail, [{ field: 'reasonCode', code: 'INVALID', message: detail }]);
         }
         Object.assign(c, { status: 'AWAITING_APPROVAL', preparedAction: body.action, ...(body.reasonCode ? { preparedReasonCode: body.reasonCode } : {}), preparedBy: u.sub, preparedByName: u.name, preparedAt: iso(Date.now()), preparedNote: body.note, preparedCheckId: body.hubCheckId });
-        logAudit(c, 'PREPARED', u, 'MAKER', body.note);
+        logAudit(c, 'PREPARED', u, 'MAKER', `${body.action}${body.reasonCode ? ` ${body.reasonCode}` : ''}`);
         return json(res, 200, view(c));
       }
       if (verb === 'approve') {
@@ -210,7 +211,7 @@ async function api(req, res, url) {
         if (c.preparedBy === u.sub) return fourEyes(res);
         const outcome = { RESOLVE_SETTLED: 'SETTLED', RESOLVE_FAILED: 'FAILED', RELEASE: 'RELEASED', RAISE_MONEY_CASE: 'MONEY_CASE_RAISED' }[c.preparedAction];
         Object.assign(c, { status: 'DONE', outcome, decidedBy: u.sub, decidedByName: u.name, decidedAt: iso(Date.now()) });
-        logAudit(c, 'APPROVED', u, 'CHECKER');
+        logAudit(c, 'APPROVED', u, 'CHECKER', `${c.preparedAction}${body.note ? `: ${body.note}` : ''}`);
         const p = S.payments.find((x) => x.paymentId === c.paymentId);
         if (p) p.status = outcome === 'SETTLED' ? 'SETTLED' : outcome === 'FAILED' ? 'FAILED' : p.status;
         return json(res, 200, view(c));
@@ -240,7 +241,7 @@ async function api(req, res, url) {
     if (!need(res, u, READ)) return;
     const p = S.payments.find((x) => x.paymentId === m[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found', 'No such payment.');
-    return json(res, 200, traceOf(p));
+    return json(res, 200, traceOf(p, u.scopes.has(MAKE) || u.scopes.has(CHECK), u.scopes.has(MAKE) || u.scopes.has(CHECK)));
   }
   if ((m = /^\/api\/v1\/ops\/payments\/([^/:]+):export-evidence$/.exec(path)) && method === 'POST') {
     if (!need(res, u, READ)) return;
@@ -249,14 +250,19 @@ async function api(req, res, url) {
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found', 'No such payment.');
     if (body.unmasked && !u.scopes.has(CHECK)) return problem(res, 403, 'UNMASKED_EXPORT_FORBIDDEN', 'Forbidden', 'Only a checker may export unmasked names.');
     if (!body.reason || body.reason.length < 3) return problem(res, 400, 'VALIDATION_FAILED', 'A reason is required', 'reason must be 3 to 200 characters');
-    const trace = traceOf(p);
+    const trace = traceOf(p, Boolean(body.unmasked), false);
     const fingerprint = createHash('sha256').update(JSON.stringify(trace)).digest('hex');
     const role = u.roles[0] ?? '';
-    S.audit.push({ action: 'EXPORTED_EVIDENCE', paymentId: p.paymentId, actor: u.sub, reason: body.reason, unmasked: Boolean(body.unmasked) });
-    return json(res, 200, { fileName: `${p.paymentId}-evidence.json`, paymentId: p.paymentId, exportedAt: iso(Date.now()), exportedBy: u.name, exportedByRole: role.includes('viewer') ? 'Viewer' : role.includes('checker') ? 'Checker' : 'Maker', reason: body.reason, unmasked: Boolean(body.unmasked), trace, fingerprint });
+    S.audit.push({ action: 'EXPORTED_EVIDENCE', paymentId: p.paymentId, actor: u.sub, reason: body.reason, unmasked: Boolean(body.unmasked), actorName: u.name, actorRole: u.scopes.has(MAKE) || u.scopes.has(CHECK) ? roleOf(u) : 'VIEWER', at: iso(Date.now()) });
+    return json(res, 200, { fileName: `${p.paymentId}-evidence.json`, notice: 'Internal to the bank. Do not give to the customer.', paymentId: p.paymentId, exportedAt: iso(Date.now()), exportedBy: u.name, exportedByRole: role.includes('viewer') ? 'Viewer' : role.includes('checker') ? 'Checker' : 'Maker', reason: body.reason, unmasked: Boolean(body.unmasked), trace, fingerprint });
   }
 
   // ---- match
+  if (path === '/api/v1/ops/match-days/missed' && method === 'GET') {
+    if (!need(res, u, READ)) return;
+    if (S.missedFails) return problem(res, 500, 'INTERNAL', 'Something went wrong', 'The days that did not run could not be read.');
+    return json(res, 200, { data: S.missed });
+  }
   if (path === '/api/v1/ops/match-runs' && method === 'GET') {
     if (!need(res, u, READ)) return;
     return json(res, 200, { data: S.runs });
@@ -264,6 +270,7 @@ async function api(req, res, url) {
   if (path === '/api/v1/ops/match-runs' && method === 'POST') {
     if (!need(res, u, MAKE, CHECK)) return;
     const body = await readBody(req);
+    S.missed = S.missed.filter((d) => d.businessDate !== body.businessDate);
     let run = S.runs.find((r) => r.businessDate === body.businessDate);
     if (!run) {
       run = { runId: nextId('mr'), businessDate: body.businessDate, revision: 1, dayStatus: 'OPEN', generatedAt: iso(Date.now()), ourCount: 10, hubCount: 10, matched: 10, mismatched: 0, hubOnly: 0, oursOnlyExceptions: 0, oursOnlyPending: 0, changedAfterClose: 0, totalsAgree: true, differenceExplained: true, settledAgrees: true, allAgree: true, hubTotals: [], ourTotals: [], totalsDifference: [], createdAt: iso(Date.now()) };
@@ -296,7 +303,7 @@ async function api(req, res, url) {
 
   // ---- M2 controls
   if (path === '/api/v1/bank-limit-caps' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.caps }); }
-  if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.switches, paymentTypes: ['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW'] }); }
+  if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator') || !needRole(res, u, 'maker', 'checker')) return; return json(res, 200, { data: S.switches, paymentTypes: ['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW'] }); }
   if (path === '/api/v1/payment-blocks' && method === 'GET') { if (!need(res, u, 'payments:operator') || !needRole(res, u, 'maker', 'checker')) return; const st = q.get('status')?.split(','); return json(res, 200, { data: S.blocks.filter((b) => (!st || st.includes(b.status)) && (!q.get('partyId') || b.partyId === q.get('partyId'))) }); }
   if ((m = /^\/api\/v1\/payment-blocks\/([^/:]+)$/.exec(path)) && method === 'GET') {
     if (!need(res, u, 'payments:operator') || !needRole(res, u, 'maker', 'checker')) return;
@@ -424,19 +431,33 @@ function stopsOf(type) {
   return S.switches.find((x) => x.paymentType === type)?.stops ?? [];
 }
 
-function traceOf(p) {
+/** `notes`: the reader gets the text a colleague wrote; otherwise "note recorded" stands in its place, as `payments` does (D-158). */
+function traceOf(p, notes, assessment) {
+  const detailOf = (a) => {
+    if (notes || !a.detail) return a.detail;
+    if (a.action === 'REJECTED') return 'note recorded';
+    return a.action === 'APPROVED' ? a.detail.replace(/: .*$/s, ': note recorded') : a.detail;
+  };
   const t0 = Date.parse(p.createdAt);
   const rule = (n, stage, ruleSet, ver, summary, published) => ({ at: iso(t0 + n * 1000), kind: 'RULE', title: `${stage}: passed`, detail: { stage, ruleSet, ruleSetVersion: ver, outcome: 'PASSED', summary, publishedAt: published } });
+  // The result of the screening step is on the screen of a maker and a checker only, as in `payments`.
+  const screening = rule(2, 'SCREENING', 'pay-scam-signals', 9, 'Risk is low', '2026-11-28T02:00:00Z');
+  if (!assessment) {
+    screening.title = 'SCREENING';
+    delete screening.detail.outcome;
+    delete screening.detail.summary;
+  }
   const steps = [
     { at: iso(t0), kind: 'PROCESS', title: 'Order created', detail: { paymentType: p.paymentType, debtorName: p.debtorName, creditorName: p.creditorName } },
-    rule(1, 'Eligibility check', 'payment-eligibility', 7, 'Payment eligibility', '2026-11-20T02:00:00Z'),
-    rule(2, 'Limits check', 'pay-anyone-limits', 14, 'Within the daily limit', '2026-12-02T02:00:00Z'),
-    rule(2, 'Risk check', 'payment-risk', 9, 'Risk is low', '2026-11-28T02:00:00Z'),
+    rule(1, 'Eligibility check', 'pay-eligibility', 7, 'Payment eligibility', '2026-11-20T02:00:00Z'),
+    rule(2, 'Limits check', 'pay-limits', 14, 'Within the daily limit', '2026-12-02T02:00:00Z'),
+    screening,
     { at: iso(t0 + 4000), kind: 'HUB', title: 'Handed to the hub', detail: { submissionState: 'ACCEPTED', endToEndId: p.endToEndId } },
     { at: iso(t0 + 34000), kind: 'PROCESS', title: 'No answer in 30 seconds', detail: { status: 'UNKNOWN', previousStatus: 'SENT' } },
   ];
   const c = S.cases.find((x) => x.paymentId === p.paymentId);
-  for (const a of c?.audit ?? []) steps.push({ at: a.at, kind: 'AUDIT', title: a.action.charAt(0) + a.action.slice(1).toLowerCase().replace(/_/g, ' '), actor: a.actorName, detail: { trail: 'REPAIR', role: a.actorRole } });
+  for (const a of c?.audit ?? []) steps.push({ at: a.at, kind: 'AUDIT', title: a.action.charAt(0) + a.action.slice(1).toLowerCase().replace(/_/g, ' '), actor: a.actorName, detail: { trail: 'repair', role: a.actorRole, ...(a.detail ? { detail: detailOf(a) } : {}) } });
+  for (const a of S.audit.filter((x) => x.action === 'EXPORTED_EVIDENCE' && x.paymentId === p.paymentId)) steps.push({ at: a.at, kind: 'AUDIT', title: 'Exported evidence', actor: a.actorName, detail: { trail: 'ops', role: a.actorRole, detail: notes ? a.reason : 'note recorded' } });
   steps.sort((a, b) => a.at.localeCompare(b.at));
   return { paymentId: p.paymentId, status: p.status, currency: p.currency, amountMinor: p.amountMinor, hubReference: p.hubReference, steps };
 }
@@ -444,6 +465,8 @@ function traceOf(p) {
 createServer(async (req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
   try {
+    if (url.pathname === '/__missed-day') { S.missed.push({ businessDate: url.searchParams.get('date'), dueAt: '2026-12-28T06:00:00+08:00', attempts: 9, reason: 'HUB_REPORT_INCOMPLETE', gaveUpAt: '2026-12-28T08:00:00+08:00' }); res.writeHead(204); return res.end(); }
+    if (url.pathname === '/__missed-fail') { S.missedFails = true; res.writeHead(204); return res.end(); }
     if (url.pathname === '/__reset') { seed(); sessions.clear(); replies.clear(); res.writeHead(204); return res.end(); }
     // Test hooks: another person answers a request or a block before the one under test does.
     if (url.pathname === '/__answer-recall') { const r = S.recalls.find((x) => x.recallId === url.searchParams.get('id')); Object.assign(r, { status: 'REJECTED', checkerId: 'usr_x', decidedAt: iso(Date.now()), decisionReason: url.searchParams.get('reason') ?? '' }); res.writeHead(204); return res.end(); }

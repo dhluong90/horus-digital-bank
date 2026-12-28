@@ -79,7 +79,7 @@ The MVP demo steps are D1 to D5 in the roadmap; every MVP feature below is check
 | DBK-F-024 | Back Office: See Payment Types and Rules in Force | Operations sees each payment type and the rules in force. |
 | DBK-F-040 | Ops: Release Expired Holds | Funds are never stuck on hold with no end date. A bank can turn on a hold in its core for payments that wait; it is off by default, and `payments` keeps its reference and expiry (D-080). |
 | DBK-F-041 | Ops: Work the Repair Queue with Four Eyes | Payments that need a human land in one queue, and no one can fix their own item. |
-| DBK-F-042 | Ops: Check the Ledger Against Core and FAST | Operations sees every morning whether the sub-ledger agrees with the core and the rail. |
+| DBK-F-042 | Ops: Match Payments With the Hub Every Morning | Operations sees each morning whether our orders agree with the hub's report for the day before. |
 
 ### Prove: evidence for banks and auditors
 
@@ -221,12 +221,12 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-034 | The simulator sends a PayNow credit of `10000` to Satish's mobile; the bank credits it, his balance rises and he gets an alert. A credit to an unknown account alerts nobody; the bank's hub and core return it (D-063, D-076, G29). |
 | DBK-F-035 | Satish taps the kill switch; his next payment of any type is rejected `DIGITAL_PAYMENTS_FROZEN` in the same second; unfreezing needs a verified second factor (D-059, D-065; G09). |
 | DBK-F-036 | After a new passkey is registered, a new payee or a payment above the cap is rejected `COOLING_OFF` for 12 hours (the period is configurable); small payments to known payees still work (D-059, G08). |
-| DBK-F-037 | Adding a payee, raising a limit or enrolling a device sends an alert to the old and new contact with a 'not you' action that triggers the kill switch (D-059, G10). |
+| DBK-F-037 | Adding a payee, raising a limit or enrolling a device sends an alert to the old and new contact with a 'not you' action that triggers the kill switch (D-059, G10). Built: raising a limit (asked for and started, D-159), in the app and with a general message. Not built yet: the alert for a new payee, the old and the new contact, and the 'not you' action (#185). |
 | DBK-F-038 | A stub provider returns clear, possible hit and true hit: possible hit waits in review and is cleared by a checker; true hit freezes the funds; a provider outage fails closed (G13). |
 | DBK-F-039 | None: not in this product (D-076, D-080). |
 | DBK-F-040 | The hold is optional and off by default. Where a bank turns it on, the core holds the amount and `payments` keeps the hold's reference and expiry (D-080, G15). A hold past its expiry is released by a sweep and the customer's available balance returns; an operator can release one by four-eyes action (D-060; defect D1). |
 | DBK-F-041 | An unknown outcome and a core sync failure appear in the queue with history; the maker picks retry, release, force-complete or return; a different checker approves from a diff; self-approval is refused (D-060; G23, G24). |
-| DBK-F-042 | A daily run matches sub-ledger to mock core and to the FAST cycle report; a seeded difference is listed as a break with hold and suspense ageing (D-060; G25). |
+| DBK-F-042 | A daily run at a time the bank sets matches our orders with the hub's report for the day before and, if the report is late, tries again for two hours; a day that did not run is shown to operations; a difference becomes work only when a maker takes it (#734). |
 | DBK-F-043 | One payment query returns device, authentication result, the confirmed text and amount, rule versions and every operator action; records cannot be changed (G26). |
 | DBK-F-044 | The `payment-order` definition calls eligibility, validation, controls, limits, risk, authenticate, reserve, route, execute, post and repair as call activities; swapping a bank's core adapter or rule set changes no process code (D-068; [ADR-0007](adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md)). |
 | DBK-F-045 | Sending the same amount to the same payee within the duplicate window triggers a warning and proceeds only after explicit customer confirmation (`G06`, `D-070`). |
