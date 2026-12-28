@@ -72,7 +72,7 @@ export function noticeFor(e: unknown, doing: Doing, { unsure = false, waited = f
   switch (e.code) {
     case 'NAME_CHECK_TIMEOUT':
     case 'NAME_CHECK_UNAVAILABLE':
-      return make('err.nameFailed.title', 'err.nameFailed.body', 'wait');
+      return make('err.nameFailed.title', doing === 'check' || unsure ? 'err.nameFailed.body' : 'err.nameFailed.notSent', 'wait');
     case 'ACCOUNT_NAME_UNAVAILABLE':
       return make('err.noAccount.title', 'err.noAccount.body', 'error');
     case 'PROXY_NOT_FOUND':
@@ -84,6 +84,8 @@ export function noticeFor(e: unknown, doing: Doing, { unsure = false, waited = f
       return make('err.qrType.title', 'err.qrType.body', 'error');
     case 'QR_EXPIRED':
       return make('err.qrExpired.title', 'err.qrExpired.body', 'error');
+    case 'NAME_CHECK_REQUIRED':
+    case 'PROXY_LOOKUP_MISMATCH':
     case 'PROXY_LOOKUP_NOT_FOUND':
     case 'PROXY_LOOKUP_ALREADY_CONFIRMED':
     case 'PROXY_LOOKUP_EXPIRED':

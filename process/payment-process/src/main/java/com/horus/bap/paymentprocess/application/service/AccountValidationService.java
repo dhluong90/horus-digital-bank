@@ -22,15 +22,17 @@ import java.util.regex.PatternSyntaxException;
 /** Coordinates account facts, customer and payments lookups, hard validation checks, and rule result assembly for {@code pay-account-validation-v1}. */
 public class AccountValidationService implements AccountValidationSteps {
 
-    private static final String ON_US_BANK_CODE = "HORUSSGSG";
-
     private final AccountFactsGateway accounts;
     private final CustomerGateway customers;
     private final PaymentsGateway payments;
     private final LimitDecisionLookup decisions;
+    private final PayeeNames ownBank;
+    private final String mainBankCode;
 
     public AccountValidationService(AccountFactsGateway accounts, CustomerGateway customers, PaymentsGateway payments,
-                                    LimitDecisionLookup decisions) {
+                                    LimitDecisionLookup decisions, PayeeNames ownBank, String mainBankCode) {
+        this.ownBank = ownBank;
+        this.mainBankCode = mainBankCode;
         this.accounts = accounts;
         this.customers = customers;
         this.payments = payments;
@@ -109,7 +111,7 @@ public class AccountValidationService implements AccountValidationSteps {
                 true,
                 "OK",
                 participant.bankCode(),
-                ON_US_BANK_CODE.equalsIgnoreCase(participant.bankCode()));
+                ownBank.ownBank(participant.bankCode()));
     }
 
     @Override
@@ -164,7 +166,7 @@ public class AccountValidationService implements AccountValidationSteps {
 
         Map<String, Object> creditorResolved = Map.of(
                 "accountId", nonNull(creditorAccountId),
-                "bankCode", ON_US_BANK_CODE,
+                "bankCode", mainBankCode,
                 "onUs", true,
                 "currency", isNotBlank(creditCurrency) ? creditCurrency : nonNull(debitCurrency));
         String maskedName = resolveMaskedName(payeeConfirmationMode, creditorName, creditorAccountId);
@@ -252,7 +254,7 @@ public class AccountValidationService implements AccountValidationSteps {
         }
         Map<String, Object> creditorResolved = Map.of(
                 "accountId", nonNull(creditorAccountId),
-                "bankCode", checkCredit ? ON_US_BANK_CODE : "",
+                "bankCode", checkCredit ? mainBankCode : "",
                 "onUs", checkCredit,
                 "currency", checkCredit && isNotBlank(creditCurrency) ? creditCurrency : nonNull(debitCurrency));
         return validResult(applied, creditorResolved, "", debitCurrency);

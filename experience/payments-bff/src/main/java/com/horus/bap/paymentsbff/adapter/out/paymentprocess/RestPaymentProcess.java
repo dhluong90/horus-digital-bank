@@ -466,22 +466,30 @@ public class RestPaymentProcess implements PaymentProcess {
 
     private RuntimeException refused(RestClientResponseException e) {
         HttpStatusCode status = e.getStatusCode();
+        String code = codeOf(e);
         if (status.is5xxServerError()) {
-            return new Unavailable("payment-process answered " + status.value(), e);
-        }
-        String code = "SERVICE_UNAVAILABLE";
-        try {
-            Map<?, ?> problem = json.readValue(e.getResponseBodyAsByteArray(), Map.class);
-            if (problem.get("code") != null) {
-                code = String.valueOf(problem.get("code"));
-            }
-        } catch (RuntimeException ignored) {
-            // keep the defaults
+            // The one outage the process tells apart: it could not read the payee's name, so it surely started nothing (#744).
+            return NAME_CHECK_UNAVAILABLE.equals(code) ? new Refused(status.value(), code, "The name could not be checked.")
+                    : new Unavailable("payment-process answered " + status.value(), e);
         }
         if ("PAYMENT_TYPE_INACTIVE".equals(code)) {
             code = "PAYMENT_TYPE_UNSUPPORTED";
         }
         // The upstream detail is dropped: only the code goes on, and the BFF words it.
         return new Refused(status.value(), code, "The payment was refused.");
+    }
+
+    private static final String NAME_CHECK_UNAVAILABLE = "NAME_CHECK_UNAVAILABLE";
+
+    private String codeOf(RestClientResponseException e) {
+        try {
+            Map<?, ?> problem = json.readValue(e.getResponseBodyAsByteArray(), Map.class);
+            if (problem.get("code") != null) {
+                return String.valueOf(problem.get("code"));
+            }
+        } catch (RuntimeException ignored) {
+            // keep the default
+        }
+        return "SERVICE_UNAVAILABLE";
     }
 }

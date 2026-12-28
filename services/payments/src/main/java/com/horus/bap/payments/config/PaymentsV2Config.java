@@ -222,8 +222,10 @@ class PaymentsV2Config {
     }
 
     @Bean
-    OwnBankNameUseCase ownBankNameUseCase(CoreAccounts core, ProxyLookupUseCase lookups, OwnBankNameProperties props) {
-        return new OwnBankNameService(core, lookups, new OwnBankNamePolicy(props.payableStatuses(), props.blockingRestrictions()));
+    OwnBankNameUseCase ownBankNameUseCase(CoreAccounts core, ProxyLookupUseCase lookups, OwnBankNameProperties props, JdbcClient jdbc,
+                                          ProxyLookupProperties nameChecks, Clock clock) {
+        return new OwnBankNameService(core, lookups, new OwnBankNamePolicy(props.payableStatuses(), props.blockingRestrictions()),
+                new com.horus.bap.payments.adapter.out.persistence.JdbcOwnBankNameChecks(jdbc), nameChecks.validity(), clock);
     }
 
     @Bean

@@ -1,5 +1,6 @@
 package com.horus.bap.commons.web;
 
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
@@ -30,13 +31,23 @@ public final class IdempotentExecutor {
      */
     public <T> Result<T> execute(String tenantId, String operation, String key, String requestText, int successStatus,
                                  Class<T> type, Supplier<T> effect) {
+        return execute(tenantId, operation, key, requestText, successStatus, type, () -> null, nothing -> effect.get());
+    }
+
+    /**
+     * The same with reads of other services first: {@code prepare} runs after the claim and before the transaction opens, so a slow answer
+     * holds no database connection. A replay runs neither; when either fails the claim is freed.
+     */
+    public <P, T> Result<T> execute(String tenantId, String operation, String key, String requestText, int successStatus,
+                                    Class<T> type, Supplier<P> prepare, Function<P, T> effect) {
         Idempotency.Claim claim = store.claim(tenantId, operation, key, Idempotency.hash(requestText));
         if (claim.replay()) {
             return new Result<>(200, json.readValue(claim.body(), type), true);
         }
         try {
+            P prepared = prepare.get();
             T body = tx.execute(status -> {
-                T value = effect.get();
+                T value = effect.apply(prepared);
                 store.complete(tenantId, operation, key, successStatus, json.writeValueAsString(value));
                 return value;
             });

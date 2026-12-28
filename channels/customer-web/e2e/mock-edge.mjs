@@ -51,8 +51,23 @@ const QRS = {
   'QR-OPEN': { merchantName: 'Ben Lim', amountEditable: true },
 };
 const lookups = new Map();
+/** The PayNow link abroad each name check was made for; the services match it with the payment. */
+const xbValues = new Map();
 let registrations = [];
 const HOLDERS = { 1003000015: 'Rohan N***' };
+// What the services ask of a payment to an account (#744). This bank fills in the holder's name itself, from a name check that still counts or
+// for a payee the customer saved, and ignores the text of the app. Any other bank's account needs a full name: ExternalCreditor of payment-process.
+const OWN_BANK = 'HORUSSGSG';
+const TYPED_NAME = /^[\p{L}\p{M}\p{N} .,'/&()-]{1,140}$/u;
+const CHECK_COUNTS_MS = 900_000;
+const nameChecks = new Map();
+function refuseCreditor(b) {
+  const to = b.creditorAccount;
+  if (!to?.accountNumber || !to.bankCode) return [422, 'VALIDATION_FAILED'];
+  if (to.bankCode.toUpperCase() !== OWN_BANK) return TYPED_NAME.test(to.name ?? '') ? null : [422, 'VALIDATION_FAILED'];
+  const saved = payees.some((x) => x.payeeId === b.payeeId && x.accountId === to.accountNumber && x.bankCode === OWN_BANK);
+  return saved || (nameChecks.get(to.accountNumber) ?? 0) > Date.now() ? null : [422, 'NAME_CHECK_REQUIRED'];
+}
 let payees = [];
 // Money Lock (#308): the stand-in holds the locks and computes Available the way payments does (balance less the active locks).
 const UNLOCK_WAIT_HOURS = 48;
@@ -139,7 +154,7 @@ const payments = new Map();
 const keys = new Map();
 const streams = new Set();
 let phoneNew = null;
-const m6 = createM6({ push: (p) => push(p), pushTracking: (paymentId) => send('payment.tracking', { paymentId }), tokens, challenges, ulid });
+const m6 = createM6({ checkOf: (id) => (lookups.has(id) ? { ...lookups.get(id), value: xbValues.get(id) } : null), push: (p) => push(p), pushTracking: (paymentId) => send('payment.tracking', { paymentId }), tokens, challenges, ulid });
 const m4 = createM4({ abroad: () => m6.asOrders(payments), made: (id) => madeHere(payments.get(id)) });
 const sessions = new Set();
 const maskName = (n) => n?.split(/\s+/).map((w, i) => (i ? `${w[0]}***` : w)).join(' ');
@@ -186,6 +201,8 @@ function reset() {
   moneyLocks = [];
   releasedLocks = [];
   lookups.clear();
+  nameChecks.clear();
+  xbValues.clear();
   registrations = [];
   challenges.clear();
   tokens.clear();
@@ -352,6 +369,8 @@ createServer(async (req, res) => {
     const rec = b.recurrence;
     if (rec && (!rec.frequency || !b.requestedExecutionDate || (rec.count && rec.endDate) || (rec.count !== undefined && (rec.count < 1 || rec.count > 999)) || (rec.interval !== undefined && (rec.interval < 1 || rec.interval > 12)))) return problem(res, 400, 'VALIDATION_FAILED', 'Validation failed');
     if (rec?.endDate && rec.endDate < b.requestedExecutionDate) return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', {}, undefined, { violations: [{ field: 'schedule.recurrence.endDate', code: 'INVALID' }] });
+    const wrong = b.type === 'SG_FAST_ACCOUNT' ? refuseCreditor(b) : null;
+    if (wrong) return problem(res, wrong[0], wrong[1], 'Unprocessable');
     const paymentId = `pmt_${ulid()}`;
     keys.set(key, paymentId);
     const proxied = b.type === 'PAYNOW_PROXY' || b.type === 'SGQR' || PAID_LIKE_PAYNOW.has(b.type);
@@ -433,6 +452,7 @@ createServer(async (req, res) => {
     if (n === '1003000033') return problem(res, 503, 'NAME_CHECK_UNAVAILABLE', 'Unavailable', { 'Retry-After': '5' });
     if (n === '1003000042') return problem(res, 429, 'RATE_LIMITED', 'Too many', { 'Retry-After': '30' });
     const name = HOLDERS[n];
+    if (name) nameChecks.set(n, Date.now() + CHECK_COUNTS_MS);
     return name ? json(res, 200, { accountNumber: n, holderName: name }, { 'Cache-Control': 'no-store' }) : problem(res, 422, 'ACCOUNT_NAME_UNAVAILABLE', 'Unavailable');
   }
   if (req.method === 'POST' && path === '/v1/payments/proxy-lookups') {
@@ -455,6 +475,7 @@ createServer(async (req, res) => {
       if (!xb) return problem(res, 422, 'PROXY_NOT_FOUND', 'Not found', {}, 'We could not find this on UPI. Check it and try again.');
       const l = { lookupId: `pxl_${ulid()}`, method: b.method, proxyType: 'FOREIGN', proxyValueMasked: xb[1], payeeNameMasked: xb[0], onUs: false, status: 'PENDING', expiresAt: new Date(Date.now() + 900000).toISOString(), createdAt: new Date().toISOString() };
       lookups.set(l.lookupId, l);
+      xbValues.set(l.lookupId, v);
       return json(res, 200, l);
     }
     const hit = PROXIES[b.method]?.[v];

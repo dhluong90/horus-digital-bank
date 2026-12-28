@@ -42,7 +42,14 @@ public class OccurrenceSweep {
 
     void run() {
         try {
-            int n = starter.recover(BATCH);
+            int n = 0;
+            int started;
+            // Batch after batch while payments start, so a morning of missed plans is made up in minutes. When none starts, the bank is
+            // probably still out: wait for the next run. A plan that failed is claimed again and does not come back before its lease ends.
+            do {
+                started = starter.recover(BATCH);
+                n += started;
+            } while (started > 0 && !Thread.currentThread().isInterrupted());
             if (n > 0) {
                 LOG.info("recovered {} occurrence(s) whose start had died", n);
             }

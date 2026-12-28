@@ -47,10 +47,11 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
         beneficiary = map("beneficiary", beneficiary, true, 1);
         bank = map("bank", bank, false, 1);
         String name = text(beneficiary, "name");
-        if (name == null) {
+        if (name != null) {
+            checkName("beneficiary.name", name);
+        } else if (creditorRef != null || lookupIdOf(beneficiary) == null) {
             throw new Invalid("beneficiary.name", "beneficiary.name is required");
         }
-        checkName("beneficiary.name", name);
         if (bank.get("name") instanceof String bankName) {
             checkName("bank.name", bankName);
         }
@@ -82,6 +83,28 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
     /** The same creditor with the digest it was bound to at accept. */
     public OverseasCreditor withCreditorRef(String ref) {
         return new OverseasCreditor(country, beneficiary, bank, quoteId, creditAmount, chargeBearer, purposeCode, ref);
+    }
+
+    /** The same creditor with the full name the bank's name check answered; before it is bound. */
+    public OverseasCreditor withBeneficiaryName(String name) {
+        Map<String, Object> b = new LinkedHashMap<>(beneficiary);
+        b.put("name", name);
+        return new OverseasCreditor(country, b, bank, quoteId, creditAmount, chargeBearer, purposeCode, creditorRef);
+    }
+
+    /** The name check of a PayNow link, or null for a beneficiary with an account. */
+    public String proxyLookupId() {
+        return lookupIdOf(beneficiary);
+    }
+
+    /** The PayNow link itself; never printed. */
+    public String proxyValue() {
+        return beneficiary.get("proxy") instanceof Map<?, ?> p && p.get("value") instanceof String v ? v : null;
+    }
+
+    private static String lookupIdOf(Map<String, Object> beneficiary) {
+        return beneficiary != null && beneficiary.get("proxy") instanceof Map<?, ?> p && p.get("proxyLookupId") instanceof String id && !id.isBlank()
+                ? id.trim() : null;
     }
 
     /** What the digest covers, as {@link CreditorBinding} reads it. */
@@ -117,6 +140,9 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
             p.forEach((k, v) -> proxy.put(String.valueOf(k), v));
             proxy.putIfAbsent("proxyLookupId", proxyLookupId);
             b.put("proxy", proxy);
+        }
+        if (lookupIdOf(b) != null) {
+            b.remove("name"); // the name check has the name; the customer only saw it masked, so what the request says is dropped (#744)
         }
         return new OverseasCreditor(trim("country", country), b, bank, trim("quoteId", quoteId), creditAmount, trim("chargeBearer", chargeBearer),
                 trim("purposeCode", purposeCode), null);

@@ -59,8 +59,27 @@ public interface PaymentUseCase {
         }
     }
 
-    /** Records the case and starts the process. The stages then run on their own; the result is read with {@link #get}. */
-    PaymentCase start(StartPayment command);
+    /** Reads everything other services know about the payment and opens its case, not stored yet. Call it outside a transaction. */
+    Prepared prepare(StartPayment command);
+
+    /** Stores the payment and starts its process. Asks no other service, so it may run in a transaction. */
+    PaymentCase start(Prepared payment);
+
+    /** Both steps, for a caller with no transaction open. */
+    default PaymentCase start(StartPayment command) {
+        return start(prepare(command));
+    }
+
+    /**
+     * The one payment that was checked, as it will be stored: tenant, customer, accounts and payee are its own, so the answers read for it
+     * cannot be used for another. {@code payeeNew} is what the customer record says of its payee; the QR payload is never printed.
+     */
+    record Prepared(PaymentCase payment, boolean payeeNew, String channel, String qrPayload) {
+        @Override
+        public String toString() {
+            return "Prepared[" + payment + "]";
+        }
+    }
 
     /** A customer sees only their own cases; a caller without a customer (a service) sees every case of the tenant. */
     PaymentCase get(String tenantId, String customerId, String paymentId);

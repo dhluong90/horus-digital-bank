@@ -100,6 +100,16 @@ class OccurrenceStarterTest {
 
     PaymentUseCase payments = new PaymentUseCase() {
         @Override
+        public Prepared prepare(StartPayment c) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public PaymentCase start(Prepared p) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public PaymentCase start(StartPayment command) {
             if (startFails) {
                 throw new IllegalStateException("down");

@@ -88,7 +88,7 @@ class NameCheckApiTest {
 
     @BeforeEach
     void clean() {
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_proxy_lookup, pay_proxy_lookup_budget").update();
+        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_proxy_lookup, pay_proxy_lookup_budget, pay_own_bank_name_check").update();
         reset(hub, holds, core);
     }
 
@@ -222,6 +222,44 @@ class NameCheckApiTest {
         mvc.perform(get("/api/v1/accounts/" + ROHAN + "/holder-name")
                 .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"))))
                 .andExpect(status().isForbidden());
+        verifyNoInteractions(core);
+    }
+
+    // ---- #744: the full name for the payment service ----------------------------------------------------------------------
+
+    private ResultActions registeredName(RequestPostProcessor caller, String accountId, String query) throws Exception {
+        return mvc.perform(get("/api/v1/accounts/" + accountId + "/registered-name" + query).with(caller));
+    }
+
+    @Test
+    void theFullNameOfTheCheckIsOnlyForTheSameCustomerWhileItCounts() throws Exception {
+        Instant since = Instant.now().minusMillis(5);
+        core(ROHAN, "ACTIVE");
+        holderName(ROHAN).andExpect(status().isOk());
+
+        registeredName(bffFor("C-1001"), ROHAN, "").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.registeredName").value("Rohan Nair"));
+        registeredName(bffFor("C-2002"), ROHAN, "").andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("NAME_CHECK_REQUIRED"));
+        registeredName(bffFor("C-2002"), ROHAN, "?knownAs=SAVED_PAYEE").andExpect(status().isOk());
+
+        // Every read is on the trail with its customer and how it was asked, never with the name.
+        assertThat(jdbc.sql("SELECT party_id || '/' || coalesce(known_as, '-') || '/' || found FROM pay_registered_name_read_audit WHERE kind = 'OWN_BANK_NAME' AND lookup_id = :a AND at >= :since")
+                .param("a", ROHAN).param("since", java.sql.Timestamp.from(since)).query(String.class).list())
+                .containsExactlyInAnyOrder("C-1001/-/true", "C-2002/-/false", "C-2002/SAVED_PAYEE/true");
+
+        jdbc.sql("UPDATE pay_own_bank_name_check SET tenant_id = 'bank-b'").update();
+        registeredName(bffFor("C-1001"), ROHAN, "").andExpect(status().isUnprocessableEntity());
+        jdbc.sql("UPDATE pay_own_bank_name_check SET tenant_id = 'bank-a', checked_at = now() - interval '2 hours', expires_at = now() - interval '1 hour'").update();
+        registeredName(bffFor("C-1001"), ROHAN, "").andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void aCustomerTokenCannotReadTheFullName() throws Exception {
+        RequestPostProcessor customer = jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001"))
+                .authorities(new SimpleGrantedAuthority("SCOPE_payments:read"), new SimpleGrantedAuthority("SCOPE_payments:write"));
+        registeredName(customer, ROHAN, "").andExpect(status().isForbidden());
         verifyNoInteractions(core);
     }
 }

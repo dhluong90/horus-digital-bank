@@ -32,7 +32,7 @@ const CORRIDORS = [
 /** A payment abroad reads back with the type of a payment to another bank (#338). */
 const READ_TYPE = 'SG_FAST_ACCOUNT';
 
-export function createM6({ push: pushAll, pushTracking, tokens, challenges, ulid }) {
+export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challenges, ulid }) {
   let quotes, orders, issued, holdSeconds, slowNetwork, noApproval;
   /**
    * What payments-bff pushes of a payment abroad: that it waits for the customer, completed or was refused, with the type its read has,
@@ -82,6 +82,15 @@ export function createM6({ push: pushAll, pushTracking, tokens, challenges, ulid
 
   const view = (o) => ({ country: o.country, bank: o.bank, nameMasked: o.nameMasked, accountMasked: o.accountMasked, quoteId: o.quoteId, creditAmount: o.creditAmount, caseVersion: o.caseVersion });
 
+  /** The name rule of payment-process (#744): a PayNow link needs its own valid name check and no name, an account needs a full name. */
+  function refuseBeneficiary(c) {
+    const ben = c.beneficiary ?? {};
+    if (!c.proxyLookupId) return /^[\p{L}\p{M}\p{N} .,'/&()\-]{1,140}$/u.test(String(ben.name ?? '').trim()) ? null : 'VALIDATION_FAILED';
+    const check = checkOf(c.proxyLookupId);
+    if (!check || check.value !== ben.proxy?.value) return 'PROXY_LOOKUP_MISMATCH';
+    return Date.parse(check.expiresAt) > Date.now() ? null : 'PROXY_LOOKUP_EXPIRED';
+  }
+
   /** The bank sends the order: the money leaves the account. */
   function submit(o, p, accounts) {
     const from = accounts().find((a) => a.accountId === p.fromAccountId);
@@ -97,7 +106,7 @@ export function createM6({ push: pushAll, pushTracking, tokens, challenges, ulid
     const ben = c.beneficiary ?? {};
     const o = {
       paymentId: p.paymentId, route: b.type === 'SG_XB_PAYNOW' ? 'PAYNOW_XB' : 'SWIFT', country: c.country, quoteId: c.quoteId, creditAmount: c.creditAmount,
-      bank: c.bank?.bic ?? 'Overseas bank', nameMasked: ben.name ? mask(ben.name) : 'Rahul S***', accountMasked: ben.accountNumber ? last4(ben.accountNumber) : last4(ben.proxy?.value ?? '0000'),
+      bank: c.bank?.bic ?? 'Overseas bank', nameMasked: c.proxyLookupId ? checkOf(c.proxyLookupId).payeeNameMasked : mask(ben.name), accountMasked: ben.accountNumber ? last4(ben.accountNumber) : last4(ben.proxy?.value ?? '0000'),
       caseVersion: randomBytes(16).toString('hex'), steps: [], late: false,
       declined: /declined/i.test(String(ben.name ?? '')),
     };
@@ -163,6 +172,8 @@ export function createM6({ push: pushAll, pushTracking, tokens, challenges, ulid
       const prior = keys.get(key);
       if (prior) return json(res, 202, { paymentId: prior, status: 'PENDING' }, { Location: `/v1/payments/${prior}`, 'Idempotency-Replayed': 'true' }), true;
       if (b.creditorAccount?.kind !== 'OVERSEAS') return problem(res, 422, 'VALIDATION_FAILED', 'Unprocessable'), true;
+      const wrong = refuseBeneficiary(b.creditorAccount);
+      if (wrong) return problem(res, 422, wrong, 'Unprocessable'), true;
       const paymentId = `pmt_${ulid()}`;
       keys.set(key, paymentId);
       const p = { paymentId, status: 'PENDING', type: b.type, fromAccountId: b.fromAccountId, amount: b.amount, createdAt: new Date().toISOString() };

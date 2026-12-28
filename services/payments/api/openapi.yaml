@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.56.0
+  version: 0.57.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -5173,6 +5173,78 @@ paths:
       x-horus-error-codes:
       - ACCOUNT_NAME_UNAVAILABLE
       - PROXY_LOOKUP_RATE_LIMITED
+      - CORE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
+  /api/v1/accounts/{accountId}/registered-name:
+    get:
+      operationId: getAccountRegisteredName
+      tags:
+      - accounts
+      summary: Read the holder's full name of an account at this bank (service use)
+      description: >-
+        The full name behind `getAccountHolderName`, so the bank can screen the payee and make the order with it. The customer is only ever
+        shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service
+        token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The name comes from the
+        name check the customer (`X-Customer-Id`) made for this account while it counts (`payments.proxy-lookup.validity`). Without one the
+        answer is `422 NAME_CHECK_REQUIRED`, unless `knownAs` is sent: then the name is read from the bank's core now. Reads with
+        `knownAs` have a ceiling for the whole tenant, one for saved payees and one for plans: above it, `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After`. An account that is
+        unknown, closed, blocked for credit or without a name is `422 ACCOUNT_NAME_UNAVAILABLE`; a core that does not answer is
+        `503 CORE_UNAVAILABLE`, never a refusal. Every read is audited (caller, tenant, customer, account, `knownAs`, time; never the name), answered or not. The
+        name is personal data: never logged, never in an event, never cached (`Cache-Control: no-store`).
+      security:
+      - oidc:
+        - payments:read
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/CoreAccountId'
+      - name: knownAs
+        in: query
+        required: false
+        description: Sent when the calling service found, in the bank's own records, that the customer saved this payee (`SAVED_PAYEE`) or
+          that this is a payment of the customer's plan (`PLAN`). Never passed on from a client.
+        schema:
+          type: string
+          enum: [SAVED_PAYEE, PLAN]
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The holder's full name.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the body is personal data.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - accountId
+                - registeredName
+                properties:
+                  accountId:
+                    type: string
+                  registeredName:
+                    type: string
+              example:
+                accountId: 100-300001-5
+                registeredName: Rohan Nair
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - NAME_CHECK_REQUIRED
+      - ACCOUNT_NAME_UNAVAILABLE
+      - PROXY_LOOKUP_RATE_LIMITED
+      - CUSTOMER_MISSING
       - CORE_UNAVAILABLE
       - IDENTITY_UNAVAILABLE
   /api/v1/accounts/balances:query:
