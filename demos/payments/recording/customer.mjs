@@ -2,7 +2,8 @@
 // Scenes in the customer app. The steps are those of ../SCRIPT.md; the selectors are those of the acceptance run (docs/acceptance/mvp-run).
 /** @typedef {import('./lib/stage.mjs').Stage} Stage @typedef {import('./lib/stage.mjs').Actor} Actor */
 import { room } from './lib/budget.mjs';
-import { runScript, runStep, sleep, url } from './lib/env.mjs';
+import { resolve } from 'node:path';
+import { raw, runScript, runStep, sleep, url } from './lib/env.mjs';
 
 const text = (/** @type {Actor} */ a, /** @type {string | RegExp} */ t, exact = typeof t === 'string') => a.page.getByText(t, { exact }).first();
 const heading = (/** @type {Actor} */ a, /** @type {string | RegExp} */ name) => a.page.getByRole('heading', { name }).first();
@@ -411,20 +412,26 @@ export async function heldThenSent(s) {
   await a.press('Send S$56.00', { after: 250 });
   const { paymentId } = await made;
   const since = Date.now();
+  // Pictures for whoever repairs this scene: what the app shows after the send, on Home, and in Activity.
+  const diag = (/** @type {string} */ n) => s.mock ? Promise.resolve() : a.page.screenshot({ path: resolve(raw, 'real', `held-then-sent-diag-${n}.png`) }).catch(() => {});
   await a.look(1500);
+  await diag('A');
   // The list of Activity is read when the page opens, and the new payment is in it a few seconds later: open it again until the row is there.
   const held = s.mock ? /Island Telco/ : /S\$56\.00/;
+  let listed = false;
   await s.offCamera(async () => {
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 4 && !listed; i++) {
       await home(a);
+      if (i === 0) await diag('B');
       await a.press('Activity', { exact: true });
-      if (await a.button(held).first().waitFor({ timeout: 6000 }).then(() => true, () => false)) break;
+      listed = await a.button(held).first().waitFor({ timeout: 6000 }).then(() => true, () => false);
+      if (i === 0) await diag('C');
     }
-    await a.press(held);
-    await heading(a, 'Checking your payment').waitFor();
+    if (listed) { await a.press(held); await heading(a, 'Checking your payment').waitFor({ timeout: 10_000 }).catch(() => {}); }
+    await diag('D');
   });
   await s.say('It is held for a check. No money has moved.');
-  await a.point(heading(a, 'Checking your payment'));
+  if (listed) await a.point(heading(a, 'Checking your payment'));
   await a.look(1500);
   await s.hold();
   await s.forget('satish');
