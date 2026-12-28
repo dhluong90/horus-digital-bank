@@ -13,9 +13,9 @@ import { useAttempt } from '../payacct/useAttempt';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type View =
-  | { name: 'list' }
+  | { name: 'list'; saved?: MessageKey }
   | { name: 'add' }
-  | { name: 'detail'; payee: Payee }
+  | { name: 'detail'; payee: Payee; saved?: MessageKey }
   | { name: 'rename'; payee: Payee }
   | { name: 'delete'; payee: Payee };
 
@@ -48,8 +48,35 @@ function subtitle(p: Payee, banks: Participant[] | undefined): string {
   return t('payees.bankAccount', { bank, last: (p.accountId ?? '').slice(-4) });
 }
 
-export function Payees({ onPay, onSubview }: Props) {
+export function Payees(props: Props) {
+  // The region is on the page before any text goes into it and stays through every screen, so a screen reader hears what arrives.
+  const [said, setSaid] = useState('');
+  return (
+    <>
+      <div className="sr-only" role="status">
+        {said}
+      </div>
+      <PayeeScreens {...props} onSaid={setSaid} />
+    </>
+  );
+}
+
+/** What happened, said calmly under the title; the screen reader hears it from the region above. */
+function Saved({ words }: { words: MessageKey }) {
+  return (
+    <p className="sline" style={{ marginBottom: 12 }} aria-hidden="true">
+      <Icon name="check" />
+      <span>{t(words)}</span>
+    </p>
+  );
+}
+
+function PayeeScreens({ onPay, onSubview, onSaid }: Props & { onSaid: (text: string) => void }) {
   const [view, setView] = useState<View>({ name: 'list' });
+  const saidNow = (view.name === 'list' || view.name === 'detail') && view.saved ? t(view.saved) : '';
+  useEffect(() => {
+    onSaid(saidNow);
+  }, [saidNow, onSaid]);
   const [pending, setPending] = useState<Pending | null>(null);
   const open = view.name !== 'list' || pending !== null;
   useEffect(() => {
@@ -79,11 +106,12 @@ export function Payees({ onPay, onSubview }: Props) {
 
   switch (view.name) {
     case 'add':
-      return <AddPayee banks={banks.data ?? []} onBack={() => setView({ name: 'list' })} onSaved={() => setView({ name: 'list' })} onNeedStepUp={setPending} />;
+      return <AddPayee banks={banks.data ?? []} onBack={() => setView({ name: 'list' })} onSaved={() => setView({ name: 'list', saved: 'payees.saved' })} onNeedStepUp={setPending} />;
     case 'detail':
       return (
         <Detail
           payee={view.payee}
+          saved={view.saved}
           subtitle={subtitle(view.payee, banks.data)}
           onBack={() => setView({ name: 'list' })}
           onPay={() => onPay(view.payee)}
@@ -92,9 +120,9 @@ export function Payees({ onPay, onSubview }: Props) {
         />
       );
     case 'rename':
-      return <Rename payee={view.payee} onBack={() => setView({ name: 'detail', payee: view.payee })} onDone={(p) => setView({ name: 'detail', payee: p })} onNeedStepUp={setPending} />;
+      return <Rename payee={view.payee} onBack={() => setView({ name: 'detail', payee: view.payee })} onDone={(p) => setView({ name: 'detail', payee: p, saved: 'payees.nameSaved' })} onNeedStepUp={setPending} />;
     case 'delete':
-      return <Delete payee={view.payee} onBack={() => setView({ name: 'detail', payee: view.payee })} onDone={() => setView({ name: 'list' })} onNeedStepUp={setPending} />;
+      return <Delete payee={view.payee} onBack={() => setView({ name: 'detail', payee: view.payee })} onDone={() => setView({ name: 'list', saved: 'payees.deleted' })} onNeedStepUp={setPending} />;
     case 'list':
       break;
   }
@@ -103,6 +131,7 @@ export function Payees({ onPay, onSubview }: Props) {
     <>
       <AppBar root title={t('payees.title')} />
       <div className="content listpad">
+        {view.name === 'list' && view.saved ? <Saved words={view.saved} /> : null}
         <StaleNote of={[payees]} />
         {payees.isPending ? (
           <div role="status" aria-label={t('common.loading')}>
@@ -148,7 +177,7 @@ export function Payees({ onPay, onSubview }: Props) {
   );
 }
 
-function Detail(props: { payee: Payee; subtitle: string; onBack: () => void; onPay: () => void; onRename: () => void; onDelete: () => void }) {
+function Detail(props: { payee: Payee; saved?: MessageKey | undefined; subtitle: string; onBack: () => void; onPay: () => void; onRename: () => void; onDelete: () => void }) {
   const { payee } = props;
   return (
     <div className="view">
@@ -159,6 +188,7 @@ function Detail(props: { payee: Payee; subtitle: string; onBack: () => void; onP
             {initials(payee.name)}
           </div>
           <h2>{payee.name}</h2>
+          {props.saved ? <Saved words={props.saved} /> : null}
           <p>{props.subtitle}</p>
           {payee.newPayee ? <p>{t('payees.newCaption')}</p> : null}
         </div>
