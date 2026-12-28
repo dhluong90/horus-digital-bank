@@ -33,7 +33,7 @@ const CORRIDORS = [
 const READ_TYPE = 'SG_FAST_ACCOUNT';
 
 export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challenges, ulid }) {
-  let quotes, orders, issued, holdSeconds, slowNetwork;
+  let quotes, orders, issued, holdSeconds, slowNetwork, noApproval;
   /**
    * What payments-bff pushes of a payment abroad: that it waits for the customer, completed or was refused, with the type its read has,
    * and `payment.tracking` with only the payment's id when it passed a step (#659). A late payment and a return are not pushed: an open
@@ -46,6 +46,7 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
     issued = 0;
     holdSeconds = null;
     slowNetwork = false;
+    noApproval = false;
   }
   reset();
 
@@ -90,7 +91,16 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
     return Date.parse(check.expiresAt) > Date.now() ? null : 'PROXY_LOOKUP_EXPIRED';
   }
 
-  function place(b, p) {
+  /** The bank sends the order: the money leaves the account. */
+  function submit(o, p, accounts) {
+    const from = accounts().find((a) => a.accountId === p.fromAccountId);
+    if (from) { from.balance.amountMinor -= p.amount.amountMinor; from.availableBalance.amountMinor -= p.amount.amountMinor; }
+    o.steps = o.route === 'SWIFT' ? ['SENT'] : []; // the hub tracks bank transfers only
+    if (slowNetwork) { o.network = 'SENT'; return; }
+    settle(o, p);
+  }
+
+  function place(b, p, accounts) {
     const c = b.creditorAccount;
     const q = quotes.get(c.quoteId);
     const ben = c.beneficiary ?? {};
@@ -108,6 +118,7 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
         Object.assign(p, { status: 'REJECTED', reasonCode: 'PAYMENT_DECLINED', reasonMessage: 'This payment cannot be made right now. Nothing was sent. Contact us if you need help.' });
       } else {
         q.used = true;
+        if (noApproval) return submit(o, p, accounts);
         Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' }, confirmBy: new Date(Date.now() + 5 * 60_000).toISOString() });
       }
       push(p);
@@ -167,7 +178,7 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
       keys.set(key, paymentId);
       const p = { paymentId, status: 'PENDING', type: b.type, fromAccountId: b.fromAccountId, amount: b.amount, createdAt: new Date().toISOString() };
       payments.set(paymentId, p);
-      place(b, p);
+      place(b, p, accounts);
       return json(res, 202, { paymentId, status: 'PENDING' }, { Location: `/v1/payments/${paymentId}` }), true;
     }
     const gm = path.match(/^\/v1\/payments\/(pmt_\w+)$/);
@@ -203,11 +214,7 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
       tokens.delete(b.stepUpToken);
       p.status = 'PENDING';
       setTimeout(() => {
-        const from = accounts().find((a) => a.accountId === p.fromAccountId);
-        if (from) { from.balance.amountMinor -= p.amount.amountMinor; from.availableBalance.amountMinor -= p.amount.amountMinor; }
-        o.steps = o.route === 'SWIFT' ? ['SENT'] : []; // the hub tracks bank transfers only
-        if (slowNetwork) { o.network = 'SENT'; return; }
-        settle(o, p);
+        submit(o, p, accounts);
       }, 300);
       return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` }), true;
     }
@@ -219,6 +226,9 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
       for (const o of orders.values()) { const next = o.steps.length === 1 ? 'AT_INTERMEDIARY' : o.steps.length === 2 ? 'CREDITED' : null; if (next) { o.steps.push(next); pushTracking(o.paymentId); } }
       return json(res, 204, {}), true;
     }
+    // A bank whose rules send a payment abroad without a code; and how many orders the bank holds, and how many of them it sent.
+    if (m === 'POST' && path === '/__m6/no-approval') { noApproval = true; return json(res, 204, {}), true; }
+    if (m === 'GET' && path === '/__m6/orders') return json(res, 200, { made: orders.size, sent: [...orders.values()].filter((o) => o.network === 'SENT' || payments.get(o.paymentId).status === 'COMPLETED').length }), true;
     if (m === 'POST' && path === '/__m6/slow') { slowNetwork = true; return json(res, 204, {}), true; }
     if (m === 'POST' && (path === '/__m6/settle' || path === '/__m6/refuse')) {
       for (const o of orders.values()) {
