@@ -2,11 +2,12 @@ package com.horus.bap.paymentprocess.application.service;
 
 import com.horus.bap.paymentprocess.application.port.in.ReviewSteps;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
-import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Done;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.SendCheck;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentStops;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
@@ -18,18 +19,22 @@ public class ReviewStepsService implements ReviewSteps {
 
     /** The internal reason payments keeps when no person decided. The customer reads the general refusal. */
     static final String NO_DECISION = "NOT_DECIDED_IN_TIME";
-    private static final String LOOKUP_EXPIRED = "PROXY_LOOKUP_EXPIRED";
+    private static final String LIMIT_EXCEEDED = "LIMIT_EXCEEDED";
+    private static final String RATE_EXPIRED = "FX_QUOTE_EXPIRED";
+    private static final String STATE_CONFLICT = "PAYMENT_STATE_CONFLICT";
     private static final Logger LOG = LoggerFactory.getLogger(ReviewStepsService.class);
 
     private final OrdersV2Gateway orders;
     private final PaymentStops stops;
-    private final PaymentsGateway payments;
+    private final NameCheckValidity nameCheck;
     private final Clock clock;
+    private final Duration sendMargin;
 
-    public ReviewStepsService(OrdersV2Gateway orders, PaymentStops stops, PaymentsGateway payments, Clock clock) {
+    public ReviewStepsService(OrdersV2Gateway orders, PaymentStops stops, NameCheckValidity nameCheck, Clock clock, Duration sendMargin) {
+        this.sendMargin = Objects.requireNonNull(sendMargin);
         this.orders = Objects.requireNonNull(orders);
         this.stops = Objects.requireNonNull(stops);
-        this.payments = Objects.requireNonNull(payments);
+        this.nameCheck = Objects.requireNonNull(nameCheck);
         this.clock = Objects.requireNonNull(clock);
     }
 
@@ -72,13 +77,33 @@ public class ReviewStepsService implements ReviewSteps {
 
     @Override
     public Optional<String> stop(String tenantId, String partyId, String paymentType, String proxyLookupId) {
-        Optional<String> stop = stops.find(tenantId, partyId, paymentType);
-        if (stop.isPresent() || proxyLookupId == null) {
-            return stop;
+        return stop(tenantId, partyId, paymentType, proxyLookupId, clock.instant());
+    }
+
+    @Override
+    public LastCheck lastCheck(String tenantId, Outgoing p) {
+        Instant at = p.asking() ? clock.instant().plus(sendMargin) : clock.instant();
+        Optional<String> stop = stop(tenantId, p.partyId(), p.paymentType(), p.proxyLookupId(), at);
+        if (stop.isPresent()) {
+            return new LastCheck(stop.get(), null);
         }
+        Optional<SendCheck> answer = orders.checkBeforeSending(tenantId, p.paymentId(), p.limitReservationId(), p.limitChannel());
+        if (answer.isEmpty()) {
+            return new LastCheck(STATE_CONFLICT, null, true);
+        }
+        SendCheck check = answer.get();
+        if (check.validUntil() != null && !at.isBefore(check.validUntil())) {
+            return new LastCheck(RATE_EXPIRED, check.countedToday());
+        }
+        if (!check.fitsLimits()) {
+            return new LastCheck(check.reasonCode() == null ? LIMIT_EXCEEDED : check.reasonCode(), check.countedToday());
+        }
+        return new LastCheck(null, check.countedToday());
+    }
+
+    private Optional<String> stop(String tenantId, String partyId, String paymentType, String proxyLookupId, Instant at) {
+        Optional<String> stop = stops.find(tenantId, partyId, paymentType);
         // Payments refuses to submit on a name check that lapsed, so the customer is told now instead of after the confirmation.
-        boolean valid = payments.proxyRegisteredName(tenantId, proxyLookupId)
-                .filter(l -> l.expiresAt() != null && clock.instant().isBefore(l.expiresAt())).isPresent();
-        return valid ? Optional.empty() : Optional.of(LOOKUP_EXPIRED);
+        return stop.isPresent() || nameCheck.allows(tenantId, proxyLookupId, at) ? stop : Optional.of(NameCheckValidity.ENDED);
     }
 }

@@ -17,6 +17,10 @@ Every pull request runs the type check, the unit tests, the build and the browse
 
 Against the real stack: `E2E_BASE_URL=http://localhost:8080 npm run e2e`.
 
+## Session length
+
+`VITE_SESSION_MINUTES` (default 30, read at build time) must equal `horus.session.idle-timeout` of `customer-bff` (30m in its `application.yml`). The API does not send the value. The app uses it only to clear the screen in time; the bank decides when a session is over. Change both together and build the app again.
+
 ## API client
 
 Types come from `experience/customer-bff/api/openapi.yaml` and `experience/payments-bff/api/openapi.yaml`: `npm run gen:api`. The generated files are committed. The session is the BFF cookie; the app holds no token. Money is `amountMinor` plus currency and is formatted with integer arithmetic only. Every payment POST carries an `Idempotency-Key` minted once per intent. The service worker caches the shell only and never `/v1/**`.

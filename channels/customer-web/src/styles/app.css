@@ -169,6 +169,9 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 @keyframes shimmer{to{background-position:-200% 0}}
 .banner{display:flex;gap:10px;align-items:flex-start;padding:12px 0;background:none;color:var(--c-error);font-size:14px;font-weight:600;line-height:1.45;margin-top:var(--s-4)}
 .banner.calm{color:var(--c-ink-2)}
+.unread{margin-bottom:16px}
+.unread .banner{font-weight:400}
+.unread .btn[aria-disabled=true]{opacity:.55;cursor:default}
 .banner .ic{width:20px;height:20px;margin-top:1px;flex:none}
 .banner span b{display:block;font-weight:700}
 
@@ -219,6 +222,8 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .ic-arch .ic{width:20px;height:20px}
 .row .m{flex:1;min-width:0}
 .row .t{display:block;font-size:15px;font-weight:600;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .t.wrap{white-space:normal}
+.row .t.wrap,.row .s.wrap,.held-banner .hb-tx{overflow-wrap:anywhere}
 .row .s{display:block;font-size:13px;line-height:1.4;color:var(--c-ink-3)}
 .row .v{font-size:15px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
 
@@ -256,7 +261,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .notice{display:flex;flex-direction:column;align-items:center;text-align:center;padding:48px 8px 0;gap:8px}
 .notice .mark{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--c-mint-2);color:var(--c-ink-2);margin-bottom:8px}
 .notice.error .mark{background:var(--c-error-soft);color:var(--c-error)}
-.notice h2{font-size:var(--t-title);line-height:1.25;font-weight:700}
+.notice h2{font-size:var(--t-title);line-height:1.25;font-weight:700;text-wrap:balance}
 .notice p{color:var(--c-ink-2);line-height:1.5;max-width:30ch;text-wrap:balance}
 .amountwrap{padding-top:8px}
 .amountwrap .amount{margin:16px 0 4px}
@@ -580,3 +585,5 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .jv .codeform{margin-top:var(--s-4);gap:4px}
 .jv .codeform .field{min-height:44px;margin-top:0}
 .jv .codeform .field input{height:44px}
+.stalenote{margin:0;padding:8px 20px;font-size:13px;line-height:1.4;color:var(--c-ink-2)}
+.content .stalenote,.sheet .stalenote{padding:8px 0}

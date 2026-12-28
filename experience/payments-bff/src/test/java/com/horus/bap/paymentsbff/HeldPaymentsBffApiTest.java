@@ -20,6 +20,8 @@ import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
 import com.horus.bap.paymentsbff.domain.model.CallBackContact;
 import com.horus.bap.paymentsbff.domain.model.HeldPayment;
+import com.horus.bap.paymentsbff.domain.model.PaymentToConfirm;
+import com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.Hold;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
@@ -72,7 +74,7 @@ class HeldPaymentsBffApiTest {
 
     @Test
     void satishSeesHisHeldPaymentWithTheTwoTimesAndTheFixedWordsAndNothingAboutWhy() throws Exception {
-        when(process.listHeld("bank-a", "C-1001")).thenReturn(List.of(held()));
+        when(process.listHeld("bank-a", "C-1001")).thenReturn(new PaymentsForCustomer(List.of(held()), List.of()));
         mvc.perform(get("/v1/payments/held").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].paymentId").value(PMT))
@@ -89,8 +91,23 @@ class HeldPaymentsBffApiTest {
     }
 
     @Test
+    void theCustomersPaymentsToConfirmAreListedWithTheirTimeAndNothingAboutWhatCameBefore() throws Exception {
+        when(process.listHeld("bank-a", "C-1001")).thenReturn(new PaymentsForCustomer(List.of(), List.of(
+                new PaymentToConfirm(PMT, "PAYNOW_PROXY", null, "100-200001-1", null, "T** M** L***", "pay_1", Money.ofMinor("SGD", 25000),
+                        Instant.parse("2026-12-28T02:10:00Z"), Instant.parse("2026-12-28T04:10:00Z"), "WAITING"))));
+        mvc.perform(get("/v1/payments/held").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.toConfirm[0].paymentId").value(PMT))
+                .andExpect(jsonPath("$.toConfirm[0].fromAccountId").value("100-200001-1"))
+                .andExpect(jsonPath("$.toConfirm[0].payeeId").value("pay_1"))
+                .andExpect(jsonPath("$.toConfirm[0].confirmBy").value("2026-12-28T04:10:00Z"))
+                .andExpect(jsonPath("$.toConfirm[0].state").value("WAITING"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.matchesPattern("(?is).*(released|review|scam|fraud|risk|hold).*"))));
+    }
+
+    @Test
     void aCustomerWithNothingHeldGetsAnEmptyListAndNoBanner() throws Exception {
-        when(process.listHeld("bank-a", "C-1001")).thenReturn(List.of());
+        when(process.listHeld("bank-a", "C-1001")).thenReturn(PaymentsForCustomer.NONE);
         mvc.perform(get("/v1/payments/held").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(0));
     }

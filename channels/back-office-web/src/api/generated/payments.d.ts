@@ -163,7 +163,7 @@ export interface paths {
          *     A new order is refused with `422 PAYMENT_TYPE_SUSPENDED` while an operator has the payment type switched off, `422 DIGITAL_PAYMENTS_FROZEN`
          *     while the customer froze payments, and `422 PAYMENT_BLOCKED` while an operator block applies (#305). The refusal fails closed: when the
          *     controls cannot be read the answer is `503 PAYMENT_CONTROLS_UNAVAILABLE` and no order exists. An order that already exists is never
-         *     changed by a switch or a block.
+         *     changed by a switch or a block, except a PayNow order that was let go after it was held: it is checked again just before it is sent.
          */
         post: operations["createPaymentOrderV2"];
         delete?: never;
@@ -300,6 +300,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/payment-orders/{paymentId}/send-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ask whether a payment that waited may still be sent
+         * @description For the process, right before a payment that waited is sent (#716). The payment is compared with the bank's caps of its channel and the customer's own limit as they are now. `countedToday` is what counts on the day of its reservation up to and including this payment, over all channels; what was reserved after it is not counted, so a payment that fitted when it was made still fits unless a limit was lowered. A reservation that is not known, has ended, or belongs to another payment or party answers `409 PAYMENT_STATE_CONFLICT`. Reading changes nothing.
+         */
+        get: operations["checkBeforeSendingV2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/payment-orders/{paymentId}:activate": {
         parameters: {
             query?: never;
@@ -412,7 +432,7 @@ export interface paths {
         put?: never;
         /**
          * Ask the customer to sign with step-up
-         * @description VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
+         * @description VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`. Added by #716 (D-155): with `limitReservationId` the order keeps the reservation, which then lasts as long as the wait; every end of the order gives it back. A reservation that already ended answers `409 PAYMENT_STATE_CONFLICT` and nothing changes.
          */
         post: operations["requestPaymentOrderAuthorisationV2"];
         delete?: never;
@@ -693,7 +713,7 @@ export interface paths {
         put?: never;
         /**
          * Hand the order to the bank's payment hub
-         * @description Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. For a `PROXY` order of a payment type with `nameCheck: REQUIRED`, the service first asks the hub for the proxy again (outside any transaction, not counted in the party's lookup budget); when the masked name differs from the one the customer confirmed, or the proxy no longer resolves, it answers `409 PROXY_LOOKUP_MISMATCH` with one fixed detail that names neither name, and sends nothing (#384). Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
+         * @description Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. For a `PROXY` order of a payment type with `nameCheck: REQUIRED`, the service first asks the hub for the proxy again (outside any transaction, not counted in the party's lookup budget); when the masked name differs from the one the customer confirmed, or the proxy no longer resolves, it answers `409 PROXY_LOOKUP_MISMATCH` with one fixed detail that names neither name, and sends nothing (#384). For a payment that was let go after it was held, the name check is renewed here instead (#701): the hub must give the same registered name, bank and masked name, and the order is then sent to exactly that lookup. When it does not, or gives no answer, the order becomes FAILED with `PROXY_LOOKUP_EXPIRED` and nothing is sent. Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
          */
         post: operations["submitPaymentOrderToHubV2"];
         delete?: never;
@@ -3774,7 +3794,7 @@ export interface components {
              * @description Whole seconds until `holdEndsAt`, by the server's clock. Present while the proposal waits; 0 after the end.
              */
             secondsLeft?: number;
-            /** @description True when the payment's name check has already ended: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. False while the name check is still valid at the time of the answer. Present while the proposal waits, and absent for a payment that needs no name check. */
+            /** @description True when the payment's name check has already ended: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. False while the name check is still valid at the time of the answer, or when it is renewed before the payment is sent. Present while the proposal waits, and absent for a payment that needs no name check. */
             nameCheckEnded?: boolean;
             /** Format: int64 */
             version: number;
@@ -3927,6 +3947,22 @@ export interface components {
             updatedAt: string;
             limits?: components["schemas"]["AppliedLimits"];
         };
+        SendCheck: {
+            paymentId: string;
+            /** @description True when the payment still fits every limit that applies now. */
+            fitsLimits: boolean;
+            /**
+             * @description Which limit it is over; absent when it fits.
+             * @enum {string}
+             */
+            reasonCode?: "PER_PAYMENT_LIMIT_EXCEEDED" | "LIMIT_EXCEEDED";
+            countedToday: components["schemas"]["Money"];
+            /**
+             * Format: date-time
+             * @description The end of the accepted rate; absent for a payment without one.
+             */
+            validUntil?: string;
+        };
         /** @description The limits kept here that apply on top of the rule set's own: a caller's daily and per-payment limit can only be lowered by them. A field is absent when nothing is set. */
         AppliedLimits: {
             /** @description The strictest approved bank cap for a day */
@@ -4024,6 +4060,8 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             confirmedAt?: string;
+            /** @description For the bank's own services only (contract scope `payments:read`); a customer token never receives it. Present when the payment that uses this lookup was let go after it was held. True: `:submit-to-hub` checks the payee again before it sends, so `expiresAt` does not end the payment. False: the check cannot be renewed and the payment would be refused. Absent: `expiresAt` applies. */
+            renewable?: boolean;
         };
         /**
          * @description What `payments` decoded from an SGQR payload, shown to the customer before they confirm. Present only for a lookup made from a
@@ -4675,6 +4713,11 @@ export interface components {
              * @description When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the order is PENDING_REVIEW, and only for a caller with `svc:payments.read`; no other caller gets it. After it, a step with `onlyIfHeld` may end the hold, and `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`.
              */
             holdEndsAt?: string;
+            /**
+             * Format: date-time
+             * @description When the rate of an overseas order ends (#716). Only on the order read, only for an order with a rate, and only for a caller with `svc:payments.read`.
+             */
+            validUntil?: string;
         };
         PaymentOrderPageV2: {
             data: components["schemas"]["PaymentOrderV2"][];
@@ -4960,6 +5003,10 @@ export interface components {
              * @description When the customer verified the step-up.
              */
             signedAt?: string;
+        };
+        RequestAuthorisationV2: {
+            /** @description The limit counter reservation made for this order; it is kept until the order ends (#716). */
+            limitReservationId?: string;
         };
         AuthoriseOrderV2: {
             /** @description The limit counter reservation made for this order. */
@@ -5663,6 +5710,43 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    checkBeforeSendingV2: {
+        parameters: {
+            query: {
+                /** @description The reservation made for this payment. */
+                limitReservationId: string;
+                /** @description The channel the limit was reserved under; without one every cap of the type applies. */
+                channel?: string;
+            };
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Payment id, type-prefixed ULID. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer as of now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendCheck"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     activatePaymentOrderV2: {
         parameters: {
             query?: never;
@@ -5824,7 +5908,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RequestAuthorisationV2"];
+            };
+        };
         responses: {
             200: components["responses"]["OrderV2"];
             401: components["responses"]["Problem401"];

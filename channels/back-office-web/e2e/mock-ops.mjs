@@ -476,7 +476,8 @@ createServer(async (req, res) => {
       };
       const pick = url.searchParams.get('user');
       if (pick && USERS[pick]) return go(pick);
-      if (cookie && USERS[cookie]) return go(cookie);
+      // `prompt=login` always asks again, whoever Keycloak still knows.
+      if (cookie && USERS[cookie] && url.searchParams.get('prompt') !== 'login') return go(cookie);
       res.writeHead(200, { 'Content-Type': 'text/html' });
       const links = Object.entries(USERS).map(([k, u]) => `<li><a data-user="${k}" href="?${new URLSearchParams({ ...Object.fromEntries(url.searchParams), user: k })}">${u.name}</a> <small>${u.blurb}</small></li>`).join('');
       return res.end(`<!doctype html><title>Keycloak</title><h1>Sign in to horus-bank</h1><ul>${links}</ul>`);
@@ -489,7 +490,7 @@ createServer(async (req, res) => {
       sessions.delete(f.get('code'));
       const verifier = f.get('code_verifier') ?? '';
       if (!s || createHash('sha256').update(verifier).digest('base64url') !== s.challenge) return json(res, 400, { error: 'invalid_grant' });
-      return json(res, 200, { access_token: tokenFor(USERS[s.user]), token_type: 'Bearer', expires_in: 3600 });
+      return json(res, 200, { access_token: tokenFor(USERS[s.user]), id_token: `idtoken-${s.user}`, token_type: 'Bearer', expires_in: 3600 });
     }
     if (url.pathname === `${RE}/logout`) {
       res.writeHead(302, { Location: url.searchParams.get('post_logout_redirect_uri') ?? '/', 'Set-Cookie': 'kc_user=; Path=/; Max-Age=0' });

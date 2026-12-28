@@ -15,7 +15,11 @@ export default defineConfig({
   workers: 1,
   reporter: [['list']],
   use: { baseURL, trace: 'off', viewport: { width: 1440, height: 900 } },
-  projects: [{ name: 'laptop' }],
+  projects: [
+    { name: 'laptop', testIgnore: /session-end\.spec\.ts/ },
+    // The browser's own default switches off the back/forward cache; this project leaves it on, as a person's browser has it.
+    { name: 'bfcache', testMatch: /session-end\.spec\.ts/, use: { channel: 'chromium', launchOptions: { ignoreDefaultArgs: ['--disable-back-forward-cache'], args: ['--enable-features=BackForwardCache'] } } },
+  ],
   ...(external
     ? {}
     : {

@@ -3,6 +3,7 @@ package com.horus.bap.payments.application.port.out;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision.Person;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision.Status;
+import com.horus.bap.payments.domain.model.ProxyLookup;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -27,8 +28,12 @@ public interface HeldPaymentDecisionStore {
     /** Newest first, after the position given (both null for the first page). */
     List<HeldPaymentDecision> list(String tenantId, Status status, String paymentId, Instant beforeAt, String beforeId, int limit);
 
-    /** When the name check of each payment ends, by payment id. A payment that is not paid by a name check is not in the map. */
-    Map<String, Instant> nameCheckEnds(String tenantId, Collection<String> paymentIds);
+    /** The name check a payment is paid by, with what decides whether it can be renewed (#701). */
+    record NameCheck(String paymentType, String creditorKind, String partyId, ProxyLookup lookup) {
+    }
+
+    /** The name check of each payment, by payment id. A payment that is not paid by a name check is not in the map. */
+    Map<String, NameCheck> nameChecks(String tenantId, Collection<String> paymentIds);
 
     /** One row for the step the decision has just taken; {@code actorRole} is the role it was taken in. */
     void audit(HeldPaymentDecision decision, Person actor, String actorRole, String detail, Instant at);
