@@ -15,6 +15,7 @@ const WORDS = {
   FAILED: ['Not sent', 'The payment was not sent and no money moved.'],
   RETURNED: ['It came back', 'The money is back in your account.'],
   AUTHORISED: ['Checking your payment', 'We are checking it before it goes. No money has moved yet.'],
+  SCHEDULED: ['Checking your payment', 'We are checking it before it goes. No money has moved yet.'],
   EXPIRED: ['The time to confirm has passed', 'Nothing was sent.'],
   PENDING_AUTH: ['Waiting for you', 'Confirm it is you to send this payment.'],
   REJECTED: ['Not sent', 'The payment was not sent and no money moved.'],

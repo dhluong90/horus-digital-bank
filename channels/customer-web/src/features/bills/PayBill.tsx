@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { checkBillReference, readBillerFigures, useBillers } from '../../api/billsApi';
 import { useCreatePayment } from '../../api/queries';
-import { useRememberScheduled } from '../../api/scheduledApi';
+import { useScheduleMade } from '../../api/scheduledApi';
 import type { Account, Biller, BillerFigures } from '../../api/types';
 import { AmountPad } from '../../components/AmountPad';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
@@ -17,10 +17,12 @@ import { useAttempt } from '../payacct/useAttempt';
 import { useSource } from '../payacct/useSource';
 import { Sending } from '../payacct/PayAccount';
 import { Row } from '../payacct/Sent';
+import { AlreadyScheduled } from '../schedule/already';
 import { Booking } from '../schedule/Booking';
 import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import type { Rejection } from '../refusal/refusal';
-import { PAY_NOW, formatDate, isLater, repeatLine, repeatReady, scheduleFields, type Schedule } from '../schedule/schedule';
+import { PAY_NOW, firstDayOf, formatDate, isLater, repeatLine, repeatReady, scheduleFields, todayIso, type Schedule } from '../schedule/schedule';
+import { useReviewDay } from '../schedule/useReviewDay';
 import { RepeatScreen, WhenRow, WhenScreen } from '../schedule/When';
 import { fitsFormat, maskReference, normaliseReference } from './mask';
 
@@ -52,9 +54,10 @@ export function PayBill({ accounts, again, onExit, onUpcoming, onOpenMoneyLock, 
   const [schedule, setSchedule] = useState<Schedule>(PAY_NOW);
   const [from, setFrom] = useSource(accounts, again?.fromAccountId);
   const [intentKey, setIntentKey] = useState<string | null>(null);
+  const [intentDay, setIntentDay] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
-  const remember = useRememberScheduled();
+  const made = useScheduleMade();
 
   const currency = from?.balance.currency ?? 'SGD';
   const minor = parseAmountInput(text, currency);
@@ -178,7 +181,11 @@ export function PayBill({ accounts, again, onExit, onUpcoming, onOpenMoneyLock, 
           reference={reference}
           schedule={schedule}
           intentKey={intentKey}
-          onKey={setIntentKey}
+          intentDay={intentDay}
+          onKey={(k, d) => {
+            setIntentKey(k);
+            setIntentDay(d);
+          }}
           onPickSource={() => setStep('source')}
           onBack={() => setStep('amount')}
           onAccepted={(id) => {
@@ -212,17 +219,17 @@ export function PayBill({ accounts, again, onExit, onUpcoming, onOpenMoneyLock, 
           paymentId={paymentId}
           amount={amount}
           who={biller.billerName}
+          biller
+          yearly={schedule.repeat === 'YEARLY'}
+          plan={schedule.repeat !== 'none' ? { firstDay: firstDayOf(schedule, intentDay ?? todayIso()) ?? '', repeats: repeatLine(schedule) } : undefined}
           rows={[
+            [t('sched.to'), biller.billerName],
             [t('sched.booked.from'), `${from.name} ••• ${from.maskedNumber}`],
-            [t('bill.row.when'), schedule.date ? formatDate(schedule.date) : ''],
             ...(schedule.repeat !== 'none' ? ([[t('bill.row.repeats'), repeatLine(schedule)]] as const) : []),
           ]}
-          onBooked={(day) => {
-            // A repeat is listed by the server; a single payment is remembered here until the contract lists them.
-            if (schedule.repeat === 'none') remember({ paymentId, who: biller.billerName, amount, scheduledFor: day });
-          }}
-          onReject={(code, message) => {
-            setRejection({ code, message, limit: null });
+          onBooked={(day) => made(schedule.repeat === 'none' ? { paymentId, who: biller.billerName, amount, day } : null)}
+          onReject={(r) => {
+            setRejection(r);
             setStep('refused');
           }}
           onSeeUpcoming={onUpcoming}
@@ -441,7 +448,8 @@ function ReviewStep(props: {
   reference: string;
   schedule: Schedule;
   intentKey: string | null;
-  onKey: (k: string) => void;
+  intentDay: string | null;
+  onKey: (k: string, day: string) => void;
   onPickSource: () => void;
   onBack: () => void;
   onAccepted: (paymentId: string) => void;
@@ -450,16 +458,19 @@ function ReviewStep(props: {
   const create = useCreatePayment();
   const later = isLater(schedule);
   const attempt = useAttempt(later ? 'schedule' : 'payment');
-  const day = scheduleFields(schedule).requestedExecutionDate;
+  const review = useReviewDay({ key: props.intentKey, day: props.intentDay });
+  const day = firstDayOf(schedule, review.day) ?? undefined;
 
   const send = () => {
+    // The day "now" stands for was fixed when Review opened; if the bank's day has moved on, show it again and send nothing.
+    if (!review.allow(schedule)) return;
     const key = props.intentKey ?? crypto.randomUUID();
-    props.onKey(key);
+    props.onKey(key, review.day);
     attempt.clear();
     create.mutate(
       {
         idempotencyKey: key,
-        body: { type: 'BILL', fromAccountId: from.accountId, amount, billerCode: biller.billerCode, billReference: props.reference, ...scheduleFields(schedule) },
+        body: { type: 'BILL', fromAccountId: from.accountId, amount, billerCode: biller.billerCode, billReference: props.reference, ...scheduleFields(schedule, review.day) },
       },
       {
         onSuccess: (a) => props.onAccepted(a.paymentId),
@@ -478,16 +489,18 @@ function ReviewStep(props: {
           <Row k={t('sched.to')} v={biller.billerName} />
           <Row k={props.refLabel} v={props.masked} />
           <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
-          <Row k={t('bill.row.when')} v={day ? formatDate(day) : t('sched.today')} />
+          <Row k={t('bill.row.when')} v={day ? formatDate(day, schedule.repeat === 'YEARLY') : t('sched.today')} />
           {schedule.repeat !== 'none' ? <Row k={t('bill.row.repeats')} v={repeatLine(schedule)} /> : null}
           <Row k={t('bill.row.fee')} v={t('bill.row.none')} />
         </dl>
+        {review.moved ? <p className="hint" role="status">{t('sched.dayMoved')}</p> : null}
         {later ? (
           <p className="sline">
             <Icon name="shield" />
             <span>{t('sched.shift')}</span>
           </p>
         ) : null}
+        {day ? <AlreadyScheduled to={{ biller }} amount={amount} day={day} /> : null}
         <FailureLine notice={attempt.notice} />
       </div>
       <Dock>
