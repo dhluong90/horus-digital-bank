@@ -279,6 +279,83 @@ describe('the Pay page follows what the bank configures (#681, #682)', () => {
     expect(await screen.findByRole('button', { name: /Direct debits/ })).toBeEnabled();
   });
 
+  it('says so when the ways to pay cannot be read, after one more try, and reads them again on the next visit', async () => {
+    let asked = 0;
+    let down = true;
+    server.use(http.get('*/v1/payments/methods', () => {
+      asked += 1;
+      return down ? HttpResponse.json({ status: 503, code: 'SERVICE_UNAVAILABLE' }, { status: 503 }) : HttpResponse.json(bank.methods);
+    }));
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    // The read at sign-in is over (its one more try too) before the visit is counted.
+    await waitFor(() => expect(asked).toBe(2), { timeout: 5000 });
+    await new Promise((ok) => setTimeout(ok, 100));
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    expect(await screen.findByText('We could not load the ways to pay. Some may be missing, and some shown here may be off for now.', undefined, { timeout: 5000 })).toBeInTheDocument();
+    // The rows can be used while this visit's read is still out: no loading rows a second time.
+    expect(screen.getByRole('button', { name: 'Trying again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /To an account number/ })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).toBeInTheDocument();
+    expect(asked).toBe(4);
+    expect(screen.getByRole('button', { name: /To an account number/ })).toBeEnabled();
+    down = false;
+    await user.click(screen.getByRole('button', { name: 'Home' }));
+    await user.click(screen.getByRole('button', { name: 'Pay' }));
+    expect(await screen.findByRole('button', { name: /Direct debits/ })).toBeEnabled();
+    expect(screen.queryByText(/some shown here may be off/)).toBeNull();
+  }, 15_000);
+
+  it('shows the ways to pay it knows when the bank does not answer in time', async () => {
+    server.use(http.get('*/v1/payments/methods', () => new Promise<never>(() => undefined)));
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    expect(await screen.findByRole('button', { name: /To an account number/ }, { timeout: 4500 })).toBeEnabled();
+    expect(screen.getByText(/some shown here may be off/)).toBeInTheDocument();
+  }, 15_000);
+
+  it('says that an earlier list may be out of date when it cannot be read again', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    expect(await screen.findByRole('button', { name: /Direct debits/ })).toBeEnabled();
+    server.use(http.get('*/v1/payments/methods', () => HttpResponse.json({ status: 503, code: 'SERVICE_UNAVAILABLE' }, { status: 503 })));
+    await user.click(screen.getByRole('button', { name: 'Home' }));
+    await user.click(screen.getByRole('button', { name: 'Pay' }));
+    expect(await screen.findByText(/some shown here may be off/, undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Direct debits/ })).toBeEnabled();
+  }, 15_000);
+
+  it('keeps the rows, the message and the focus while the ways to pay are read again, then moves on to the title', async () => {
+    let answer: (() => void) | null = null;
+    let hold = false;
+    server.use(http.get('*/v1/payments/methods', async () => {
+      if (!hold) return HttpResponse.json({ status: 403, code: 'SERVICE_UNAVAILABLE' }, { status: 403 });
+      await new Promise<void>((ok) => { answer = ok; });
+      return HttpResponse.json(bank.methods);
+    }));
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Pay' }));
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    await waitFor(() => expect(again).toHaveAttribute('aria-disabled', 'false'));
+    hold = true;
+    await user.click(again);
+    expect(await screen.findByRole('button', { name: 'Trying again' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: /To an account number/ })).toBeEnabled();
+    expect(screen.getByText(/some shown here may be off/)).toBeInTheDocument();
+    await waitFor(() => expect(answer).not.toBeNull());
+    answer!();
+    expect(await screen.findByRole('button', { name: /Direct debits/ })).toBeEnabled();
+    expect(screen.queryByText(/some shown here may be off/)).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Pay' })).toHaveFocus();
+  }, 15_000);
+
   it('does not offer direct debits when the bank has them off', async () => {
     server.use(http.get('*/v1/payments/methods', () => HttpResponse.json({ ...bank.methods, directDebitsOffered: false })));
     const user = userEvent.setup();
