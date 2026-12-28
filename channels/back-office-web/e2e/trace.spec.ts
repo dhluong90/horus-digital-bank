@@ -53,3 +53,23 @@ test('an empty search says so, and a viewer cannot export unmasked even with the
   await expect(page).toHaveURL(/\/search$/);
   await expect(page.getByText('No payment found')).toBeVisible();
 });
+
+test('a refused evidence export says the file was not made and why', async ({ page }) => {
+  await signInAs(page, 'mei', '/search');
+  await page.getByLabel('Reference').fill('0042');
+  await page.getByTestId('search-go').click();
+  await page.getByTestId('open-trace').click();
+  await page.getByTestId('export-evidence').click();
+  await page.route('**/*:export-evidence', (route) =>
+    route.fulfill({
+      status: 422,
+      contentType: 'application/problem+json',
+      body: JSON.stringify({ status: 422, code: 'VALIDATION_FAILED', title: 'Validation failed', detail: 'reason must be 8 to 500 characters', violations: [{ field: 'reason', code: 'INVALID', message: 'reason must be 8 to 500 characters' }] }),
+    }),
+  );
+  await page.getByTestId('download').click();
+  const note = page.getByTestId('export-problem');
+  await expect(note).toContainText('The file was not made');
+  await expect(note).toContainText('too short or too long');
+  await expect(note).not.toContainText(/characters|VALIDATION/);
+});

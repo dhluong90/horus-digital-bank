@@ -249,7 +249,7 @@ async function api(req, res, url) {
     const p = S.payments.find((x) => x.paymentId === m[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found', 'No such payment.');
     if (body.unmasked && !u.scopes.has(CHECK)) return problem(res, 403, 'UNMASKED_EXPORT_FORBIDDEN', 'Forbidden', 'Only a checker may export unmasked names.');
-    if (!body.reason || body.reason.length < 3) return problem(res, 400, 'VALIDATION_FAILED', 'A reason is required', 'reason must be 3 to 200 characters');
+    if (!body.reason || body.reason.trim().length < 8) return problem(res, 400, 'VALIDATION_FAILED', 'A reason is required', 'reason must be 8 to 500 characters');
     const trace = traceOf(p, Boolean(body.unmasked), false);
     const fingerprint = createHash('sha256').update(JSON.stringify(trace)).digest('hex');
     const role = u.roles[0] ?? '';
