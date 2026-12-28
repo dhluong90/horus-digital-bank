@@ -235,7 +235,7 @@ class StageToggleTest {
                 Money.ofMinor("SGD", amountMinor), "Stage toggle test", null,
                 UUID.randomUUID().toString(), Instant.now());
         cases.insert(c);
-        String instanceId = new EngineProcessLauncher(engine, toggles).start(c);
+        String instanceId = new EngineProcessLauncher(engine, toggles).start(c, null, false);
         cases.setInstanceId("bank-a", paymentId, instanceId);
 
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();

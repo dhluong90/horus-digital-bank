@@ -19,7 +19,7 @@ class OccurrenceLaunchTest {
     void thePayeeIsReadBeforeTheTransactionAndOnlyTheStartIsInside() {
         List<String> steps = new ArrayList<>();
         PaymentUseCase payments = mock(PaymentUseCase.class);
-        PaymentUseCase.Prepared prepared = new PaymentUseCase.Prepared(null, "SGD", null, null);
+        PaymentUseCase.Prepared prepared = new PaymentUseCase.Prepared(null, false, null, null);
         when(payments.prepare(any())).thenAnswer(i -> {
             steps.add("prepare");
             return prepared;

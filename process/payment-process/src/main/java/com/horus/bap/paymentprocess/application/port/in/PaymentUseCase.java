@@ -59,10 +59,10 @@ public interface PaymentUseCase {
         }
     }
 
-    /** Reads what other services know about the payment (the account to pay from, the payee's name). Call it outside a transaction. */
+    /** Reads everything other services know about the payment and opens its case, not stored yet. Call it outside a transaction. */
     Prepared prepare(StartPayment command);
 
-    /** Stores the payment and starts its process. */
+    /** Stores the payment and starts its process. Asks no other service, so it may run in a transaction. */
     PaymentCase start(Prepared payment);
 
     /** Both steps, for a caller with no transaction open. */
@@ -70,12 +70,14 @@ public interface PaymentUseCase {
         return start(prepare(command));
     }
 
-    /** A request with what was read for it: the currency of the account to pay from, and the creditor to store with its full name, never printed. */
-    record Prepared(StartPayment command, String debtorCurrency, ExternalCreditor creditor,
-                    com.horus.bap.paymentprocess.domain.model.OverseasCreditor overseas) {
+    /**
+     * The one payment that was checked, as it will be stored: tenant, customer, accounts and payee are its own, so the answers read for it
+     * cannot be used for another. {@code payeeNew} is what the customer record says of its payee; the QR payload is never printed.
+     */
+    record Prepared(PaymentCase payment, boolean payeeNew, String channel, String qrPayload) {
         @Override
         public String toString() {
-            return "Prepared[" + command + "]";
+            return "Prepared[" + payment + "]";
         }
     }
 

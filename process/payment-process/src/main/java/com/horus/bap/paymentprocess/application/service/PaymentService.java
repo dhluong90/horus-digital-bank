@@ -19,6 +19,7 @@ import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.Objects;
 import java.util.Optional;
 import com.horus.bap.paymentprocess.domain.model.ScheduleSpec;
 import java.util.UUID;
@@ -68,11 +69,27 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         PaymentTypeCatalog.Settings type = typeOf(c);
         OwnedAccount debtor = accounts.ownedAccount(c.tenantId(), c.customerId(), c.debtorAccountId())
                 .orElseThrow(() -> new PaymentFailure("ACCOUNT_NOT_OWNED", "The account to pay from is not one of your accounts."));
-        if (occurrenceExists(c)) {
-            return new Prepared(c, debtor.currency(), null, null); // it has its payee; no name is read a second time
+        ScheduleSpec plan = c.schedule();
+        PaymentCase stored = !ofPlan(plan) ? null
+                : cases.find(c.tenantId(), occurrenceId(c.tenantId(), plan.standingInstructionId(), plan.occurrence())).orElse(null);
+        if (stored != null) { // it has its payee; no name is read a second time
+            return new Prepared(stored, stored.instanceId() == null && launcher.payeeNew(stored), c.channel(), null);
         }
-        return new Prepared(c, debtor.currency(), type.creditor() == CreditorKind.OTHER_BANK_ACCOUNT ? otherBankPayee(c) : null,
-                type.creditor() == CreditorKind.OVERSEAS ? overseasPayee(c) : null);
+        PaymentCase payment = switch (type.creditor()) {
+            case OWN_ACCOUNT -> toOwnAccount(c);
+            case OTHER_BANK_ACCOUNT -> toOtherBank(c, otherBankPayee(c));
+            case PROXY -> toProxy(c);
+            case BILLER -> toBiller(c);
+            case OVERSEAS -> toOverseas(c, type, overseasPayee(c));
+        };
+        if (!debtor.currency().equals(c.amount().currency().getCurrencyCode())) {
+            throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
+        }
+        payment = payment.withDevice(c.deviceId());
+        if (plan != null && !plan.isEmpty()) {
+            payment = payment.withAttrs(plan.toAttrs());
+        }
+        return new Prepared(payment, launcher.payeeNew(payment), c.channel(), type.creditor() == CreditorKind.PROXY ? c.qrPayload() : null);
     }
 
     private PaymentTypeCatalog.Settings typeOf(StartPayment c) {
@@ -82,30 +99,30 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
 
     @Override
     public PaymentCase start(Prepared p) {
-        StartPayment c = p.command();
-        PaymentTypeCatalog.Settings type = typeOf(c);
-        PaymentCase already = occurrenceCase(c);
-        if (already != null) {
-            return already; // the same occurrence started again after a crash: one case, and the process is launched if the crash came first
+        PaymentCase payment = p.payment();
+        PaymentCase stored = ofPlan(payment.schedule()) ? cases.find(payment.tenantId(), payment.paymentId()).orElse(null) : null;
+        if (stored != null) { // the same occurrence started again after a crash: one case, launched now if the crash came before that
+            if (stored.instanceId() == null) {
+                // Newness was read for the payee of p; it says nothing about another one.
+                launch(stored, p.channel(), p.payeeNew() || !Objects.equals(stored.payeeId(), payment.payeeId()));
+            }
+            return stored;
         }
-        PaymentCase created = switch (type.creditor()) {
-            case OWN_ACCOUNT -> toOwnAccount(c);
-            case OTHER_BANK_ACCOUNT -> toOtherBank(c, p.creditor());
-            case PROXY -> toProxy(c);
-            case BILLER -> toBiller(c);
-            case OVERSEAS -> toOverseas(c, type, p.overseas());
-        };
-        if (!p.debtorCurrency().equals(c.amount().currency().getCurrencyCode())) {
-            throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
+        if (!isBlank(p.qrPayload())) {
+            // The payload waits in the vault under an opaque reference; the case and the process only hold the reference.
+            payment = payment.withQrRef(qrVault.put(payment.tenantId(), payment.paymentId(), p.qrPayload(), clock.instant().plus(qrPayloadTtl)));
         }
-        created = created.withDevice(c.deviceId());
-        if (c.schedule() != null && !c.schedule().isEmpty()) {
-            created = created.withAttrs(c.schedule().toAttrs());
-        }
-        cases.insert(created);
-        String instanceId = launcher.start(created, c.channel());
-        cases.setInstanceId(c.tenantId(), created.paymentId(), instanceId);
-        return created;
+        cases.insert(payment);
+        launch(payment, p.channel(), p.payeeNew());
+        return payment;
+    }
+
+    private void launch(PaymentCase payment, String channel, boolean payeeNew) {
+        cases.setInstanceId(payment.tenantId(), payment.paymentId(), launcher.start(payment, channel, payeeNew));
+    }
+
+    private static boolean ofPlan(ScheduleSpec s) {
+        return s != null && s.standingInstructionId() != null && s.occurrence() != null;
     }
 
     /**
@@ -114,7 +131,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
      */
     private String idFor(StartPayment c) {
         ScheduleSpec s = c.schedule();
-        if (s == null || s.standingInstructionId() == null || s.occurrence() == null) {
+        if (!ofPlan(s)) {
             return paymentIds.get();
         }
         return occurrenceId(c.tenantId(), s.standingInstructionId(), s.occurrence());
@@ -134,25 +151,6 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    private boolean occurrenceExists(StartPayment c) {
-        ScheduleSpec s = c.schedule();
-        return s != null && s.standingInstructionId() != null && s.occurrence() != null
-                && cases.find(c.tenantId(), occurrenceId(c.tenantId(), s.standingInstructionId(), s.occurrence())).isPresent();
-    }
-
-    private PaymentCase occurrenceCase(StartPayment c) {
-        ScheduleSpec s = c.schedule();
-        if (s == null || s.standingInstructionId() == null || s.occurrence() == null) {
-            return null;
-        }
-        PaymentCase found = cases.find(c.tenantId(), occurrenceId(c.tenantId(), s.standingInstructionId(), s.occurrence())).orElse(null);
-        if (found != null && found.instanceId() == null) {
-            String instanceId = launcher.start(found, c.channel());
-            cases.setInstanceId(c.tenantId(), found.paymentId(), instanceId);
-        }
-        return found;
     }
 
     private PaymentCase toOwnAccount(StartPayment c) {
@@ -198,12 +196,8 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         if (isBlank(c.proxyLookupId()) || c.creditorAccountId() != null || c.creditorAccount() != null) {
             throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays a PayNow proxy or QR: send proxyLookupId and no account.");
         }
-        String paymentId = idFor(c);
-        // The payload waits in the vault under an opaque reference; the case and the process only hold the reference.
-        String qrRef = isBlank(c.qrPayload()) ? null
-                : qrVault.put(c.tenantId(), paymentId, c.qrPayload(), clock.instant().plus(qrPayloadTtl));
-        return PaymentCase.openProxy(c.tenantId(), paymentId, c.customerId(), c.paymentType(), c.debtorAccountId(),
-                c.proxyLookupId().trim(), qrRef, c.amount(), c.remittanceInformation(),
+        return PaymentCase.openProxy(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(),
+                c.proxyLookupId().trim(), null, c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 

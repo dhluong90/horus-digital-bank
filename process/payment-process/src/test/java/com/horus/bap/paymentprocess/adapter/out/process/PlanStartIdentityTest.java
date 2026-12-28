@@ -61,7 +61,7 @@ class PlanStartIdentityTest {
 
     @Test
     void aLaterPaymentStartsForTheTenantAndCustomerOfTheStoredCaseWithOneRightAndNothingStays() {
-        new EngineProcessLauncher(engine).start(secondRentOfThePlan());
+        new EngineProcessLauncher(engine).start(secondRentOfThePlan(), null, false);
 
         var who = (JwtAuthenticationToken) seen.getFirst();
         assertThat(who.getToken().getClaimAsString("tenant_id")).isEqualTo("bank-a");
@@ -73,14 +73,14 @@ class PlanStartIdentityTest {
     @Test
     void nothingStaysAfterAnErrorEither() {
         engineDown = true;
-        assertThatThrownBy(() -> new EngineProcessLauncher(engine).start(secondRentOfThePlan())).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new EngineProcessLauncher(engine).start(secondRentOfThePlan(), null, false)).isInstanceOf(IllegalStateException.class);
         assertThat(seen.getFirst()).isInstanceOf(JwtAuthenticationToken.class);
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
 
     @Test
     void aPaymentOutsideAPlanGetsNoIdentityFromTheService() {
-        new EngineProcessLauncher(engine).start(rent());
+        new EngineProcessLauncher(engine).start(rent(), null, false);
         assertThat(seen).containsExactly((Authentication) null);
     }
 
@@ -88,7 +88,7 @@ class PlanStartIdentityTest {
     void whoeverIsSignedInStaysTheOneWhoStarts() {
         var customer = new TestingAuthenticationToken("C-1001", null, "ROLE_PAYMENT_CHANNEL");
         SecurityContextHolder.getContext().setAuthentication(customer);
-        new EngineProcessLauncher(engine).start(secondRentOfThePlan());
+        new EngineProcessLauncher(engine).start(secondRentOfThePlan(), null, false);
         assertThat(seen).containsExactly(customer);
     }
 }
