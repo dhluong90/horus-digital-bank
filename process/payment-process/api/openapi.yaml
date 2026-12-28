@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.19.0
+  version: 0.20.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -128,6 +128,12 @@ paths:
       - CURRENCY_MISMATCH
       - PAYMENT_TYPE_INACTIVE
       - CREDITOR_KIND_NOT_ALLOWED
+      - NAME_CHECK_REQUIRED
+      - CREDITOR_ACCOUNT_INVALID
+      - PROXY_LOOKUP_MISMATCH
+      - PROXY_LOOKUP_EXPIRED
+      - SCREENING_NAME_UNAVAILABLE
+      - NAME_CHECK_UNAVAILABLE
       - TOKEN_INVALID
       - TOKEN_NOT_ALLOWED
       - CALLER_MISMATCH
@@ -800,7 +806,10 @@ components:
     CreditorAccount:
       type: object
       description: 'The creditor typed by the customer. `kind` `ACCOUNT` (the default when absent) is an account at another bank: `accountNumber`,
-        `bankCode` and `name` are then required. `kind` `OVERSEAS` (M6, `SG_XB_PAYNOW` and `SG_SWIFT_OUT`) is a beneficiary abroad: `country`,
+        `bankCode` and `name` are then required. For an account at this bank and for a PayNow link abroad with `proxyLookupId` the bank takes the
+        payee''s full name from its own name check: a name in the request is not used and may be left out. Without a name check that counts the
+        answer is `422 NAME_CHECK_REQUIRED`, `PROXY_LOOKUP_MISMATCH` or `PROXY_LOOKUP_EXPIRED`; a name that cannot be read now is
+        `503 NAME_CHECK_UNAVAILABLE` and nothing is started. `kind` `OVERSEAS` (M6, `SG_XB_PAYNOW` and `SG_SWIFT_OUT`) is a beneficiary abroad: `country`,
         `beneficiary`, `bank`, `quoteId`, `creditAmount`, `chargeBearer` and `purposeCode` are then required (a PayNow cross-border beneficiary
         may be a proxy instead of an account); `accountNumber`, `bankCode` and `name` are not sent. A kind the payment type does not take answers
         `422 CREDITOR_KIND_NOT_ALLOWED`. Personal data of the beneficiary is screened in the process and sealed in the case; a case read returns it masked only.'
@@ -832,7 +841,7 @@ components:
           maxLength: 140
           description: 'The name the customer typed, in Unicode normal form C. Letters, digits, spaces and . , '' / & ( ) - only;
             a tab, line break or other control character answers `422 VALIDATION_FAILED`. Leading and trailing spaces are removed.
-            It is not checked with the other bank yet, and a case read returns it only masked.'
+            It is not checked with the other bank yet, and a case read returns it only masked. Not read for an account at this bank.'
           example: Lim Mei Ling
         country:
           type: string

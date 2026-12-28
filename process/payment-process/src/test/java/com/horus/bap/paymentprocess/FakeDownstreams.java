@@ -99,6 +99,12 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         exemptionAudits.clear();
         segment = "PRESTIGE";
         screened.clear();
+        savedAccount = null;
+        ownBankName = new OwnBankName("Rohan Nair", null);
+        ownBankNameDown = false;
+        ownBankNameReads.clear();
+        proxyScheme = "MOBILE";
+        proxyValue = "+6591234567";
         limitChannels.clear();
         limitTypes.clear();
         limitCaps.clear();
@@ -175,10 +181,28 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     /** Payees owned by someone other than the asking customer; any other payee belongs to the asker. */
     final java.util.Map<String, String> payeeOwners = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** The account at this bank a saved payee stands for; null for a payee at another bank. */
+    volatile String savedAccount;
+
+    /** What payments answers for the holder of an account at this bank (#744), and how each read was asked: account and what the payee is known as. */
+    volatile OwnBankName ownBankName = new OwnBankName("Rohan Nair", null);
+    volatile boolean ownBankNameDown;
+    final List<String> ownBankNameReads = java.util.Collections.synchronizedList(new ArrayList<>());
+
+    @Override
+    public synchronized OwnBankName ownBankName(String tenantId, String customerId, String accountId, KnownAs knownAs) {
+        ownBankNameReads.add(tenantId + "/" + customerId + "/" + accountId + "/" + knownAs);
+        if (ownBankNameDown) {
+            throw new com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException("payments is down", null);
+        }
+        return ownBankName;
+    }
+
     @Override
     public synchronized Optional<PayeeFacts> payeeFacts(String tenantId, String partyId, String payeeId) {
         calls.add("payeeFacts");
-        return Optional.of(new PayeeFacts(payeeId, payeeOwners.getOrDefault(payeeId, partyId), newPayees.contains(payeeId)));
+        return Optional.of(new PayeeFacts(payeeId, payeeOwners.getOrDefault(payeeId, partyId), newPayees.contains(payeeId),
+                savedAccount, savedAccount == null ? null : "HORUSSGSG"));
     }
 
     @Override

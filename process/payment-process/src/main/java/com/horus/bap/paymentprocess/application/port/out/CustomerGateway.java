@@ -16,7 +16,11 @@ public interface CustomerGateway {
     }
 
     /** What the customer record says about one saved payee; {@code newPayee} stays true until a payment to it was signed with step-up. */
-    record PayeeFacts(String payeeId, String partyId, boolean newPayee) {
+    record PayeeFacts(String payeeId, String partyId, boolean newPayee, String accountId, String bankCode) {
+        @Override
+        public String toString() {
+            return "PayeeFacts[payeeId=" + payeeId + ", newPayee=" + newPayee + "]";
+        }
     }
 
     /** What leaves the bank for a customer: a general text. It has no field for an amount or a payee, so no sender can pass one on (D-162). */

@@ -135,6 +135,15 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - Replace all copies of `payments` without a long pause. An older copy does not know the new page cursor, so "Show earlier" can fail during the update and after a rollback. Opening Activity again helps. Payments are not affected.
 - Payments that the customer cancelled or declined are left out. `payments.activity.not-confirmed-reasons` sets which reasons count as that. A repeat warning that nobody answered in time (`DUPLICATE_NOT_CONFIRMED`) is shown as "Not sent". [Settings](../../services/payments/README.md).
 
+## Upgrade note: the payee's full name (#744)
+
+- Install in this order:
+  1. The bank profile: set `ownBankCodes`, now required, and pass it to `payments` and `payment-process` as `PAYMENTS_ON_US_BANK_CODES`, the same value for both.
+  2. `payments` 0.57.0, every replica. Migration V61 adds one table and two columns that may be empty; an older replica keeps working beside it.
+  3. `payments-bff` 0.34.0, every replica.
+  4. `payment-process` 0.20.0. In front of an older `payments` it answers `503 NAME_CHECK_UNAVAILABLE` to every payment by account number to this bank: nothing is sent, and the customer can try again.
+- With #741 in the same update, this order counts: `payments` before `payment-process`. Keep the time between them short, for the reason given there.
+
 ## Daily match with the hub (#734)
 
 - The match of our orders with the hub's report now runs by itself each morning for the day before: `PAYMENTS_OPS_MATCHSCHEDULE_TIME` (default `06:00` in `PAYMENTS_BUSINESS_ZONE`), `_ENABLED` to switch it off. It catches up at most 3 days after downtime, never before the timer first saw the bank, and tries again every 15 minutes for 2 hours when the hub's report is missing or not closed. A day it gave up on shows on the match page as "did not run" until someone matches it. The run is started by the system. Payments contract 0.41.0 (additive), migration V60.

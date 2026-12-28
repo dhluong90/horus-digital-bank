@@ -293,7 +293,7 @@ public class OrderV2Service implements OrderV2UseCase {
             case "PROXY" -> proxyCreditor(c);
             case "BILLER" -> billerCreditor(resolve(c));
             case "OVERSEAS" -> overseas().creditor(c, clock.instant());
-            default -> c.creditor();
+            default -> accountCreditor(c.creditor());
         };
         Instant now = clock.instant();
         LocalDate today = now.atZone(businessZone).toLocalDate();
@@ -420,6 +420,22 @@ public class OrderV2Service implements OrderV2UseCase {
         }
         return expected;
     }
+
+    /**
+     * The name of an account at this bank is the holder's full name, which the customer only saw masked (#744): it is marked, so every read
+     * of the order or its plan masks it. The mark is the service's own; one in the request is dropped.
+     */
+    private Map<String, Object> accountCreditor(Map<String, Object> creditor) {
+        Map<String, Object> stored = new LinkedHashMap<>(creditor);
+        stored.remove(NAME_FROM_BANK);
+        if (stored.get("name") != null && lookups.ownBank(stored.get("bankCode"))) {
+            stored.put(NAME_FROM_BANK, true);
+        }
+        return stored;
+    }
+
+    /** In a stored ACCOUNT creditor: the name is the bank's own record, not what the customer typed. */
+    public static final String NAME_FROM_BANK = "nameFromBank";
 
     /** The order of an occurrence pays what the plan says: the same type, account, amount and creditor. */
     private void requireSamePlan(StandingInstruction plan, Create c, Map<String, Object> creditor) {

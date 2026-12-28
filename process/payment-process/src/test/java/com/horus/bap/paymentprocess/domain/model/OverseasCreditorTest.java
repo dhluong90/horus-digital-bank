@@ -84,4 +84,13 @@ class OverseasCreditorTest {
         assertThat(OverseasRefusals.wording("CREDITOR_KIND_NOT_ALLOWED")).isPresent();
         assertThat(OverseasRefusals.wording("SOMETHING_ELSE")).isEmpty();
     }
+
+    @Test
+    void aPayNowLinkWithANameCheckDropsTheNameOfTheRequestAndTakesTheOneOfTheCheck() {
+        OverseasCreditor c = OverseasCreditor.of("IN", Map.of("name", "Someone Else", "proxy", Map.of("method", "XB_PROXY", "value", "+919876543210")),
+                null, "fxq_2", Money.ofMinor("INR", 637_200), "SHA", null, "pxl_1");
+        assertThat(c.beneficiary()).doesNotContainKey("name");
+        assertThat(c.proxyLookupId()).isEqualTo("pxl_1");
+        assertThat(c.withBeneficiaryName("Rohan Kapoor").beneficiary()).containsEntry("name", "Rohan Kapoor");
+    }
 }

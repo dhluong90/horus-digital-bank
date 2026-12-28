@@ -214,7 +214,7 @@ public class OccurrenceStarter {
                             i.remittance(), null, null, null, null, limitChannel, null, null, null, schedule);
                 }
                 yield new StartPayment(tenant, i.partyId(), i.paymentType(), i.debtorAccountId(), null,
-                        ExternalCreditor.of(text(c, "accountNumber"), bank, text(c, "name")), i.amount(), i.remittance(), null, null, null,
+                        ExternalCreditor.ofPlan(text(c, "accountNumber"), bank, text(c, "name")), i.amount(), i.remittance(), null, null, null,
                         null, limitChannel, null, null, null, schedule);
             }
             case "BILLER" -> new StartPayment(tenant, i.partyId(), i.paymentType(), i.debtorAccountId(), null, null, i.amount(),
