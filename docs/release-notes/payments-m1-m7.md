@@ -153,3 +153,9 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 
 - The match of our orders with the hub's report now runs by itself each morning for the day before: `PAYMENTS_OPS_MATCHSCHEDULE_TIME` (default `06:00` in `PAYMENTS_BUSINESS_ZONE`), `_ENABLED` to switch it off. It catches up at most 3 days after downtime, never before the timer first saw the bank, and tries again every 15 minutes for 2 hours when the hub's report is missing or not closed. A day it gave up on shows on the match page as "did not run" until someone matches it. The run is started by the system. Payments contract 0.41.0 (additive), migration V60.
 - To confirm with each bank before a pilot: the hub's report for a day is ready by the set time. Set the time later if it is not.
+
+## PayNow payments abroad arrive (#787)
+
+- A PayNow payment abroad was never sent: it stayed "Sending" after the code, with nothing booked. The bank now confirms the name check for it, as it does for a PayNow payment at home, and it goes out.
+- If the name check ran out, or the payee behind the PayNow link changed, the payment ends as not sent (`FAILED`, `PROXY_LOOKUP_EXPIRED`) and its limit and any money set aside are given back.
+- Install `payments` 0.58.1, then `payment-process` 0.20.1. No migration. A payment that got stuck before the update is not sent by it; it still has to be closed by hand.

@@ -282,7 +282,7 @@ describe('leaving the code sheet', () => {
   const signed = /\/pmt_1\/step-up$/;
   /** Every screen that opens the sheet, up to the open sheet, and the command the code allows. */
   const sheets: Array<{ screen: string; path: RegExp; open: () => Promise<void> }> = [
-    { screen: 'a payment to a new payee', path: signed, open: async () => { server.use(http.post(PAYMENT, () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING' }, { status: 202 }))); show(<PayAccount accounts={accounts} payee={{ ...payee, newPayee: true }} onExit={nothing} onUpcoming={nothing} />); await digits('5'); await press('Review'); await press(/^Send S\$5/); } },
+    { screen: 'a payment to a new payee', path: signed, open: async () => { server.use(http.post(PAYMENT, () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING' }, { status: 202 })), http.get('*/v1/payments/pmt_1', waiting())); show(<PayAccount accounts={accounts} payee={{ ...payee, newPayee: true }} onExit={nothing} onUpcoming={nothing} />); await digits('5'); await press('Review'); await press(/^Send S\$5/); } },
     { screen: 'a payment the bank wants approved', path: signed, open: async () => { server.use(http.get('*/v1/payments/pmt_1', waiting({ authentication: { kind: 'SIGNING' } }))); show(<Sending paymentId="pmt_1" amount={sgd(500)} name="Mei Lin" rows={[]} onReject={nothing} onExit={nothing} />); } },
     { screen: 'a scheduled payment', path: signed, open: async () => { server.use(http.get('*/v1/payments/pmt_1', waiting())); show(<Booking paymentId="pmt_1" amount={sgd(500)} who="Mei Lin" rows={[]} onBooked={nothing} onReject={nothing} onSeeUpcoming={nothing} onExit={nothing} />); } },
     { screen: 'a payment abroad', path: signed, open: async () => { server.use(http.get('*/v1/payments/pmt_1', waiting({ creditor: { country: 'US', nameMasked: 'M*** G***', caseVersion: 'v1' } }))); show(<Order paymentId="pmt_1" route="SWIFT" debit={sgd(500)} onNewRate={nothing} onTrack={nothing} onExit={nothing} />); await press('Confirm and pay'); } },
@@ -360,7 +360,7 @@ describe('leaving the code sheet', () => {
       server.use(http.post('*/v1/payments/step-ups', () => HttpResponse.json({ ...challenge(), method: 'PASSKEY', methodData: { nonce: 'AAAA' } }, { status: 201 })));
       const check = heldCheck();
       const seen = command(signed, []);
-      show(<ConfirmItsYou action="PAYMENT_ORDER_SIGN" binding={{}} doing="payment" onToken={(token, key, left) => deliverToPayment('pmt_1', token, key, left)} onCancel={nothing} />);
+      show(<ConfirmItsYou action="PAYMENT_ORDER_SIGN" binding={{}} doing="payment" cover={{ amount: { currency: 'SGD', amountMinor: 2000 }, to: 'Mei Lin' }} onToken={(token, key, left) => deliverToPayment('pmt_1', token, key, left)} onCancel={nothing} />);
       await press('Use Face ID');
       await press('Cancel');
       const bytes = new ArrayBuffer(4);
@@ -377,7 +377,7 @@ describe('leaving the code sheet', () => {
 });
 
 describe('the code sheet, after the code was accepted', () => {
-  const sheet = (run: (token: string, key: string) => Promise<void>) => show(<ConfirmItsYou action="PAYMENT_ORDER_SIGN" binding={{}} doing="payment" onToken={run} onCancel={nothing} />);
+  const sheet = (run: (token: string, key: string) => Promise<void>) => show(<ConfirmItsYou action="PAYMENT_ORDER_SIGN" binding={{}} doing="payment" cover={{ amount: { currency: 'SGD', amountMinor: 2000 }, to: 'Mei Lin' }} onToken={run} onCancel={nothing} />);
 
   it('sends only the payment again after a wait, with the same confirmation and key', async () => {
     const seen = command(/\/pmt_1\/step-up$/, [tooMany, () => new HttpResponse(null, { status: 202 })]);
@@ -455,7 +455,7 @@ describe('the code sheet, after the code was accepted', () => {
 
   it('stops sending when the customer leaves', async () => {
     const seen = command(/\/pmt_1\/step-up$/, Array.from({ length: 30 }, () => () => problem(409, 'PAYMENT_NOT_PENDING')));
-    show(<ConfirmItsYou action="PAYMENT_ORDER_SIGN" binding={{}} doing="payment" onToken={(token, key, left) => deliverToPayment('pmt_1', token, key, left)} onCancel={nothing} />);
+    show(<ConfirmItsYou action="PAYMENT_ORDER_SIGN" binding={{}} doing="payment" cover={{ amount: { currency: 'SGD', amountMinor: 2000 }, to: 'Mei Lin' }} onToken={(token, key, left) => deliverToPayment('pmt_1', token, key, left)} onCancel={nothing} />);
     await enterCode();
     await waitFor(() => expect(seen).toHaveLength(1));
     shown.view.unmount();

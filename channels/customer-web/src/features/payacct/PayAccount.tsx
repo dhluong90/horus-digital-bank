@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchPayment, useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { useScheduleMade } from '../../api/scheduledApi';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
+import { useRereadStatus } from '../../api/useRereadStatus';
 import { duplicateOf, holdOf } from '../../api/types';
 import { DuplicateWarning, maskedName } from '../duplicate/DuplicateWarning';
 import { HoldView } from '../hold/HoldView';
@@ -590,6 +591,8 @@ function FirstCode(props: { paymentId: string; to: string; account: string; onDo
       action="PAYMENT_ORDER_SIGN"
       binding={{ paymentId }}
       {...coverOf(read.data, { to: props.to, account: props.account, first: true })}
+      reading={read.isFetching}
+      reread={() => void read.refetch()}
       doing="payment"
       onToken={async (token, key, left) => {
         await deliverToPayment(paymentId, token, key, left);
@@ -619,6 +622,7 @@ export function Sending(props: {
 }) {
   const { paymentId, amount, name } = props;
   const { status, channel } = usePaymentOutcome(paymentId);
+  const again = useRereadStatus(paymentId);
   const refresh = useRefreshBalances();
   const [confirmed, setConfirmed] = useState(false);
   const [dupAnswered, setDupAnswered] = useState(false);
@@ -643,7 +647,9 @@ export function Sending(props: {
       <ConfirmItsYou
         action="PAYMENT_ORDER_SIGN"
         binding={{ paymentId }}
-        {...coverOf(status, { to: name, account: signAccount, first: props.firstPayment })}
+        {...coverOf(status?.amount ? status : again.data, { to: name, account: signAccount, first: props.firstPayment })}
+        reading={again.reading}
+        reread={again.reread}
         doing="payment"
         onToken={async (token, key, left) => {
           await deliverToPayment(paymentId, token, key, left);
