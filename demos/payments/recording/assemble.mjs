@@ -103,6 +103,10 @@ const chapters = [];
 /** @type {string[]} */
 const missing = [];
 const builds = new Set();
+/** A trial file may leave out the check pages of one log (GAP_LOGS=m3). They show a named gap card; the final file has none. */
+const gap = new Set((process.env['GAP_LOGS'] ?? '').split(',').filter(Boolean));
+/** @type {string[]} */
+const gaps = [];
 let clock = 0;
 const mmss = (/** @type {number} */ s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const add = (/** @type {{ mp4: string, seconds: number }} */ p) => { parts.push(p); clock += Math.ceil(p.seconds * FPS) / FPS; };
@@ -114,6 +118,7 @@ for (const card of cards) {
   add(await still(`card-${card.n}`, cardPage({ ...card, of: cards.length, verdict: verdicts[card.n] }), 4));
   for (const id of video[card.n] ?? []) {
     const page = checks.find((c) => c.id === id);
+    if (page && gap.has(page.log)) { gaps.push(page.id); add(await still(`gap-${page.id}`, titlePage(`Gap in this trial file: ${page.title}`, [`The run that proves this page (${page.command}) is not part of this file.`, 'It is recorded last, on the final commit.']), 4)); continue; }
     if (page) { if (!draft) builds.add(proof(page).build); add(await checkClip(page)); continue; }
     const scene = scenes.find((s) => s.id === id);
     const dir = resolve(raw, draft ? 'mock' : 'real', id);
@@ -136,4 +141,4 @@ run(['-f', 'concat', '-safe', '0', '-i', resolve(work, 'list.txt'), '-c', 'copy'
 if (statSync(joined).size > LIMIT) { console.error(`The video is ${(statSync(joined).size / 1048576).toFixed(1)} MB. Run again with --crf 28, then --crf 34, or with FPS=15.`); process.exit(1); }
 renameSync(joined, target);
 writeFileSync(resolve(draft ? raw : kit, 'chapters.txt'), `${chapters.join('\n')}\n`);
-console.log(`\n${target}\n${mmss(clock)} long, ${(statSync(target).size / 1048576).toFixed(1)} MB${missing.length ? `, without: ${missing.join(', ')}` : ''}`);
+console.log(`\n${target}\n${mmss(clock)} long, ${(statSync(target).size / 1048576).toFixed(1)} MB${missing.length ? `, without: ${missing.join(', ')}` : ''}${gaps.length ? `, gap cards: ${gaps.join(', ')}` : ''}`);
