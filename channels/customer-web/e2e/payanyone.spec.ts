@@ -144,12 +144,48 @@ test('an account that is not saved asks for the code each time, also for a small
     await expect(rows).toContainText(`S$${amount}.00`);
     await expect(rows).toContainText('Lim Mei Ling');
     await expect(rows).toContainText('6789');
-    await expect(page.getByText('First payment to this person.')).toBeVisible();
+    await expect(page.getByText('New payee.', { exact: true })).toBeVisible();
     await page.getByLabel('Code').fill(code);
     await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: 'Done' }).click();
   }
+});
+
+test('the payment cannot be read: no code is asked for until it can, then amount and payee show with the code field', async ({ page }) => {
+  await signIn(page);
+  let unreadable = true;
+  let steps = 0;
+  await page.route(/\/v1\/payments\/pmt_[^/]+$/, (route) => (unreadable && route.request().method() === 'GET' ? route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Busy' }) }) : route.fallback()));
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/v1\/payments\/step-ups$/.test(r.url())) steps += 1;
+  });
+  // A saved payee that was never paid: the code is asked for on the payment itself, which has to be read first.
+  await page.route('**/v1/payments/payees', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, data: body.data.map((p: object) => ({ ...p, newPayee: true })) } });
+  });
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Payees' }).click();
+  await page.getByRole('button', { name: /Landlord/ }).click();
+  await page.locator('.dock').getByRole('button', { name: 'Pay', exact: true }).click();
+  await type(page, '3');
+  await page.getByRole('button', { name: 'Review' }).click();
+  await page.getByRole('button', { name: 'Send S$3.00' }).click();
+  await expect(page.getByRole('alert')).toContainText('We could not read this payment', { timeout: 15_000 });
+  await expect(page.getByLabel('Code')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  expect(steps).toBe(0);
+  await snap(page, 'acct-detail-unreadable');
+  unreadable = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  const rows = page.locator('dl.jrows');
+  await expect(rows).toContainText('S$3.00');
+  await expect(rows).toContainText('Landlord');
+  await expect(page.getByLabel('Code')).toBeVisible();
+  await expect(page.getByText('New payee.', { exact: true })).toBeVisible();
+  expect(steps).toBe(1);
 });
 
 test('a saved payee that was already paid needs no code, until the amount is large', async ({ page }) => {
