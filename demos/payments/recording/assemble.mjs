@@ -90,9 +90,9 @@ async function checkClip(c) {
     const path = resolve(work, `${c.id}-s${shown}.png`);
     await printer.print(checksPage({ title: c.title, command: c.command, lines, shown, checks: draft ? 'Draft: no script has run for this page.' : `Each line is a check that passed in this run. The script passed all of its ${total} checks.` }), path, VIEW.height);
     frames.push({ t, path });
-    t += shown === 0 ? 1.2 : Math.max(1.3, (lines[shown - 1]?.text ?? '').split(' ').length * 0.24 + 0.2);
+    t += shown === 0 ? 0.9 : Math.max(0.9, (lines[shown - 1]?.text ?? '').split(' ').length * 0.15 + 0.2);
   }
-  const seconds = Math.max(t + 1.2, readMs(c.caption) / 1000);
+  const seconds = Math.max(t + 1, readMs(c.caption) / 1000);
   return moving(c.id, { seconds, ids: c.ids, captions: [{ t: 0, who: 'Automatic checks on the running bank', text: c.caption }], frames });
 }
 
@@ -111,14 +111,14 @@ let clock = 0;
 const mmss = (/** @type {number} */ s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const add = (/** @type {{ mp4: string, seconds: number }} */ p) => { parts.push(p); clock += Math.ceil(p.seconds * FPS) / FPS; };
 
-if (!o.card) add(await still('opening', titlePage('Payments acceptance run', ['26 cases, 20 capabilities.', 'Every scene was recorded on the running bank. Waits are cut.']), 5));
+if (!o.card) add(await still('opening', titlePage('Payments acceptance run', ['26 cases, 20 capabilities.', 'Every scene was recorded on the running bank. Waits are cut.']), 3));
 for (const card of cards) {
   if (o.card && !o.card.includes(String(card.n))) continue;
   chapters.push(`${mmss(clock)} ${card.n}. ${card.title} (${card.covers})`);
-  add(await still(`card-${card.n}`, cardPage({ ...card, of: cards.length, verdict: verdicts[card.n] }), 4));
+  add(await still(`card-${card.n}`, cardPage({ ...card, of: cards.length, verdict: verdicts[card.n] }), 3));
   for (const id of video[card.n] ?? []) {
     const page = checks.find((c) => c.id === id);
-    if (page && gap.has(page.log)) { gaps.push(page.id); add(await still(`gap-${page.id}`, titlePage(`Gap in this trial file: ${page.title}`, [`The run that proves this page (${page.command}) is not part of this file.`, 'It is recorded last, on the final commit.']), 4)); continue; }
+    if (page && gap.has(page.log)) { gaps.push(page.id); add(await still(`gap-${page.id}`, titlePage(`Gap in this trial file: ${page.title}`, [`The run that proves this page (${page.command}) is not part of this file.`, 'It is recorded last, on the final commit.']), 3)); continue; }
     if (page) { if (!draft) builds.add(proof(page).build); add(await checkClip(page)); continue; }
     const scene = scenes.find((s) => s.id === id);
     const dir = resolve(raw, draft ? 'mock' : 'real', id);
@@ -130,7 +130,7 @@ for (const card of cards) {
     process.stdout.write('.');
   }
 }
-if (!o.card) add(await still('closing', titlePage('Now it is your turn', ['Your verdict per case goes in REVIEW-PO.md.']), 5));
+if (!o.card) add(await still('closing', titlePage('Now it is your turn', ['Your verdict per case goes in REVIEW-PO.md.']), 3));
 await browser.close();
 if (!draft && builds.size > 1) throw new Error(`the scenes come from different builds: ${[...builds].join(', ')}`);
 
