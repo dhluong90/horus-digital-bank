@@ -212,6 +212,10 @@ public final class OrderV2ProcessSteps {
             String paymentId = text(in, "paymentId");
             String code = text(in, "reasonCode");
             String message = text(in, "reasonMessage") == null ? code : text(in, "reasonMessage");
+            if (Boolean.parseBoolean(text(in, "mayHaveEnded"))) {
+                boolean rejected = steps.rejectUnlessEnded(tenantId(call), key(call, "reject", paymentId), paymentId, code, message);
+                return AdapterResult.completed(Map.of("alreadyEnded", !rejected, "reasonCode", code, "reasonMessage", message));
+            }
             Order o = steps.reject(tenantId(call), key(call, "reject", paymentId), paymentId, code, message);
             return AdapterResult.completed(Map.of("status", o.status(), "reasonCode", code, "reasonMessage", message));
         });

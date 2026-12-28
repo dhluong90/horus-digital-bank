@@ -28,6 +28,14 @@ public interface OrderV2Steps {
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
     /**
+     * Rejects an order that may have ended meanwhile, for example because the customer cancelled it (#740). An order that already ended stays
+     * as it is.
+     *
+     * @return false when the order had already ended
+     */
+    boolean rejectUnlessEnded(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
+
+    /**
      * Holds the order for a check (#305). {@code waitsForDecision}: the instance that asks waits and sends the payment on when it is let go
      * (#676); without it payments lets the payment only be refused.
      */

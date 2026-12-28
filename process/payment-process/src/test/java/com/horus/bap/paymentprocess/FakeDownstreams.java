@@ -386,6 +386,20 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return view(paymentId, o);
     }
 
+    @Override
+    public synchronized Outcome rejectIfOpen(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+        if (!moved(key, order(paymentId), "REJECTED", "SCHEDULED", "INITIATED", "VALIDATED")) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "the order has ended"));
+        }
+        return new Done(reject(tenantId, key, paymentId, reasonCode, reasonMessage));
+    }
+
+    /** The customer cancels a payment that waits for its day; the test then sends the event payments would publish. */
+    synchronized void cancel(String paymentId) {
+        order(paymentId).status = "REJECTED";
+        orderAmount.remove(paymentId);
+    }
+
     /** What the screening answers (#305); clear unless a test says otherwise. Not in {@code calls}, so the exact call lists stay as they are. */
     volatile ScreeningStatus screeningAnswer = ScreeningStatus.CLEAR;
     volatile boolean screeningDown;

@@ -689,6 +689,12 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     @Override
+    public boolean waitsForConfirmation(String tenantId, String instructionId) {
+        return scheduling.instructions().orderOf(tenantId, instructionId, 1).flatMap(id -> store.find(tenantId, id))
+                .filter(o -> o.status() == OrderStateV2.PENDING_AUTH).isPresent();
+    }
+
+    @Override
     public void end(PaymentOrderV2 first, String correlationId) {
         Instant now = clock.instant();
         // An order that waits for a confirmation has one way to end without it, and the Process layer already knows that end.

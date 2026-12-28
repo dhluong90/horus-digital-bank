@@ -45,6 +45,9 @@ public class StandingInstructionService implements StandingInstructionUseCase {
     /** What a customer must be told about, whatever their alert settings (D-122): carried on the event for the notification service. */
     static final String MANDATORY_ALERT = "MANDATORY";
 
+    /** Audit action: a skip of the first payment on its own day, while it still waited for the customer's code. {@link PlanAlerts} reads it. */
+    static final String SKIP_ASKED_AFTER_START = "SKIP_ASKED_AFTER_START";
+
     private static final Logger LOG = LoggerFactory.getLogger(StandingInstructionService.class);
 
     /**
@@ -109,6 +112,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             StandingInstruction seen = shown(s, first);
             if (occurrence != null && occurrence < seen.nextOccurrence()) {
                 // It has started and goes on, or an earlier call skipped it: the next one is not touched.
+                noteSkipOfUnconfirmed(tenantId, instructionId, partyId, occurrence);
                 return new Changed(s, store.audited(tenantId, instructionId, "SKIPPED", "occurrence " + occurrence) ? occurrence : null);
             }
             requireActive(seen);
@@ -133,6 +137,15 @@ public class StandingInstructionService implements StandingInstructionUseCase {
         });
     }
 
+    /** Its day came while it waits for the customer's code. It still ends by itself, and then the customer is not told that it was not sent. */
+    private void noteSkipOfUnconfirmed(String tenantId, String instructionId, String partyId, int occurrence) {
+        String detail = "occurrence " + occurrence;
+        if (occurrence == 1 && !store.audited(tenantId, instructionId, SKIP_ASKED_AFTER_START, detail)
+                && firstPayments.waitsForConfirmation(tenantId, instructionId)) {
+            store.audit(tenantId, instructionId, SKIP_ASKED_AFTER_START, "customer:" + partyId, detail, clock.instant());
+        }
+    }
+
     @Override
     public Changed stop(String tenantId, String instructionId, String partyId, String correlationId) {
         get(tenantId, instructionId, partyId);
@@ -143,10 +156,10 @@ public class StandingInstructionService implements StandingInstructionUseCase {
                 return new Changed(s, null);
             }
             requireActive(shown(s, first));
-            first.ifPresent(o -> firstPayments.end(o, correlationId));
             Instant now = clock.instant();
             StandingInstruction stopped = s.stopped(now);
             store.update(stopped, "STOPPED", "customer:" + partyId, first.isPresent() ? "with occurrence 1, which had not started" : null, now);
+            first.ifPresent(o -> firstPayments.end(o, correlationId)); // after the plan, so its end is known as the customer's
             store.purgeReference(tenantId, instructionId);
             events.standingInstructionChanged("payments.standing-instruction.stopped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(stopped, Map.of("customerAlert", MANDATORY_ALERT)));

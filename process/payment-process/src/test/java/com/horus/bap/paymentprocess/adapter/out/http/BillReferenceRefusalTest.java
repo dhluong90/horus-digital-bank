@@ -18,6 +18,12 @@ class BillReferenceRefusalTest {
         assertThat(RestOrdersV2Gateway.PROXY_REFUSALS).contains("OCCURRENCE_REPORTED_MISSED");
     }
 
+    /** #740: the date is not the plan's, or the plan was never confirmed: trying again changes nothing, so the case ends REJECTED. */
+    @Test
+    void aPaymentThatDoesNotMatchItsPlanOrWasNeverConfirmedIsARefusalOfTheOrderNotAnIncident() {
+        assertThat(RestOrdersV2Gateway.PROXY_REFUSALS).contains("OCCURRENCE_MISMATCH", "APPROVAL_MISSING");
+    }
+
     /** #695: a PayNow kind the payment type does not take is refused when the order is created, so the case ends REFUSED. */
     @Test
     void aPayeeKindTheTypeDoesNotTakeIsARefusalOfTheOrderNotAnIncident() {

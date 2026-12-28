@@ -13,7 +13,6 @@ import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.application.port.out.StandingInstructions;
 import com.horus.bap.paymentprocess.application.service.OccurrenceStarter;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,13 +24,13 @@ import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -39,7 +38,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.springframework.web.client.HttpClientErrorException;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
@@ -74,6 +72,8 @@ class RepeatingPaymentFlowTest {
     static class PaymentsWithPlans extends FakeDownstreams {
         /** The payment payments has stored as missed: it refuses the order for it, as {@code RestOrdersV2Gateway} reads that answer. */
         volatile int storedAsMissed;
+        /** The refusal payments gives every payment of the plan, or null. */
+        volatile String refusal;
 
         @Override
         public synchronized OrdersV2Gateway.Order create(String tenantId, String key, OrdersV2Gateway.NewOrder o) {
@@ -81,16 +81,21 @@ class RepeatingPaymentFlowTest {
                 return super.create(tenantId, key, o);
             }
             if (!DUE.equals(o.schedule().executionDate())) {
-                throw HttpClientErrorException.create(HttpStatus.UNPROCESSABLE_ENTITY, "Payment does not match its plan", new HttpHeaders(),
-                        "{\"code\":\"OCCURRENCE_MISMATCH\"}".getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+                return refused(o, "OCCURRENCE_MISMATCH");
+            }
+            if (refusal != null) {
+                return refused(o, refusal);
             }
             if (o.schedule().occurrence() == storedAsMissed) {
-                return new OrdersV2Gateway.Order(o.paymentId(), "REFUSED", false, null, null, "OCCURRENCE_REPORTED_MISSED",
-                        "OCCURRENCE_REPORTED_MISSED", null, null);
+                return refused(o, "OCCURRENCE_REPORTED_MISSED");
             }
             super.create(tenantId, key, o);
             activate(o.paymentId());
             return get(tenantId, o.paymentId());
+        }
+
+        private static OrdersV2Gateway.Order refused(OrdersV2Gateway.NewOrder o, String code) {
+            return new OrdersV2Gateway.Order(o.paymentId(), "REFUSED", false, null, null, code, code, null, null);
         }
     }
 
@@ -171,6 +176,7 @@ class RepeatingPaymentFlowTest {
         plans.missed.clear();
         plans.diesAfterTheReport = false;
         ((PaymentsWithPlans) downstream).storedAsMissed = 0;
+        ((PaymentsWithPlans) downstream).refusal = null;
         jdbc.sql("DELETE FROM prc_occurrence_start").update();
         processes = new PaymentProcessDrain(cases, engine, json);
     }
@@ -349,6 +355,22 @@ class RepeatingPaymentFlowTest {
         assertThat(cases.find("bank-a", id).orElseThrow().status().name()).isEqualTo("REJECTED");
         assertThat(cases.find("bank-a", id).orElseThrow().reasonCode()).isEqualTo("OCCURRENCE_REPORTED_MISSED");
         assertThat(downstream.calls).doesNotContain("reserveLimit", "submitToHub");
+    }
+
+    /** #740: payments refuses the payment for good. The case ends, nobody repairs it, and the customer is told that nothing was sent. */
+    @ParameterizedTest
+    @ValueSource(strings = {"OCCURRENCE_MISMATCH", "APPROVAL_MISSING"})
+    void aPaymentOfThePlanThatPaymentsRefusesEndsRejectedAndTheCustomerIsTold(String code) {
+        ((PaymentsWithPlans) downstream).refusal = code;
+        int occurrence = "APPROVAL_MISSING".equals(code) ? 20 : 19;
+        assertThat(starter.handleMessage(due(occurrence))).isEqualTo(OccurrenceStarter.Result.STARTED);
+        String id = paymentOf(occurrence);
+        processes.awaitEnded(id);
+        assertThat(cases.find("bank-a", id).orElseThrow().status().name()).isEqualTo("REJECTED");
+        assertThat(cases.find("bank-a", id).orElseThrow().reasonCode()).isEqualTo(code);
+        assertThat(downstream.calls).doesNotContain("reserveLimit", "submitToHub");
+        assertThat(downstream.alerts).singleElement()
+                .satisfies(a -> assertThat(a.message()).isEqualTo("Your payment was not completed and no funds were deducted."));
     }
 
     /** The engine cannot start the process: the case is rolled back with it, the occurrence counts as not started, and the sweep pays it. */

@@ -79,6 +79,7 @@ class ScheduledPaymentFlowTest {
     @Autowired CaseStore cases;
     @Autowired ProcessEngine engine;
     @Autowired OrderEventCorrelator events;
+    @Autowired org.springframework.jdbc.core.simple.JdbcClient jdbc;
 
     private PaymentProcessDrain processes;
 
@@ -119,10 +120,11 @@ class ScheduledPaymentFlowTest {
         return json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse().getContentAsString());
     }
 
-    /** The day is shown in the same transaction that arms the wait, once the step-up rule asked nothing (#740). */
+    /** The day is shown once the step-up rule asked nothing; the case then reads the order and listens (#740). */
     private void awaitWaiting(String id) {
         await("the case waits for its day").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
                 .until(() -> read(id).hasNonNull("scheduledFor"));
+        processes.awaitListening(jdbc, id);
     }
 
     /** The M3 demo: asked for on one day, refused on the day it runs because the limit changed in between. */

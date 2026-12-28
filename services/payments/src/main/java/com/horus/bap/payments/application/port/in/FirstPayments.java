@@ -15,6 +15,9 @@ public interface FirstPayments {
     /** The first payment while it has not started; empty once it has, or has ended. {@code lock} needs a transaction. */
     Optional<PaymentOrderV2> waiting(String tenantId, String instructionId, boolean lock);
 
+    /** Its day has come or not: the first payment still waits for the customer's code. Read without a lock. */
+    boolean waitsForConfirmation(String tenantId, String instructionId);
+
     /** Ends a waiting first payment, locked by the caller. Nothing was reserved or held, so nothing is given back. */
     void end(PaymentOrderV2 first, String correlationId);
 

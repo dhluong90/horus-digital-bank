@@ -15,7 +15,7 @@
      bank let go gets the longer window payment-process.step-up.after-release and one message that it waits (#716, D-155). The wait never
      outlives the accepted rate or the name check. pay-last-check-v1 reads the customer, the bank's stops, the name check, the rate and the
      limits again: before a held payment asks its customer (check-before-asking), and before a payment that was held or confirmed is sent
-     (check-before-sending); a stop releases the limit and rejects the order.
+     (check-before-sending), on its day also one confirmed when it was made; a stop releases the limit and rejects the order.
      Repeat warning (#303, DBK-F-045): before any limit is reserved, find-duplicate asks payments for an earlier payment of the same
      customer, from the same account, to the same payee for the same amount and type inside the bank's window; the rule set
      pay-duplicate-check decides; a payment approved ahead is not asked about on its day (D-122). A repeat waits for the message payment.duplicate.answer (confirmed or declined) or the answer window
@@ -29,7 +29,8 @@
      The hub moves the money; this process keeps no ledger posting. A failure at the hub releases the limit reservation
      and is notified as a rejection; an outcome the hub wait could not establish parks the case in repair.
      Scheduled payment (#311, #312): when payments holds the new order SCHEDULED, the case waits for payments.order.activated.v2 (the day came)
-     or payments.order.cancelled.v2 (the customer cancelled), then reads the order again and joins the flow at eligibility. A cancel ends
+     or payments.order.cancelled.v2 (the customer cancelled). Either can come while the customer is still being asked, and is not sent again,
+     so read-after-ahead reads the order first and only an order that is still SCHEDULED waits. On the day the case reads the order again and joins the flow at eligibility. A cancel ends
      the case REJECTED with SCHEDULE_CANCELLED. Occurrences of a standing instruction are cases of their own, started on their day.
      Held for a check (#674, D-146): after hold-screening the case waits for payments.order.screened.v2 or payments.order.blocked.v2, or for a
      one-minute beat, and then reads the order: its state decides, so a missed event only costs a minute. VALIDATED: the stops of the bank are
@@ -123,6 +124,12 @@
          On the day payments activates the order and the process reads it again and runs every check from eligibility on, exactly as a
          payment made now: a limit, a screening list or an account that changed in between is met here, not on the day it was asked for.
          The customer may have changed the amount while it waited (#740), so every step from here on takes it from the order. -->
+    <bpmn:serviceTask id="read-after-ahead" name="Did the day or a cancel come meanwhile?" horus:mode="remote" horus:handler="payments.readOrder" horus:resultVariable="order">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="after-ahead-gw" name="Still waiting?" default="after-ahead-default-repair"/>
     <bpmn:eventBasedGateway id="sched-race" name="Day comes or cancelled?"/>
     <bpmn:intermediateCatchEvent id="catch-activated" name="Payment day came" horus:correlationKey="paymentId">
       <bpmn:messageEventDefinition messageRef="m-order-activated"/>
@@ -899,7 +906,7 @@
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">order.status == 'SCHEDULED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="f-ahead-gw" sourceRef="call-approve-ahead" targetRef="ahead-gw"/>
-    <bpmn:sequenceFlow id="ahead-waits" sourceRef="ahead-gw" targetRef="sched-race">
+    <bpmn:sequenceFlow id="ahead-waits" sourceRef="ahead-gw" targetRef="read-after-ahead">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">ahead.outcome in ['APPROVED', 'ASK_ON_THE_DAY']</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="ahead-expired" sourceRef="ahead-gw" targetRef="ahead-rejection">
@@ -907,6 +914,17 @@
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="ahead-default-repair" sourceRef="ahead-gw" targetRef="repair-stub"/>
     <bpmn:sequenceFlow id="f-ahead-rejection" sourceRef="ahead-rejection" targetRef="expired-gw"/>
+    <bpmn:sequenceFlow id="f-after-ahead" sourceRef="read-after-ahead" targetRef="after-ahead-gw"/>
+    <bpmn:sequenceFlow id="after-ahead-waits" sourceRef="after-ahead-gw" targetRef="sched-race">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">order.status == 'SCHEDULED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="after-ahead-day-came" sourceRef="after-ahead-gw" targetRef="call-eligibility">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">order.status == 'INITIATED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="after-ahead-cancelled" sourceRef="after-ahead-gw" targetRef="finish-cancelled">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">order.status in ['REJECTED', 'EXPIRED']</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="after-ahead-default-repair" sourceRef="after-ahead-gw" targetRef="repair-stub"/>
     <bpmn:sequenceFlow id="f-sched-activated" sourceRef="sched-race" targetRef="catch-activated"/>
     <bpmn:sequenceFlow id="f-sched-cancelled" sourceRef="sched-race" targetRef="catch-cancelled"/>
     <bpmn:sequenceFlow id="f-activated-refresh" sourceRef="catch-activated" targetRef="refresh-order"/>
@@ -1100,6 +1118,14 @@
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="send-after-review" sourceRef="send-held-gw" targetRef="check-before-sending">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">review.released == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <!-- Confirmed when it was made (D-122): the switch and the block of the bank are read on the day. A first payment whose amount was raised
+         while it waited was confirmed with the raise. One that never needed a code goes on as before (#653). -->
+    <bpmn:sequenceFlow id="send-confirmed-ahead" sourceRef="send-held-gw" targetRef="check-before-sending">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">ahead.confirmed == 'true'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="send-raised" sourceRef="send-held-gw" targetRef="check-before-sending">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">order.amountMinor &gt; amountMinor</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="send-never-held" sourceRef="send-held-gw" targetRef="authorise-order"/>
     <bpmn:sequenceFlow id="f-ask-gw" sourceRef="check-before-asking" targetRef="ask-gw"/>

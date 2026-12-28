@@ -632,12 +632,11 @@ class ScheduledPaymentsApiTest {
     @Test
     void aFailedPlanPaymentIsToldWithItsOwnAmountAlsoWhenThePlanWasRaisedMeanwhile() throws Exception {
         String first = pmt();
-        String sti = planOf(first); // S$500.00, waiting for 30 December
+        String sti = planOf(first); // S$500.00
+        startFirst("2026-12-30"); // from here on a raise is for the payments after it
         when(stepUp.consume(eq("bank-a"), eq("C-1001"), anyString(), eq("tok-9"), eq("STANDING_INSTRUCTION_AMOUNT_RAISE"), anyMap()))
                 .thenReturn(new CustomerStepUp.Consumed("chl-9", "OTP", Instant.now()));
         change(sti, "C-1001", "w1", "SGD", 70_000, "tok-9").andExpect(status().isOk());
-        NOW.set(day("2026-12-30"));
-        assertThat(orders.activateDue(10)).isEqualTo(1);
         long own = jdbc.sql("SELECT amount_minor FROM pay_order WHERE payment_id = ?").param(first).query(Long.class).single();
         send("/api/v2/payment-orders/" + first + ":reject", "w2", "{\"reasonCode\":\"LIMIT_EXCEEDED\",\"reasonMessage\":\"Daily limit reached\"}")
                 .andExpect(status().isOk());
@@ -826,6 +825,62 @@ class ScheduledPaymentsApiTest {
                 .query(String.class).single()).contains("NOT_CONFIRMED").contains("\"customerAlert\": \"MANDATORY\"");
         NOW.set(day("2027-02-01"));
         assertThat(instructions.announceDue(10)).isZero();
+    }
+
+    /** A first payment asked for at 23:59 and never confirmed; its day has come. */
+    private String unconfirmedOnItsDay(String first) throws Exception {
+        String sti = planOf(first);
+        NOW.set(Instant.parse("2026-12-29T15:59:00Z"));
+        order(first, "request-authorisation", "").andExpect(status().isOk());
+        NOW.set(Instant.parse("2026-12-29T16:01:00Z"));
+        return sti;
+    }
+
+    private void runsOut(String first) throws Exception {
+        order(first, "expire", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("EXPIRED"));
+    }
+
+    /** #740: the customer no longer wanted it, so nothing tells them that it could not be sent. */
+    @Test
+    void aFirstPaymentStoppedOnItsDayBeforeItWasConfirmedRaisesNoAlertWhenItRunsOut() throws Exception {
+        String first = pmt();
+        String sti = unconfirmedOnItsDay(first);
+        act(sti, "stop", "n1", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("STOPPED"));
+        runsOut(first);
+        assertThat(alerts()).isEmpty();
+    }
+
+    @Test
+    void aFirstPaymentSkippedOnItsDayBeforeItWasConfirmedRaisesNoAlertWhenItRunsOut() throws Exception {
+        String first = pmt();
+        String sti = unconfirmedOnItsDay(first);
+        for (String key : new String[] {"n2", "n3"}) { // asked twice, noted once; the payment after it is not touched
+            act(sti, "skip", key, ",\"occurrence\":1").andExpect(status().isOk()).andExpect(jsonPath("$.nextOccurrence").value(2))
+                    .andExpect(jsonPath("$.cancelledOccurrence").doesNotExist());
+        }
+        assertThat(audits(sti, "SKIP_ASKED_AFTER_START")).isEqualTo(1);
+        runsOut(first);
+        assertThat(alerts()).isEmpty();
+    }
+
+    @Test
+    void aFirstPaymentThatRunsOutOnItsDayWithoutTheCustomerDoingAnythingIsTold() throws Exception {
+        String first = pmt();
+        unconfirmedOnItsDay(first);
+        runsOut(first);
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: S$500.00").contains("30 Dec 2026");
+    }
+
+    /** Skipping a first payment that was confirmed and has started changes nothing, so a failure of it is still told. */
+    @Test
+    void aStartedFirstPaymentTheCustomerTriedToSkipIsStillToldWhenItFails() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        startFirst("2026-12-30");
+        act(sti, "skip", "n4", ",\"occurrence\":1").andExpect(status().isOk());
+        assertThat(audits(sti, "SKIP_ASKED_AFTER_START")).isZero();
+        order(first, "reject", "{\"reasonCode\":\"LIMIT_EXCEEDED\",\"reasonMessage\":\"Daily limit reached\"}").andExpect(status().isOk());
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: ");
     }
 
     @Test

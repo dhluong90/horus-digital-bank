@@ -150,6 +150,9 @@ public interface OrdersV2Gateway {
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
+    /** {@link #reject} for an order the customer may have cancelled meanwhile: payments' refusal is an answer, not a failure (#740). */
+    Outcome rejectIfOpen(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
+
     /** VALIDATED to PENDING_REVIEW: the order is held for a check (#305). {@code waitsForDecision}: see {@code OrderV2Steps}. */
     Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision);
 

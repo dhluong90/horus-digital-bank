@@ -12,6 +12,8 @@ import java.time.Duration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -76,6 +78,7 @@ class ScheduledApprovalFlowTest {
     @Autowired CaseStore cases;
     @Autowired ProcessEngine engine;
     @Autowired OrderEventCorrelator events;
+    @Autowired org.springframework.jdbc.core.simple.JdbcClient jdbc;
 
     private PaymentProcessDrain processes;
 
@@ -123,6 +126,7 @@ class ScheduledApprovalFlowTest {
             JsonNode now = read(id);
             return "PENDING".equals(now.get("status").asString()) && now.has("scheduledFor") && DAY.equals(now.get("scheduledFor").asString());
         });
+        processes.awaitListening(jdbc, id);
     }
 
     private void theDayComes(String id) {
@@ -146,6 +150,58 @@ class ScheduledApprovalFlowTest {
         // asked once, and on the day the checks still run
         assertThat(downstream.calls).containsOnlyOnce("requestAuthorisation", "sign", "submitToHub")
                 .containsSubsequence("requestAuthorisation", "sign", "validateOrder", "reserveLimit", "authorise", "submitToHub");
+        assertThat(downstream.sendChecks).as("the bank's stops are read before it goes").containsExactly(id);
+    }
+
+    /** Confirmed in December, blocked or switched off by the bank before 4 January: not sent, and Satish is told without the reason. */
+    @ParameterizedTest
+    @ValueSource(strings = {"PAYMENT_BLOCKED", "DIGITAL_PAYMENTS_FROZEN", "PAYMENT_TYPE_SUSPENDED"})
+    void aPaymentConfirmedAheadIsNotSentWhenTheBankStoppedItBeforeItsDay(String stop) throws Exception {
+        String id = schedule("k-ahead-stop-" + stop, 100_000, null);
+        askedNow(id);
+        confirm(id);
+        waitsForItsDay(id);
+        if ("PAYMENT_TYPE_SUSPENDED".equals(stop)) {
+            downstream.suspendedTypes.add("SG_FAST_ACCOUNT");
+        } else {
+            downstream.partyStop = stop;
+        }
+        theDayComes(id);
+
+        processes.awaitEnded(id);
+        JsonNode done = read(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo(stop);
+        assertThat(downstream.calls).containsSubsequence("reserveLimit", "releaseLimit", "rejectOrder").doesNotContain("authorise", "submitToHub");
+        assertThat(downstream.alerts).singleElement()
+                .satisfies(a -> assertThat(a.message()).isEqualTo("Your payment was not completed and no funds were deducted."));
+    }
+
+    /** #653: a scheduled payment that needed no code is not checked against a later stop, as before. */
+    @Test
+    void aSmallScheduledPaymentIsSentAsBeforeWhenTheBankBlocksTheCustomerMeanwhile() throws Exception {
+        String id = schedule("k-ahead-small-stop", 20_000, null);
+        waitsForItsDay(id);
+        downstream.partyStop = "PAYMENT_BLOCKED";
+        theDayComes(id);
+
+        processes.awaitEnded(id);
+        assertThat(read(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.sendChecks).isEmpty();
+    }
+
+    /** #740: a first payment that needed no code when it was made, raised with one while it waited, is a confirmed one. */
+    @Test
+    void aSmallPaymentRaisedWhileItWaitedIsNotSentWhenTheBankBlockedTheCustomer() throws Exception {
+        String id = schedule("k-ahead-raised-stop", 20_000, null);
+        waitsForItsDay(id);
+        downstream.changeAmount(id, com.horus.bap.commons.money.Money.ofMinor("SGD", 30_000));
+        downstream.partyStop = "PAYMENT_BLOCKED";
+        theDayComes(id);
+
+        processes.awaitEnded(id);
+        assertThat(read(id).get("reasonCode").asString()).isEqualTo("PAYMENT_BLOCKED");
+        assertThat(downstream.calls).doesNotContain("submitToHub");
     }
 
     @Test

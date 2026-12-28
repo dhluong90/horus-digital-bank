@@ -24,6 +24,8 @@ import java.util.Optional;
 /** Payment Order v2 steps and the hub wait decision (ADR-0008, D-082, D-083). */
 public class OrderV2StepsService implements OrderV2Steps {
 
+    private static final java.util.Set<String> ENDED_UNPAID = java.util.Set.of("REJECTED", "EXPIRED");
+
     /**
      * How the process waits for the hub, for one tenant.
      *
@@ -143,6 +145,19 @@ public class OrderV2StepsService implements OrderV2Steps {
     @Override
     public Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
         return orders.reject(tenantId, key, paymentId, reasonCode, reasonMessage == null ? reasonCode : reasonMessage);
+    }
+
+    @Override
+    public boolean rejectUnlessEnded(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+        var outcome = orders.rejectIfOpen(tenantId, key, paymentId, reasonCode, reasonMessage == null ? reasonCode : reasonMessage);
+        if (outcome instanceof OrdersV2Gateway.Refused refused) {
+            String status = orders.get(tenantId, paymentId).status();
+            if (!ENDED_UNPAID.contains(status)) {
+                throw new IllegalStateException("payments did not reject the order (" + refused.refusal().code() + "), which is " + status);
+            }
+            return false;
+        }
+        return true;
     }
 
     @Override
