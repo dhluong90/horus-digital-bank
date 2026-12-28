@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.18.0
+  version: 0.19.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -1630,7 +1630,7 @@ components:
           type: integer
         nextOccurrence:
           type: integer
-          description: The number of the next occurrence that has not started, after the change.
+          description: The number of the next occurrence that has not started, after the change; 1 while the first payment waits for its day.
         nextRun:
           type: string
           format: date
@@ -1658,7 +1658,7 @@ components:
           description: On occurrence-due, true when the occurrence is announced after its run day, inside the catch-up window (`payments.scheduling.catch-up-days`).
         reason:
           type: string
-          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED`. Consumers must tolerate codes they do not know yet.
+          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED` and `APPROVAL_MISSING`. On stopped, `NOT_CONFIRMED` when the first payment was not confirmed in time or was refused for a new device, so the customer did not stop the plan. Consumers must tolerate codes they do not know yet.
         customerAlert:
           type: string
           enum:
@@ -2209,7 +2209,8 @@ components:
           type: string
           description: >-
             What the alert is about when `kind` has no value for it (PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED,
-            LIMIT_RAISE_REQUESTED, MONEY_LOCK_UNLOCK_REQUESTED, RECALL_REFUSED, MANDATE_REQUESTED);
+            LIMIT_RAISE_REQUESTED, MONEY_LOCK_UNLOCK_REQUESTED, RECALL_REFUSED, MANDATE_REQUESTED,
+            PLAN_STOPPED, PLAN_PAYMENT_SKIPPED, SCHEDULED_PAYMENT_CANCELLED);
             absent otherwise. When present it is used instead of `kind` (D-144). More values may come.
         paymentId:
           type: string

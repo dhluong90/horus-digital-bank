@@ -70,6 +70,7 @@ horus:
           - classpath:processes/pay-eligibility-v1.bpmn
           - classpath:processes/pay-last-check-v1.bpmn
           - classpath:processes/pay-account-validation-v1.bpmn
+          - classpath:processes/pay-approve-ahead-v1.bpmn
           - classpath:processes/pay-hub-submit-v1.bpmn
           - classpath:processes/pay-notify-v1.bpmn
       security:
@@ -78,6 +79,8 @@ horus:
           ROLE_PAYMENT_CHANNEL: [processes:start, processes:read]
           ROLE_PAYMENT_OPS: [processes:read, processes:incident:manage]
           ROLE_PAYMENT_CORRELATOR: [processes:message:correlate]
+          # A later payment of a repeating plan starts on its day with nobody signed in (#732). Only the service itself takes this role.
+          ROLE_PAYMENT_PLAN_START: [processes:start]
     rules:
       security:
         role-permissions:
@@ -281,5 +284,14 @@ payment-process:
       MONEY_LOCK_RELEASED:
         channel: PUSH_AND_EMAIL
         text: "Your locked money is available again. If you did not ask for this, open the app and contact us."
+      PLAN_STOPPED:
+        channel: PUSH_AND_EMAIL
+        text: "A repeating payment was stopped. If this was not you, open Alerts in the app to see which one, and contact us."
+      PLAN_PAYMENT_SKIPPED:
+        channel: PUSH_AND_EMAIL
+        text: "A repeating payment was skipped. If this was not you, open Alerts in the app to see which one, and contact us."
+      SCHEDULED_PAYMENT_CANCELLED:
+        channel: PUSH_AND_EMAIL
+        text: "A scheduled payment was cancelled. If this was not you, open Alerts in the app to see which one, and contact us."
       # The process of the payment has told this one already (pay-notify-v1); it is raised for the alert list only.
       PLAN_PAYMENT_FAILED: { enabled: false, channel: PUSH }

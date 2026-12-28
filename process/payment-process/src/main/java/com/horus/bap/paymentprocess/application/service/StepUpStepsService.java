@@ -63,6 +63,11 @@ public class StepUpStepsService implements StepUpSteps {
     }
 
     @Override
+    public void notNeededAhead(String tenantId, String paymentId) {
+        requirements.notNeeded(tenantId, paymentId);
+    }
+
+    @Override
     public Map<String, Object> requestAuthorisation(String tenantId, String key, String paymentId, Ask ask) {
         // Read before the order moves, so an outage here leaves nothing half done.
         Instant lookupEnd = nameCheck.end(tenantId, ask.proxyLookupId()).orElse(null);

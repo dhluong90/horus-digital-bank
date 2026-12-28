@@ -17,9 +17,12 @@ public interface CoolingOffSteps {
     /**
      * Reads the device binding and the customer's total since it. A device that is unknown, revoked, or not named
      * counts as bound now, so the cooling-off applies in full: this check fails closed. An iam that cannot answer fails the step.
+     *
+     * @param approvedAhead the payment runs on its day under an approval stored when it, or its plan, was made (D-122). The device was judged
+     *                      then, so it counts as old and is not read. Only the process sets it, from its own record.
      */
     Facts facts(String tenantId, String paymentId, String customerId, String deviceId, String paymentType, boolean newPayee,
-                Money amount);
+                Money amount, boolean approvedAhead);
 
     /**
      * Whether the cooling-off of this device is over, so it may confirm a payment another device started (#716). A device that is not named, not

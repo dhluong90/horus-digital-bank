@@ -12,7 +12,9 @@ import java.util.Set;
 
 /**
  * Tells the customer that a payment of a repeating plan was not made (D-122): it never started, or it started on its day and did not go
- * through. What the customer did themselves is not told again: a plan they stopped, a payment they cancelled or chose not to repeat.
+ * through. A stop, a skip and a cancel are told when they are asked for, so a customer also learns of one that was not theirs. The payment
+ * that then does not happen is not told again: a plan they stopped, a payment they cancelled or chose not to repeat, a first
+ * payment they no longer wanted before they had confirmed it.
  */
 public class PlanAlerts {
 
@@ -37,6 +39,21 @@ public class PlanAlerts {
         this.businessZone = businessZone;
     }
 
+    /** The plan was stopped on request. Call inside the transaction of the stop. */
+    void stopped(StandingInstruction plan, String correlationId) {
+        alerts.planStopped(plan, payeeOf(plan), clock.instant(), correlationId);
+    }
+
+    /** One occurrence was skipped on request. Call inside the transaction of the skip. */
+    void skipped(StandingInstruction plan, int occurrence, String correlationId) {
+        alerts.planPaymentSkipped(plan, occurrence, dueOn(plan, occurrence), payeeOf(plan), clock.instant(), correlationId);
+    }
+
+    /** A scheduled payment was cancelled on request. Call inside the transaction of the cancel. */
+    void cancelled(PaymentOrderV2 order, String correlationId) {
+        alerts.scheduledPaymentCancelled(order, clock.instant(), correlationId);
+    }
+
     /** The occurrence will never be paid. {@code plan} is the plan after it. Call inside the transaction that records it. */
     void missed(StandingInstruction plan, int occurrence, String correlationId) {
         if (plan.status() != StandingInstruction.Status.STOPPED) { // only the customer stops a plan
@@ -54,7 +71,14 @@ public class PlanAlerts {
                 // The first payment of a plan that starts today is on the customer's screen as it is made.
                 .filter(link -> link.occurrence() > 1 || madeForALaterDay(order))
                 .ifPresent(link -> plans.find(order.tenantId(), link.standingInstructionId())
+                        .filter(plan -> previous != OrderStateV2.PENDING_AUTH || !givenUpUnconfirmed(plan, link.occurrence()))
                         .ifPresent(plan -> tell(plan, link.occurrence(), order, correlationId)));
+    }
+
+    /** On its own day the first payment still waits for the customer's code, and the customer stopped the plan or asked to skip it (#740). */
+    private boolean givenUpUnconfirmed(StandingInstruction plan, int occurrence) {
+        return occurrence == 1 && (plan.status() == StandingInstruction.Status.STOPPED || plans.audited(plan.tenantId(), plan.instructionId(),
+                StandingInstructionService.SKIP_ASKED_AFTER_START, "occurrence 1"));
     }
 
     /** It was not due yet: the customer stopped or skipped it, or never confirmed it. */
@@ -69,10 +93,21 @@ public class PlanAlerts {
     }
 
     private void tell(StandingInstruction plan, int occurrence, PaymentOrderV2 failed, String correlationId) {
-        LocalDate dueOn = calendar.roll(plan.recurrence().dateOf(plan.firstDate(), occurrence), plan.recurrence().rule());
-        // The plan's first payment always exists and names the payee the way every alert does.
-        String payee = plans.orderOf(plan.tenantId(), plan.instructionId(), 1).map(first -> payees.of(plan.tenantId(), first)).orElse(null);
-        boolean last = plan.status() == StandingInstruction.Status.COMPLETED && occurrence == plan.nextOccurrence() - 1;
-        alerts.planPaymentNotMade(plan, occurrence, dueOn, failed, payee, last, clock.instant(), correlationId);
+        AlertService.PlanAfter after = AlertService.PlanAfter.GOES_ON;
+        if (plan.status() == StandingInstruction.Status.COMPLETED && occurrence == plan.nextOccurrence() - 1) {
+            after = AlertService.PlanAfter.NONE_LEFT;
+        } else if (occurrence == 1 && plan.active() && failed != null && OrderV2Service.neverApproved(failed)) {
+            after = AlertService.PlanAfter.NOT_SET_UP; // the plan is stopped next, in the same transaction
+        }
+        alerts.planPaymentNotMade(plan, occurrence, dueOn(plan, occurrence), failed, payeeOf(plan), after, clock.instant(), correlationId);
+    }
+
+    private LocalDate dueOn(StandingInstruction plan, int occurrence) {
+        return calendar.roll(plan.recurrence().dateOf(plan.firstDate(), occurrence), plan.recurrence().rule());
+    }
+
+    /** The plan's first payment always exists and names the payee the way every alert does. */
+    private String payeeOf(StandingInstruction plan) {
+        return plans.orderOf(plan.tenantId(), plan.instructionId(), 1).map(first -> payees.of(plan.tenantId(), first)).orElse(null);
     }
 }

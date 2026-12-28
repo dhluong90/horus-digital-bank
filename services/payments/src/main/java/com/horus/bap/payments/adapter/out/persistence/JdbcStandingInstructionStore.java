@@ -89,6 +89,13 @@ public class JdbcStandingInstructionStore implements StandingInstructionStore {
     }
 
     @Override
+    public Optional<RaiseApproval> raiseApproval(String tenantId, String instructionId) {
+        return jdbc.sql("SELECT authorisation_ref, used_at FROM pay_step_up_use WHERE tenant_id = ? AND payment_id = ? "
+                        + "ORDER BY used_at DESC, authorisation_ref LIMIT 1").params(tenantId, instructionId)
+                .query((rs, n) -> new RaiseApproval(rs.getString("authorisation_ref"), rs.getTimestamp("used_at").toInstant())).optional();
+    }
+
+    @Override
     public List<StandingInstruction> claimDue(LocalDate today, int limit) {
         return jdbc.sql("SELECT * FROM pay_standing_instruction WHERE status = 'ACTIVE' AND next_run <= ? "
                         + "ORDER BY next_run, instruction_id LIMIT ? FOR UPDATE SKIP LOCKED")
@@ -127,10 +134,61 @@ public class JdbcStandingInstructionStore implements StandingInstructionStore {
     }
 
     @Override
+    public Map<String, String> firstOrders(String tenantId, List<String> instructionIds) {
+        Map<String, String> first = new java.util.LinkedHashMap<>();
+        if (!instructionIds.isEmpty()) {
+            jdbc.sql("SELECT instruction_id, payment_id FROM pay_standing_instruction_order WHERE tenant_id = :tenant AND occurrence = 1 "
+                            + "AND instruction_id IN (:ids)").param("tenant", tenantId).param("ids", instructionIds)
+                    .query(rs -> {
+                        first.put(rs.getString("instruction_id"), rs.getString("payment_id"));
+                    });
+        }
+        return first;
+    }
+
+    /** The same test as {@code PaymentOrderV2.waitsForItsDay}, for many plans at once. */
+    @Override
+    public Map<String, LocalDate> firstWaiting(String tenantId, List<String> instructionIds, java.time.ZoneId businessZone) {
+        Map<String, LocalDate> days = new java.util.HashMap<>();
+        if (!instructionIds.isEmpty()) {
+            jdbc.sql("SELECT l.instruction_id, o.requested_execution_date FROM pay_standing_instruction_order l JOIN pay_order o "
+                            + "ON o.tenant_id = l.tenant_id AND o.payment_id = l.payment_id WHERE l.tenant_id = :tenant AND l.occurrence = 1 "
+                            + "AND l.instruction_id IN (:ids) AND (o.status = 'SCHEDULED' OR o.status = 'PENDING_AUTH' "
+                            + "AND (o.updated_at AT TIME ZONE :zone)::date < o.requested_execution_date)")
+                    .param("tenant", tenantId).param("ids", instructionIds).param("zone", businessZone.getId())
+                    .query(rs -> {
+                        days.put(rs.getString("instruction_id"), local(rs.getDate("requested_execution_date")));
+                    });
+        }
+        return days;
+    }
+
+    @Override
     public boolean purgeReference(String tenantId, String instructionId) {
         return jdbc.sql("UPDATE pay_standing_instruction SET creditor = creditor - 'billReferenceEnc' WHERE tenant_id = ? "
                         + "AND instruction_id = ? AND jsonb_exists(creditor, 'billReferenceEnc')")
                 .params(tenantId, instructionId).update() == 1;
+    }
+
+    @Override
+    public boolean purgeReferenceWhenDone(String tenantId, String instructionId) {
+        return jdbc.sql("UPDATE pay_standing_instruction p SET creditor = creditor - 'billReferenceEnc' WHERE tenant_id = ? "
+                        + "AND instruction_id = ? AND status = 'COMPLETED' AND jsonb_exists(creditor, 'billReferenceEnc') AND NOT EXISTS ("
+                        + "SELECT 1 FROM pay_standing_instruction_audit due WHERE due.tenant_id = p.tenant_id "
+                        + "AND due.instruction_id = p.instruction_id AND due.action = 'OCCURRENCE_DUE' "
+                        + "AND NOT EXISTS (SELECT 1 FROM pay_standing_instruction_order o WHERE o.tenant_id = p.tenant_id "
+                        + "AND o.instruction_id = p.instruction_id AND 'occurrence ' || o.occurrence = due.detail) "
+                        + "AND NOT EXISTS (SELECT 1 FROM pay_standing_instruction_audit m WHERE m.tenant_id = p.tenant_id "
+                        + "AND m.instruction_id = p.instruction_id AND m.action = 'OCCURRENCE_MISSED_REPORTED' "
+                        + "AND starts_with(m.detail, due.detail || ': ')))")
+                .params(tenantId, instructionId).update() == 1;
+    }
+
+    @Override
+    public boolean reportedMissed(String tenantId, String instructionId, int occurrence) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM pay_standing_instruction_audit WHERE tenant_id = ? AND instruction_id = ? "
+                        + "AND action = 'OCCURRENCE_MISSED_REPORTED' AND starts_with(detail, ?))")
+                .params(tenantId, instructionId, "occurrence " + occurrence + ": ").query(Boolean.class).single();
     }
 
     @Override

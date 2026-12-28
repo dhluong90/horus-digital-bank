@@ -23,9 +23,11 @@ public record PaymentAlert(String tenantId, String alertId, String partyId, Kind
         /** Our operator or the receiving bank turned down the request for a payment back. */
         RECALL_REFUSED,
         /** An organisation asks for a new direct debit. */
-        MANDATE_REQUESTED;
+        MANDATE_REQUESTED,
+        /** The customer, or somebody with their session, stopped a plan, skipped one payment of it or cancelled a scheduled payment (D-122). */
+        PLAN_STOPPED, PLAN_PAYMENT_SKIPPED, SCHEDULED_PAYMENT_CANCELLED;
 
-        private static final Set<Kind> TOPICS = EnumSet.range(PLAN_PAYMENT_MISSED, MANDATE_REQUESTED);
+        private static final Set<Kind> TOPICS = EnumSet.range(PLAN_PAYMENT_MISSED, SCHEDULED_PAYMENT_CANCELLED);
 
         /** The {@code kind} of the contracts, whose values are closed: a newer meaning goes out as the nearest one, with a {@link #topic()}. */
         public String contractKind() {
