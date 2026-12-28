@@ -96,7 +96,6 @@ class PaymentHubAclTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
-    @Autowired com.horus.bap.paymenthubacl.application.port.out.MessageLog messageLog;
 
     String tenant;
     String paymentId;
@@ -802,6 +801,8 @@ class PaymentHubAclTest {
     /** A late acknowledgement does not set back a submission that the hub has already settled. */
     @Test
     void aLateAcknowledgementDoesNotSetBackASettledSubmission() {
+        // The services build their own log over the same tables; the test does the same, as no bean of this type is published.
+        var messageLog = new com.horus.bap.paymenthubacl.adapter.out.persistence.JdbcMessageLog(jdbc);
         messageLog.insert(new com.horus.bap.paymenthubacl.domain.model.Submission(tenant, paymentId, e2e,
                 "7c9e6679-7425-40de-944b-e07fc1f90ae7", com.horus.bap.paymenthubacl.domain.model.ServiceLevel.INSTANT, validUntil,
                 "hash", com.horus.bap.paymenthubacl.domain.model.SubmissionState.SUBMITTING, null, null, null, "corr-late"));
