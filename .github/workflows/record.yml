@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 6 # every run has its own runner and its own stack; the reviews need the other runners, so lower it by day
       matrix:
-        run: [R11]
+        run: [R11, R2, R1, R3, R9, R8, R7, R6, R4, R5]
     defaults:
       run:
         shell: bash
@@ -112,6 +112,8 @@ jobs:
           (cd channels/customer-web && npx playwright install --with-deps chromium)
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Assemble
+        env:
+          GAP_LOGS: m3 # trial file: the run R10 is left out and its three check pages show a named gap
         run: |
           cd demos/payments/recording
           ls raw/real | grep -vc failed || true
