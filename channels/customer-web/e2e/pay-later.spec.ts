@@ -339,3 +339,26 @@ test('a yearly plan: every day shows its year, and a skip moves it by one year',
   await expect(page.getByRole('status')).toContainText(new RegExp(`Skipped\\. Next payment \\w+, \\d+ \\w+ ${year + 1}\\.`));
   await snap(page, '21-plan-yearly-skipped');
 });
+
+test('the code sheet of a 12 x S$3,000 monthly plan shows its first day and its repeat', async ({ page }) => {
+  await signIn(page);
+  await payPayee(page, /Landlord/);
+  await type(page, '3000');
+  const day = await pickDay(page, 2);
+  await press(page, /^Repeat/);
+  await page.getByRole('radio', { name: 'Every month' }).click();
+  for (let i = 0; i < 6; i++) await page.getByRole('button', { name: 'More', exact: true }).click();
+  await press(page, 'Done');
+  await press(page, 'Done');
+  await press(page, 'Review');
+  await expect(page.getByText('Every month, 12 payments')).toBeVisible();
+  await press(page, /^Schedule S\$3,000\.00/);
+  await expect(page.getByRole('heading', { name: 'Approve this payment' })).toBeVisible({ timeout: 15_000 });
+  const sheet = page.locator('.jrows');
+  await expect(sheet).toContainText('S$3,000.00');
+  await expect(sheet).toContainText('Repeats');
+  await expect(sheet).toContainText('Every month, 12 payments');
+  await expect(sheet).toContainText('First payment');
+  // The calendar names the day as the sheet does.
+  await expect(sheet).toContainText(day)
+});

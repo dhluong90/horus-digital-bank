@@ -23,7 +23,8 @@ import { useAttempt } from './useAttempt';
 import { useSource } from './useSource';
 import { AlreadyScheduled } from '../schedule/already';
 import { Booking } from '../schedule/Booking';
-import { PAY_NOW, formatDate, isLater, repeatLine, repeatReady, scheduleFields, type Schedule } from '../schedule/schedule';
+import { PAY_NOW, firstDayOf, formatDate, isLater, repeatLine, repeatReady, scheduleFields, todayIso, type Schedule } from '../schedule/schedule';
+import { useReviewDay } from '../schedule/useReviewDay';
 import { RepeatScreen, WhenRow, WhenScreen } from '../schedule/When';
 import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import type { Rejection } from '../refusal/refusal';
@@ -58,6 +59,7 @@ export function PayAccount({ accounts, payee, again, onExit, onUpcoming, onOpenM
   const [schedule, setSchedule] = useState<Schedule>(PAY_NOW);
   const made = useScheduleMade();
   const [intentKey, setIntentKey] = useState<string | null>(null);
+  const [intentDay, setIntentDay] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
 
@@ -179,7 +181,11 @@ export function PayAccount({ accounts, payee, again, onExit, onUpcoming, onOpenM
           amount={amount}
           schedule={schedule}
           intentKey={intentKey}
-          onKey={setIntentKey}
+          intentDay={intentDay}
+          onKey={(k, d) => {
+            setIntentKey(k);
+            setIntentDay(d);
+          }}
           onBack={() => setStep('amount')}
           onAccepted={(id, needsStepUp) => {
             setPaymentId(id);
@@ -230,6 +236,7 @@ export function PayAccount({ accounts, payee, again, onExit, onUpcoming, onOpenM
           who={name}
           account={maskAccount(accountNumber)}
           yearly={schedule.repeat === 'YEARLY'}
+          plan={schedule.repeat !== 'none' ? { firstDay: firstDayOf(schedule, intentDay ?? todayIso()) ?? '', repeats: repeatLine(schedule) } : undefined}
           rows={[
             [t('acct.rowTo'), maskedName(name)],
             [t('acct.rowBank'), bankName],
@@ -502,21 +509,25 @@ function ReviewStep(props: {
   amount: { currency: string; amountMinor: number };
   schedule: Schedule;
   intentKey: string | null;
+  intentDay: string | null;
   many: boolean;
   onPickSource: () => void;
-  onKey: (k: string) => void;
+  onKey: (k: string, day: string) => void;
   onBack: () => void;
   onAccepted: (paymentId: string, needsStepUp: boolean) => void;
 }) {
   const { from, payee, amount, schedule } = props;
   const later = isLater(schedule);
-  const day = scheduleFields(schedule).requestedExecutionDate;
+  const review = useReviewDay({ key: props.intentKey, day: props.intentDay });
+  const day = firstDayOf(schedule, review.day) ?? undefined;
   const create = useCreatePayment();
   const attempt = useAttempt(later ? 'schedule' : 'payment');
 
   const send = () => {
+    // The day "now" stands for was fixed when Review opened; if the bank's day has moved on, show it again and send nothing.
+    if (!review.allow(schedule)) return;
     const key = props.intentKey ?? crypto.randomUUID();
-    props.onKey(key);
+    props.onKey(key, review.day);
     attempt.clear();
     create.mutate(
       {
@@ -527,7 +538,7 @@ function ReviewStep(props: {
           creditorAccount: { accountNumber: props.accountNumber, bankCode: props.bankCode, name: props.name.trim() },
           amount,
           ...(payee ? { payeeId: payee.payeeId } : {}),
-          ...scheduleFields(schedule),
+          ...scheduleFields(schedule, review.day),
         },
       },
       {
@@ -560,6 +571,7 @@ function ReviewStep(props: {
         {schedule.repeat !== 'none' ? <Row k={t('bill.row.repeats')} v={repeatLine(schedule)} /> : null}
       </dl>
       {day ? <AlreadyScheduled to={{ name: props.name, accountNumber: props.accountNumber }} amount={amount} day={day} /> : null}
+      {review.moved ? <p className="hint" role="status">{t('sched.dayMoved')}</p> : null}
       {later ? <p className="hint">{t('sched.shift')}</p> : null}
       {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
       <FailureLine notice={attempt.notice} />

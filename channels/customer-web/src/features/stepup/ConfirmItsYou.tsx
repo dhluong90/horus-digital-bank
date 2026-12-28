@@ -16,7 +16,7 @@ interface Props {
   /** What is confirmed, in place of the general sentence. */
   line?: string;
   /** Set when the server asked for signing: the sheet then shows what the approval covers. Never says why it was asked. */
-  signing?: { amount: Money; to: string; account?: string };
+  signing?: { amount: Money; to: string; account?: string; /** A plan: its first day and how it repeats, as the customer read them on Review. */ firstDay?: string; repeats?: string };
   /** What the guarded request does, for the words when it fails. */
   doing?: Exclude<Doing, 'check'>;
   /**
@@ -274,6 +274,8 @@ export function ConfirmItsYou({ action, binding, line, signing, doing = 'change'
             </JRow>
             <JRow label={t('stepup.sign.to')}>{signing.to}</JRow>
             {signing.account ? <JRow label={t('stepup.sign.account')}>{signing.account}</JRow> : null}
+            {signing.firstDay ? <JRow label={t('stepup.sign.when')}>{signing.firstDay}</JRow> : null}
+            {signing.repeats ? <JRow label={t('stepup.sign.repeats')}>{signing.repeats}</JRow> : null}
           </dl>
         ) : null}
         {notice ? (

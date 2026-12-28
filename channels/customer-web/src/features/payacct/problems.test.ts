@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, NotSentError } from '../../api/client';
+import { ApiError, isUnknown, NotSentError } from '../../api/client';
 import { groupTyped } from '../../components/AmountPad';
 import { lineOf, noticeFor, type Doing } from './problems';
 
@@ -69,5 +69,13 @@ describe('typed amounts', () => {
     expect(groupTyped('1250.5')).toBe('1,250.5');
     expect(groupTyped('1000000')).toBe('1,000,000');
     expect(groupTyped('120')).toBe('120');
+  });
+
+  it('a key used with other details is an unknown result: look first, never "did not go through"', () => {
+    const e = err(422, 'IDEMPOTENCY_KEY_REUSE_MISMATCH');
+    expect(noticeFor(e, 'schedule')).toEqual({ title: 'We are checking', body: 'We are checking if this was scheduled. Look in Upcoming before you try again.', tone: 'wait' });
+    expect(noticeFor(e, 'payment').body).toMatch(/Look in Activity/);
+    expect(isUnknown(e)).toBe(true);
+    for (const doing of ['payment', 'order', 'schedule'] as Doing[]) expect(lineOf(noticeFor(e, doing))).not.toMatch(/did not go through|nothing/i);
   });
 });

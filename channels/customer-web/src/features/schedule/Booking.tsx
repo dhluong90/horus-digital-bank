@@ -24,6 +24,8 @@ interface Props {
   biller?: boolean | undefined;
   /** The payee's account line, shown when the approval is a signature. */
   account?: string | undefined;
+  /** A plan: the day of its first payment and how it repeats, shown with the rest of what the code approves. */
+  plan?: { firstDay: string; repeats: string } | undefined;
   /** A yearly plan: its day always shows the year. */
   yearly?: boolean | undefined;
   /** What the booked screen lists under the amount. */
@@ -85,7 +87,7 @@ export function Booking(props: Props) {
       <ConfirmItsYou
         action="PAYMENT_ORDER_SIGN"
         binding={{ paymentId }}
-        {...(status?.authentication?.kind === 'SIGNING' ? { signing: { amount, to: who, ...(props.account ? { account: props.account } : {}) } } : {})}
+        {...(status?.authentication?.kind === 'SIGNING' ? { signing: { amount, to: who, ...(props.account ? { account: props.account } : {}), ...(props.plan ? { firstDay: formatDate(props.plan.firstDay, props.yearly), repeats: props.plan.repeats } : {}) } } : {})}
         doing="schedule"
         onToken={async (token, key, left) => {
           await deliverToPayment(paymentId, token, key, left);

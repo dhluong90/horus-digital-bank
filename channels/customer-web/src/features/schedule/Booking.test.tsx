@@ -6,16 +6,25 @@ import { createQueryClient } from '../../api/queryClient';
 
 const fetchPayment = vi.fn();
 vi.mock('../../api/queries', async (real) => ({ ...(await real<object>()), fetchPayment: (id: string) => fetchPayment(id) }));
-vi.mock('../stepup/ConfirmItsYou', () => ({ ConfirmItsYou: () => <p>code</p>, deliverToPayment: vi.fn() }));
+vi.mock('../stepup/ConfirmItsYou', () => ({
+  ConfirmItsYou: (p: { signing?: { firstDay?: string; repeats?: string } }) => (
+    <div>
+      <p>code</p>
+      {p.signing?.firstDay ? <p>first: {p.signing.firstDay}</p> : null}
+      {p.signing?.repeats ? <p>repeats: {p.signing.repeats}</p> : null}
+    </div>
+  ),
+  deliverToPayment: vi.fn(),
+}));
 import { Booking } from './Booking';
 
 const none = () => undefined;
 const onBooked = vi.fn();
 const onReject = vi.fn();
-const open = () =>
+const open = (extra: Partial<React.ComponentProps<typeof Booking>> = {}) =>
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <Booking paymentId="p1" amount={{ currency: 'SGD', amountMinor: 100 }} who="Rohan" rows={[]} onBooked={onBooked} onReject={onReject} onSeeUpcoming={none} onExit={none} />
+      <Booking paymentId="p1" amount={{ currency: 'SGD', amountMinor: 100 }} who="Rohan" rows={[]} {...extra} onBooked={onBooked} onReject={onReject} onSeeUpcoming={none} onExit={none} />
     </QueryClientProvider>,
   );
 const minute = () => act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -92,4 +101,21 @@ it('hands over a refusal with its limit', async () => {
   open();
   await settle();
   expect(onReject).toHaveBeenCalledWith(expect.objectContaining({ code: 'STEP_UP_EXPIRED' }));
+});
+
+it('shows the first day and the repeat of a plan on the code sheet, as Review showed them (12 x S$3,000 every month)', async () => {
+  reads({ status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' } });
+  open({ amount: { currency: 'SGD', amountMinor: 300000 }, plan: { firstDay: '2027-01-13', repeats: 'Every month, 12 payments' } });
+  await settle();
+  expect(screen.getByText('first: Wed, 13 Jan 2027')).toBeInTheDocument();
+  expect(screen.getByText('repeats: Every month, 12 payments')).toBeInTheDocument();
+});
+
+it('shows no plan lines for a single payment', async () => {
+  reads({ status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' } });
+  open();
+  await settle();
+  expect(screen.getByText('code')).toBeInTheDocument();
+  expect(screen.queryByText(/^first:/)).toBeNull();
+  expect(screen.queryByText(/^repeats:/)).toBeNull();
 });

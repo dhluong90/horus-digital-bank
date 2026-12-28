@@ -88,9 +88,12 @@ export function repeatLine(s: Schedule): string {
   return t('sched.repeat.line', { every: t(`sched.repeat.${s.repeat}`), ends });
 }
 
-/** The fields a payment request takes for this schedule. A repeat needs the day of its first payment, so "now" becomes today. */
-export function scheduleFields(s: Schedule): Pick<PaymentRequest, 'requestedExecutionDate' | 'recurrence'> {
-  const date = s.date ?? (s.repeat === 'none' ? null : todayIso());
+/** "Now" has to become a day for a repeat: the day the customer opened Review on, never worked out again at the tap. */
+export const dayIsDerived = (s: Schedule): boolean => s.date === null && s.repeat !== 'none';
+
+/** The fields a payment request takes for this schedule. A repeat needs the day of its first payment, so "now" becomes `today`, fixed by the caller. */
+export function scheduleFields(s: Schedule, today: string = todayIso()): Pick<PaymentRequest, 'requestedExecutionDate' | 'recurrence'> {
+  const date = s.date ?? (s.repeat === 'none' ? null : today);
   if (!date) return {};
   if (s.repeat === 'none') return { requestedExecutionDate: date };
   return {
@@ -108,5 +111,8 @@ export function waitingDay(p: Pick<PaymentStatus, 'status' | 'scheduledFor' | 'r
   const day = p.runsOn ?? p.scheduledFor;
   return day > todayIso() ? day : null;
 }
+
+/** The first day of a schedule as the customer reads it, with the day Review was opened on standing in for "now". */
+export const firstDayOf = (s: Schedule, today: string): string | null => scheduleFields(s, today).requestedExecutionDate ?? null;
 
 export const isLater = (s: Schedule): boolean => scheduleFields(s).requestedExecutionDate !== undefined;
