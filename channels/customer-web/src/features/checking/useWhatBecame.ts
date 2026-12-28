@@ -3,7 +3,7 @@ import { fetchPayment, useCreatePayment } from '../../api/queries';
 import { readRequest } from '../../api/requestApi';
 import type { PaymentRequest, PaymentStatus } from '../../api/types';
 import { retryAfterOf } from '../payacct/problems';
-import type { OpenOrder } from './openOrder';
+import { KEPT_MS, type OpenOrder } from './openOrder';
 
 /** The order as it was sent. Known only until the app is closed, because it names who is paid. */
 export interface SentOrder {
@@ -14,8 +14,6 @@ export interface SentOrder {
 const WAITS_MS = [2000, 3000, 5000, 10_000] as const;
 const LONG_WAIT_MS = 30_000;
 const LONG_MS = 5 * 60_000;
-/** Seven days: over any weekend and public holiday there is time to call the bank, and by then a payment that went shows in Activity. */
-export const KEPT_MS = 7 * 86_400_000;
 
 export interface Progress {
   /** It takes longer than the few minutes the customer was told. */
@@ -60,6 +58,8 @@ export function useWhatBecame({ order, sent, longestMs, ...on }: Options): Progr
       let wait = (read.retryAfterSeconds ?? 0) * 1000;
       let paymentId = answer?.state === 'STARTED' ? answer.paymentId : null;
       if (answer?.state === 'NONE') {
+        // By then the bank may no longer know the key, so "never received" is not certain any more.
+        if ((bankNow ?? Date.now()) - Date.parse(order.startedAt) >= KEPT_MS) return latest.current.onGivenUp();
         if ((bankNow !== null && bankNow >= Date.parse(order.overAt)) || here >= longestMs) return latest.current.onNone();
         try {
           if (sent) paymentId = (await latest.current.create(sent)).paymentId;

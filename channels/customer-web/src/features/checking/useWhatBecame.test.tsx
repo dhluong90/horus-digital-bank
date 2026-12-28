@@ -44,6 +44,13 @@ it('without the time of the bank, the longest hold is waited out on the page', a
   expect(on.onNone).toHaveBeenCalledTimes(1);
 });
 
+it('after seven days even an order the bank does not know is not called not sent', async () => {
+  const on = check(none(T0 + 7 * 86_400_000));
+  await pass(10);
+  expect(on.onGivenUp).toHaveBeenCalledTimes(1);
+  expect(on.onNone).not.toHaveBeenCalled();
+});
+
 it('an order that is still being taken in is given up after seven days, and never called not sent', async () => {
   const on = check({ answer: { state: 'IN_PROGRESS' }, bankNow: T0 + 7 * 86_400_000, retryAfterSeconds: null });
   await pass(10);

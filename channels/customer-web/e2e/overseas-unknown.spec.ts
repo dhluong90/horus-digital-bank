@@ -145,7 +145,7 @@ test('closed and opened again: an order that waits for the customer is found, an
   // What is kept on the device names neither the payee nor the amount.
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
   expect(stored).toContain('open-order:');
-  expect(stored).not.toMatch(/Maria|Miami|7890|BOFA|amountMinor/);
+  expect(stored).not.toMatch(/Maria|Miami|7890|BOFA|amountMinor|100-200001-1/);
   await page.reload();
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
@@ -168,9 +168,17 @@ test('closed and opened again: an order that was sent is found without the list 
   await page.route(/\/activity/, answer(200, { data: [], page: { hasMore: false } }));
   await page.getByRole('button', { name: 'Continue' }).click();
   await onlyChecking(page);
+  // The note outlives the session: the same customer gets the check back after the next sign-in.
+  await page.getByRole('button', { name: 'Back to home' }).click();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await page.getByLabel('Username').fill('satish');
+  await page.getByLabel('Password').fill('Satish-demo-1');
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).waitFor();
   await page.unroute(READ);
-  await reopen(page);
-  await expect(page.getByText('It should arrive in 1 to 3 working days')).toBeVisible({ timeout: 15_000 });
+  await openOverseas(page);
+  await expect(page.getByText('Your payment was sent', { exact: true })).toBeVisible({ timeout: 15_000 });
   await snap(page, '05-found-sent');
   expect(await bank(page)).toEqual({ made: 1, sent: 1 });
 });
@@ -191,12 +199,43 @@ for (const [what, status, body] of [
     await reopen(page);
     await expect(page.getByText('Started', { exact: true })).toBeVisible({ timeout: 10_000 });
     await onlyChecking(page);
+    if (status === 503) {
+      await expect(page.getByText('We keep trying while this is open. If you need to know today, contact us.', { exact: false })).toBeVisible();
+      await snap(page, '09-unreached-long');
+    }
     if (status === 200) {
       await expect(page.getByText('We still do not know if it was sent.', { exact: false })).toBeVisible();
       await snap(page, '06-long');
     }
   });
 }
+
+test('when the note cannot be written safely, the order does not go out', async ({ page }) => {
+  await signIn(page);
+  await toQuote(page);
+  await page.evaluate(() => { crypto.subtle.digest = () => Promise.reject(new Error('no hash here')); });
+  const keys = await orders(page);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText('The payment was not sent and no money moved.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Get a new rate' })).toBeVisible();
+  expect(keys).toHaveLength(0);
+  expect(await bank(page)).toEqual({ made: 0, sent: 0 });
+});
+
+test("another customer's open order is not asked about, and does not stand in the way", async ({ page }) => {
+  await signIn(page);
+  let asked = 0;
+  await page.route(READ, (route) => { asked++; return route.continue(); });
+  await page.evaluate(() => {
+    const at = new Date().toISOString();
+    localStorage.setItem('open-order:k9', JSON.stringify({ requestKey: 'k9', form: 'overseas', route: 'SWIFT', startedAt: at, overAt: at, owner: 'a'.repeat(64) }));
+  });
+  await toQuote(page);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await approve(page);
+  expect(asked).toBe(0);
+  expect(await page.evaluate(() => localStorage.getItem('open-order:k9'))).not.toBeNull();
+});
 
 test('still not known after seven days: the app says so once, and Overseas opens as usual after that', async ({ page }) => {
   await signIn(page);
@@ -209,6 +248,7 @@ test('still not known after seven days: the app says so once, and Overseas opens
   await reopen(page);
   const title = page.getByRole('heading', { name: 'We could not find out what happened' });
   await expect(title).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Started', { exact: true })).toBeVisible();
   await snap(page, '07-gave-up');
   // Closing the app does not skip it.
   await reopen(page);
@@ -234,7 +274,7 @@ test('closed and opened again after an order that never arrived: a new rate only
   await expect(page.getByRole('heading', { name: 'It was not sent' })).toBeVisible({ timeout: 45_000 });
   await snap(page, '08-not-sent');
   expect(await bank(page)).toEqual({ made: 0, sent: 0 });
-  await page.getByRole('button', { name: 'Get a new rate' }).click();
+  await page.getByRole('button', { name: 'Start again' }).click();
   await expect(page.getByRole('heading', { name: 'Where is it going?' })).toBeVisible();
   // Known by now, so it is not asked about again.
   await page.reload();

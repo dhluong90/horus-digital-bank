@@ -12,7 +12,8 @@ import { useAttempt } from '../payacct/useAttempt';
 import { useSource } from '../payacct/useSource';
 import { Amount, Countries, NameFound, Purposes, Routes, WhoBank, WhoProxy } from './Entry';
 import { CheckingView, GivenUpView } from '../checking/Checking';
-import { forget, keep, openOrder, type OpenOrder } from '../checking/openOrder';
+import { forget, keep, openOrder, ownerOf, type OpenOrder } from '../checking/openOrder';
+import { useOpenOrder } from '../checking/useOpenOrder';
 import { useWhatBecame, type SentOrder } from '../checking/useWhatBecame';
 import { NotSent, Order } from './Order';
 import { QuoteView } from './Quote';
@@ -35,13 +36,25 @@ function Checking({ order, onExit, ...rest }: Omit<Parameters<typeof useWhatBeca
   return <CheckingView {...useWhatBecame({ order, ...rest, longestMs: LONGEST_MS })} startedAt={order.startedAt} onExit={onExit} />;
 }
 
+interface Props {
+  accounts: ReadonlyArray<Account>;
+  again?: Again | null;
+  onExit: () => void;
+  onActivity: () => void;
+}
+
 /** Pay abroad: country, who, purpose, amount, a firm quote, the masked beneficiary, sign, track. */
-export function Overseas({ accounts, again, onExit, onActivity }: { accounts: ReadonlyArray<Account>; again?: Again | null; onExit: () => void; onActivity: () => void }) {
+export function Overseas(props: Props) {
+  const open = useOpenOrder('overseas', props.accounts);
+  return open === undefined ? <div className="view" aria-busy="true" /> : <Journey {...props} found={open} />;
+}
+
+function Journey({ accounts, again, found: earlierOne, onExit, onActivity }: Props & { found: OpenOrder | null }) {
   const corridors = useCorridors();
   const create = useCreatePayment();
   const [from] = useSource(accounts, again?.fromAccountId);
-  const [step, setStep] = useState<Step>(() => (openOrder('overseas', accounts) ? 'checking' : 'country'));
-  const [open, setOpen] = useState(() => openOrder('overseas', accounts));
+  const [step, setStep] = useState<Step>(earlierOne ? 'checking' : 'country');
+  const [open, setOpen] = useState(earlierOne);
   const [sent, setSent] = useState<SentOrder | null>(null);
   const [corridor, setCorridor] = useState<Corridor | null>(null);
   const [route, setRoute] = useState<CorridorRoute | null>(null);
@@ -125,20 +138,32 @@ export function Overseas({ accounts, again, onExit, onActivity }: { accounts: Re
 
   const minor = corridor ? parseAmountInput(text, corridor.currency) : null;
 
-  const place = () => {
+  const place = async () => {
     if (!quote || !corridor || !route) return;
     const total = totalFor(quote, bearer);
     if (!total) return;
+    setBusy(true);
     // Another window of the app may have sent an order that is still open: that one is settled first.
-    const earlier = openOrder('overseas', accounts);
+    const ik = `${quote.quoteId}:${bearer}`;
+    const key = orderKeys.current.get(ik) ?? crypto.randomUUID();
+    let earlier: OpenOrder | null;
+    let owner: string;
+    try {
+      earlier = await openOrder('overseas', accounts);
+      owner = await ownerOf(key, from.accountId);
+    } catch {
+      // Without a note an answer that is lost could not be looked for later, so nothing goes out.
+      setBusy(false);
+      setStep('notSent');
+      return;
+    }
     if (earlier) {
+      setBusy(false);
       setSent(null);
       setOpen(earlier);
       setStep('checking');
       return;
     }
-    const ik = `${quote.quoteId}:${bearer}`;
-    const key = orderKeys.current.get(ik) ?? crypto.randomUUID();
     orderKeys.current.set(ik, key);
     const request: SentOrder = {
       idempotencyKey: key,
@@ -162,13 +187,12 @@ export function Overseas({ accounts, again, onExit, onActivity }: { accounts: Re
     const mine: OpenOrder = {
       requestKey: key,
       form: 'overseas',
-      owner: from.accountId,
+      owner,
       route: route.route,
       startedAt: new Date(Date.parse(quote.quotedAt) + performance.now() - quoteGotAt.current).toISOString(),
       overAt: new Date(Date.parse(quote.expiresAt) + MARGIN_MS).toISOString(),
     };
     keep(mine);
-    setBusy(true);
     create.mutateAsync(request).then(
       (a) => {
         setBusy(false);
@@ -273,7 +297,7 @@ export function Overseas({ accounts, again, onExit, onActivity }: { accounts: Re
             setBearer(b);
             setMoved(null);
           }}
-          onContinue={place}
+          onContinue={() => void place()}
           onNewRate={() => getQuote(quote.creditAmount.amountMinor, quote)}
           onBack={() => !busy && setStep('amount')}
         />
@@ -323,18 +347,19 @@ export function Overseas({ accounts, again, onExit, onActivity }: { accounts: Re
         />
       ) : null;
     case 'notSent':
-      return <NotSent line={t('os.rejected.default')} onNewRate={newRate} onExit={onExit} />;
+      return <NotSent line={t('os.rejected.default')} canRequote={quote !== null} onNewRate={newRate} onExit={onExit} />;
     case 'gaveUp': {
       const seen = (then: () => void) => () => {
         if (open) forget(open.requestKey);
         then();
       };
-      return <GivenUpView onActivity={seen(onActivity)} onExit={seen(onExit)} />;
+      return <GivenUpView startedAt={open?.startedAt} onActivity={seen(onActivity)} onExit={seen(onExit)} />;
     }
     case 'order':
       return placed ? (
         <Order
           {...placed}
+          canRequote={quote !== null}
           onNewRate={newRate}
           onTrack={(w, gets) => {
             setTrackFor({ who: w, gets });

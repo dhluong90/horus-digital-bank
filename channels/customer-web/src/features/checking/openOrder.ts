@@ -14,15 +14,24 @@ export interface OpenOrder {
   /** Both by the bank's clock: when it was sent, and from when on the bank no longer takes it. */
   startedAt: string;
   overAt: string;
-  /** Whose note it is: the account it is paid from, until the bank gives the app a reference of the customer. */
+  /** Whose note it is: `ownerOf` the account it is paid from. It only hides the number from view; it is no protection against guessing. */
   owner: string;
 }
 
 const KEY = 'open-order:';
-/** Another customer's note on a shared device. Their own is kept until the app has told them how it ended. */
-const FORGOTTEN_MS = 30 * 86_400_000;
+/** Seven days: over any weekend and public holiday there is time to call the bank, and by then a payment that went shows in Activity. */
+export const KEPT_MS = 7 * 86_400_000;
+/** Notes of an earlier form. They hold an account in plain and no request key, so the bank cannot be asked about them. */
+const EARLIER = 'overseas-unanswered:';
 /** For a device that lets the app store nothing: the note then lasts until the app is closed. */
 const inMemory = new Map<string, string>();
+
+/** Tells whose note it is without the account in plain; another value for every order. */
+export async function ownerOf(requestKey: string, accountId: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${requestKey}:${accountId}`));
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+const HASHED = /^[0-9a-f]{64}$/;
 
 export function keep(order: OpenOrder): void {
   const text = JSON.stringify(order);
@@ -44,6 +53,7 @@ export function forget(requestKey: string): void {
 
 function notes(): Array<[string, string]> {
   try {
+    for (const k of Object.keys(localStorage).filter((x) => x.startsWith(EARLIER))) localStorage.removeItem(k);
     return [...inMemory, ...Object.keys(localStorage).filter((k) => k.startsWith(KEY)).map((k): [string, string] => [k, localStorage.getItem(k) ?? ''])];
   } catch {
     return [...inMemory];
@@ -60,14 +70,24 @@ function parse(text: string): OpenOrder | null {
   }
 }
 
-/** The open order of this customer on one form. Another customer's on the same device is neither shown nor replaced. */
-export function openOrder(form: AgainForm, accounts: ReadonlyArray<Account>): OpenOrder | null {
+/**
+ * The open order of this customer on one form. Another customer's on the same device is neither shown nor asked about, and goes after
+ * seven days. The customer's own stays until the app has told them how it ended. It throws when it cannot tell whose a note is, and
+ * leaves that note as it is: then no new order may go out.
+ */
+export async function openOrder(form: AgainForm, accounts: ReadonlyArray<Account>): Promise<OpenOrder | null> {
   let mine: OpenOrder | null = null;
   for (const [key, text] of notes()) {
-    const o = parse(text);
-    if (o && accounts.some((a) => a.accountId === o.owner)) {
+    let o = parse(text);
+    if (o && !HASHED.test(o.owner)) {
+      o = { ...o, owner: await ownerOf(o.requestKey, o.owner) };
+      // It may have been settled in another window meanwhile.
+      if (notes().some(([k, now]) => k === key && now === text)) keep(o);
+    }
+    const owners = o ? await Promise.all(accounts.map((a) => ownerOf(o.requestKey, a.accountId))) : [];
+    if (o && owners.includes(o.owner)) {
       if (o.form === form) mine ??= o;
-    } else if (!o || Date.now() - Date.parse(o.startedAt) > FORGOTTEN_MS) {
+    } else if (!o || Date.now() - Date.parse(o.startedAt) > KEPT_MS) {
       forget(key.slice(KEY.length));
     }
   }
