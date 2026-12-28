@@ -95,6 +95,18 @@ class RestProxyRegistryTest {
                 .isInstanceOf(HubDown.class).hasMessageNotContaining("+6591234567");
     }
 
+    /** A key still in progress is "try again", not a refusal of the registration; a real conflict stays a refusal. */
+    @Test
+    void aKeyStillInProgressIsHubDownNotARefusalAndARealConflictStaysARefusal() throws IOException {
+        assertThatThrownBy(() -> registry(serve(409, "{\"code\":\"IDEMPOTENCY_IN_FLIGHT\",\"status\":409}"))
+                .register("bank-a", "prx-r-2", "C-1001", "100-200001-1", "Satish Kumar", "MOBILE", "+6591234567"))
+                .isInstanceOf(HubDown.class).hasMessageNotContaining("+6591234567");
+        stop();
+        assertThat(registry(serve(409, "{\"code\":\"PROXY_ALREADY_REGISTERED\",\"status\":409}"))
+                .register("bank-a", "prx-r-3", "C-1001", "100-200001-1", "Satish Kumar", "MOBILE", "+6591234567"))
+                .isEqualTo(new RegisterRefused("PROXY_ALREADY_REGISTERED"));
+    }
+
     @Test
     void anAnswerWithoutAnIdIsNotTrusted() throws IOException {
         assertThatThrownBy(() -> registry(serve(201, "{}")).register("bank-a", "k", "C", "a", "n", "MOBILE", "+6591234567"))

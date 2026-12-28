@@ -42,8 +42,15 @@ export interface ActEntry {
   payment?: ActPayment;
 }
 
+/** A payment that was not sent, and where it stands in the list. */
+export interface ActNotSent {
+  at: string;
+  payment: ActPayment;
+}
+
 export interface ActPage {
   entries: ActEntry[];
+  notSent: ActNotSent[];
   inProgress: ActPayment[];
   nextCursor?: string;
   hasNext: boolean;
@@ -157,11 +164,19 @@ function list<T>(raw: unknown, one: (v: unknown) => T | undefined): T[] {
   return Array.isArray(raw) ? raw.map(one).filter((x): x is T => x !== undefined) : [];
 }
 
+function parseNotSent(v: unknown): ActNotSent | undefined {
+  const n = obj(v);
+  const at = str(n?.['at']);
+  const payment = parsePayment(n?.['payment']);
+  return at && payment && !Number.isNaN(Date.parse(at)) ? { at, payment } : undefined;
+}
+
 export function parseActivity(raw: unknown): ActPage {
   const r = obj(raw);
   return only<ActPage>({
     entries: list(r?.['data'], parseEntry),
     inProgress: list(r?.['inProgress'], parsePayment),
+    notSent: list(r?.['notSent'], parseNotSent),
     nextCursor: r?.['hasNext'] === true ? str(r['nextCursor']) : undefined,
     hasNext: r?.['hasNext'] === true && str(r['nextCursor']) !== undefined,
   });

@@ -289,7 +289,7 @@ export interface paths {
         };
         /**
          * Does the order repeat an earlier payment
-         * @description Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name masked as D-099 says (a biller in full), the amount and the time. No account number, proxy value or reference.
+         * @description Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, held for a review, authorised or sent. An order held for a review counts like any other; the answer and `earlier` never say why it waits. An order that was rejected, expired, blocked, never authorised or is the order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name masked as D-099 says (a biller in full), the amount and the time. No account number, proxy value or reference.
          */
         get: operations["checkPaymentOrderDuplicateV2"];
         put?: never;
@@ -2304,7 +2304,7 @@ export interface paths {
         };
         /**
          * List the activity of one account
-         * @description Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
+         * @description Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are shown above the first page, and payments that were not sent are in `notSent`. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
          */
         get: operations["listAccountActivity"];
         put?: never;
@@ -3361,10 +3361,21 @@ export interface components {
             description?: string;
             payment?: components["schemas"]["ActivityPayment"];
         };
+        /** @description A payment that the customer confirmed and that was not sent. */
+        NotSentPayment: {
+            /**
+             * Format: date-time
+             * @description Where it stands in the activity. The time it was made; for a payment for a later date, the start of that date.
+             */
+            at: string;
+            payment: components["schemas"]["ActivityPayment"];
+        };
         /** @description A page of activity. */
         ActivityPage: {
             data: components["schemas"]["ActivityEntry"][];
             inProgress?: components["schemas"]["ActivityPayment"][];
+            /** @description Payments of this account that were not sent (`REJECTED`, `BLOCKED` or `FAILED`), newest first, at most `limit`. No money moved. Each is on the page whose entries are around it in time, and on one page only, so a page can hold payments here and no entries. One that the customer cancelled or declined is left out. */
+            notSent?: components["schemas"]["NotSentPayment"][];
             nextCursor?: string;
             hasNext: boolean;
             /** Format: date */

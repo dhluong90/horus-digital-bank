@@ -337,6 +337,12 @@ createServer(async (req, res) => {
     req.on('close', () => streams.delete(res));
     return;
   }
+  const asked = path.match(/^\/v1\/payments\/requests\/([^/]+)$/);
+  if (req.method === 'GET' && asked) {
+    // What became of a request key (#768).
+    const paymentId = keys.get(decodeURIComponent(asked[1]));
+    return json(res, 200, paymentId ? { state: 'STARTED', paymentId } : { state: 'NONE' }, { 'Cache-Control': 'no-store' });
+  }
   if (req.method === 'POST' && path === '/v1/payments') {
     const key = req.headers['idempotency-key'];
     if (!key) return problem(res, 400, 'VALIDATION_FAILED', 'Idempotency-Key required');

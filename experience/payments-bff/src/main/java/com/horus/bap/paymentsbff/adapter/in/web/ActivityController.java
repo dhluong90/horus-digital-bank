@@ -102,8 +102,8 @@ class ActivityController {
     ResponseEntity<JsonNode> activity(@PathVariable String accountId, @RequestParam(required = false) String cursor,
                                       @RequestParam(required = false) Integer limit) {
         id("accountId", accountId);
-        if (limit != null && (limit < 1 || limit > 100) || cursor != null && cursor.length() > 512) {
-            throw ProblemException.validation("limit", "limit is 1 to 100; cursor is at most 512 characters");
+        if (limit != null && (limit < 1 || limit > 100) || cursor != null && cursor.length() > 600) {
+            throw ProblemException.validation("limit", "limit is 1 to 100; cursor is at most 600 characters");
         }
         Caller c = Caller.current();
         JsonNode page = payments.activity(c.tenantId(), c.requireCustomer(), accountId, cursor, limit);
@@ -112,6 +112,9 @@ class ActivityController {
         }
         for (JsonNode inProgress : page.path("inProgress")) {
             addWords(inProgress);
+        }
+        for (JsonNode notSent : page.path("notSent")) {
+            addWords(notSent.path("payment"));
         }
         return noStore(page);
     }

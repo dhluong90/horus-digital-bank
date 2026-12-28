@@ -72,6 +72,7 @@ const server = setupServer(...reads);
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   server.resetHandlers();
   vi.restoreAllMocks();
@@ -257,19 +258,18 @@ describe('an answer that never came, then too many tries', () => {
         HttpResponse.json({ quoteId: 'fxq_1', paymentType: 'SG_SWIFT_OUT', country: 'US', creditAmount: { currency: 'USD', amountMinor: 500 }, convertedAmount: sgd(671), rate: '1.3412', displayRate: { baseCurrency: 'USD', quoteCurrency: 'SGD', value: '1.3412' }, feeOptions: [{ chargeBearer: 'SHA', fee: sgd(1500), total: sgd(2171), estimate: false }], quotedAt: later(0), expiresAt: later(120_000) }),
       ),
     );
+    server.use(http.get('*/v1/payments/requests/:key', () => HttpResponse.json({ state: 'NONE' })));
     const seen = command(PAYMENT, [lost, lost]);
-    show(<Overseas accounts={accounts} onExit={nothing} />);
+    show(<Overseas accounts={accounts} onExit={nothing} onActivity={nothing} />);
     await press(/United States/);
     await userEvent.type(await screen.findByLabelText('Full name, as on their account'), 'Maria Gonzalez');
     await press('Continue');
     await digits('5');
     await press('Get my rate');
     await press('Continue');
-    await screen.findByText('We did not get an answer');
+    await screen.findByText('We are checking your payment');
     await relist(next);
-    await press('Try again');
-    await press('Continue');
-    await waitFor(() => expect(seen).toHaveLength(2));
+    await waitFor(() => expect(seen).toHaveLength(2), { timeout: 4000 });
     expect(seen[0]?.text).toContain('"a1"');
     expect(seen[0]?.key).toBeTruthy();
     expect(seen[1]).toEqual(seen[0]);

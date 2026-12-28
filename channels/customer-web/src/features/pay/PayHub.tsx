@@ -119,7 +119,7 @@ function UnreadNote({ reading, again }: Unread) {
 }
 
 /** A row that is not available is plain muted text: no tag, no chevron, nothing to tap. */
-export function PayHub({ onAction, methods, loading = false, directDebits = false, giroWaiting = 0, unread }: { onAction: (a: HubAction) => void; methods: readonly PayMethod[] | null; loading?: boolean; directDebits?: boolean; giroWaiting?: number; unread?: Unread | undefined }) {
+export function PayHub({ onAction, methods, loading = false, directDebits = false, giroWaiting = 0, unread, checking = false }: { onAction: (a: HubAction) => void; methods: readonly PayMethod[] | null; loading?: boolean; directDebits?: boolean; giroWaiting?: number; unread?: Unread | undefined; /** A payment abroad whose result is not known yet: its row says so and always opens. */ checking?: boolean }) {
   if (loading) {
     return (
       <JourneyView title={t('pay.title')} root>
@@ -142,7 +142,7 @@ export function PayHub({ onAction, methods, loading = false, directDebits = fals
     <JourneyView title={t('pay.title')} root>
       {unread ? <UnreadNote {...unread} /> : null}
       <div className="prows">
-        {hubRows(methods, { directDebits }).map((r) => (
+        {hubRows(methods, { directDebits }).map((row) => (checking && row.id === 'overseas' ? { ...row, live: true, sub: 'checking.title' as const } : row)).map((r) => (
           <Fragment key={r.key}>
             {r.heading ? <h2 className="sec-h">{t(r.heading)}</h2> : null}
             <button type="button" className="prow" disabled={!r.live} onClick={r.live ? () => onAction(r.added ?? r.id) : undefined}>

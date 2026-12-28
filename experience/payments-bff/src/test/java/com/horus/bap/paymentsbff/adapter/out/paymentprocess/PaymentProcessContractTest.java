@@ -72,6 +72,22 @@ class PaymentProcessContractTest {
     }
 
     @Test
+    void aStartedRequestKeyReadsBackWithItsPayment() {
+        var r = adapter().readRequestKey("bank-a", "C-1001", "k-contract-started");
+        assertThat(r.state()).isEqualTo(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.RequestKeyState.STARTED);
+        assertThat(r.paymentId()).isEqualTo("pmt_01JD00000000000000000000C1");
+    }
+
+    @Test
+    void aRunningRequestKeyReadsBackInProgressAndAnUnusedOneAsNone() {
+        var running = adapter().readRequestKey("bank-a", "C-1001", "k-contract-running");
+        assertThat(running.state()).isEqualTo(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.RequestKeyState.IN_PROGRESS);
+        assertThat(running.paymentId()).isNull();
+        var none = adapter().readRequestKey("bank-a", "C-1001", "k-contract-never");
+        assertThat(none.state()).isEqualTo(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.RequestKeyState.NONE);
+    }
+
+    @Test
     void aFinishedTransferReadsBackAsCompleted() {
         var s = adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000C1").orElseThrow();
         assertThat(s.status()).isEqualTo(State.COMPLETED);
