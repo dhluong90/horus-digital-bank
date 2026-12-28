@@ -272,10 +272,7 @@ class ScamHoldFlowTest {
         assertThat(downstream.alerts).isEmpty();
         Instant released = Instant.now();
         holds.decide(id, "RELEASED");
-        long until = System.currentTimeMillis() + 20_000;
-        while (!"PENDING_AUTH".equals(downstream.statusOf(id, "none")) && System.currentTimeMillis() < until) {
-            Thread.sleep(50);
-        }
+        awaitAsked(id);
 
         JsonNode row = json.readTree(mvc.perform(get("/process/v1/payments/held").with(meiLing())).andExpect(openApi().isValid(SPEC))
                 .andReturn().getResponse().getContentAsString()).at("/toConfirm/0");
@@ -290,6 +287,15 @@ class ScamHoldFlowTest {
         confirm(id);
         assertThat(finished(id).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.hubSubmissions).containsEntry(id, 1);
+    }
+
+    /** The payment waits for its customer: before that there may be no order yet to confirm. */
+    private void awaitAsked(String id) throws Exception {
+        long until = System.currentTimeMillis() + 20_000;
+        while (!"PENDING_AUTH".equals(downstream.statusOf(id, "none")) && System.currentTimeMillis() < until) {
+            Thread.sleep(50);
+        }
+        assertThat(downstream.statusOf(id, "none")).isEqualTo("PENDING_AUTH");
     }
 
     /** The app hands over the customer's proof; until the process waits for it the answer is 409, and the app asks again. */
@@ -311,10 +317,7 @@ class ScamHoldFlowTest {
         String id = start("k-after-call-suspended", 100_000);
         awaitHeld(id);
         holds.decide(id, "RELEASED");
-        long until = System.currentTimeMillis() + 20_000;
-        while (!"PENDING_AUTH".equals(downstream.statusOf(id, "none")) && System.currentTimeMillis() < until) {
-            Thread.sleep(50);
-        }
+        awaitAsked(id);
         downstream.forcePartySuspended = true;
         confirm(id);
         assertThat(finished(id).get("status").asString()).isEqualTo("REJECTED");
@@ -390,7 +393,8 @@ class ScamHoldFlowTest {
         downstream.proxyScheme = "UEN";
         downstream.proxyValue = "201912345K";
         String id = startBody("k-qr", toProxy(",\"qrPayload\":\"00020101021226370009SG.PAYNOW010120210201912345K6304ABCD\""));
-        confirm(id); // a scanned QR is a new payee each time
+        awaitAsked(id); // a scanned QR is a new payee each time
+        confirm(id);
         JsonNode done = finished(id);
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(fraud.payees).containsExactly("UEN|201912345K");
@@ -403,6 +407,7 @@ class ScamHoldFlowTest {
                 + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":4500}}";
         String id = startBody("k-bill", body);
         // A bill is not in the step-up rules, so it asks the customer to confirm once scoring has let it through.
+        awaitAsked(id);
         confirm(id);
         JsonNode done = finished(id);
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
