@@ -221,6 +221,15 @@ class DuplicateCheckApiTest {
 
     /** Two identical payments sent at once with different keys: the later one finds the earlier one while it is only VALIDATED. */
     @Test
+    void anEarlierOrderHeldForAReviewCountsAndTheAnswerSaysNothingOfWhy() throws Exception {
+        benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "PENDING_REVIEW", Instant.now().minus(2, ChronoUnit.MINUTES));
+        thisPayment();
+
+        String body = check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(true)).andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("PENDING_REVIEW").doesNotContainIgnoringCase("review");
+    }
+
+    @Test
     void anEarlierOrderStillOnlyValidatedCountsSoTwoIdenticalPaymentsAtOnceAreNotBothLetThrough() throws Exception {
         benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "VALIDATED", Instant.now().minus(1, ChronoUnit.SECONDS));
         thisPayment();

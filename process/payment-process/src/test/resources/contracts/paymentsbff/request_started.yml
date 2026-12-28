@@ -1,0 +1,17 @@
+name: request_started
+description: The key made a payment: the app is told which one
+request:
+  method: GET
+  url: /process/v1/payments/requests/k-contract-started
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+    Cache-Control: no-store
+  body:
+    state: STARTED
+    paymentId: pmt_01JD00000000000000000000C1
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

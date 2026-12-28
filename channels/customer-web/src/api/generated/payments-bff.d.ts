@@ -28,6 +28,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/requests/{requestKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What became of a request key
+         * @description For an app that lost the answer to `POST /v1/payments`: what became of the `Idempotency-Key` it sent. `STARTED` carries the payment id (then read `GET /v1/payments/{paymentId}`), `IN_PROGRESS` means the first request is still running, `NONE` means no request with this key reached the bank for this customer. Always 200 and never cached. The customer and the tenant come from the token only, so another customer's key is `NONE`. An error means the answer is not known yet; the app asks again and does not send the payment again under a new key.
+         */
+        get: operations["getPaymentRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/methods": {
         parameters: {
             query?: never;
@@ -1516,6 +1536,12 @@ export interface components {
             /** @description An extra check-digit rule, when the biller has one. */
             referenceCheck?: string;
         };
+        PaymentRequestState: {
+            /** @enum {string} */
+            state: "STARTED" | "IN_PROGRESS" | "NONE";
+            /** @description The payment made under the key. Present only when `state` is `STARTED`. */
+            paymentId?: string;
+        };
         BillerList: {
             data: components["schemas"]["Biller"][];
         };
@@ -2138,6 +2164,37 @@ export interface operations {
             422: components["responses"]["Problem422"];
             429: components["responses"]["Problem429"];
             502: components["responses"]["Problem502"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getPaymentRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The `Idempotency-Key` of the start. */
+                requestKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the key holds. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequestState"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
             503: components["responses"]["Problem503"];
         };
     };

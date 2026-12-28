@@ -1,0 +1,16 @@
+name: request_none
+description: The key was never used by this customer
+request:
+  method: GET
+  url: /process/v1/payments/requests/k-contract-never
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+    Cache-Control: no-store
+  body:
+    state: NONE
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
