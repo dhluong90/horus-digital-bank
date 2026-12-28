@@ -385,20 +385,6 @@ class ScamHoldFlowTest {
         assertThat(holds.holds).isEmpty();
     }
 
-    /** The customer enters the code once the payment asks for it. */
-    private void confirm(String id) throws Exception {
-        long until = System.currentTimeMillis() + 30_000;
-        int status = 0;
-        while (status != 202 && System.currentTimeMillis() < until) {
-            status = mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(meiLing()).header("Idempotency-Key", "t-" + id)
-                    .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_faceid\"}")).andReturn().getResponse().getStatus();
-            if (status != 202) {
-                Thread.sleep(200);
-            }
-        }
-        assertThat(status).isEqualTo(202);
-    }
-
     @Test
     void SCAM_717_aScannedQrPaymentGoesOnScoredByItsPayee() throws Exception {
         downstream.proxyScheme = "UEN";

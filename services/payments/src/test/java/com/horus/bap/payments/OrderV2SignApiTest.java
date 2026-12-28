@@ -19,17 +19,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.CustomerStepUp.Consumed;
 import com.horus.bap.payments.application.port.out.CustomerStepUp.Refused;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.domain.model.AccountFacts;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -103,12 +106,15 @@ class OrderV2SignApiTest {
     @MockitoBean CustomerStepUp iam;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
+    @MockitoBean CoreAccounts core;
     @MockitoSpyBean OrderV2Store store;
 
     @BeforeEach
     void clean() {
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_step_up_use").update();
         reset(iam, store);
+        when(core.facts("bank-a", "100-300001-1")).thenReturn(Optional.of(
+                new AccountFacts("100-300001-1", "C-1002", "SAVINGS", "SGD", "ACTIVE", List.of())));
     }
 
     static RequestPostProcessor service() {
