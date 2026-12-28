@@ -28,7 +28,7 @@ const WORDS: Record<string, [string, string]> = {
   PENDING_REVIEW: ['Checking your payment', 'It is taking a little longer. We will tell you when it is done. No money has moved yet.'],
   BLOCKED: ['On hold', 'This payment is on hold. Nothing was sent. Contact us if you need help.'],
   REJECTED: ['Not sent', 'The payment was not sent and no money moved.'],
-  FAILED: ['Not sent', 'The payment could not be completed. No money moved.'],
+  FAILED: ['Not sent', 'The payment was not sent and no money moved.'],
   RETURNED: ['It came back', 'The money is back in your account.'],
 };
 

@@ -128,6 +128,13 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - A plan whose first payment nobody confirmed raises `PLAN_NOT_SET_UP` in the alerts list. The phone gets nothing extra. Only plans that end after the upgrade raise it.
 - An older app shows the title and text of the alert. After a rollback of `payments` the alerts list leaves it out.
 
+## Upgrade note: payments that were not sent stay in Activity (#752)
+
+- The customer finds the payment at its place by time, as "Not sent", with its amount and no minus.
+- Install all `payments` replicas, then `payments-bff`, then the app. With #741 in the same update, keep the order given there; the app comes last.
+- Replace all copies of `payments` without a long pause. An older copy does not know the new page cursor, so "Show earlier" can fail during the update and after a rollback. Opening Activity again helps. Payments are not affected.
+- Payments that the customer cancelled or declined are left out. `payments.activity.not-confirmed-reasons` sets which reasons count as that. A repeat warning that nobody answered in time (`DUPLICATE_NOT_CONFIRMED`) is shown as "Not sent". [Settings](../../services/payments/README.md).
+
 ## Daily match with the hub (#734)
 
 - The match of our orders with the hub's report now runs by itself each morning for the day before: `PAYMENTS_OPS_MATCHSCHEDULE_TIME` (default `06:00` in `PAYMENTS_BUSINESS_ZONE`), `_ENABLED` to switch it off. It catches up at most 3 days after downtime, never before the timer first saw the bank, and tries again every 15 minutes for 2 hours when the hub's report is missing or not closed. A day it gave up on shows on the match page as "did not run" until someone matches it. The run is started by the system. Payments contract 0.41.0 (additive), migration V60.

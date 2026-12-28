@@ -12,7 +12,7 @@ const WORDS = {
   SETTLED: ['Sent', 'The money reached the receiving bank.'],
   UNKNOWN: ['Checking your payment', 'Do not pay again. We will tell you.'],
   SENT: ['On its way', 'The payment network has it. This usually takes a few seconds.'],
-  FAILED: ['Not sent', 'The payment could not be completed. No money moved.'],
+  FAILED: ['Not sent', 'The payment was not sent and no money moved.'],
   RETURNED: ['It came back', 'The money is back in your account.'],
   AUTHORISED: ['Checking your payment', 'We are checking it before it goes. No money has moved yet.'],
   EXPIRED: ['The time to confirm has passed', 'Nothing was sent.'],
@@ -33,6 +33,7 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
       [pid(2), order(2, 'RETURNED', 'SG_P2P', 'Siti R***', 12000, at(1, 14, 10), at(1, 14, 40))],
       [pid(3), order(3, 'UNKNOWN', 'SG_P2P', 'Island Telco', 4800, at(0, 9, 18))],
       [pid(4), order(4, 'SETTLED', 'BILL_PAYMENT', 'Sunrise Utilities', 9215, at(1, 9, 2), at(1, 9, 2))],
+      [pid(7), order(7, 'REJECTED', 'SG_FAST_ACCOUNT', 'Mei L***', 100300, at(1, 15, 30))],
       [pid(5), order(5, 'REJECTED', 'SG_P2P', 'Ben L***', 8000, at(1, 7))],
       [pid(6), order(6, 'SETTLED', 'SG_P2P', 'Ben L***', 6000, at(6, 12), at(6, 12))],
     ]);
@@ -91,7 +92,8 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
       const data = all.slice(from, from + PAGE);
       const more = from + PAGE < all.length;
       const inProgress = from === 0 && m[1] === '100-200001-1' ? [...far.filter((p) => p.status === 'UNKNOWN' || p.status === 'SENT'), orders.get(pid(3))] : [];
-      return json(res, 200, { data, inProgress, hasNext: more, ...(more ? { nextCursor: String(from + PAGE) } : {}) }, { 'Cache-Control': 'no-store' }), true;
+      const notSent = from === 0 && m[1] === '100-200001-1' ? [{ at: at(1, 15, 30), payment: orders.get(pid(7)) }] : [];
+      return json(res, 200, { data, inProgress, notSent, hasNext: more, ...(more ? { nextCursor: String(from + PAGE) } : {}) }, { 'Cache-Control': 'no-store' }), true;
     }
     m = path.match(/^\/v1\/payments\/accounts\/([^/]+)\/activity\/entry$/);
     if (req.method === 'GET' && m) {

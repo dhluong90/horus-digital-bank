@@ -3,11 +3,13 @@ package com.horus.bap.payments.config;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
@@ -145,11 +147,14 @@ public final class M4Properties {
      * @param maxPageSize    most entries one call may ask for
      * @param lookbackMonths how far back the customer can go (default 12); older entries stay on statements
      * @param inProgress     most in-progress orders shown above the first page
+     * @param notConfirmedReasons reason codes of orders that the customer cancelled or declined; every other payment that was not sent is listed
      */
     @Validated
     @ConfigurationProperties("payments.activity")
     public record Activity(@Min(1) @Max(100) @DefaultValue("20") int pageSize, @Min(1) @Max(100) @DefaultValue("50") int maxPageSize,
-                           @Min(1) @Max(60) @DefaultValue("12") int lookbackMonths, @Min(0) @Max(20) @DefaultValue("5") int inProgress) {
+                           @Min(1) @Max(60) @DefaultValue("12") int lookbackMonths, @Min(0) @Max(20) @DefaultValue("5") int inProgress,
+                           @NotEmpty @DefaultValue({"CANCELLED_BY_CUSTOMER", "SCHEDULE_CANCELLED", "DUPLICATE_DECLINED"})
+                           Set<String> notConfirmedReasons) {
     }
 
     /**

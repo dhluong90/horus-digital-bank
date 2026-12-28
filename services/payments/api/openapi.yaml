@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.54.0
+  version: 0.56.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -5819,7 +5819,7 @@ paths:
       description: >-
         Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default
         (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are
-        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
+        shown above the first page, and payments that were not sent are in `notSent`. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
       security:
       - oidc:
         - payments:read
@@ -8702,6 +8702,19 @@ components:
           type: string
         payment:
           $ref: '#/components/schemas/ActivityPayment'
+    NotSentPayment:
+      type: object
+      description: A payment that the customer confirmed and that was not sent.
+      required:
+      - at
+      - payment
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: Where it stands in the activity. The time it was made; for a payment for a later date, the start of that date.
+        payment:
+          $ref: '#/components/schemas/ActivityPayment'
     ActivityPage:
       type: object
       description: A page of activity.
@@ -8717,6 +8730,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ActivityPayment'
+        notSent:
+          type: array
+          description: Payments of this account that were not sent (`REJECTED`, `BLOCKED` or `FAILED`), newest first, at most `limit`. No money moved. Each is on the page whose entries are around it in time, and on one page only, so a page can hold payments here and no entries. One that the customer cancelled or declined is left out.
+          items:
+            $ref: '#/components/schemas/NotSentPayment'
         nextCursor:
           type: string
         hasNext:

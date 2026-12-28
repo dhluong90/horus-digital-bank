@@ -331,6 +331,7 @@ stateDiagram-v2
 | `payments.step-up-rule.plan-amount-raise-action` | `STANDING_INSTRUCTION_AMOUNT_RAISE` | iam action a raise of a repeating payment is spent with |
 | `payments.recall.allowed-kinds`, `.reasons`, `.max-evidence` | account and proxy; MISTAKE, WRONG_AMOUNT, OTHER; 105 | what may be recalled, reason codes sent to the hub, evidence length |
 | `payments.activity.page-size`, `.max-page-size`, `.lookback-months`, `.in-progress` | 20, 50, 12, 5 | activity paging and look-back |
+| `payments.activity.not-confirmed-reasons` | `CANCELLED_BY_CUSTOMER`, `SCHEDULE_CANCELLED`, `DUPLICATE_DECLINED` | reason codes of payments the customer cancelled or declined; every other payment that was not sent is listed as "Not sent", including `DUPLICATE_NOT_CONFIRMED` (no answer in time) |
 | `payments.alerts.*` | see `M4Properties` | alert titles and return wording; never mentions scam, fraud or risk |
 
 Sample (customer token with `svc:payments.customer.read` and `X-Customer-Id`):

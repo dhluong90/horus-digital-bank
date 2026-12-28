@@ -7,17 +7,23 @@ import com.horus.bap.payments.application.port.out.CoreEntries;
 import com.horus.bap.payments.application.port.out.CoreEntries.Entry;
 import com.horus.bap.payments.application.port.out.OrderReferences;
 import com.horus.bap.payments.application.port.out.OrderReferences.Brief;
+import com.horus.bap.payments.application.port.out.OrderReferences.NotSent;
+import com.horus.bap.payments.application.port.out.OrderReferences.Position;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.RecallStore;
 import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -56,7 +62,9 @@ public class ActivityService implements ActivityUseCase {
     public Page activity(String tenantId, String partyId, String accountId, String cursor, Integer limit) {
         int n = limit == null ? props.pageSize() : Math.max(1, Math.min(limit, props.maxPageSize()));
         LocalDate from = LocalDate.now(clock.withZone(zone)).minusMonths(props.lookbackMonths());
-        CoreEntries.Page page = core.list(tenantId, partyId, accountId, from, null, cursor, n)
+        ActivityCursor at = ActivityCursor.parse(cursor);
+        CoreEntries.Page page = at.coreDone() ? new CoreEntries.Page(List.of(), null, false, null)
+                : core.list(tenantId, partyId, accountId, from, null, at.core(), n)
                 .orElseThrow(() -> ProblemException.notFound("ACCOUNT_NOT_FOUND", "Account " + accountId + " not found."));
         Set<String> refs = new LinkedHashSet<>();
         page.data().forEach(e -> {
@@ -67,8 +75,9 @@ public class ActivityService implements ActivityUseCase {
         Map<String, Brief> joined = references.byReference(tenantId, partyId, refs);
         List<Brief> inProgress = cursor == null && props.inProgress() > 0
                 ? references.inProgress(tenantId, partyId, accountId, props.inProgress()) : List.of();
-        Map<String, String> names = payees.asConfirmed(tenantId, Stream.concat(joined.values().stream(), inProgress.stream())
-                .map(Brief::paymentId).distinct().toList());
+        Between between = between(tenantId, partyId, accountId, at, page, from.atStartOfDay(zone).toInstant(), n);
+        Map<String, String> names = payees.asConfirmed(tenantId, Stream.of(joined.values().stream(), inProgress.stream(),
+                between.payments().stream().map(NotSent::payment)).flatMap(s -> s).map(Brief::paymentId).distinct().toList());
         List<Item> items = new ArrayList<>();
         for (Entry e : page.data()) {
             Brief b = e.reference() == null ? null : joined.get(e.reference());
@@ -76,7 +85,44 @@ public class ActivityService implements ActivityUseCase {
         }
         inProgress = inProgress.stream().map(b -> b.withPayee(names.get(b.paymentId()))).toList();
         LocalDate earliest = page.earliestAvailableDate();
-        return new Page(items, inProgress, page.nextCursor(), page.hasNext(), earliest != null && earliest.isAfter(from) ? earliest : null);
+        // A payment that has an entry on this page is told by its entry.
+        Set<String> booked = new HashSet<>();
+        joined.values().forEach(b -> booked.add(b.paymentId()));
+        List<NotSent> notSent = between.payments().stream().filter(x -> !booked.contains(x.payment().paymentId()))
+                .map(x -> new NotSent(x.at(), x.payment().withPayee(names.get(x.payment().paymentId())))).toList();
+        return new Page(items, inProgress, notSent, between.next(), between.next() != null,
+                earliest != null && earliest.isAfter(from) ? earliest : null);
+    }
+
+    /** Payments that were not sent and stand between the entries of one page, and the cursor of the next page or null. */
+    private record Between(List<NotSent> payments, String next) {
+    }
+
+    /**
+     * Reads from where the page before ended down to the oldest entry of this page, and on the last page down to the start of the activity,
+     * so each payment is on one page. When there are more than a page holds, the next page starts with the rest.
+     */
+    private Between between(String tenantId, String partyId, String accountId, ActivityCursor at, CoreEntries.Page page, Instant start, int n) {
+        String core = page.hasNext() ? page.nextCursor() : null;
+        if (at.before() == null) {
+            return new Between(List.of(), core); // a cursor given before this list existed goes on without it
+        }
+        Instant down = page.hasNext() ? page.data().stream().map(this::instantOf).filter(Objects::nonNull).min(Instant::compareTo)
+                .map(i -> i.truncatedTo(ChronoUnit.MICROS)).orElse(null) : start;
+        if (down == null || !down.isBefore(at.before().at())) {
+            return new Between(List.of(), core == null ? null : new ActivityCursor(at.before(), core).text());
+        }
+        List<NotSent> found = references.notSent(tenantId, partyId, accountId, at.before(), down, props.notConfirmedReasons(), n + 1);
+        if (found.size() > n) {
+            NotSent last = found.get(n - 1);
+            return new Between(found.subList(0, n), new ActivityCursor(new Position(last.at(), last.payment().paymentId()), core).text());
+        }
+        return new Between(found, core == null ? null : new ActivityCursor(new Position(down, ""), core).text());
+    }
+
+    /** When an entry stands in the activity, as the app shows it: when it posted, else the start of its booking day. */
+    private Instant instantOf(Entry e) {
+        return e.postedAt() != null ? e.postedAt() : e.bookingDate() == null ? null : e.bookingDate().atStartOfDay(zone).toInstant();
     }
 
     @Override
