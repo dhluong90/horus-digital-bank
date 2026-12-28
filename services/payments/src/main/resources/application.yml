@@ -88,6 +88,10 @@ payments:
     initial-delay: ${PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY:PT30S}
     apply-interval: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_INTERVAL:PT1M}
     apply-batch: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_BATCH:50}
+  # Payments held for a check (#674, D-146). Hours from the hold to its end, 1 to 720; heldPayment.expiryHours of the bank profile. The end
+  # is fixed when the hold begins and payment-process reads it from the order, so this is the only place the figure is set.
+  held-payment:
+    expiry-hours: ${HELD_PAYMENT_EXPIRY_HOURS:24}
   # GIRO direct debits (#313, #314). The step-up actions must be in iam's horus.iam.step-up.actions.
   mandates:
     approve-action: ${PAYMENTS_MANDATES_APPROVE_ACTION:MANDATE_APPROVE}
@@ -113,6 +117,22 @@ payments:
     SG_BILL: BILL_PAYMENT
     SG_FAST_ACCOUNT: SG_FAST
     SG_INTERNAL_OWN: INTERNAL_TRANSFER
+  # An operator block on one customer (D-151): how long it runs without approval, and the longest it may ask for. At most PT72H.
+  # operatorBlocks.lapseHours of the bank profile.
+  block:
+    lapse: ${PAYMENTS_BLOCK_LAPSE:PT24H}
+  # One kill switch per kind of payment (#650). aliases: <other name of a payment type>: <the name its orders are sent under>. A switch is
+  # kept under the second name, and one stored under the first still stops those orders. These differ from limit-type-aliases on purpose:
+  # an own transfer has its own limit but is sent as INTERNAL_TRANSFER. A type with no other name needs no line.
+  # A bank that sends a type of its own under one of these names maps it to itself (SG_FAST: SG_FAST). An operator block uses the same names.
+  # not-sent: types of the profile no order uses; a switch or block on one is refused. PaymentTypeControlParityTest holds both lists to the process.
+  kill-switch:
+    aliases:
+      SG_FAST: SG_FAST_ACCOUNT
+      BILL_PAYMENT: SG_BILL
+      OWN_TRANSFER: INTERNAL_TRANSFER
+      SG_INTERNAL_OWN: INTERNAL_TRANSFER
+    not-sent: [SG_INTERNAL_THIRD_PARTY]
   # Scheduled and recurring payments (#311, #312, D-111): the working-day calendar of the bank profile (sg-banking) and the two jobs.
   # A date on a weekend day or a holiday moves to the next working day; a recurring plan keeps its own date. Operations keep the holiday
   # list; these are the Singapore public holidays that the demo needs.
@@ -148,6 +168,15 @@ payments:
       window: ${PAYMENTS_PROXY_LOOKUP_WINDOW:PT1M}
       # How many times one order may re-check its proxy payee at the hub on submit (#384); then 409, no hub call.
       max-rechecks-per-order: ${PAYMENTS_PROXY_RECHECK_MAX:3}
+      # Ceilings of the names read for accounts at this bank without a name check, all customers of a tenant together (#744): saved payees,
+      # and payments of plans apart, so a busy plan morning does not stop customers who are paying at that moment.
+      tenant-max-saved-payee-reads: ${PAYMENTS_SAVED_PAYEE_READS_TENANT_MAX:1000}
+      tenant-max-plan-reads: ${PAYMENTS_PLAN_READS_TENANT_MAX:1000}
+    # A released payment's payee is looked up again just before it is sent (#701). No new question starts after the window (at most
+    # PT10S); the pause is the time between two questions when the hub did not answer. Each question counts against the limit above.
+    renewal:
+      window: ${PAYMENTS_NAME_CHECK_RENEWAL_WINDOW:PT6S}
+      pause: ${PAYMENTS_NAME_CHECK_RENEWAL_PAUSE:PT2S}
     # PROXY_DIRECTORY methods of the bank profile (profiles/bank-a/profile.yaml methods.*.proxyType), resolved through the hub.
     methods:
       PAYNOW_MOBILE: MOBILE
@@ -198,7 +227,7 @@ payments:
             purpose-required: true
             beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_IFSC]
             quote-validity: PT120S
-            purposes: { EDUC: Education fees, MDCS: Medical treatment, ALMY: Family support, CHAR: Charity or donation, GDDS: Purchase of goods, OTHR: Other }
+            purposes: { ALMY: Family support, EDUC: Education fees, MDCS: Medical treatment, GDDS: Purchase of goods, CHAR: Charity or donation, OTHR: Other }
             fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
       MY:
         name: Malaysia
@@ -226,7 +255,7 @@ payments:
             purpose-required: true
             beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_ABA]
             quote-validity: PT120S
-            purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, SALA: Salary, EDUC: Education fees, OTHR: Other }
+            purposes: { ALMY: Family support, EDUC: Education fees, GDDS: Purchase of goods, SERV: Services, RENT: Rent, SUPP: Supplier payment, SALA: Salary, OTHR: Other }
             fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
       GB:
         name: United Kingdom
@@ -236,7 +265,7 @@ payments:
             purpose-required: true
             beneficiary-fields: [NAME, ADDRESS, IBAN, BANK_BIC]
             quote-validity: PT120S
-            purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, TAXS: Tax payment, LOAN: Loan repayment, OTHR: Other }
+            purposes: { ALMY: Family support, EDUC: Education fees, GDDS: Purchase of goods, SERV: Services, RENT: Rent, TAXS: Tax payment, LOAN: Loan repayment, SUPP: Supplier payment, OTHR: Other }
             fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
     # What a customer reads for each step (D-137). LATE shows past the resolution deadline; it never names repair.
     wording:
@@ -256,13 +285,15 @@ payments:
     # It mirrors the amount thresholds of the pay-step-up rule set (process/payment-process rules/pay-step-up.yaml); below
     # it, that rule set decides. StepUpFloorContractTest fails the build if a floor is above the rule set's threshold or
     # missing for a type that has one; the service refuses to start on a blank, non-positive or unknown-currency floor.
+    # proxy-methods: the PayNow kinds of the type's methods in the bank profile; a PROXY creditor of another kind is refused with
+    # PROXY_KIND_NOT_ALLOWED. ProxyKindsMatchProfileTest keeps it equal to the profile. Omitted, the type takes no PayNow payee.
     payment-types:
       OWN_TRANSFER: { service-level: INSTANT, schedule: RECURRING }
       INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD", schedule: RECURRING }
       SG_INTERNAL_OWN: { service-level: INSTANT, schedule: RECURRING }
       SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }
-      SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }
-      SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }   # #340
+      SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF, proxy-methods: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR] }
+      SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF, proxy-methods: [PAYNOW_MOBILE] }   # #340; proxy-methods is the PayNow part of methods in the bank profile (#695)
       SG_FAST: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
       SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD", schedule: RECURRING }
       SG_BILL: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }

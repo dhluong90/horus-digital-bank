@@ -21,8 +21,8 @@ public interface RepairStore {
 
     Optional<RepairCase> findNotDoneForPaymentForUpdate(String tenantId, String paymentId);
 
-    /** Writes the new state of a case read with {@link #findForUpdate} and bumps its version. */
-    void update(RepairCase c);
+    /** Writes the new state of a case read with {@link #findForUpdate} and bumps its version. Answers the case as stored. */
+    RepairCase update(RepairCase c);
 
     /** Oldest first, after the cursor (openedAt, caseId), at most {@code limit}; the caller asks for one more to know whether a page follows. */
     List<RepairCase> list(String tenantId, RepairCase.Status status, String kind, Instant afterAt, String afterId, int limit);

@@ -9,6 +9,28 @@ import org.junit.jupiter.api.Test;
 
 class RefusalWordingTest {
 
+    /** #695: a payee kind the payment type does not take ends the case with its own words and its own code, nothing sent. */
+    @Test
+    void aPayeeKindTheTypeDoesNotTakeHasItsOwnWording() {
+        assertThat(RefusalWording.publicCode("PROXY_KIND_NOT_ALLOWED")).isEqualTo("PROXY_KIND_NOT_ALLOWED");
+        assertThat(RefusalWording.forCustomer("PROXY_KIND_NOT_ALLOWED")).contains("Nothing was sent").doesNotContain("NRIC", "UEN");
+    }
+
+    /** #701: a payment that ends unsent because its name check could not be renewed is told as a name check, whatever the reason was. */
+    @Test
+    void anEndedNameCheckKeepsItsCodeAndSaysThatNothingWasSent() {
+        assertThat(RefusalWording.publicCode("PROXY_LOOKUP_EXPIRED")).isEqualTo("PROXY_LOOKUP_EXPIRED");
+        assertThat(RefusalWording.forCustomer("PROXY_LOOKUP_EXPIRED"))
+                .isEqualTo("The name check timed out. Nothing was sent. Check the name again.");
+    }
+
+    /** #716: a payment not confirmed in time is told in the words of the list of payments to confirm. */
+    @Test
+    void aPaymentNotConfirmedInTimeSaysThatTheTimeHasPassed() {
+        assertThat(RefusalWording.forCustomer("STEP_UP_EXPIRED"))
+                .isEqualTo("The time to confirm has passed. No money moved. Start the payment again.");
+    }
+
     @Test
     void anUnknownCodeGetsTheGenericText() {
         assertThat(RefusalWording.forCustomer("SOMETHING_NEW")).isEqualTo(RefusalWording.GENERIC);
@@ -94,7 +116,8 @@ class RefusalWordingTest {
     @Test
     void controlRefusalsAreShownPlainlyAndAScreeningCauseIsNeverNamed() {
         assertThat(RefusalWording.publicCode("PAYMENT_TYPE_SUSPENDED")).isEqualTo("PAYMENT_TYPE_SUSPENDED");
-        assertThat(RefusalWording.forCustomer("PAYMENT_BLOCKED")).startsWith("This payment cannot be made right now. Nothing was sent.");
+        assertThat(RefusalWording.publicCode("PAYMENT_BLOCKED")).isEqualTo("PAYMENT_DECLINED");
+        assertThat(RefusalWording.forCustomer("PAYMENT_BLOCKED")).isEqualTo(RefusalWording.GENERIC);
         for (String code : List.of("SANCTIONS_HIT", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED")) {
             assertThat(RefusalWording.publicCode(code)).isEqualTo("PAYMENT_DECLINED");
         }
@@ -114,7 +137,7 @@ class RefusalWordingTest {
     void notScreenedAndTheOtherScreeningCodesAreShownAsOneNeutralRefusalThatNeverSaysScreening() {
         for (String code : List.of("NOT_SCREENED", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED", "SANCTIONS_HIT")) {
             assertThat(RefusalWording.publicCode(code)).isEqualTo("PAYMENT_DECLINED");
-            assertThat(RefusalWording.forCustomer(code)).isEqualTo("This payment cannot be made right now. Nothing was sent. Contact us if you need help.")
+            assertThat(RefusalWording.forCustomer(code)).isEqualTo(RefusalWording.GENERIC)
                     .doesNotContainIgnoringCase("screen").doesNotContainIgnoringCase("sanction");
         }
     }

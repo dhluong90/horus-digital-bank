@@ -9,14 +9,9 @@ import com.horus.bap.payments.application.port.in.RecallUseCase;
 import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.Recall;
 import java.time.Instant;
-import java.util.Collection;
-import java.util.LinkedHashSet;
-import java.util.Set;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -43,7 +38,7 @@ class RecallController {
             + " or (hasAuthority('SCOPE_svc:payments.read') and hasAuthority('SCOPE_svc:on-behalf'))";
     private static final String PROCESS_READ = "hasAuthority('SCOPE_svc:payments.read') and !hasAuthority('SCOPE_svc:on-behalf')";
     private static final String PROCESS_WRITE = "hasAuthority('SCOPE_svc:payments.write') and !hasAuthority('SCOPE_svc:on-behalf')";
-    private static final String OPERATOR = "hasAuthority('SCOPE_svc:payments.recall-approve') and @operatorSession.allows(authentication)";
+    private static final String OPERATOR = "hasAuthority('SCOPE_svc:payments.recall-approve') and @opsAccess.makerOrChecker(authentication)";
     private static final int MAX_REASON = 500;
 
     private final RecallUseCase recalls;
@@ -81,11 +76,13 @@ class RecallController {
     /** What an operator needs to decide. The evidence is the customer's own words; it is shown to the operator only. */
     record OperatorDto(String recallId, String paymentId, String partyId, String status, String reason, String evidence,
                        String caseReference, String checkerId, String decisionReason, String refusalCode, Instant requestedAt,
-                       Instant decidedAt, Instant sentAt, Instant answeredAt) {
-        static OperatorDto of(Recall r) {
+                       Instant decidedAt, Instant sentAt, Instant answeredAt, Dtos.MoneyDto amount, String creditorNameMasked,
+                       String paymentType, Instant paidAt) {
+        static OperatorDto of(Recall r, RecallUseCase.PaymentFacts p) {
             return new OperatorDto(r.recallId(), r.paymentId(), r.partyId(), r.status().name(), r.reason(), r.evidence(),
                     r.caseReference(), r.checkerId(), r.decisionReason(), r.refusalCode(), r.requestedAt(), r.decidedAt(), r.sentAt(),
-                    r.answeredAt());
+                    r.answeredAt(), p == null ? null : Dtos.MoneyDto.of(p.amount()), p == null ? null : p.payeeMasked(),
+                    p == null ? null : p.paymentType(), p == null ? null : p.paidAt());
         }
     }
 
@@ -160,13 +157,16 @@ class RecallController {
         if (limit < 1 || limit > 200) {
             throw ProblemException.validation("limit", "limit must be 1 to 200");
         }
-        return new OperatorList(recalls.list(Caller.current().tenantId(), status, limit).stream().map(OperatorDto::of).toList());
+        String tenantId = Caller.current().tenantId();
+        List<Recall> cases = recalls.list(tenantId, status, limit);
+        var payments = recalls.paymentsOf(tenantId, cases);
+        return new OperatorList(cases.stream().map(r -> OperatorDto.of(r, payments.get(r.paymentId()))).toList());
     }
 
     @GetMapping("/{recallId}/case")
     @PreAuthorize(OPERATOR)
     OperatorDto operatorView(@PathVariable String recallId) {
-        return OperatorDto.of(recalls.read(Caller.current().tenantId(), recallId));
+        return operatorDto(recalls.read(Caller.current().tenantId(), recallId));
     }
 
     @PostMapping("/{recallId}:approve")
@@ -178,7 +178,7 @@ class RecallController {
         Caller caller = Caller.current();
         RecallUseCase.Operator operator = operatorOf(caller);
         return answer(idempotent.execute(caller.tenantId(), "approveRecall", key, "approveRecall|" + recallId + "|" + note, 200,
-                OperatorDto.class, () -> OperatorDto.of(recalls.approve(caller.tenantId(), recallId, operator, note, Correlation.current()))));
+                OperatorDto.class, () -> operatorDto(recalls.approve(caller.tenantId(), recallId, operator, note, Correlation.current()))));
     }
 
     @PostMapping("/{recallId}:reject")
@@ -193,7 +193,11 @@ class RecallController {
         Caller caller = Caller.current();
         RecallUseCase.Operator operator = operatorOf(caller);
         return answer(idempotent.execute(caller.tenantId(), "rejectRecall", key, "rejectRecall|" + recallId + "|" + reason, 200,
-                OperatorDto.class, () -> OperatorDto.of(recalls.reject(caller.tenantId(), recallId, operator, reason, Correlation.current()))));
+                OperatorDto.class, () -> operatorDto(recalls.reject(caller.tenantId(), recallId, operator, reason, Correlation.current()))));
+    }
+
+    private OperatorDto operatorDto(Recall r) {
+        return OperatorDto.of(r, recalls.paymentOf(r).orElse(null));
     }
 
     private static void checkLength(String field, String v) {
@@ -208,20 +212,7 @@ class RecallController {
      */
     private RecallUseCase.Operator operatorOf(Caller caller) {
         String id = caller.subject() != null && !caller.subject().isBlank() ? caller.subject() : "unknown";
-        Object claim = SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken t
-                ? t.getToken().getClaim(props.linkedCustomerClaim()) : null;
-        Set<String> linked = new LinkedHashSet<>();
-        if (claim instanceof Collection<?> values) {
-            values.forEach(v -> linked.add(String.valueOf(v).strip()));
-        } else if (claim != null) {
-            linked.add(String.valueOf(claim).strip());
-        }
-        linked.removeIf(String::isEmpty);
-        if (linked.isEmpty()) {
-            return new RecallUseCase.Operator(id, null);
-        }
-        linked.remove(props.noLinkMarker()); // the marker alone leaves an empty set: the operator is no customer
-        return new RecallUseCase.Operator(id, Set.copyOf(linked));
+        return new RecallUseCase.Operator(id, LinkedCustomers.of(props));
     }
 
     private static boolean isBlank(String s) {

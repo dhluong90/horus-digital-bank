@@ -1,30 +1,39 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchPayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
-import type { OverseasCreditorView } from '../../api/overseasApi';
+import { useReceipt } from '../../api/activityApi';
+import { useOverseasPayment, useTracking, type OverseasCreditorView } from '../../api/overseasApi';
 import { Dock } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { NoticeView } from '../../components/NoticeView';
 import { t } from '../../i18n';
-import { formatMoney, type Money } from '../../money';
+import type { Money } from '../../money';
+import { usePaymentPush } from '../activity/usePaymentPush';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { ConfirmBeneficiary } from './Confirm';
-import { isOverseas, type RouteKind } from './logic';
+import { isOverseas, whereItIs, type RouteKind } from './logic';
 
 interface Props {
   paymentId: string;
   route: RouteKind;
   debit: Money;
+  /** Found by the check of an order whose answer was lost. */
+  afterCheck?: boolean;
+  /** The quote is still known, so a new rate can be asked for; otherwise the customer starts again. */
+  canRequote?: boolean;
   onNewRate: () => void;
   onTrack: (masked: string, gets: Money | null) => void;
   onExit: () => void;
+  /** This phone was set up too recently to confirm it; it keeps waiting. */
+  onPhoneTooNew?: (opensAt: string) => void;
 }
 
 /** One order after it was placed: show the masked beneficiary, sign what was shown, then say where the money is. */
-export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: Props) {
-  const { status } = usePaymentOutcome(paymentId);
+export function Order({ paymentId, route, debit, afterCheck = false, canRequote = true, onNewRate, onTrack, onExit, onPhoneTooNew }: Props) {
+  const { status } = usePaymentOutcome(paymentId, false);
   const refresh = useRefreshBalances();
   const state = status?.status;
   // The masked view comes from the read of the payment; a pushed update does not carry it.
@@ -47,18 +56,7 @@ export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: P
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
-  if (state === 'REJECTED') {
-    // The words are the bank's own, as given.
-    return (
-      <NoticeView
-        title={t('os.rejected.title')}
-        body={status?.reasonMessage ?? t('os.rejected.default')}
-        tone="wait"
-        primary={{ label: t('os.rejected.again'), onClick: onNewRate }}
-        secondary={{ label: t('reject.close'), onClick: onExit }}
-      />
-    );
-  }
+  if (state === 'REJECTED') return <NotSent line={status?.reasonMessage ?? t('os.rejected.default')} canRequote={canRequote} onNewRate={onNewRate} onExit={onExit} />;
 
   if (state === 'PENDING_AUTH' && !confirmed) {
     if (!view || read.isFetching) {
@@ -77,6 +75,8 @@ export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: P
           binding={{ paymentId, caseVersion: signing.caseVersion }}
           signing={{ amount: debit, to: view.nameMasked ?? '', ...(view.accountMasked ? { account: view.accountMasked } : {}) }}
           doing="payment"
+          reading={read.isFetching}
+          reread={() => void read.refetch()}
           onToken={async (token, key, left) => {
             await deliverToPayment(paymentId, token, key, left);
             setConfirmed(true);
@@ -87,6 +87,9 @@ export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: P
             setChanged(true);
             void read.refetch();
           }}
+          // Confirmed elsewhere, or over: the payment itself says which, a moment later.
+          onNotPending={() => setConfirmed(true)}
+          {...(onPhoneTooNew ? { onPhoneTooNew } : {})}
           onCancel={() => setSigning(null)}
         />
       );
@@ -96,6 +99,7 @@ export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: P
         view={view}
         debit={debit}
         changed={changed}
+        afterCheck={afterCheck}
         onConfirm={() => {
           setMaskedName(view.nameMasked ?? '');
           setGets(view.creditAmount ?? null);
@@ -106,39 +110,82 @@ export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: P
     );
   }
 
-  if (state === 'COMPLETED') {
-    const arrived = route === 'PAYNOW_XB';
-    const name = maskedName || view?.nameMasked || '';
-    return (
-      <div className="view">
-        <div className="content">
-          <div className="oc">
-            <div className="terminus">
-              <Icon name={arrived ? 'check' : 'plane'} />
-            </div>
-            <div className="caps accent">{arrived ? t('os.arrived.title') : t('os.sent.title')}</div>
-            {gets ? <MoneyDisplay money={gets} className="amt disp" /> : <MoneyDisplay money={debit} className="amt disp" />}
-            <div className="to">{arrived && gets ? t('os.arrived.line', { amount: formatMoney(gets), name }) : t('os.sent.line')}</div>
-          </div>
-        </div>
-        <Dock>
-          <button type="button" className="btn primary" onClick={() => onTrack(name, gets)}>
-            {t('os.sent.track')}
-          </button>
-          <button type="button" className="btn quiet" onClick={onExit}>
-            {t('receipt.done')}
-          </button>
-        </Dock>
-      </div>
-    );
-  }
+  if (state === 'COMPLETED') return <Result paymentId={paymentId} route={route} debit={debit} name={maskedName} gets={gets} foundSent={afterCheck && !confirmed} canRequote={canRequote} onNewRate={onNewRate} onTrack={onTrack} onExit={onExit} />;
 
+  return <SendingView />;
+}
+
+const SendingView = () => (
+  <div className="view">
+    <div className="proc" role="status" aria-live="polite">
+      <div className="caps accent">{t('transfer.sendingKicker')}</div>
+      <h2>{t('os.sending')}</h2>
+    </div>
+  </div>
+);
+
+/**
+ * What became of an order the bank took. It stays open, and opens again with Back from the tracking, while the money is still on its
+ * way: so it reads the payment as the details and the tracking do, and says "Arrived" only when they would.
+ */
+function Result({ paymentId, route, debit, name: nameShown, gets: getsShown, foundSent, canRequote = true, onNewRate, onTrack, onExit }: Props & { name: string; gets: Money | null; foundSent: boolean }) {
+  const order = useOverseasPayment(paymentId);
+  const receipt = useReceipt(paymentId);
+  const tracking = useTracking(paymentId);
+  usePaymentPush(paymentId, true);
+  // Both are known here only right after the confirmation. Later the payment itself does.
+  const name = nameShown || (order.data?.creditor?.nameMasked ?? '');
+  const gets = getsShown ?? order.data?.creditor?.creditAmount ?? null;
+  const where = whereItIs({ route, tracking: tracking.data, payment: order.data, receipt: receipt.data?.payment, gets, name });
+
+  if (where?.state === 'NOT_SENT') return <NotSent line={where.line} canRequote={canRequote} onNewRate={onNewRate} onExit={onExit} />;
+  // The instant route may have arrived already: say nothing until that is known. A bank transfer takes days either way.
+  if (!where && route === 'PAYNOW_XB' && tracking.isPending && tracking.failureCount === 0) return <SendingView />;
+
+  const moving = !where || where.state === 'MOVING';
+  const justSent = moving && !where?.note && route === 'SWIFT';
+  const title = justSent ? t(foundSent ? 'os.sent.found' : 'os.sent.title') : (where?.title ?? t('os.track.onWay'));
+  const line = justSent ? t(foundSent ? 'os.sent.found.line' : 'os.sent.line') : (where?.line ?? t('os.sent.line'));
+  // What they get is said only while they can get it, as on the tracking.
+  const amount = where?.state === 'RETURNED' ? debit : gets;
   return (
     <div className="view">
-      <div className="proc" role="status" aria-live="polite">
-        <div className="caps accent">{t('transfer.sendingKicker')}</div>
-        <h2>{t('os.sending')}</h2>
+      <div className="content">
+        <StaleNote of={[order, receipt, tracking]} />
+        <div className="oc" role="status">
+          <div className="terminus">
+            <Icon name={moving ? 'plane' : 'check'} />
+          </div>
+          <div className="caps accent">{title}</div>
+          {amount ? <MoneyDisplay money={amount} className="amt disp" /> : null}
+          {line ? <div className="to">{line}</div> : null}
+          {where?.note ? (
+            <div className="to">
+              <b>{where.note}</b>
+            </div>
+          ) : null}
+        </div>
       </div>
+      <Dock>
+        <button type="button" className="btn primary" onClick={() => onTrack(name, gets)}>
+          {t('os.sent.track')}
+        </button>
+        <button type="button" className="btn quiet" onClick={onExit}>
+          {t('receipt.done')}
+        </button>
+      </Dock>
     </div>
   );
 }
+
+/** Refused, by the bank or later by the network. The words are the bank's own, as given. */
+export const NotSent = ({ line, canRequote, onNewRate, onExit }: { line: string; canRequote: boolean; onNewRate: () => void; onExit: () => void }) => (
+  <NoticeView
+    title={t('os.rejected.title')}
+    body={line}
+    tone="wait"
+    icon="info"
+    primary={{ label: t(canRequote ? 'os.rejected.again' : 'os.rejected.restart'), onClick: onNewRate }}
+    secondary={{ label: t('reject.close'), onClick: onExit }}
+  />
+);

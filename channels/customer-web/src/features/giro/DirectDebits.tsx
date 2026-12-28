@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { StaleNote } from '../../components/StaleNote';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, isTooMany, isUnknown, NotSentError } from '../../api/client';
 import { useDirectDebits, useGiroAction, type GiroAction } from '../../api/giroApi';
 import type { Account, DirectDebit, Money } from '../../api/types';
@@ -21,7 +22,7 @@ type Screen =
   | { name: 'request'; id: string }
   | { name: 'limit'; id: string }
   | { name: 'stepup'; id: string; what: 'approve' | 'raise' | 'cancel'; limit: Money }
-  | { name: 'detail'; id: string }
+  | { name: 'detail'; id: string; saved?: true }
   | { name: 'cancel'; id: string }
   | { name: 'approved'; who: string; limit: Money }
   | { name: 'declined'; who: string }
@@ -64,11 +65,28 @@ function wording(e: unknown): string {
 }
 
 /** Direct debits (GIRO, eDDA): see requests, approve with a limit, change the limit, cancel. Step-up decisions are the server's; the screens follow D-112. */
-export function DirectDebits({ accounts, onExit }: Props) {
+export function DirectDebits(props: Props) {
+  // The region is on the page before any text goes into it, and stays through every screen, so a screen reader hears what arrives.
+  const [said, setSaid] = useState('');
+  return (
+    <>
+      <div className="sr-only" role="status">
+        {said}
+      </div>
+      <DirectDebitScreens {...props} onSaid={setSaid} />
+    </>
+  );
+}
+
+function DirectDebitScreens({ accounts, onExit, onSaid }: Props & { onSaid: (text: string) => void }) {
   const list = useDirectDebits();
   const act = useGiroAction();
   const attempt = useAttempt('change');
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
+  const savedNow = screen.name === 'detail' && screen.saved === true;
+  useEffect(() => {
+    onSaid(savedNow ? t('giro.limit.saved') : '');
+  }, [savedNow, onSaid]);
   // The limit the customer is choosing for a request or an existing direct debit; null until they change it.
   const [chosen, setChosen] = useState<Money | null>(null);
   // One key per intent so a retry never acts twice.
@@ -110,7 +128,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
     case 'list': {
       const waiting = all.filter((d) => d.status === 'PENDING_APPROVAL');
       const active = all.filter((d) => d.status === 'ACTIVE');
-      if (list.isError) {
+      if (list.isLoadingError) {
         return (
           <div className="view">
             <AppBar title={t('giro.title')} onBack={onExit} />
@@ -153,10 +171,11 @@ export function DirectDebits({ accounts, onExit }: Props) {
         <div className="view">
           <AppBar title={t('giro.title')} onBack={onExit} />
           <div className="content">
+            <StaleNote of={[list]} />
             <h2 className="pagetitle">{t('giro.line1')}</h2>
             <p className="pagesub">{t('giro.line2')}</p>
             {waiting.map((d) => (
-              <button key={d.mandateId} type="button" className="vst" onClick={() => { setChosen(null); setScreen({ name: 'request', id: d.mandateId }); }}>
+              <button key={d.mandateId} type="button" className="vst" style={{ padding: '14px 16px' }} onClick={() => { setChosen(null); setScreen({ name: 'request', id: d.mandateId }); }}>
                 <span className="tile">
                   <Icon name="wallet" />
                 </span>
@@ -218,7 +237,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
               <Row k={t('giro.row.valid')} v={t('giro.row.validUntil')} />
             </dl>
             <button type="button" className="btn quiet" onClick={() => setScreen({ name: 'limit', id: d.mandateId })}>
-              <Icon name="send" />
+              <Icon name="edit" />
               {t('giro.change')}
             </button>
           </div>
@@ -257,7 +276,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
             }
             const raise = m.amountMinor > (d.perDebitLimit?.amountMinor ?? 0);
             if (raise) return setScreen({ name: 'stepup', id: d.mandateId, what: 'raise', limit: m });
-            void run(keyFor(`limit-${d.mandateId}-${m.amountMinor}`), { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { limitChanged(d.mandateId); setChosen(null); setScreen({ name: 'detail', id: d.mandateId }); }, { name: 'detail', id: d.mandateId });
+            void run(keyFor(`limit-${d.mandateId}-${m.amountMinor}`), { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { limitChanged(d.mandateId); setChosen(null); setScreen({ name: 'detail', id: d.mandateId, saved: true }); }, { name: 'detail', id: d.mandateId });
           }}
         />
       );
@@ -288,7 +307,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
                 setChosen(null);
                 limitChanged(d.mandateId);
                 if (what === 'approve') setScreen({ name: 'approved', who: d.billerName, limit });
-                else if (what === 'raise') setScreen({ name: 'detail', id: d.mandateId });
+                else if (what === 'raise') setScreen({ name: 'detail', id: d.mandateId, saved: true });
                 else setScreen({ name: 'cancelled', who: d.billerName });
               },
               back,
@@ -315,6 +334,12 @@ export function DirectDebits({ accounts, onExit }: Props) {
               <b>{d.billerName}</b>
               {d.decidedAt ? <span>{t('giro.detail.since', { date: longDay(d.decidedAt) })}</span> : null}
             </div>
+            {screen.name === 'detail' && screen.saved ? (
+              <p className="sline" style={{ marginBottom: 12 }} aria-hidden="true">
+                <Icon name="check" />
+                <span>{t('giro.limit.saved')}</span>
+              </p>
+            ) : null}
             {d.suspended ? <ErrorBanner>{t('giro.detail.suspended')}</ErrorBanner> : null}
             {d.cancelling ? <p className="hint">{t('giro.detail.cancelling')}</p> : null}
             <dl className="panelcard" style={{ padding: '4px 16px' }}>
@@ -393,7 +418,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
       return (
         <Outcome
           kicker={t('giro.declined.kicker')}
-          icon="clock"
+          icon="info"
           title={t('giro.declined.title')}
           sub={t('giro.declined.sub')}
           rows={[
@@ -407,7 +432,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
       return (
         <Outcome
           kicker={t('giro.cancelled.kicker')}
-          icon="clock"
+          icon="info"
           title={t('giro.cancelled.title')}
           sub={t('giro.cancelled.sub', { name: screen.who })}
           rows={[

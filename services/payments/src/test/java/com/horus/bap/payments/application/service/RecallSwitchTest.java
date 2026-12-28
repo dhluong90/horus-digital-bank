@@ -54,7 +54,7 @@ class RecallSwitchTest {
         M4Properties.Recall props = new M4Properties.Recall(30, null, null, 105, enabled, "linked_customer_id", "NONE", 3, "RECALL_REQUEST", null, null);
         M4Properties.RecallSend retry = new M4Properties.RecallSend(true, Duration.ofSeconds(30), Duration.ofSeconds(30), 50,
                 Duration.ofSeconds(15), Duration.ofHours(24), Duration.ofMinutes(1), Duration.ofMinutes(30));
-        return new RecallService(store, orders, hub, events, tx, Clock.fixed(NOW, ZoneOffset.UTC), props, retry,
+        return new RecallService(store, orders, new MaskedPayees(orders), hub, events, tx, Clock.fixed(NOW, ZoneOffset.UTC), props, retry,
                 mock(AlertService.class), mock(StepUpRule.class), mock(CustomerStepUp.class), ZoneOffset.UTC, () -> { });
     }
 
@@ -125,5 +125,14 @@ class RecallSwitchTest {
         assertThat(retry.backoff(5)).isEqualTo(Duration.ofMinutes(16));
         assertThat(retry.backoff(6)).isEqualTo(Duration.ofMinutes(30));
         assertThat(retry.backoff(500)).isEqualTo(Duration.ofMinutes(30));
+    }
+
+    /** A list of any length is one read of the orders. */
+    @Test
+    void theListOfCasesReadsItsPaymentsInOneQuery() {
+        var recalls = java.util.List.of(recall(Recall.Status.REQUESTED), recall(Recall.Status.REQUESTED));
+        assertThat(service(true).paymentsOf(T, recalls)).isEmpty();
+        verify(orders).findAll(T, java.util.List.of("pmt_1"));
+        verify(orders, never()).find(any(), any());
     }
 }

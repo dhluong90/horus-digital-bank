@@ -38,9 +38,10 @@ interface Options {
   amountEditable?: boolean;
   moneyLock?: boolean;
   limitsScreen?: boolean;
+  typeName?: string;
 }
 
-function show(route: PayRoute, code: string | null, { message = null, limit = null, withAmount = amount, amountEditable = true, moneyLock = true, limitsScreen = true }: Options = {}) {
+function show(route: PayRoute, code: string | null, { message = null, limit = null, withAmount = amount, amountEditable = true, moneyLock = true, limitsScreen = true, typeName }: Options = {}) {
   const handlers = { onSend: vi.fn(), onChange: vi.fn(), onAgain: vi.fn(), onExit: vi.fn(), onOpenMoneyLock: vi.fn(), onOpenLimits: vi.fn() };
   const { onOpenMoneyLock, onOpenLimits, ...rest } = handlers;
   render(
@@ -51,6 +52,7 @@ function show(route: PayRoute, code: string | null, { message = null, limit = nu
         rejection={{ code, message, limit }}
         amount={withAmount}
         toName="Mei"
+        typeName={typeName}
         amountEditable={amountEditable}
         {...rest}
         {...(moneyLock ? { onOpenMoneyLock } : {})}
@@ -229,6 +231,23 @@ describe('the figures a limit refusal shows (#628)', () => {
 
   // The payment type allows S$5,000 a day; the bank's cap allows S$200 in one payment.
   const onePayment: DailyLimit = { daily: sgd(500000), usedToday: sgd(1500), remaining: sgd(498500), resetsAt, perPayment: sgd(20000), sendable: sgd(20000) };
+
+  it('says a limit is that of the type the bank added, not of every payment (#682)', () => {
+    const heading = () => screen.getByRole('heading', { level: 1 }).textContent;
+    const typeName = 'Family allowance';
+    show('paynow', 'PER_PAYMENT_LIMIT_EXCEEDED', { withAmount: sgd(21000), limit: onePayment, typeName });
+    expect(heading()).toBe('S$210 is above your Family allowance limit');
+    expect(shown()).toContain('You can send up to S$200 in one payment.');
+    cleanup();
+    show('paynow', 'PER_PAYMENT_LIMIT_EXCEEDED', { withAmount: sgd(21000), message: 'the bank sentence', typeName });
+    expect(heading()).toBe('S$210 is above your Family allowance limit');
+    cleanup();
+    show('paynow', 'LIMIT_EXCEEDED', { withAmount: sgd(21000), typeName });
+    expect(heading()).toBe('S$210 is more than Family allowance allows today');
+    cleanup();
+    show('paynow', 'PER_PAYMENT_LIMIT_EXCEEDED', { withAmount: sgd(21000), limit: { ...onePayment, sendable: sgd(0) }, typeName });
+    expect(shown()).toContain('Your Family allowance limit for one payment is S$0.');
+  });
 
   it.each(PAY_ROUTES)('%s: a cap for one payment names and offers the cap, and never speaks of today', async (route) => {
     const h = show(route, 'PER_PAYMENT_LIMIT_EXCEEDED', { withAmount: sgd(21000), limit: onePayment, message: 'the bank sentence' });

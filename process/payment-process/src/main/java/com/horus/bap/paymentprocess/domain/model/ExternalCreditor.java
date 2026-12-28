@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 /**
  * An account at another bank as the customer typed it: the account number, the bank code and the name. The name is not
- * checked with the other bank yet (#362). Values are trimmed and bounded here, so nothing unbounded or with control
+ * checked with the other bank yet (#362). An account at this bank has no name until the bank read its own ({@link #unnamed}). Values are trimmed and bounded here, so nothing unbounded or with control
  * characters reaches the case, the process variables or the hub order. The limits are the ones in api/openapi.yaml
  * (ISO 20022 Max140Text for the name, Max34Text for the account, BIC length for the bank code).
  * {@link #toString()} shows the name and the account number masked only.
@@ -25,15 +25,30 @@ public record ExternalCreditor(String accountNumber, String bankCode, String nam
     public ExternalCreditor {
         check("accountNumber", accountNumber, ACCOUNT_NUMBER_MAX, ACCOUNT_NUMBER, "letters and digits only, in groups joined by single hyphens");
         check("bankCode", bankCode, BANK_CODE_MAX, ALPHANUMERIC, "letters and digits only");
-        check("name", name, NAME_MAX, NAME, "letters, digits, spaces and . , ' / & ( ) - only");
-        if (!Normalizer.isNormalized(name, Normalizer.Form.NFC)) {
-            throw new Invalid("name", "name must be in Unicode normal form C");
+        if (name != null) {
+            check("name", name, NAME_MAX, NAME, "letters, digits, spaces and . , ' / & ( ) - only");
+            if (!Normalizer.isNormalized(name, Normalizer.Form.NFC)) {
+                throw new Invalid("name", "name must be in Unicode normal form C");
+            }
         }
     }
 
     /** Removes leading and trailing spaces (only U+0020, so a CR or LF is still refused), then validates. */
     public static ExternalCreditor of(String accountNumber, String bankCode, String name) {
+        if (name == null || trim(name).isEmpty()) {
+            throw new Invalid("name", "name is required");
+        }
         return new ExternalCreditor(trim(accountNumber), trim(bankCode), trim(name));
+    }
+
+    /** An account whose holder the bank names itself (#744): the name is null until it is read, and what the request said is dropped. */
+    public static ExternalCreditor unnamed(String accountNumber, String bankCode) {
+        return new ExternalCreditor(trim(accountNumber), trim(bankCode), null);
+    }
+
+    /** The creditor of a plan as payments shows it. A masked name is no name: the bank reads the full one again on the day. */
+    public static ExternalCreditor ofPlan(String accountNumber, String bankCode, String name) {
+        return name == null || name.indexOf('*') >= 0 ? unnamed(accountNumber, bankCode) : of(accountNumber, bankCode, name);
     }
 
     public String maskedName() {

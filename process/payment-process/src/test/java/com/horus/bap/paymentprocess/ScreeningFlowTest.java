@@ -74,6 +74,7 @@ class ScreeningFlowTest {
 
     @Autowired MockMvc mvc;
     @Autowired FakeDownstreams downstream;
+    @Autowired com.horus.bap.paymentprocess.application.service.OrderEventCorrelator events;
     @Autowired ObjectMapper json;
     @Autowired CaseStore cases;
     @Autowired ProcessEngine engine;
@@ -98,7 +99,7 @@ class ScreeningFlowTest {
     }
 
     private String startPayment(String key) throws Exception {
-        String body = "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+        String body = "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
                 + "\"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Lim Mei Ling\"},"
                 + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":25000}}";
         MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
@@ -155,10 +156,18 @@ class ScreeningFlowTest {
     void aPossibleHitHoldsTheOrderForComplianceAndNothingIsSent() throws Exception {
         downstream.screeningAnswer = ScreeningPort.ScreeningStatus.POSSIBLE_HIT;
         String id = startPayment("k-scr-hold");
-        JsonNode c = awaitFinished(id);
-        assertThat(c.get("status").asString()).isEqualTo("PENDING");
+        org.awaitility.Awaitility.await("order " + id + " held").atMost(java.time.Duration.ofSeconds(20))
+                .until(() -> "PENDING_REVIEW".equals(downstream.statusOf(id, "none")));
+        assertThat(json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse().getContentAsString())
+                .get("status").asString()).isEqualTo("PENDING");
         assertThat(downstream.calls).contains("holdForReview").doesNotContain("submitToHub", "reserveLimit");
-        assertThat(downstream.v2.get(id).status).isEqualTo("PENDING_REVIEW");
+
+        // what follows a decision is in HeldPaymentFlowTest; here it only ends the case
+        downstream.approveRefusal(id);
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10)).until(() -> events.handleMessage(
+                "{\"id\":\"evt-hold\",\"type\":\"payments.order.blocked.v2\",\"tenantid\":\"bank-a\",\"data\":{\"paymentId\":\"" + id + "\"}}")
+                == com.horus.bap.paymentprocess.application.service.OrderEventCorrelator.Result.CORRELATED);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("REJECTED");
     }
 
     @Test
@@ -183,7 +192,7 @@ class ScreeningFlowTest {
     }
 
     private String startProxyPayment(String key) throws Exception {
-        String body = "{\"paymentType\":\"SG_P2P\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
+        String body = "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYNOW_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
                 + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":2500}}";
         MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());

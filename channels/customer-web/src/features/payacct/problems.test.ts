@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, NotSentError } from '../../api/client';
+import { ApiError, isUnknown, NotSentError } from '../../api/client';
 import { groupTyped } from '../../components/AmountPad';
 import { lineOf, noticeFor, type Doing } from './problems';
 
@@ -9,6 +9,14 @@ const COMMANDS: Doing[] = ['payment', 'order', 'schedule', 'answer', 'save', 'ch
 const CLAIM = /nothing|not sent|not moved/i;
 
 describe('plain wording for failures', () => {
+  it('a payment whose name could not be read was not sent, and one without a valid check asks for the check again', () => {
+    expect(noticeFor(err(503, 'NAME_CHECK_UNAVAILABLE'), 'payment')).toMatchObject({ body: 'Nothing was sent. Try again in a moment.', tone: 'wait' });
+    expect(noticeFor(err(503, 'NAME_CHECK_UNAVAILABLE'), 'payment', { unsure: true }).body).not.toMatch(CLAIM);
+    for (const code of ['NAME_CHECK_REQUIRED', 'PROXY_LOOKUP_MISMATCH', 'PROXY_LOOKUP_EXPIRED']) {
+      expect(noticeFor(err(422, code), 'payment').title).toBe('Check the name again');
+    }
+  });
+
   it('a name check that timed out or could not be reached is calm, and claims nothing about earlier tries', () => {
     for (const code of ['NAME_CHECK_TIMEOUT', 'NAME_CHECK_UNAVAILABLE']) {
       const n = noticeFor(err(code === 'NAME_CHECK_TIMEOUT' ? 504 : 503, code), 'check');
@@ -69,5 +77,13 @@ describe('typed amounts', () => {
     expect(groupTyped('1250.5')).toBe('1,250.5');
     expect(groupTyped('1000000')).toBe('1,000,000');
     expect(groupTyped('120')).toBe('120');
+  });
+
+  it('a key used with other details is an unknown result: look first, never "did not go through"', () => {
+    const e = err(422, 'IDEMPOTENCY_KEY_REUSE_MISMATCH');
+    expect(noticeFor(e, 'schedule')).toEqual({ title: 'We are checking', body: 'We are checking if this was scheduled. Look in Upcoming before you try again.', tone: 'wait' });
+    expect(noticeFor(e, 'payment').body).toMatch(/Look in Activity/);
+    expect(isUnknown(e)).toBe(true);
+    for (const doing of ['payment', 'order', 'schedule'] as Doing[]) expect(lineOf(noticeFor(e, doing))).not.toMatch(/did not go through|nothing/i);
   });
 });

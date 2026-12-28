@@ -98,12 +98,12 @@ Steps:
 Expected: "Moving S$100.00" shows Checked, Sent, Arrived as they happen, then the receipt without a refresh: "Moved" S$100.00 to Savings, rows Time, From, To, "Everyday now S$4,900.00" and "Savings now S$10,100.00". There is no Note row: the receipt shows one only when the payment carries a note. Done returns Home with the same balances. The hub settled the order and the balances are read from the core.
 
 ### AT-02 Pay another bank's account
-Capability: the customer pays an account at another bank and the receipt shows the hub's reference.
+Capability: the customer pays an account at another bank, confirms it with the code, and the receipt shows the hub's reference.
 Scene: customer UI.
 Steps:
 1. Pay, then "To an account number". "Choose a bank": "DBS Bank Ltd". Account number `0123456789`. Continue. "Name on the account" `Lim Mei Ling`. Continue.
-2. Type `120`. Review. "Send S$120.00".
-3. No step-up opens: an account number that is not a saved payee goes straight to "Sent" (`channels/customer-web/e2e/payanyone.spec.ts` asserts this).
+2. Type `120`. Review shows "New payee. We will ask you to confirm it is you." "Send S$120.00".
+3. "Confirm it's you" opens: an account number that is not a saved payee is new each time. Enter `246810`.
 
 Expected: the screen reads "Sent" to Lim Mei Ling, with rows Time, Bank, Account and From, and "Save Lim Mei Ling as a payee". A moment after "Sent" a "Bank reference" row appears with the hub reference, for example `HUB-20261224-000002`. Everyday falls by S$120.00.
 
@@ -112,7 +112,7 @@ Capability: the customer sees the registered name, masked, before he confirms; a
 Scene: customer UI.
 Steps:
 1. Pay, then PayNow. Mobile `91112222`. "Check the name".
-2. Read the name. Continue, type `25`, Review, "Send S$25.00". Confirm with `246810` if asked.
+2. Read the name. Continue, type `25`, Review, "Send S$25.00". Enter `246810`: a PayNow number that is not a saved payee is new each time.
 3. Back to PayNow. Mobile `80000000` (not in the directory). "Check the name".
 
 Expected: step 1 shows `T** W** M***` and the masked number. The payment settles ("Sent"). Step 3 shows "That number is not on PayNow" and "No one has linked it for PayNow. Check it with them, or pay their account number." There is no name and no way to continue; the buttons are "Change the number" and "Back to home".
@@ -126,12 +126,12 @@ Steps:
 1. Pay, then "Scan or paste a QR". Paste into "QR code text":
    `00020101021226370009SG.PAYNOW010120210201912345K03010520400005303702540512.505802SG5919KOPI CORNER PTE LTD6009Singapore63044A40`
 2. "Read the code".
-3. Continue. "Send S$12.50".
+3. Continue. "Send S$12.50". Enter `246810`: a scanned code always asks for it.
 
 Expected: the merchant name Kopi Corner Pte Ltd is shown, with "The code sets this amount." The amount cannot be edited. The payment settles ("Sent"). No "Save as payee" link appears. The terminal run (AT-03) also shows a different amount refused with `QR_AMOUNT_MISMATCH`.
 
 ### AT-05 Payees and first-payment step-up
-Capability: the first payment to a new payee asks "Confirm it's you"; the second does not.
+Capability: the first payment to a saved payee asks "Confirm it's you"; the second does not.
 Scene: customer UI.
 Steps:
 1. Payees, "Add a payee". Name `Rohan at DBS`, bank "DBS Bank Ltd", account `5550001112`. Save payee. Enter `246810` (see the step-up code row).
@@ -149,7 +149,7 @@ Steps:
 1. As satish: Profile, "Receive with PayNow". "Nothing linked yet." Enter `91234567` in "Your mobile number or NRIC" (this is Satish's own number; any other number is refused "This is not your number"). "Link it", then enter `246810`.
 2. See "PayNow is linked". Done. The page shows `Mobile ****4567`.
 3. In a second private window sign in as `rohan` / `Rohan-demo-1`. Pay, PayNow, mobile `91234567`, "Check the name".
-4. As rohan continue, type `5`, Review, send, confirm with `246810` if asked. The receipt reads "Sent" to the masked name, with the row PayNow `********4567`. Then as satish Home: Everyday rises by S$5.00. No on-us PayNow number is seeded (issue #611), so this works only after step 2.
+4. As rohan continue, type `5`, Review, send, enter `246810`. The receipt reads "Sent" to the masked name, with the row PayNow `********4567`. Then as satish Home: Everyday rises by S$5.00. No on-us PayNow number is seeded (issue #611), so this works only after step 2.
 5. As satish: "Remove link". The page "Remove this link?" opens; press "Remove link" again. There is no step-up.
 6. As rohan: check the same number again.
 
@@ -212,7 +212,7 @@ To shorten the 330 seconds, start the stack with `STEP_UP_TIMEOUT=PT20S tools/de
 
 ### AT-22 New type by configuration
 Capability: a payment type that exists only as configuration is offered and paid like any other, with its own limits and wording.
-Scene: terminal.
+Scene: terminal, then customer UI.
 Steps:
 1. Sign in and list the methods:
    ```
@@ -220,40 +220,51 @@ Steps:
      -d '{"username":"satish","password":"Satish-demo-1"}' localhost:8080/v1/sessions -o /dev/null -w '%{http_code}\n'
    curl -s -b /tmp/jar localhost:8080/v1/payments/methods | jq -c '.data[] | {type, available}'
    ```
-2. The change itself (the six lines of `docs/how-to/add-a-payment-type.md`) and its checks:
+2. The change itself (the five files of `docs/how-to/add-a-payment-type.md`) and its checks:
    ```
    tools/apply-profile.sh --check profiles/bank-a/profile.yaml
    tools/apply-profile.sh --emit-audit profiles/bank-a/profile.yaml
    ```
 3. Show `SG_FAMILY_ALLOWANCE` in `profiles/bank-a/profile.yaml` and the row `LIM-FAMILY-ALLOWANCE` in `process/payment-process/src/main/resources/rules/pay-limits.yaml` (S$500.00 a payment, S$2,000.00 a day).
-4. Define a helper that name-checks `+6591112222` and pays it with the family allowance type (the same calls as `tools/demo-pay-proxy-qr.sh`, step 1, with the type changed), then reads the payment back:
+4. Define a helper that name-checks `+6591112222` and pays it with the family allowance type (the same calls as `tools/demo-pay-proxy-qr.sh`, step 1, with the type changed), confirms it with the code when the payment waits for it, then reads the payment back:
    ```
    from=$(curl -s -b /tmp/jar localhost:8080/v1/accounts | jq -r '.data[] | select(.name=="Everyday") | .accountId')
-   fa() { # amount in cents -> the payment read back after 5 seconds
+   cmd() { curl -s -b /tmp/jar -H 'Content-Type: application/json' -H "Idempotency-Key: fa-su-$RANDOM$RANDOM" -d "$2" "localhost:8080/v1/payments/$1"; }
+   fa() { # amount in cents -> the payment read back after about 10 seconds
      lk=$(curl -s -b /tmp/jar -H 'Content-Type: application/json' -H "Idempotency-Key: fa-lk-$1-$RANDOM" \
        -d '{"method":"PAYNOW_MOBILE","value":"+6591112222"}' localhost:8080/v1/payments/proxy-lookups | jq -r .lookupId)
      id=$(curl -s -b /tmp/jar -H 'Content-Type: application/json' -H "Idempotency-Key: fa-$1-$RANDOM" \
        -d "{\"type\":\"FAMILY_ALLOWANCE\",\"fromAccountId\":\"$from\",\"lookupId\":\"$lk\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":$1}}" \
        localhost:8080/v1/payments | jq -r .paymentId)
-     sleep 5; curl -s -b /tmp/jar localhost:8080/v1/payments/$id | jq -c '{status,type,channelType,reasonCode,reasonMessage}'
+     sleep 5
+     if [ "$(curl -s -b /tmp/jar localhost:8080/v1/payments/$id | jq -r .status)" = PENDING_AUTH ]; then   # +6591112222 is not a saved payee
+       ch=$(cmd step-ups "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\"}}" | jq -r .challengeId)
+       tok=$(cmd "step-ups/$ch/verify" '{"proof":"246810"}' | jq -r .stepUpToken)
+       cmd "$id/step-up" "{\"stepUpToken\":\"$tok\"}" >/dev/null; sleep 5
+     fi
+     curl -s -b /tmp/jar localhost:8080/v1/payments/$id | jq -c '{status,type,channelType,reasonCode,reasonMessage}'
    }
    fa 50000
    ```
-5. Over the per-payment limit, then under it. Each call makes two requests and the edge allows 10 a minute, so wait between them:
+5. Over the per-payment limit, then under it. A call that is paid makes five commands and the edge allows 10 a minute, so wait between them:
    ```
-   sleep 20; fa 60000; fa 40000
+   sleep 60; fa 60000; fa 40000
    ```
 6. Over the daily limit. Use a different amount each time (the same amount twice to one payee is held for confirmation). S$500.00 and S$400.00 are paid; two more bring the day to S$1,870.00; the third is refused:
    ```
-   sleep 30; fa 49000; fa 48000; sleep 30; fa 47000
+   sleep 60; fa 49000; sleep 60; fa 48000; sleep 60; fa 47000
    ```
+7. Customer UI: wait 60 seconds, then sign in as `satish`. Pay, "Family allowance". Enter mobile `91112222`, "Check the name", "Continue", S$600, "Review", "Send S$600.00".
+8. Start again from Pay, "Family allowance", with S$100, and enter `246810`. Then open the payment in Activity.
 
 Expected:
-- Step 1 prints `201`, then five lines ending with `{"type":"FAMILY_ALLOWANCE","available":true}`.
+- Step 1 prints `201`, then seven lines ending with `{"type":"FAMILY_ALLOWANCE","available":true}`.
 - Step 2: `--check` passes; `--emit-audit` prints one `profile.applied.v1` event with the profile version, the SHA-256 of the file and the payment types.
 - Step 4: `COMPLETED` with `type: PAYNOW_PROXY` and `channelType: FAMILY_ALLOWANCE`.
 - Step 5: S$600.00 is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED` ("This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount."); S$400.00 is `COMPLETED`.
 - Step 6: S$490.00 and S$480.00 are `COMPLETED`. S$470.00 is `REJECTED LIMIT_EXCEEDED` with "This payment is over your daily limit of SGD 2,000.00 for this type of payment. You have SGD 130.00 left today. No money moved."
+- Step 7: the screens are titled "Family allowance". The payment is refused as above the limit for one payment. Nothing is sent.
+- Step 8: S$100.00 is sent (S$130.00 was left today). Activity names the payment "Family allowance".
 
 The type runs through the same process as every other PayNow payment.
 
@@ -262,7 +273,7 @@ Capability: the customer approves a direct debit with a limit. The debit, the al
 Scene: terminal, then customer UI.
 Steps:
 1. Terminal: `tools/demo-payments.sh scene edda-request`. It leaves one request open. Wait 75 seconds, or the approval can meet the edge limit and answer "That did not go through. Nothing changed."
-2. Customer UI: sign in as `satish`. Direct debits are off in the app by default. Switch them on for this browser: open the browser console, run `localStorage.setItem('horus.feature.giro', 'on')`, reload.
+2. Customer UI: sign in as `satish`.
 3. Pay, "Direct debits", then the request of Harbour Life Insurance. Read "Most each time" S$300.00.
 4. "Approve". Enter `246810`.
 
@@ -283,7 +294,7 @@ Steps:
    | Reason | `Demo: lower the cap` |
 
    The form has no channel choice (#606). The cap applies to all channels.
-2. Still as `op-maker`, open Approvals and the request. There is no "Approve" button, only "Waiting for a checker."
+2. Still as `op-maker`, open Approvals and the request. There is no "Approve" button, only "You asked for this, so another person must approve it."
 3. In a private window, as `op-checker`, open Approvals and the request. "What changes" reads "No bank cap" before, S$5,000.00 and S$200.00 after. "Approve".
 4. As `op-maker` open "Limits and switches". The cap is listed with channel "All channels".
 5. Wait 60 seconds. As `satish` in the customer app: Pay, "To an account number", "DBS Bank Ltd", `0123456789`, Continue, `Lim Mei Ling`, Continue. Type `250`, Review, "Send S$250.00".
@@ -328,7 +339,7 @@ Steps:
    It prints `200 APPROVED`.
 2. Wait 60 seconds. As `satish`: Pay, "Between my accounts", Continue. Type `15`, Review, "Move S$15.00".
 
-Expected: "Nothing was sent", then "This payment is paused", with one button, "Back to home". Everyday stays S$4,990.00. R3 drops this stack, so there is nothing to undo.
+Expected: "Nothing was sent", then "We could not move it", then "The payment could not be completed. No money moved. Please contact us if you need help.", with two buttons, "Change amount" and "Back to home". Everyday stays S$4,990.00. R3 drops this stack, so there is nothing to undo.
 
 ---
 
@@ -337,13 +348,13 @@ Expected: "Nothing was sent", then "This payment is paused", with one button, "B
 One command runs every control on its own fresh stack and prints one PASS or FAIL line per check. Expected end: `== Result: 55 PASS, 0 FAIL`. The sections print in the order 0, 1, 2, 4, 5, 6, 3, 7. Do not pay by hand on this stack afterwards: Satish's own limit stays at S$30.00 for 24 hours.
 
 ### AT-07 Bank cap by channel
-Capability: the stricter of the channel cap and the cap for all channels wins; self-approval is refused.
+Capability: the stricter of the channel cap and the cap for all channels wins; only a checker approves.
 Scene: terminal, then one back-office screen. The steps by hand are in R1b.
 Steps:
 1. Read section 2.
 2. As `op-maker` open "Limits and switches". Read the "Channel" column of "Bank limits in force".
 
-Expected: the script caps one payment at S$500.00 for all channels, S$200.00 for web and S$100.00 for mobile. The proposer cannot approve his own cap (`422 FOUR_EYES_REQUIRED`), and no new cap holds before approval. After approval S$250.00 on the web is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED`. Step 2 shows three rows: All channels, Web, Mobile.
+Expected: the script caps one payment at S$500.00 for all channels, S$200.00 for web and S$100.00 for mobile. A maker cannot approve a cap (`403 FORBIDDEN`), and no new cap holds before approval. After approval S$250.00 on the web is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED`. Step 2 shows three rows: All channels, Web, Mobile.
 
 ### AT-08 Own lower limit
 Capability: the customer lowers his own limit and is refused above it; a raise waits.
@@ -358,10 +369,10 @@ Steps: read section 7 (new-device cooling-off), section 1 (repeat-payment warnin
 Expected: with cooling-off on, a payment to a new payee is `REJECTED COOLING_OFF_ACTIVE` and `opensAt` is 12 hours away. The same S$43.21 to a saved payee is warned and not sent; "send again" completes it, "don't send" ends it `REJECTED DUPLICATE_DECLINED`. A payment to a mule-listed account is held (`callBackBy`, `holdExpiresAt`); the customer read names no reason or score; an operator releases it, or the system cancels it at expiry.
 
 ### AT-11 Kill switch and screening
-Capability: an operator switches a payment type off with a second person; a screening hit refuses or holds the order.
+Capability: a maker asks to switch a payment type off and a checker approves; a screening hit refuses or holds the order.
 Scene: terminal.
 Steps: read section 6 (kill switch and operator block) and section 5 (screening).
-Expected: the maker proposes `SG_FAST_ACCOUNT` off; nothing changes until `op-checker` approves; then `REJECTED PAYMENT_TYPE_SUSPENDED`. Switching it back on needs both. A true screening hit ends `REJECTED PAYMENT_BLOCKED` with no reason shown; a possible hit stays `PENDING`, held for review. The same refusal in the app is in R2.
+Expected: the maker proposes `SG_FAST_ACCOUNT` off; nothing changes until `op-checker` approves; then `REJECTED PAYMENT_TYPE_SUSPENDED`. Switching it back on needs both. A true screening hit ends `REJECTED PAYMENT_DECLINED` with no reason shown; a possible hit stays `PENDING`, held for review. The same refusal in the app is in R2.
 
 ---
 
@@ -394,9 +405,19 @@ Expected: a SINGTEL bill with reference `SG20261234` is `COMPLETED`. The bank's 
 
 ### AT-14 Scheduled and recurring
 Capability: a scheduled payment re-checks everything on its day; a monthly plan makes orders and one can be skipped.
-Scene: terminal.
-Steps: in the same output read sections "4" to "8".
-Expected: a payment dated on a Saturday waits (`PENDING` with `scheduledFor`) and moves to a business day. On its day it is refused because the cap was lowered in between. The customer cancels a scheduled payment. A repeating plan makes a standing instruction and a first order; skip, lower the amount and stop all work. The cap is raised again, so the stack is left as found.
+Scene: terminal, then the customer app.
+Steps:
+1. In the same output read sections "4" to "8".
+2. In the app, open "Payees", choose a saved payee with an account number and press "Pay". Enter S$50.00.
+3. Press "Today", choose "On a date" and a day of next month. Press "Repeat", choose "Every month", and go back with "Done".
+4. Press "Review", then "Schedule S$50.00". Enter the code if the app asks for it.
+5. Press "See upcoming payments" and open the plan. Skip the next payment, then press "Stop this plan" and "Stop payments".
+
+Expected:
+- Step 1: a payment dated on a Saturday waits (`PENDING` with `scheduledFor`) and moves to a business day. On its day it is refused because the cap was lowered in between. The customer cancels a scheduled payment. A repeating plan makes a standing instruction and a first order; skip, lower the amount and stop all work. The cap is raised again, so the stack is left as found.
+- Step 4: the app says "Scheduled" and the day, never "Sent". A code is asked for a new payee and from S$1,000.00, now and not on the day.
+- Step 5: Upcoming shows the plan with the payee's name, or the last digits of the account when the bank has no name. After the skip it shows the day of the following month, or the next working day. After the stop the plan is gone.
+- PayNow, QR, own-account and overseas payments show no "Today" row: they cannot be scheduled in the app yet.
 
 ### AT-15 GIRO / eDDA
 Capability: the customer approves a direct debit with a limit, is alerted to a debit, and a debit after cancel is refused.

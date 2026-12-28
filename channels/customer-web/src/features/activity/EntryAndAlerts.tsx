@@ -1,7 +1,8 @@
+import { StaleNote } from '../../components/StaleNote';
 import type { Account } from '../../api/types';
 import { useAlerts, useEntryDetail, type Alert } from '../../api/activityApi';
 import { AppBar, Dock } from '../../components/Chrome';
-import { Icon } from '../../components/Icon';
+import { Icon, type IconName } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { agoLine } from '../../clock';
 import { t } from '../../i18n';
@@ -18,11 +19,12 @@ export function EntryView({ accountId, reference, accounts, onBack, onDone }: { 
   return (
     <div className="view">
       <AppBar title={received ? '' : t('entry.title')} onBack={onBack} />
+      <StaleNote of={[q]} />
       {q.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
         </div>
-      ) : q.isError || !e ? (
+      ) : !e ? (
         <LoadError title={t('entry.error.title')} onRetry={() => void q.refetch()} />
       ) : (
         <>
@@ -70,7 +72,7 @@ export function EntryView({ accountId, reference, accounts, onBack, onDone }: { 
               {e.payment ? (
                 <div className="kv">
                   <dt>{t('money.method')}</dt>
-                  <dd>{methodLabel(e.payment.paymentType)}</dd>
+                  <dd>{methodLabel(e.payment)}</dd>
                 </div>
               ) : null}
               {!received && e.entryType ? (
@@ -79,10 +81,10 @@ export function EntryView({ accountId, reference, accounts, onBack, onDone }: { 
                   <dd>{e.description ?? e.entryType}</dd>
                 </div>
               ) : null}
-              {q.data.payerNote ? (
+              {q.data?.payerNote ? (
                 <div className="kv">
                   <dt>{t('money.note')}</dt>
-                  <dd>{q.data.payerNote}</dd>
+                  <dd>{q.data?.payerNote}</dd>
                 </div>
               ) : null}
             </dl>
@@ -98,19 +100,33 @@ export function EntryView({ accountId, reference, accounts, onBack, onDone }: { 
   );
 }
 
-/** Screen 12: money received and returns, newest first, in the bank's words. A payer's note never appears here (D-115). */
-export function AlertsView({ onBack, onOpenPayment, onOpenAlert }: { onBack: () => void; onOpenPayment: (paymentId: string) => void; onOpenAlert: (alert: Alert) => void }) {
+/** The screen an alert is about, when it is not a payment or money received. */
+export type AlertScreen = 'upcoming' | 'limits' | 'moneylock' | 'giro';
+
+const SCREEN_OF: Partial<Record<string, AlertScreen>> = { PLAN_PAYMENT_MISSED: 'upcoming', LIMIT_RAISED: 'limits', MONEY_LOCK_RELEASED: 'moneylock', LIMIT_RAISE_REQUESTED: 'limits', MONEY_LOCK_UNLOCK_REQUESTED: 'moneylock', MANDATE_REQUESTED: 'giro', PLAN_STOPPED: 'upcoming', PLAN_PAYMENT_SKIPPED: 'upcoming', SCHEDULED_PAYMENT_CANCELLED: 'upcoming', PLAN_NOT_SET_UP: 'upcoming' };
+const ICON_OF: Partial<Record<string, IconName>> = { PAYMENT_RETURNED: 'undo', PLAN_PAYMENT_MISSED: 'clock', PLAN_PAYMENT_FAILED: 'clock', LIMIT_RAISED: 'gauge', MONEY_LOCK_RELEASED: 'lock', LIMIT_RAISE_REQUESTED: 'gauge', MONEY_LOCK_UNLOCK_REQUESTED: 'lock', RECALL_REFUSED: 'undo', MANDATE_REQUESTED: 'bill', PLAN_STOPPED: 'clock', PLAN_PAYMENT_SKIPPED: 'clock', SCHEDULED_PAYMENT_CANCELLED: 'clock', PLAN_NOT_SET_UP: 'clock' };
+const ABOUT_A_PAYMENT = ['PAYMENT_RETURNED', 'PLAN_PAYMENT_FAILED', 'RECALL_REFUSED'];
+
+/** Screen 12: what the bank tells the customer, newest first, in the bank's words. A payer's note never appears here (D-115). */
+export function AlertsView({ onBack, onOpenPayment, onOpenAlert, onOpenScreen }: { onBack: () => void; onOpenPayment: (paymentId: string) => void; onOpenAlert: (alert: Alert) => void; onOpenScreen: (screen: AlertScreen) => void }) {
+  const open = (a: Alert) => {
+    const screen = SCREEN_OF[a.kind];
+    if (screen) onOpenScreen(screen);
+    else if (ABOUT_A_PAYMENT.includes(a.kind) && a.paymentId) onOpenPayment(a.paymentId);
+    else onOpenAlert(a);
+  };
   const q = useAlerts();
   const alerts = q.data?.pages.flatMap((p) => p.alerts) ?? [];
   return (
     <div className="view">
       <AppBar title={t('alerts.title')} onBack={onBack} />
+      <StaleNote of={[q]} />
       {q.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
           <div className="skelrow" />
         </div>
-      ) : q.isError ? (
+      ) : q.data === undefined ? (
         <LoadError title={t('activity.error.title')} onRetry={() => void q.refetch()} />
       ) : alerts.length === 0 ? (
         <div className="content">
@@ -124,9 +140,9 @@ export function AlertsView({ onBack, onOpenPayment, onOpenAlert }: { onBack: () 
           <ul className="panelcard alertlist" aria-label={t('alerts.list')}>
             {alerts.map((a) => (
               <li key={a.alertId}>
-                <button type="button" className="alertrow" onClick={() => (a.kind === 'PAYMENT_RETURNED' && a.paymentId ? onOpenPayment(a.paymentId) : onOpenAlert(a))}>
+                <button type="button" className="alertrow" onClick={() => open(a)}>
                   <span className="ic-arch tone-in">
-                    <Icon name={a.kind === 'PAYMENT_RETURNED' ? 'undo' : 'down'} />
+                    <Icon name={ICON_OF[a.kind] ?? 'down'} />
                   </span>
                   <span className="m">
                     <b>{a.title}</b>

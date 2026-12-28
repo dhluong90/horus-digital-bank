@@ -28,6 +28,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/requests/{requestKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What became of a request key
+         * @description For an app that lost the answer to a start: what became of the `Idempotency-Key` it sent to `POST /v1/payments`. `STARTED`: a payment exists under the key and the answer carries its id; it may since have been refused, so read the payment for the result. `IN_PROGRESS`: the first request with the key is still running, or it stopped on the way; the state stays until the same request is repeated. `NONE`: no payment has been made under this key so far; a request still on its way can change that. It is also the answer after a start that was refused before anything was stored. Always 200 and never cached. The customer and the tenant come from the token only, so another customer's key, or the same key in another tenant, is `NONE`. It changes nothing: it never frees or takes over a key. An error means the answer is not known yet: the app asks again and does not send the payment again under a new key.
+         */
+        get: operations["getPaymentRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/methods": {
         parameters: {
             query?: never;
@@ -38,6 +58,7 @@ export interface paths {
         /**
          * List the ways to pay the bank allows
          * @description The ways to pay the app can offer on screen 03, in display order, for the signed-in customer's tenant. Each entry is a `type` the app may send in `createPayment` and whether it is `available` now. The bank profile decides: a type is unavailable when the profile has its payment type off, an operator switched it off (kill switch), or the profile does not know it. The set of types and their order is configuration of this service (`payments-bff.methods.channel-types`), so a new type needs no app code to be shown. The list says nothing about one customer: a freeze or an operator block still refuses a payment. The tenant is the token's. The answer is not cached. If payments cannot be reached the answer is `503`; the app then hides no method and lets `createPayment` decide.
+         *     A type the bank added by configuration also carries `displayName`, the bank's own name for it, and `paidLike`, the way to pay the app already knows (`payments-bff.methods.names` and `proxy-types`). The app shows the type under that name, runs that flow and sends the entry's own `type`. `proxyMethods` lists the kinds of PayNow proxy the app offers for it, as payments gives them. The app hides a type it does not know when `paidLike` or `proxyMethods` is missing or has no value it knows. `directDebitsOffered` says whether the bank offers direct debits, so the app shows their row only then.
          */
         get: operations["listPayMethods"];
         put?: never;
@@ -210,6 +231,126 @@ export interface paths {
          * @description A registration that is not the signed-in customer's, one already removed, and an unknown id all answer `404 PROXY_REGISTRATION_NOT_FOUND`. If PayNow cannot be reached the proxy stays linked; repeat with the same key.
          */
         delete: operations["removeProxyRegistration"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/direct-debits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My direct debits and the requests waiting for me
+         * @description The signed-in customer's direct debits in every status, newest request first, read from the bank each time (no stale copy), each with the last few debits. A `PENDING_APPROVAL` one is an organisation's request waiting for the customer; `requestExpiresAt` is when it lapses. An approved direct debit has no expiry (D-117). `cancelling` is true while a cancel is not yet confirmed.
+         */
+        get: operations["listDirectDebits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/direct-debits/{mandateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of my direct debits
+         * @description Another customer's direct debit and an unknown id answer the same `404 MANDATE_NOT_FOUND`.
+         */
+        get: operations["getDirectDebit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/direct-debits/{mandateId}:approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a direct-debit request with a limit
+         * @description Needs the customer's step-up: start one with `POST /v1/payments/step-ups` (action `MANDATE_APPROVE`, binding mandateId, currency and amountMinor of the limit being approved). The limit may not exceed what the organisation asked for (`422 MANDATE_LIMIT_EXCEEDS_REQUEST`); a request that lapsed is `422 MANDATE_REQUEST_EXPIRED`. `504 MANDATE_RESULT_UNKNOWN` means the bank did not answer in time: open the direct debit to see where it stands before repeating with the same key.
+         */
+        post: operations["approveDirectDebit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/direct-debits/{mandateId}:reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a direct-debit request
+         * @description Declines the organisation's request. It needs no step-up. A request that lapsed is `422 MANDATE_REQUEST_EXPIRED`.
+         */
+        post: operations["rejectDirectDebit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/direct-debits/{mandateId}:set-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the limit per collection
+         * @description Lowering the limit needs no step-up; send no `stepUpToken`. Raising it needs the customer's step-up (action `MANDATE_LIMIT_RAISE`, binding mandateId, currency and amountMinor of the new limit); without a token a raise is `400 VALIDATION_FAILED` and nothing changes. The limit never exceeds what the organisation asked for. It applies from the next collection.
+         */
+        post: operations["setDirectDebitLimit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/direct-debits/{mandateId}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a direct debit
+         * @description Needs the customer's step-up (action `MANDATE_CANCEL`, binding mandateId). A collection the bank had already accepted when the cancel arrived stands: it shows in `recentDebits` with `disputeClaim: true`, and the customer disputes it or asks for a refund through the usual routes. Until the bank confirms, the direct debit shows `cancelling`.
+         */
+        post: operations["cancelDirectDebit"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -497,7 +638,12 @@ export interface paths {
         /**
          * Follow the status of the caller's payments by push
          * @description Server-sent events (`text/event-stream`). The server sends one `payment.status` event each time a payment of the signed-in customer
-         *     changes status, and a `: keep-alive` comment every 20 seconds. The `data` field of an event is one `PaymentStatus` as JSON.
+         *     waits for the customer or ends, and a `: keep-alive` comment every 20 seconds. The `data` field of an event is one `PaymentStatus` as JSON,
+         *     with the same `type` as `GET /v1/payments/{paymentId}`. A payment that was not sent has one event, always with the same fields.
+         *
+         *     A `payment.tracking` event says that the tracking of an overseas payment has something new. Its `data` is `{"paymentId": "..."}` and
+         *     nothing else: read `GET /v1/payments/{paymentId}/tracking` again. Ignore event names you do not know (#659).
+         *
          *     Reconnect with the browser's standard `Last-Event-ID` handling; events are not replayed, so after a reconnect read
          *     `GET /v1/payments/{paymentId}` once for each payment you were waiting for.
          */
@@ -519,7 +665,7 @@ export interface paths {
         };
         /**
          * List the customer's payments held for a call-back
-         * @description The customer's own payments that the bank holds for a call-back (#304, D-105), newest first, for the Home banner (screen 26) and the Activity row (screen 27). The customer and tenant come from the token only. The call to payment-process uses a token exchanged for the customer's (ADR-0011); if the exchange fails nothing is listed and the answer is `503 SERVICE_UNAVAILABLE`. An empty `data` means no banner. Each item has fixed words: `title` for the banner and `notice` for the row, where the app puts the date and time of `hold.holdExpiresAt` (in the bank's time zone) in place of `{holdExpiresAt}`. Nothing says why a payment is held: no score, signal or reason, and none is to be shown.
+         * @description The customer's own payments that the bank holds for a call-back (#304, D-105), newest first, for the Home banner (screen 26) and the Activity row (screen 27). The customer and tenant come from the token only. The call to payment-process uses a token exchanged for the customer's (ADR-0011); if the exchange fails nothing is listed and the answer is `503 SERVICE_UNAVAILABLE`. An empty `data` means no banner. Each item has fixed words: `title` for the banner and `notice` for the row, where the app puts the date and time of `hold.holdExpiresAt` (in the bank's time zone) in place of `{holdExpiresAt}`. Nothing says why a payment is held: no score, signal or reason, and none is to be shown. `toConfirm` lists every payment that waits for the customer to confirm it, whatever came before (#716, D-155); it is confirmed like any other payment, with `POST /v1/payments/{paymentId}/step-up`.
          */
         get: operations["listHeldPayments"];
         put?: never;
@@ -559,7 +705,7 @@ export interface paths {
         };
         /**
          * My payments waiting for their day
-         * @description The signed-in customer own one-off payments that wait for a later day, soonest first, by cursor. `runsOn` is the working day each one runs, after a weekend or holiday moved it. Repeating payments are under `/v1/payments/standing-instructions`.
+         * @description The signed-in customer own one-off payments that wait for a later day, soonest first, by cursor. `runsOn` is the working day each one runs, after a weekend or holiday moved it. Repeating payments are under `/v1/payments/standing-instructions`, their first payment included while it waits for its day, so no payment is in both lists.
          */
         get: operations["listScheduledPayments"];
         put?: never;
@@ -763,7 +909,7 @@ export interface paths {
         };
         /**
          * My repeating payments
-         * @description Every repeating payment of the signed-in customer, newest first, stopped and complete ones included.
+         * @description Every repeating payment of the signed-in customer, newest first, stopped and complete ones included. While the first payment waits for its day it is the plan's next one (`nextOccurrence` 1); `/v1/payments/scheduled` leaves it out.
          */
         get: operations["listStandingInstructions"];
         put?: never;
@@ -785,7 +931,7 @@ export interface paths {
         put?: never;
         /**
          * Skip the next payment of a repeat
-         * @description Skips the next payment only; the plan goes on after it. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+         * @description Skips the next payment only, also the first one while it waits for its day; the plan goes on after it. Send `occurrence`, the `nextOccurrence` the customer saw. When that payment has started meanwhile it is sent, nothing is skipped, and the answer has no `cancelledOccurrence` and names the next one after it. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
          */
         post: operations["skipStandingInstructionOccurrence"];
         delete?: never;
@@ -805,7 +951,7 @@ export interface paths {
         put?: never;
         /**
          * Change the amount of a repeat
-         * @description Changes the amount of the payments not yet started; a change of payee, account, frequency or number of payments is a new plan. A lower amount needs no step-up. A raise needs the one-time `stepUpToken`: without it the answer is `422 STEP_UP_REQUIRED`, and one that is not accepted is `422 STEP_UP_INVALID`. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+         * @description Changes the amount of the payments not yet started, also of the first one while it waits for its day; a change of payee, account, frequency or number of payments is a new plan. A lower amount needs no step-up. A raise needs the one-time `stepUpToken`: without it the answer is `422 STEP_UP_REQUIRED`, and one that is not accepted is `422 STEP_UP_INVALID`. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
          */
         post: operations["changeStandingInstructionAmount"];
         delete?: never;
@@ -825,7 +971,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a repeat
-         * @description Ends the plan. Payments already made stay; no later one starts. Errors as for skip.
+         * @description Ends the plan. A first payment that still waits for its day is cancelled with it, `cancelledOccurrence` is then 1. Payments already made or started stay; no later one starts. Errors as for skip.
          */
         post: operations["stopStandingInstruction"];
         delete?: never;
@@ -866,7 +1012,7 @@ export interface paths {
         put?: never;
         /**
          * Send the approval for a payment that waits for it
-         * @description After "Confirm it's you" (`verifyStepUp`) the app sends the one-time `stepUpToken` for a payment in `PENDING_AUTH` that asked for step-up. The payment process hands it to `payments`, which spends it at iam; the BFF never spends it. The answer `202` means the approval was delivered, not that the payment is sent: follow the payment with `getPayment` or the stream. A token iam refuses (another amount, another payee, expired or used) leaves the payment waiting, and the customer may confirm again until the window ends (5 minutes by default), when the payment ends `REJECTED` with `STEP_UP_EXPIRED`. After three refused tokens the payment ends `REJECTED` with `STEP_UP_ATTEMPTS_EXCEEDED`. One customer may send at most 5 delivered tokens a minute; more answers `429 STEP_UP_RATE_LIMITED` with `Retry-After`. `STEP_UP_INVALID` is answered here when the value is not a step-up token at all. The token is never logged and never echoed.
+         * @description After "Confirm it's you" (`verifyStepUp`) the app sends the one-time `stepUpToken` for a payment in `PENDING_AUTH` that asked for step-up. The payment process hands it to `payments`, which spends it at iam; the BFF never spends it. The answer `202` means the approval was delivered, not that the payment is sent: follow the payment with `getPayment` or the stream. A token iam refuses (another amount, another payee, expired or used) leaves the payment waiting, and the customer may confirm again until the window ends (5 minutes by default, or the `confirmBy` listed by `GET /v1/payments/held`), when the payment ends `REJECTED` with `STEP_UP_EXPIRED`. After three refused tokens the payment ends `REJECTED` with `STEP_UP_ATTEMPTS_EXCEEDED`. One customer may send at most 5 delivered tokens a minute; more answers `429 STEP_UP_RATE_LIMITED` with `Retry-After`. `STEP_UP_INVALID` is answered here when the value is not a step-up token at all. The token is never logged and never echoed.
          */
         post: operations["sendStepUpToken"];
         delete?: never;
@@ -954,10 +1100,10 @@ export interface components {
          */
         PaymentType: "OWN_TRANSFER" | "SG_FAST_ACCOUNT" | "PAYNOW_PROXY" | "SGQR";
         /**
-         * @description What the customer pays. The values of `PaymentType`, and `BILL`, which pays a biller, including the bank's own card or loan (`billerCode` and `billReference`). A bill read back shows `SG_FAST_ACCOUNT` in `type`, because the list of values a read-back may show is fixed.
-         * @enum {string}
+         * @description What the customer pays: a channel type of `GET /v1/payments/methods`. The built-in values are `OWN_TRANSFER`, `SG_FAST_ACCOUNT`, `PAYNOW_PROXY`, `SGQR`, `BILL` (pays a biller, including the bank's own card or loan, with `billerCode` and `billReference`), `SG_SWIFT_OUT` and `SG_XB_PAYNOW`. A bank can add more PayNow types by configuration (`payments-bff.methods.proxy-types`); they are paid like `PAYNOW_PROXY` (`lookupId`, no account, no QR) and appear in the method list. A type the bank has not configured answers `422 PAYMENT_TYPE_UNSUPPORTED`. A bill read back shows `SG_FAST_ACCOUNT` and a configured PayNow type reads back as `PAYNOW_PROXY`, because the list of values a read-back may show is fixed.
+         * @example PAYNOW_PROXY
          */
-        PayType: "OWN_TRANSFER" | "SG_FAST_ACCOUNT" | "PAYNOW_PROXY" | "SGQR" | "BILL" | "SG_SWIFT_OUT" | "SG_XB_PAYNOW";
+        PayType: string;
         /**
          * @description PENDING until the process ends. PENDING_AUTH means the payment waits for the customer to confirm it with step-up ("Confirm it's you"); the app reacts to this state only and then calls `createStepUp`, `verifyStepUp` and `sendStepUpToken`. COMPLETED means money moved. REJECTED means no money moved (a held amount is released). Clients treat an unknown value as PENDING.
          * @enum {string}
@@ -978,7 +1124,7 @@ export interface components {
             amount: components["schemas"]["Money"];
             /** @description Optional note shown on the receipt */
             reference?: string;
-            /** @description Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, with `creditorAccount` as saved. Passed on so the first payment to a new payee asks for the customer's step-up. Only for `SG_FAST_ACCOUNT`. */
+            /** @description Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, for an account with `creditorAccount` as saved, for a PayNow payment with the `lookupId`. A payee is known when it is saved and already has a confirmed payment; every other payment to someone else asks for the customer's step-up, whatever the amount. Not for `SGQR`: a scanned code is a new payee each time. */
             payeeId?: string;
             /** @description The `lookupId` of the name check the customer confirmed (`POST /v1/payments/proxy-lookups`). Required for `PAYNOW_PROXY` and `SGQR`. No account number or bank code is sent. A used or expired name check is refused. */
             lookupId?: string;
@@ -1059,11 +1205,14 @@ export interface components {
              * @description How many payments in all, the first included. Send `count` or `endDate`, not both; neither means no end.
              */
             count?: number;
-            /** Format: date */
+            /**
+             * Format: date
+             * @description No payment after this date. A date before the first payment is refused, `422 VALIDATION_FAILED`.
+             */
             endDate?: string;
             businessDayRule?: string;
         };
-        /** @description A repeating payment of mine. The payee is a label only, the last four digits of an account or the biller's code. */
+        /** @description A repeating payment of mine. The payee is a label, the last four digits of an account or the biller's code, and a masked name; never a full account number. */
         StandingInstruction: {
             instructionId: string;
             status: string;
@@ -1072,6 +1221,8 @@ export interface components {
             amount: components["schemas"]["Money"];
             /** @example ••••6789 */
             payeeLabel?: string;
+            /** @description The payee's name as the customer confirmed it with the first payment. A person or company is masked (`Ben L***`); a biller shows in full. Left out when no name was stored. */
+            payeeName?: string;
             reference?: string;
             frequency: string;
             /** Format: int32 */
@@ -1082,7 +1233,7 @@ export interface components {
             endDate?: string;
             /**
              * Format: int32
-             * @description The number of the next payment that has not started.
+             * @description The number of the next payment that has not started; 1 while the first payment waits for its day.
              */
             nextOccurrence: number;
             /**
@@ -1090,6 +1241,11 @@ export interface components {
              * @description The day it runs, after the calendar moved it. Absent once stopped or complete.
              */
             nextRun?: string;
+            /**
+             * Format: int32
+             * @description Only on the answer to skip and stop, the number of the payment this call cancelled. Absent when it cancelled none, so the payment the customer saw as next has started and is sent.
+             */
+            cancelledOccurrence?: number;
         };
         StandingInstructionList: {
             data: components["schemas"]["StandingInstruction"][];
@@ -1160,7 +1316,7 @@ export interface components {
              */
             runsOn?: string;
             creditor?: components["schemas"]["OverseasCreditorView"];
-            /** @description Present only for a payment of a PayNow type the bank added by configuration: the channel type that `GET /v1/payments/methods` lists for it. `type` stays `PAYNOW_PROXY` for such a payment. Absent for every other payment. */
+            /** @description Present only for a payment of a PayNow type the bank added by configuration (`payments-bff.methods.proxy-types`): the channel type that `GET /v1/payments/methods` lists for it, for example the one the customer chose. `type` stays `PAYNOW_PROXY` for such a payment, because the list of values it may show is fixed. Absent for every other payment. */
             channelType?: string;
         };
         /** @description The beneficiary abroad of a `SG_SWIFT_OUT` or `SG_XB_PAYNOW` payment, masked by the process. Show it on the confirmation sheet, then send `caseVersion` back in the binding of `createStepUp` so the customer signs exactly what was shown. The name and the account number are masked only; the full beneficiary is never read back, and no reference or digest of it is returned. */
@@ -1186,6 +1342,37 @@ export interface components {
         };
         HeldPaymentList: {
             data: components["schemas"]["HeldPayment"][];
+            /** @description Every payment of the customer that waits for them to confirm it, the one that ends first at the top, then the ones that were not confirmed in time, newest first (#716, D-155). At most 20 of each. A missing list means the same as an empty one. */
+            toConfirm?: components["schemas"]["PaymentToConfirm"][];
+        };
+        /** @description One of the customer's payments that waits for them to confirm it, or that was not confirmed in time (#716, D-155). Nothing says what came before. */
+        PaymentToConfirm: {
+            paymentId: string;
+            /** @description The payment type, as on the payment read. A new value may appear; clients must tolerate unknown values (D-107). */
+            type: string;
+            /** @description Present only for a payment of a PayNow type the bank added by configuration: the channel type that `GET /v1/payments/methods` lists for it. Absent for every other payment. */
+            channelType?: string;
+            /** @description The customer's own account the payment is paid from. */
+            fromAccountId: string;
+            /** @description The receiving account when it is at this bank. */
+            toAccountId?: string;
+            /** @description The payee's name, masked. Absent when the payment has none, such as one between the customer's own accounts. */
+            payeeNameMasked?: string;
+            amount: components["schemas"]["Money"];
+            /** @description The customer's saved payee, when the payment was made to one. Absent otherwise. It only fills in a new payment; the payee's name is checked again. */
+            payeeId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description The time by which the customer must confirm, or, for `NOT_CONFIRMED`, the time that passed.
+             */
+            confirmBy: string;
+            /**
+             * @description `WAITING`: the customer can still confirm it. `NOT_CONFIRMED`: it was not confirmed in time and nothing was sent; it stays in the list for a time the bank sets. A new value may appear; a client leaves out an item whose value it does not know.
+             * @example WAITING
+             */
+            state: string;
         };
         /** @description One of the customer's payments held for a call-back (#304, D-105). The payee is not named here; open the payment to see it. */
         HeldPayment: {
@@ -1315,6 +1502,8 @@ export interface components {
         };
         MethodList: {
             data: components["schemas"]["Method"][];
+            /** @description True when the bank offers direct debits. Absent or false, the app does not show them. */
+            directDebitsOffered?: boolean;
         };
         Method: {
             /**
@@ -1324,6 +1513,23 @@ export interface components {
             type: string;
             /** @description False when the bank's profile or an operator has the type off. The app hides the method or shows it as not available. */
             available: boolean;
+            /**
+             * @description The bank's own name for a type it added by configuration. Absent for the types the app has its own words for.
+             * @example Family allowance
+             */
+            displayName?: string;
+            /**
+             * @description The known way to pay that a type added by configuration follows. `PAYNOW_PROXY` is the `lookupId` of a confirmed name check, with no account and no QR. The app hides a type whose value it does not know.
+             * @example PAYNOW_PROXY
+             */
+            paidLike?: string;
+            /**
+             * @description The kinds of PayNow proxy a type paid like `PAYNOW_PROXY` takes, as `method` of `createProxyLookup`. The app offers only these and leaves out a kind it does not know. The kinds come from payments. Absent for the types the app has its own words for; a type added by configuration without it is not shown.
+             * @example [
+             *       "PAYNOW_MOBILE"
+             *     ]
+             */
+            proxyMethods?: string[];
         };
         Biller: {
             /** @example OWN-CARD */
@@ -1339,6 +1545,12 @@ export interface components {
             referenceRegex: string;
             /** @description An extra check-digit rule, when the biller has one. */
             referenceCheck?: string;
+        };
+        PaymentRequestState: {
+            /** @enum {string} */
+            state: "STARTED" | "IN_PROGRESS" | "NONE";
+            /** @description The payment made under the key. Present only when `state` is `STARTED`. */
+            paymentId?: string;
         };
         BillerList: {
             data: components["schemas"]["Biller"][];
@@ -1476,6 +1688,57 @@ export interface components {
             /** Format: date-time */
             registeredAt: string;
         };
+        DirectDebitLimitRequest: {
+            perDebitLimit: components["schemas"]["Money"];
+            /** @description The one-time token from a verified step-up. Required to approve and to raise the limit; send none to lower it. */
+            stepUpToken?: string;
+        };
+        DirectDebitCancelRequest: {
+            /** @description The one-time token from a verified `MANDATE_CANCEL` step-up. */
+            stepUpToken: string;
+        };
+        DirectDebitDebit: {
+            debitId: string;
+            amount: components["schemas"]["Money"];
+            /** @enum {string} */
+            outcome: "ACCEPTED" | "REFUSED";
+            /** @description Why the bank refused the collection (NO_MANDATE, LIMIT_EXCEEDED, INSUFFICIENT_FUNDS); absent when it was taken. */
+            reasonCode?: string;
+            /** @description true when the collection was in flight as the customer cancelled; it stands and the bank decides a dispute claim. */
+            disputeClaim?: boolean;
+            /** Format: date-time */
+            advisedAt: string;
+        };
+        DirectDebit: {
+            mandateId: string;
+            /** @enum {string} */
+            status: "PENDING_APPROVAL" | "ACTIVE" | "REJECTED" | "EXPIRED" | "CANCELLED";
+            accountId: string;
+            billerId: string;
+            billerName: string;
+            /** @description The customer's own reference with the organisation, for example a policy number. */
+            billerReference?: string;
+            requestedLimit: components["schemas"]["Money"];
+            perDebitLimit?: components["schemas"]["Money"];
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * Format: date-time
+             * @description When an unanswered request lapses. An approved direct debit has no expiry (D-117).
+             */
+            requestExpiresAt: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /** @description CUSTOMER, BILLER, BANK or EXPIRY once the direct debit is rejected, cancelled or lapsed. */
+            endedBy?: string;
+            /** @description true while the debit account is frozen or restricted; collections are refused until it resumes. */
+            suspended: boolean;
+            cancelling: boolean;
+            recentDebits: components["schemas"]["DirectDebitDebit"][];
+        };
+        DirectDebitList: {
+            directDebits: components["schemas"]["DirectDebit"][];
+        };
         ProxyRegistrationList: {
             registrations: components["schemas"]["ProxyRegistration"][];
         };
@@ -1510,6 +1773,8 @@ export interface components {
         CustomerLimit: {
             /** @example SG_P2P */
             limitType: string;
+            /** @description The bank's own name for a payment type it added by configuration. Absent for the types the app has its own words for. */
+            displayName?: string;
             currency: string;
             bankMaximum?: components["schemas"]["Money"];
             limit?: components["schemas"]["Money"];
@@ -1628,9 +1893,16 @@ export interface components {
              */
             unlockWaitHours: number;
         };
-        /** @description A payments answer passed through. Each payment in it carries progress with headline and detail. Fields are those of payments openapi 0.20.0. */
+        /** @description A payments answer passed through. Each payment in it carries progress with headline and detail, and paymentTypeName, the bank's own name, when the bank added its payment type by configuration. An activity page also lists in `notSent` the payments that were not sent, each with the time it stands at. Fields are those of payments openapi 0.56.0. */
         ActivityResult: {
             [key: string]: unknown;
+        };
+        StandingInstructionSkip: {
+            /**
+             * Format: int32
+             * @description The `nextOccurrence` the customer saw. Left out, whichever payment is next is skipped.
+             */
+            occurrence?: number;
         };
         StandingInstructionAmountChange: {
             amount: components["schemas"]["Money"];
@@ -1838,7 +2110,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description A downstream service is not available (SERVICE_UNAVAILABLE), or the payment network cannot be reached for a name check (NAME_CHECK_UNAVAILABLE, nothing was sent or held). */
+        /** @description A downstream service is not available (SERVICE_UNAVAILABLE), or the payment network cannot be reached for a name check (NAME_CHECK_UNAVAILABLE, nothing was sent or held). When the identity provider cannot be reached to check the token, the answer is 503 IDENTITY_UNAVAILABLE with Retry-After; a bad token stays 401. */
         Problem503: {
             headers: {
                 "Retry-After"?: string;
@@ -1850,6 +2122,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The direct debit's id, as listed by `GET /v1/payments/direct-debits`. */
+        DirectDebitId: string;
         /** @description The `instructionId` of a repeating payment. */
         InstructionId: string;
         /** @description The payment type of the limit, as listed by `GET /v1/payments/limits`, for example SG_P2P. */
@@ -1907,6 +2181,37 @@ export interface operations {
             422: components["responses"]["Problem422"];
             429: components["responses"]["Problem429"];
             502: components["responses"]["Problem502"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getPaymentRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The `Idempotency-Key` of the start. */
+                requestKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the key holds. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequestState"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
             503: components["responses"]["Problem503"];
         };
     };
@@ -2243,6 +2548,227 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             503: components["responses"]["Problem503"];
+        };
+    };
+    listDirectDebits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's direct debits; empty when there are none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectDebitList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    getDirectDebit: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as listed by `GET /v1/payments/direct-debits`. */
+                mandateId: components["parameters"]["DirectDebitId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The direct debit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectDebit"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    approveDirectDebit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as listed by `GET /v1/payments/direct-debits`. */
+                mandateId: components["parameters"]["DirectDebitId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectDebitLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description The direct debit as the bank now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`). */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectDebit"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    rejectDirectDebit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as listed by `GET /v1/payments/direct-debits`. */
+                mandateId: components["parameters"]["DirectDebitId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The direct debit as the bank now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`). */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectDebit"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    setDirectDebitLimit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as listed by `GET /v1/payments/direct-debits`. */
+                mandateId: components["parameters"]["DirectDebitId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectDebitLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description The direct debit as the bank now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`). */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectDebit"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    cancelDirectDebit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as listed by `GET /v1/payments/direct-debits`. */
+                mandateId: components["parameters"]["DirectDebitId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectDebitCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description The direct debit as the bank now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`). */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectDebit"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
         };
     };
     listCustomerLimits: {
@@ -2818,6 +3344,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
         };
     };
     listHeldPayments: {
@@ -3274,7 +3801,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StandingInstructionSkip"];
+            };
+        };
         responses: {
             /** @description The plan after the change. */
             200: {
@@ -3394,6 +3925,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
         };
     };
     sendStepUpToken: {

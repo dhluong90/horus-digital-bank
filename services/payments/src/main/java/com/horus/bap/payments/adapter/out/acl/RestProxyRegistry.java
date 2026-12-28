@@ -51,6 +51,9 @@ public class RestProxyRegistry implements ProxyRegistry {
             return new Registered(r.get("registrationId").asString(), r.get("maskedName").asString(), at);
         } catch (RestClientResponseException e) {
             int status = e.getStatusCode().value();
+            if (AclClients.inFlight(e)) {
+                throw new HubDown("payment-hub-acl is still working on this registration key; try again", null);
+            }
             if (status == 422 || status == 409) {
                 String code = code(e);
                 if ("PROXY_ALREADY_REGISTERED".equals(code) || "PROXY_REGISTERED_AT_OTHER_BANK".equals(code)) {

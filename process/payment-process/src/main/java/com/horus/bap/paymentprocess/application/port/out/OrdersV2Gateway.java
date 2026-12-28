@@ -81,7 +81,23 @@ public interface OrdersV2Gateway {
      * order's own deadline (D-083) when payments states one, else null; the step-up wait never outlives it.
      */
     record Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
-                 String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil) {
+                 String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil,
+                 Instant holdEndsAt, Money amount) {
+
+        /** {@code amount}: what the order pays now; the customer may have changed it while the order waited for its day (#740). */
+        public Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
+                     String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil,
+                     Instant holdEndsAt) {
+            this(paymentId, status, hubPending, submissionState, submittedAt, reasonCode, reasonMessage, isoReasonCode,
+                    projectedDailyTotal, validUntil, holdEndsAt, null);
+        }
+
+        /** {@code holdEndsAt}: when payments ends the hold for a check of a held order (#674); null otherwise or when payments does not say. */
+        public Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
+                     String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil) {
+            this(paymentId, status, hubPending, submissionState, submittedAt, reasonCode, reasonMessage, isoReasonCode,
+                    projectedDailyTotal, validUntil, null);
+        }
 
         public Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
                      String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal) {
@@ -134,14 +150,29 @@ public interface OrdersV2Gateway {
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
-    /** VALIDATED to PENDING_REVIEW: the screening answered a possible hit, so compliance looks at the order (#305). */
-    Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
+    /** {@link #reject} for an order the customer may have cancelled meanwhile: payments' refusal is an answer, not a failure (#740). */
+    Outcome rejectIfOpen(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
+
+    /** VALIDATED to PENDING_REVIEW: the order is held for a check (#305). {@code waitsForDecision}: see {@code OrderV2Steps}. */
+    Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision);
 
     /** VALIDATED to BLOCKED: the screening answered a true hit (#305). The customer is only ever told the generic text. */
     Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId);
 
+    /**
+     * PENDING_REVIEW to BLOCKED because nobody decided by {@link Order#holdEndsAt} (#674). Sent with {@code onlyIfHeld}, so payments
+     * refuses it with 409 when the order is no longer held or its end has not been reached by payments' clock; that comes back as
+     * {@link Refused} and the order is read again.
+     */
+    Outcome endUndecided(String tenantId, String key, String paymentId, String reasonCode);
+
     /** VALIDATED to PENDING_AUTH ({@code requestPaymentOrderAuthorisationV2}); a state the order is not in comes back as {@link Refused}. */
-    Outcome requestAuthorisation(String tenantId, String key, String paymentId);
+    default Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
+        return requestAuthorisation(tenantId, key, paymentId, null);
+    }
+
+    /** The same, and the order keeps {@code limitReservationId} (or none, when null) until it ends (#716). */
+    Outcome requestAuthorisation(String tenantId, String key, String paymentId, String limitReservationId);
 
     /**
      * Signs the order with the customer's one-time step-up token ({@code signPaymentOrderV2}). {@code 422 STEP_UP_INVALID} and
@@ -173,6 +204,25 @@ public interface OrdersV2Gateway {
      * @return empty when payments cannot say; the refusal then carries no figure
      */
     Optional<LimitPosition> limitPosition(String tenantId, String partyId, String limitType, String currency, String channel);
+
+    /**
+     * What payments says just before a payment that waited is sent (#716).
+     *
+     * @param reasonCode   the limit that no longer allows it; null while it fits
+     * @param countedToday what was counted on the day of its reservation, up to and including this payment
+     * @param validUntil   when the accepted rate ends; null without one
+     */
+    record SendCheck(boolean fitsLimits, String reasonCode, Money countedToday, Instant validUntil) {
+    }
+
+    /**
+     * Whether the payment still fits the limits of payments: the bank's caps on this channel and the customer's own limit, as they are now.
+     * Unlike {@link #limitPosition} it never leaves the answer open.
+     *
+     * @return empty when the payment no longer holds its part of the limit: it cannot be sent, and asking again gives the same answer
+     * @throws DownstreamUnavailableException when payments cannot tell; the step is then tried again
+     */
+    Optional<SendCheck> checkBeforeSending(String tenantId, String paymentId, String limitReservationId, String channel);
 
     /** Releases the reservation of the payment, if any; releasing twice changes nothing. */
     void releaseLimit(String tenantId, String key, String reservationKey);

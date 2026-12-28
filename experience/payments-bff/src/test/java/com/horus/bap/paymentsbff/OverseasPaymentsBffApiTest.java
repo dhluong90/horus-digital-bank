@@ -159,7 +159,7 @@ class OverseasPaymentsBffApiTest {
         String[][] cases = {{"CREDITOR_KIND_NOT_ALLOWED", "CREDITOR_KIND_NOT_ALLOWED", "This payment cannot be sent to that kind of beneficiary."},
             {"FX_QUOTE_EXPIRED", "FX_QUOTE_EXPIRED", "The rate has run out."}, {"FX_QUOTE_UNKNOWN", "FX_QUOTE_UNKNOWN", "We do not have that rate any more."},
             {"FX_QUOTE_USED", "FX_QUOTE_USED", "This rate was already used."}, {"PURPOSE_NOT_ALLOWED", "PURPOSE_NOT_ALLOWED", "That reason is not offered"},
-            {"NOT_SCREENED", "PAYMENT_DECLINED", "This payment cannot be made right now. Nothing was sent."},
+            {"NOT_SCREENED", "PAYMENT_DECLINED", "The payment could not be completed."},
             {"FX_QUOTE_FROM_THE_FUTURE", "PAYMENT_DECLINED", "The payment could not be completed."}};
         int i = 0;
         for (String[] c : cases) {
@@ -196,5 +196,42 @@ class OverseasPaymentsBffApiTest {
                 .andExpect(jsonPath("$.creditor.caseVersion").value(view.caseVersion(PMT, "SG_SWIFT_OUT", Money.ofMinor("SGD", 134250))))
                 .andReturn().getResponse().getContentAsString();
         assertThat(json).doesNotContain("creditorRef").doesNotContain("OVERSEAS1").doesNotContain("igest");
+    }
+
+    /** The app opens a finished payment abroad again from Activity, days later: the payee and what they get must still be there (#658). */
+    @Test
+    void aCompletedOverseasPaymentStillReadsBackTheMaskedBeneficiaryAndWhatTheyGet() throws Exception {
+        var view = new OverseasView("US", "CHASUS33", "A*** K***", "***9012", "fxq_1", Money.ofMinor("USD", 100000));
+        when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(new PaymentStatus(PMT, State.COMPLETED, "SG_SWIFT_OUT", FROM, null,
+                Money.ofMinor("SGD", 134250), null, null, null, null, Instant.parse("2026-12-10T09:00:00Z"), Instant.parse("2026-12-10T09:00:05Z"),
+                null, null, null, null, null, view)));
+        mvc.perform(get("/v1/payments/" + PMT).with(StepUpBffApiTest.satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.creditor.nameMasked").value("A*** K***"))
+                .andExpect(jsonPath("$.creditor.creditAmount.currency").value("USD")).andExpect(jsonPath("$.creditor.creditAmount.amountMinor").value(100000));
+    }
+
+    /** #744: the two bodies the app really sends, both valid against the contract and passed on: a PayNow link without a name, and a masked one. */
+    @Test
+    void theAppsBodiesWithoutAFullNameFitTheContractAndReachTheProcess() throws Exception {
+        String money = "\"fromAccountId\":\"" + FROM + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":10250},";
+        String link = "{\"type\":\"SG_XB_PAYNOW\"," + money + "\"creditorAccount\":{\"kind\":\"OVERSEAS\",\"country\":\"IN\","
+                + "\"beneficiary\":{\"proxy\":{\"method\":\"XB_PROXY\",\"value\":\"+919876543210\"}},\"quoteId\":\"fxq_1\","
+                + "\"creditAmount\":{\"currency\":\"INR\",\"amountMinor\":637200},\"chargeBearer\":\"SHA\",\"proxyLookupId\":\"pxl_1\"}}";
+        String ownBank = "{\"type\":\"SG_FAST_ACCOUNT\"," + money
+                + "\"creditorAccount\":{\"accountNumber\":\"100-300001-5\",\"bankCode\":\"HORUSSGSG\",\"name\":\"Rohan N***\"}}";
+        when(process.start(any(), any(), any(), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        for (String body : new String[] {link, ownBank}) {
+            mvc.perform(post("/v1/payments").with(StepUpBffApiTest.satish()).header("Idempotency-Key", "k-" + body.hashCode())
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC));
+        }
+    }
+
+    @Test
+    void aNameThatCouldNotBeReadSaysNothingWasSent() throws Exception {
+        when(process.start(any(), any(), any(), any())).thenThrow(new com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused(503,
+                "NAME_CHECK_UNAVAILABLE", "internal"));
+        mvc.perform(post("/v1/payments").with(StepUpBffApiTest.satish()).header("Idempotency-Key", "k-503").contentType(MediaType.APPLICATION_JSON).content(SWIFT))
+                .andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("NAME_CHECK_UNAVAILABLE"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("Nothing was sent")));
     }
 }

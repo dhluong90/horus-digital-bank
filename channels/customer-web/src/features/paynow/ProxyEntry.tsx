@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { ProxyMethod } from '../../api/proxyApi';
 import { AppBar, Dock } from '../../components/Chrome';
 import { t, type MessageKey } from '../../i18n';
@@ -26,14 +27,18 @@ function formatOk(d: ProxyDraft): boolean {
 
 const group = (digits: string) => (digits.length > 4 ? `${digits.slice(0, 4)} ${digits.slice(4)}` : digits);
 
-export function ProxyEntry(props: { draft: ProxyDraft; onDraft: (d: ProxyDraft) => void; checking: boolean; onBack: () => void; onNext: () => void }) {
+export function ProxyEntry(props: { title: string; methods: readonly ProxyMethod[]; draft: ProxyDraft; onDraft: (d: ProxyDraft) => void; checking: boolean; onBack: () => void; onNext: () => void }) {
   const { draft } = props;
+  const types = TYPES.filter((x) => props.methods.includes(x.method));
   const type = TYPES.find((x) => x.method === draft.method) ?? TYPES[0]!;
   const mobile = draft.method === 'PAYNOW_MOBILE';
   const ok = formatOk(draft);
+  const [left, setLeft] = useState(false);
+  // Said when the customer leaves the field with 1 to 7 digits; it takes the place of the hint and goes at 8.
+  const tooShort = mobile && left && draft.text.length > 0 && draft.text.length < 8;
   return (
     <div className="view">
-      <AppBar title={t('pn.title')} onBack={props.onBack} />
+      <AppBar title={props.title} onBack={props.onBack} />
       <form
         className="content"
         onSubmit={(e) => {
@@ -41,13 +46,15 @@ export function ProxyEntry(props: { draft: ProxyDraft; onDraft: (d: ProxyDraft) 
           if (ok && !props.checking) props.onNext();
         }}
       >
-        <div className="seg" role="group" aria-label={t('pn.typeLabel')}>
-          {TYPES.map((x) => (
-            <button key={x.method} type="button" aria-pressed={x.method === draft.method} onClick={() => props.onDraft({ method: x.method, text: '' })}>
-              {t(x.label)}
-            </button>
-          ))}
-        </div>
+        {types.length > 1 ? (
+          <div className="seg" role="group" aria-label={t('pn.typeLabel')}>
+            {types.map((x) => (
+              <button key={x.method} type="button" aria-pressed={x.method === draft.method} onClick={() => { setLeft(false); props.onDraft({ method: x.method, text: '' }); }}>
+                {t(x.label)}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <label className="caps fieldlbl" htmlFor="proxy-value">
           {t(type.label)}
         </label>
@@ -62,11 +69,14 @@ export function ProxyEntry(props: { draft: ProxyDraft; onDraft: (d: ProxyDraft) 
             placeholder={t(type.ph)}
             value={mobile ? group(draft.text) : draft.text}
             aria-describedby="proxy-hint"
+            aria-invalid={tooShort ? true : undefined}
+            onFocus={() => setLeft(false)}
+            onBlur={() => setLeft(true)}
             onChange={(e) => props.onDraft({ ...draft, text: mobile ? e.target.value.replace(/\D/g, '').slice(0, 8) : e.target.value.toUpperCase().replace(/\s/g, '') })}
           />
         </div>
-        <p id="proxy-hint" className="hint">
-          {t('pn.hint')}
+        <p id="proxy-hint" className={tooShort ? 'hint error' : 'hint'}>
+          {tooShort ? t('pn.mobileBad') : t('pn.hint')}
         </p>
       </form>
       <Dock>

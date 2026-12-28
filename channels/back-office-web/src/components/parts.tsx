@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ApiError } from '../api/client';
 import { problemWords } from '../api/problem';
 import { t } from '../i18n';
@@ -51,23 +51,31 @@ export function ProblemNote({ error, testId }: { error: unknown; testId?: string
   );
 }
 
-/** A list or page that could not load. A 403 reads "Blocked": the API refused the role, whatever the navigation showed. */
-export function LoadError({ error }: { error: unknown }) {
+/** An area the person's role does not open. */
+export function Blocked() {
+  return (
+    <div className="empty" role="alert" data-testid="blocked">
+      <Icon name="lock" />
+      <b>{t('state.forbidden')}</b>
+      <span>{t('state.forbiddenText')}</span>
+    </div>
+  );
+}
+
+/** A list or page that could not load. A 403 reads "No access": the API refused the role, whatever the navigation showed. */
+export function LoadError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const words = problemWords(error);
-  if (words.forbidden) {
-    return (
-      <div className="empty" role="alert" data-testid="blocked">
-        <Icon name="lock" />
-        <b>{t('state.forbidden')}</b>
-        <span>{t('state.forbiddenText')}</span>
-      </div>
-    );
-  }
+  if (words.forbidden) return <Blocked />;
   return (
     <div className="empty" role="alert">
       <Icon name="warn" />
       <b>{t('state.failed')}</b>
       <span>{error instanceof ApiError ? words.text : t('state.failedText')}</span>
+      {onRetry ? (
+        <button type="button" className="btn secondary" onClick={onRetry} data-testid="try-again">
+          {t('action.tryAgain')}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -86,22 +94,27 @@ export interface FourEyesProps {
   preparedBy?: { name: string; when: string } | undefined;
   /** What the second person's step says: waiting, done or rejected. */
   second: { state: 'wait' | 'done' | 'bad'; title: string; sub: string };
+  /** The request is over, so nobody is needed any more. */
+  ended?: boolean;
   firstTitle?: string;
   firstSub?: string;
+  /** The title of a first person who has acted, when "prepared" is the wrong verb (a block is asked for). */
+  preparedTitle?: string;
 }
 
-export function FourEyes({ preparedBy, second, firstTitle, firstSub }: FourEyesProps) {
+export function FourEyes({ preparedBy, second, ended, firstTitle, firstSub, preparedTitle }: FourEyesProps) {
+  const title = t(ended ? 'fe.ended' : 'fe.title');
   return (
-    <section aria-label={t('fe.title')}>
+    <section aria-label={title}>
       <div className="fe-h">
         <Icon name="shield" size="sm" />
-        {t('fe.title')}
+        {title}
       </div>
       <ol className="fe" style={{ listStyle: 'none', marginTop: 12 }}>
         <li className={`s ${preparedBy ? 'done' : 'wait'}`}>
           <span className="d">{preparedBy ? <Icon name="check" /> : null}</span>
           <div>
-            <b>{preparedBy ? t('fe.prepared', { name: preparedBy.name }) : (firstTitle ?? t('fe.youPrepare'))}</b>
+            <b>{preparedBy ? (preparedTitle ?? t('fe.prepared', { name: preparedBy.name })) : (firstTitle ?? t('fe.youPrepare'))}</b>
             <span className="t">{preparedBy ? preparedBy.when : (firstSub ?? t('fe.now'))}</span>
           </div>
         </li>
@@ -153,5 +166,16 @@ export function Diff({ rows }: { rows: readonly DiffRowData[] }) {
         );
       })}
     </div>
+  );
+}
+
+/** A page title that takes focus when it appears: after a decision the screen has moved on, and a keyboard or screen-reader user starts at the top. */
+export function FocusTitle({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <h1 ref={ref} tabIndex={-1}>
+      {children}
+    </h1>
   );
 }

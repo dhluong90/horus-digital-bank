@@ -19,17 +19,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.CustomerStepUp.Consumed;
 import com.horus.bap.payments.application.port.out.CustomerStepUp.Refused;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.domain.model.AccountFacts;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -103,12 +106,15 @@ class OrderV2SignApiTest {
     @MockitoBean CustomerStepUp iam;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
+    @MockitoBean CoreAccounts core;
     @MockitoSpyBean OrderV2Store store;
 
     @BeforeEach
     void clean() {
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_step_up_use").update();
         reset(iam, store);
+        when(core.facts("bank-a", "100-300001-1")).thenReturn(Optional.of(
+                new AccountFacts("100-300001-1", "C-1002", "SAVINGS", "SGD", "ACTIVE", List.of())));
     }
 
     static RequestPostProcessor service() {
@@ -151,7 +157,7 @@ class OrderV2SignApiTest {
 
     private void pendingAuth(String paymentId, String e2e) throws Exception {
         validated(paymentId, e2e, 100000);
-        call(paymentId, ":request-authorisation", "r-" + paymentId, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        call(paymentId, ":request-authorisation", "r-" + paymentId, "{}").andExpect(jsonPath("$.status").value("PENDING_AUTH"));
     }
 
     private void validated(String paymentId, String e2e, long amountMinor) throws Exception {
@@ -276,7 +282,7 @@ class OrderV2SignApiTest {
         long signedForMinor = 100000;
         long orderBMinor = 310000;
         validated(S2, "E2E-S2", orderBMinor);
-        call(S2, ":request-authorisation", "r-" + S2, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        call(S2, ":request-authorisation", "r-" + S2, "{}").andExpect(jsonPath("$.status").value("PENDING_AUTH"));
         when(iam.consume(anyString(), anyString(), anyString(), eq(TOKEN), anyString(), anyMap())).thenAnswer(inv -> {
             Map<String, String> binding = inv.getArgument(5);
             return Long.toString(signedForMinor).equals(binding.get("amountMinor")) ? CONSUMED : new Refused("STEP_UP_INVALID");
@@ -439,7 +445,7 @@ class OrderV2SignApiTest {
     @Test
     void aSignedSgd5000TransferIsAuthorised() throws Exception {
         validated(S1, "E2E-S1", 500000);
-        call(S1, ":request-authorisation", "r-" + S1, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        call(S1, ":request-authorisation", "r-" + S1, "{}").andExpect(jsonPath("$.status").value("PENDING_AUTH"));
         when(iam.consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(CONSUMED);
         sign(S1, "s-1").andExpect(status().isOk());
 
@@ -448,9 +454,11 @@ class OrderV2SignApiTest {
     }
 
     @Test
-    void anUnsignedSgd1000TransferBelowTheFloorIsLeftToThePayStepUpRules() throws Exception {
-        validated(S1, "E2E-S1", 100000);
+    void anUnsignedTransferOfOneCentToAnotherCustomersAccountIsNotAuthorised() throws Exception {
+        validated(S1, "E2E-S1", 1);
 
-        authorise(S1, "a-1").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("AUTHORISED"));
+        authorise(S1, "a-1").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONTROL_OUTCOME_MISSING"));
+        assertThat(orderStatus(S1)).isEqualTo("VALIDATED");
+        assertThat(authorisedEvents()).isZero();
     }
 }

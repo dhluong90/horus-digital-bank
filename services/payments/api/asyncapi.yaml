@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.14.0
+  version: 0.19.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -89,6 +89,8 @@ channels:
         $ref: '#/components/messages/StandingInstructionChanged'
       RepairChanged:
         $ref: '#/components/messages/RepairChanged'
+      HeldPaymentDecisionChanged:
+        $ref: '#/components/messages/HeldPaymentDecisionChanged'
       MoneyCaseRaised:
         $ref: '#/components/messages/MoneyCaseRaised'
       MatchCompleted:
@@ -250,7 +252,7 @@ components:
     AlertRaised:
       name: payments.alert.raised.v1
       title: A customer alert was raised
-      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation). Consumed by payments-bff, which pushes the title and body to the customer (D-051), and by payment-process, which tells the customer the kinds the alert list does not show (RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED) through customer and the notification adapter, once per event id (#313, #314); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
+      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation, a payment of a repeating plan not made, a raised limit asked for or started, an unlock asked for, a Money Lock ended, a request for money back refused, a new direct debit request). Consumed by payment-process, which sends each one except PLAN_PAYMENT_FAILED as a general text, without title, body, amount or payee, through customer and the notification adapter, once per event id (#313, #314); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeAlertRaised'
@@ -745,6 +747,13 @@ components:
               hubReference: HUB-20261209-000123
               hubStatus: ACCP
               statusAt: '2026-12-09T09:12:46Z'
+    HeldPaymentDecisionChanged:
+      name: payments.held-payment-decision.changed.v1
+      title: A decision on a held payment changed
+      summary: Published on every state change of a person's decision on a payment held for a check (payments.held-payment-decision.proposed.v1, .approved.v1, .rejected.v1, .lapsed.v1); the same transaction writes the append-only audit row. Keyed by tenantId:paymentId. Carries no reason and no customer data. The payment's own move is payments.order.screened.v2 or payments.order.blocked.v2 (D-148, D-149)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeHeldPaymentDecisionChanged'
     RepairChanged:
       name: payments.repair.changed.v1
       title: A repair case changed
@@ -1269,6 +1278,43 @@ components:
         version:
           type: integer
           format: int64
+        liftsChangeIds:
+          type: array
+          description: On a request to resume a payment type, the change ids of the stops it lifts.
+          items:
+            type: string
+        replacedSwitches:
+          type: array
+          description: On `payments.control.type-switch-approved.v1`, the stored switches the approval removed.
+          items:
+            $ref: '#/components/schemas/ReplacedSwitch'
+    ReplacedSwitch:
+      type: object
+      description: A stored switch of a payment type that an approval removed.
+      required:
+      - changeId
+      - paymentType
+      - killSwitch
+      - reason
+      - approvedBy
+      - approvedAt
+      properties:
+        changeId:
+          type: string
+        paymentType:
+          type: string
+          description: The name the switch was stored under.
+        killSwitch:
+          type: boolean
+        reason:
+          type: string
+        proposedBy:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
+          type: string
+          format: date-time
     EnvelopeControlChanged:
       type: object
       required:
@@ -1584,7 +1630,7 @@ components:
           type: integer
         nextOccurrence:
           type: integer
-          description: The number of the next occurrence that has not started, after the change.
+          description: The number of the next occurrence that has not started, after the change; 1 while the first payment waits for its day.
         nextRun:
           type: string
           format: date
@@ -1612,7 +1658,7 @@ components:
           description: On occurrence-due, true when the occurrence is announced after its run day, inside the catch-up window (`payments.scheduling.catch-up-days`).
         reason:
           type: string
-          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED`. Consumers must tolerate codes they do not know yet.
+          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED` and `APPROVAL_MISSING`. On stopped, `NOT_CONFIRMED` when the first payment was not confirmed in time or was refused for a new device, so the customer did not stop the plan. Consumers must tolerate codes they do not know yet.
         customerAlert:
           type: string
           enum:
@@ -2158,6 +2204,14 @@ components:
           - REPAIR_RESOLVED
           - MANDATE_DEBIT
           - MANDATE_ENDED
+          description: An alert with a `topic` has the kind `PAYMENT_RETURNED`, for a consumer that does not read `topic`.
+        topic:
+          type: string
+          description: >-
+            What the alert is about when `kind` has no value for it (PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED,
+            LIMIT_RAISE_REQUESTED, MONEY_LOCK_UNLOCK_REQUESTED, RECALL_REFUSED, MANDATE_REQUESTED,
+            PLAN_STOPPED, PLAN_PAYMENT_SKIPPED, SCHEDULED_PAYMENT_CANCELLED, PLAN_NOT_SET_UP);
+            absent otherwise. When present it is used instead of `kind` (D-144). More values may come.
         paymentId:
           type: string
         accountId:
@@ -2175,7 +2229,7 @@ components:
               format: int64
         counterpartyNameMasked:
           type: string
-          description: The other party's name, masked; never in full (D-105).
+          description: The other party's name, masked; a person's name is never in full (D-105). A biller of the bank's list is a company and shows in full.
         reasonCode:
           type: string
           description: The hub's canonical return reason code, on PAYMENT_RETURNED.
@@ -2404,6 +2458,50 @@ components:
             - HUB_SETTLEMENT
             - REPAIR
           description: What changed the row; REPAIR only under maker-checker
+    EnvelopeHeldPaymentDecisionChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.held-payment-decision.proposed.v1
+          - payments.held-payment-decision.approved.v1
+          - payments.held-payment-decision.rejected.v1
+          - payments.held-payment-decision.lapsed.v1
+        subject:
+          type: string
+          description: The paymentId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/HeldPaymentDecisionEvent'
     EnvelopeRepairChanged:
       type: object
       required:
@@ -2530,6 +2628,40 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/MatchEvent'
+    HeldPaymentDecisionEvent:
+      type: object
+      required:
+      - decisionId
+      - paymentId
+      - outcome
+      - decisionStatus
+      - proposedBy
+      - version
+      properties:
+        decisionId:
+          type: string
+        paymentId:
+          type: string
+        outcome:
+          type: string
+          enum:
+          - RELEASE
+          - REFUSE
+        decisionStatus:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - APPROVED
+          - REJECTED
+          - LAPSED
+        proposedBy:
+          type: string
+        decidedBy:
+          type: string
+          description: Absent when the proposal waits or lapsed
+        version:
+          type: integer
+          format: int64
     RepairEvent:
       type: object
       required:

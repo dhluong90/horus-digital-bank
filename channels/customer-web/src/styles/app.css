@@ -107,6 +107,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .hint{font-size:13px;color:var(--c-ink-3);margin-top:8px;line-height:1.45}
 .hint.error{color:var(--c-error);font-weight:600}
 .hint.calm{color:var(--c-ink-2);font-weight:600}
+.hint.strong{color:var(--c-ink)}
 .spin{width:18px;height:18px;border-radius:50%;border:3px solid var(--c-mint-2);border-top-color:var(--c-accent);animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 
@@ -169,6 +170,9 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 @keyframes shimmer{to{background-position:-200% 0}}
 .banner{display:flex;gap:10px;align-items:flex-start;padding:12px 0;background:none;color:var(--c-error);font-size:14px;font-weight:600;line-height:1.45;margin-top:var(--s-4)}
 .banner.calm{color:var(--c-ink-2)}
+.unread{margin-bottom:16px}
+.unread .banner{font-weight:400}
+.unread .btn[aria-disabled=true]{opacity:.55;cursor:default}
 .banner .ic{width:20px;height:20px;margin-top:1px;flex:none}
 .banner span b{display:block;font-weight:700}
 
@@ -219,6 +223,8 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .ic-arch .ic{width:20px;height:20px}
 .row .m{flex:1;min-width:0}
 .row .t{display:block;font-size:15px;font-weight:600;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .t.wrap{white-space:normal}
+.row .t.wrap,.row .s.wrap,.held-banner .hb-tx{overflow-wrap:anywhere}
 .row .s{display:block;font-size:13px;line-height:1.4;color:var(--c-ink-3)}
 .row .v{font-size:15px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
 
@@ -256,7 +262,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .notice{display:flex;flex-direction:column;align-items:center;text-align:center;padding:48px 8px 0;gap:8px}
 .notice .mark{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--c-mint-2);color:var(--c-ink-2);margin-bottom:8px}
 .notice.error .mark{background:var(--c-error-soft);color:var(--c-error)}
-.notice h2{font-size:var(--t-title);line-height:1.25;font-weight:700}
+.notice h2{font-size:var(--t-title);line-height:1.25;font-weight:700;text-wrap:balance}
 .notice p{color:var(--c-ink-2);line-height:1.5;max-width:30ch;text-wrap:balance}
 .amountwrap{padding-top:8px}
 .amountwrap .amount{margin:16px 0 4px}
@@ -360,6 +366,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .dup-k{margin:16px 0 8px}
 .dupcard{padding:14px 16px;border:0;border-radius:18px;background:var(--c-surface);box-shadow:var(--e1)}
 .dupcard .ic-arch{border-radius:50%;font-size:14px;font-weight:700;color:var(--c-accent)}
+.dupcard .t{white-space:normal;overflow-wrap:anywhere}
 .dupcard .v{font-size:16px}
 .dupsheet{position:relative;z-index:3;flex:none;margin:0;background:var(--c-surface);border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:10px 20px max(18px,env(safe-area-inset-bottom));box-shadow:var(--e5)}
 .dupsheet .grab{display:block;width:40px;height:4px;border-radius:2px;background:var(--c-line);margin:0 auto 14px}
@@ -375,6 +382,9 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .held-banner>.ic{color:var(--c-ink-3);flex:none}
 .held-banner:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px}
 .act-sub{font-size:var(--t-small);color:var(--c-ink-3);margin:4px 0 8px}
+.row .s.ln{display:flex;gap:4px}
+.row .s.ln .w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .s.ln .tm{flex:none;white-space:nowrap}
 .row .s.wrap{white-space:normal}
 .held-row .ic-arch{background:var(--c-mint);color:var(--c-accent)}
 .held-row .v{display:flex;flex-direction:column;align-items:flex-end}
@@ -386,6 +396,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .facts p{margin-top:12px;font-size:13px;color:var(--c-ink-3)}
 .facts dl{display:block;width:100%;margin:0}
 .facts dl>div:last-child{border-bottom:0}
+.facts:has(dl):not(:has(p)){padding-bottom:4px}
 
 /* ---------- M3: bills, pay later, upcoming, direct debits (#316). Built from the M3 prototype; tokens only. ---------- */
 .grouphead{margin:20px 0 8px}
@@ -403,6 +414,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .phead b{font-size:22px;font-weight:800;line-height:1.3}
 .phead span:not(.ring){font-size:15px;color:var(--c-ink-3);margin-top:2px;line-height:1.45}
 .whenrow{margin-top:12px;padding:12px 14px}
+.vst .tx .bad{color:var(--c-error);font-weight:600}
 .opts.tight{margin-top:4px;gap:0}
 .opt{display:flex;align-items:center;gap:8px;width:100%;min-height:64px;padding:0 16px 0 0;margin-top:10px;border:1.5px solid var(--c-control);border-radius:var(--r-card);background:var(--c-surface)}
 .opt.on{border-color:var(--c-accent);box-shadow:0 0 0 4px var(--c-mint)}
@@ -432,9 +444,12 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .dtile{width:48px;height:48px;border-radius:var(--r-tile);background:var(--c-mint);color:var(--c-accent-deep);display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none;line-height:1.1}
 .dtile small{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--c-ink-2)}
 .dtile b{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
-.dtile.grey{background:var(--c-hair)}
+.dtile.tall{height:52px}
+.dtile .y{font-size:10px;letter-spacing:0}
 .arows{list-style:none;margin-top:8px}
 .arow{display:grid;grid-template-columns:48px 1fr auto;gap:14px;align-items:center;min-height:64px;width:100%;padding:8px 0;text-align:left}
+.arow.open{grid-template-columns:48px 1fr auto 20px}
+.arow.open>.ic{width:20px;height:20px;color:var(--c-ink-3)}
 .arow .who{font-size:15px;font-weight:700;line-height:1.35;min-width:0;overflow-wrap:anywhere}
 .arow .who small{display:block;font-size:13px;font-weight:500;color:var(--c-ink-3);margin-top:1px}
 .arow .amt{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;line-height:1.35}
@@ -520,10 +535,12 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 
 /* amount */
 .amtlabel{margin-top:var(--s-5)}
-.jv .amount{display:inline-block;min-width:50%;max-width:100%;margin:4px 0 0;padding:4px 0 6px;border:0;border-bottom:2px solid var(--c-accent);border-radius:0;background:none;box-shadow:none;font-size:48px;line-height:1.15;color:var(--c-ink)}
-.jv .amount.long{font-size:40px}
-.jv .amount small{font-size:.58em}
-.jv .amount .zero{color:var(--c-ink-3)}
+.amountwrap.lined .amount{margin:4px 0 0}
+.amountwrap.lined .hint+.keypad{margin-top:16px}
+.jv .amount,.lined .amount{display:inline-block;min-width:50%;max-width:100%;margin:4px 0 0;padding:4px 0 6px;border:0;border-bottom:2px solid var(--c-accent);border-radius:0;background:none;box-shadow:none;font-size:48px;line-height:1.15;color:var(--c-ink)}
+.jv .amount.long,.lined .amount.long{font-size:40px}
+.jv .amount small,.lined .amount small{font-size:.58em}
+.jv .amount .zero,.lined .amount .zero{color:var(--c-ink-3)}
 .jv .keypad{padding:0 var(--s-5) var(--s-1);margin-bottom:0}
 .jv .key:active{background:var(--c-arch)}
 .jv .key:disabled{opacity:.35}
@@ -576,3 +593,5 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .jv .codeform{margin-top:var(--s-4);gap:4px}
 .jv .codeform .field{min-height:44px;margin-top:0}
 .jv .codeform .field input{height:44px}
+.stalenote{margin:0;padding:8px 20px;font-size:13px;line-height:1.4;color:var(--c-ink-2)}
+.content .stalenote,.sheet .stalenote{padding:8px 0}

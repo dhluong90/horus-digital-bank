@@ -1,88 +1,163 @@
+import { StaleNote } from '../../components/StaleNote';
+import { useEffect, useRef } from 'react';
 import type { Account } from '../../api/types';
-import { useReceipt, type ActPayment, type Receipt } from '../../api/activityApi';
+import { useReceipt, type Receipt } from '../../api/activityApi';
 import { AppBar, Dock } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyInline } from '../../components/Money';
 import { t } from '../../i18n';
-import { isMoved, clock, methodLabel } from './format';
+import { AbroadDetail } from './AbroadDetail';
+import { useHeldPayments } from '../../api/heldApi';
+import { useOverseasPayment, useTracking } from '../../api/overseasApi';
+import { markSeen } from '../confirm/seen';
+import { againOf, type Again } from '../confirm/again';
+import { WaitingDetail } from '../confirm/WaitingDetail';
+import { routeOfType } from '../overseas/logic';
+import { clock, isNotSent, methodLabel } from './format';
 import { LoadError } from './LoadError';
+import { StatusHead } from './StatusHead';
 import { usePaymentPush } from './usePaymentPush';
 
+const SETTLED = new Set(['SETTLED', 'COMPLETED']);
 const FINAL = new Set(['SETTLED', 'COMPLETED', 'RETURNED', 'REJECTED', 'FAILED', 'BLOCKED', 'EXPIRED']);
 
-/** What the status tile shows: green once the money has moved for good, grey while waiting or when nothing was sent. */
-export function StatusHead({ payment }: { payment: ActPayment }) {
-  const moved = isMoved(payment);
-  return (
-    <div className="sthead" role="status">
-      <span className={moved ? 'sttile moved' : 'sttile'}>
-        <Icon name={moved ? 'check' : 'clock'} />
-      </span>
-      <div>
-        <h2>{payment.progress.headline}</h2>
-        <p>{payment.progress.detail}</p>
-      </div>
-    </div>
-  );
-}
+/** Refusals that only a new rate can answer. */
+const RATE_GONE: ReadonlySet<string> = new Set(['FX_QUOTE_EXPIRED', 'FX_QUOTE_USED', 'FX_QUOTE_MISMATCH', 'FX_QUOTE_UNKNOWN']);
 
 /** Screens 04 to 10, 13 and 22: where one payment stands, in the bank's words, with the next step. */
 export function PaymentDetail({
   paymentId,
   accounts,
   onBack,
+  onTrack,
   onReceipt,
   onAsk,
   onCase,
   onDone,
+  onAgain,
 }: {
   paymentId: string;
   accounts: Account[];
   onBack: () => void;
+  /** Follows a payment abroad. */
+  onTrack: () => void;
   onReceipt: () => void;
   onAsk: () => void;
   onCase: () => void;
   onDone: () => void;
+  /** Opens the form for a new payment like one that ran out of time. */
+  onAgain?: ((again: Again) => void) | undefined;
 }) {
   const q = useReceipt(paymentId);
-  usePaymentPush(paymentId, !q.data || !FINAL.has(q.data.payment.status));
+  // A settled payment abroad still moves for days: it is credited later, or comes back.
+  const p = q.data?.payment;
+  usePaymentPush(paymentId, !p || !FINAL.has(p.status) || (SETTLED.has(p.status) && routeOfType(p.paymentType) !== null));
+  const listed = useHeldPayments().data?.toConfirm.find((x) => x.paymentId === paymentId);
+  const abroad = routeOfType(p?.paymentType) !== null;
+  const over = p?.status === 'EXPIRED';
+  // The payment itself has the reason it ended, which its receipt does not say.
+  const read = useOverseasPayment(paymentId, abroad || over);
+  const order = read.data;
+  // Read by the page abroad, only looked at here: one line speaks for all three.
+  const tracking = useTracking(paymentId, false);
+  const newLike = q.data ? againOf(q.data, { type: listed?.type, channelType: listed?.channelType, payeeId: listed?.payeeId, creditAmount: order?.creditor?.creditAmount }) : null;
+  const startNew = newLike && onAgain ? () => onAgain(newLike) : undefined;
+  // Nothing was sent because the time or the rate ran out: the same payment can be made anew.
+  const ended = over || (p?.status === 'REJECTED' && RATE_GONE.has(order?.reasonCode ?? ''));
+  // Opened, so Home need not tell of it any more.
+  useEffect(() => {
+    if (over) markSeen(paymentId);
+  }, [over, paymentId]);
+  // It waited for the customer on this screen and now it does not: the news takes the focus, as the button that had it is gone.
+  const waits = p?.status === 'PENDING_AUTH';
+  const waited = useRef(false);
+  const view = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (waited.current && !waits) {
+      const news = view.current?.querySelector<HTMLElement>('.content h2');
+      news?.setAttribute('tabindex', '-1');
+      news?.focus();
+    }
+    waited.current = waits;
+  }, [waits]);
+  // Before the error below: a failed read must not take the code step away from under the customer.
+  if (q.data && waits) return <WaitingDetail receipt={q.data} accounts={accounts} onBack={onBack} onTrack={onTrack} onDone={onDone} onAgain={startNew ?? onDone} />;
+  // The bank gives every such ending the words for a time that passed. After too many wrong codes, or when the reason is not known, say
+  // only what is true in every case.
+  const timePassed = order?.reasonCode !== undefined && order.reasonCode !== 'STEP_UP_ATTEMPTS_EXCEEDED';
+  const receipt = q.data && over && !timePassed ? { ...q.data, payment: { ...q.data.payment, progress: { ...q.data.payment.progress, headline: t('waiting.unconfirmed'), detail: t('waiting.unconfirmed.line') } } } : q.data;
   return (
-    <div className="view">
+    <div className="view" ref={view}>
       <AppBar title={t('detail.title')} onBack={onBack} />
-      {q.isPending ? (
+      <StaleNote of={[q, read, tracking]} />
+      {q.isPending || (over && read.isPending) ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
           <div className="skelrow" />
         </div>
-      ) : q.isError ? (
+      ) : !receipt ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void q.refetch()} />
       ) : (
-        <Loaded receipt={q.data} accounts={accounts} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} />
+        <Loaded receipt={receipt} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} onAgain={ended ? startNew : undefined} />
       )}
     </div>
   );
 }
 
-function Loaded({ receipt, accounts, onReceipt, onAsk, onCase, onDone }: { receipt: Receipt; accounts: Account[]; onReceipt: () => void; onAsk: () => void; onCase: () => void; onDone: () => void }) {
+function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone, onAgain }: { receipt: Receipt; accounts: Account[]; onTrack: () => void; onReceipt: () => void; onAsk: () => void; onCase: () => void; onDone: () => void; onAgain?: (() => void) | undefined }) {
   const p = receipt.payment;
   const from = accounts.find((a) => a.accountId === receipt.fromAccountId);
   const settled = p.status === 'SETTLED' || p.status === 'COMPLETED';
   const returned = p.status === 'RETURNED';
+  const unsent = isNotSent(p.status);
+  const route = routeOfType(p.paymentType);
+  // Abroad it is offered only when the server says so: a bank may not take back what it sent abroad.
+  const request = receipt.recall ? (
+    <button type="button" className="vst" onClick={onCase}>
+      <span className="tile">
+        <Icon name="undo" />
+      </span>
+      <span className="tx">
+        <b>{t('detail.yourRequest')}</b>
+        <span>{t('detail.requestSub')}</span>
+      </span>
+      <Icon name="chev" />
+    </button>
+  ) : settled && (!route || receipt.recallAllowed) ? (
+    <button type="button" className="vst" onClick={onAsk}>
+      <span className="tile">
+        <Icon name="undo" />
+      </span>
+      <span className="tx">
+        <b>{t('detail.askBack')}</b>
+      </span>
+      <Icon name="chev" />
+    </button>
+  ) : null;
+  if (route) {
+    return (
+      <AbroadDetail receipt={receipt} route={route} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onDone={onDone} onAgain={onAgain}>
+        {request}
+      </AbroadDetail>
+    );
+  }
   return (
     <>
       <div className="content">
         <StatusHead payment={p} />
         <div className="amtcard">
           <div>
-            <b>{p.payeeName ?? methodLabel(p.paymentType)}</b>
-            <span>{methodLabel(p.paymentType)}</span>
+            {p.payeeName ? <b>{p.payeeName}</b> : null}
+            <span>{methodLabel(p)}</span>
           </div>
           {p.amount ? (
             <span className="amtbig">
-              <MoneyInline money={p.status === 'RETURNED' ? p.amount : { currency: p.amount.currency, amountMinor: -Math.abs(p.amount.amountMinor) }} />
+              <MoneyInline money={returned || unsent ? p.amount : { currency: p.amount.currency, amountMinor: -Math.abs(p.amount.amountMinor) }} />
             </span>
           ) : null}
         </div>
+        {/* It never left, so there is nothing to follow. */}
+        {unsent ? null : (
         <ol className="tline" aria-label={t('detail.title')}>
           <li className="done">
             <b>{from ? `${t('detail.sent')} · ${from.name}` : t('detail.sent')}</b>
@@ -95,34 +170,14 @@ function Loaded({ receipt, accounts, onReceipt, onAsk, onCase, onDone }: { recei
             </li>
           ) : null}
           {returned ? (
+            // `settledAt` is when it reached the other bank, not when it came back: the bank does not say that, so no time is shown.
             <li className="done">
               <b>{t('detail.cameBack')}</b>
-              <span>{clock(p.settledAt)}</span>
             </li>
           ) : null}
         </ol>
-        {receipt.recall ? (
-          <button type="button" className="vst" onClick={onCase}>
-            <span className="tile">
-              <Icon name="undo" />
-            </span>
-            <span className="tx">
-              <b>{t('detail.yourRequest')}</b>
-              <span>{t('detail.requestSub')}</span>
-            </span>
-            <Icon name="chev" />
-          </button>
-        ) : settled ? (
-          <button type="button" className="vst" onClick={onAsk}>
-            <span className="tile">
-              <Icon name="undo" />
-            </span>
-            <span className="tx">
-              <b>{t('detail.askBack')}</b>
-            </span>
-            <Icon name="chev" />
-          </button>
-        ) : null}
+        )}
+        {request}
       </div>
       <Dock>
         {settled ? (
@@ -130,7 +185,12 @@ function Loaded({ receipt, accounts, onReceipt, onAsk, onCase, onDone }: { recei
             {t('detail.receipt')}
           </button>
         ) : null}
-        <button type="button" className={settled ? 'btn quiet' : 'btn primary'} onClick={onDone}>
+        {onAgain ? (
+          <button type="button" className="btn primary" onClick={onAgain}>
+            {t('waiting.again')}
+          </button>
+        ) : null}
+        <button type="button" className={settled || onAgain ? 'btn quiet' : 'btn primary'} onClick={onDone}>
           {t('common.done')}
         </button>
       </Dock>

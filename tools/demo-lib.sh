@@ -114,7 +114,7 @@ sign() { # paymentId: signs with Face ID
   local tok; tok="$(stepup PAYMENT_ORDER_SIGN "{\"paymentId\":\"$1\"}")"
   api -o /dev/null -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/$1/step-up"
 }
-finish() { # paymentId -> final status; signs when scoring asks for it, confirms a repeat warning
+finish() { # paymentId -> final status; signs when the payment waits for the code, confirms a repeat warning
   local s i
   for i in 1 2 3; do
     s="$(waitfor "$1" 60 '.status != "PENDING" or .hold != null or .duplicate != null')"
@@ -138,7 +138,7 @@ open_session() { # signs Satish in and finds his Everyday account in $from
   from="$(api "$edge/v1/accounts" | jq -r '.data[] | select(.name=="Everyday") | .accountId')"
   [[ -n "$from" && "$from" != null ]] || die "Satish's Everyday account not found: sign-in or the stack is not working (http $http)"
 }
-pay_dbs() { # key amountMinor [extra json fields, starting with a comma] -> paymentId (a payee at another bank, never saved)
+pay_dbs() { # key amountMinor [extra json fields, starting with a comma] -> paymentId (a payee at another bank, never saved: it waits for the code)
   api -H "Idempotency-Key: $1" -d "{\"type\":\"SG_FAST_ACCOUNT\",\"fromAccountId\":\"$from\",\"amount\":$(money "$2"),\
 \"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Lim Mei Ling\"},\"reference\":\"Demo\"${3:-}}" \
     "$edge/v1/payments" | jq -r '.paymentId // empty'

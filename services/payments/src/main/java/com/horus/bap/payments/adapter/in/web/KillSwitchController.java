@@ -28,14 +28,14 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Kill switch per payment type for every customer: one operator proposes, a second approves or rejects (#305, D-101). Every
+ * Kill switch per payment type for every customer: one operator proposes, a checker approves or rejects (#305, D-101, D-150). Every
  * route takes an operator session only; a customer, exchanged or service token is refused with 403.
  */
 @RestController
 @RequestMapping("/api/v1")
 class KillSwitchController {
 
-    private static final String OPERATOR = " and @operatorSession.allows(authentication)";
+    private static final String OPERATOR = OpsAuth.BY_MAKER_OR_CHECKER;
 
     private final KillSwitchUseCase switches;
     private final IdempotentExecutor idempotent;
@@ -85,7 +85,7 @@ class KillSwitchController {
     }
 
     @PostMapping("/kill-switch-changes/{changeId}:approve")
-    @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OPERATOR)
+    @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OpsAuth.BY_CHECKER)
     ResponseEntity<KillSwitchChangeDto> approve(
         @PathVariable String changeId,
         @RequestHeader("Idempotency-Key") String key,
@@ -102,7 +102,7 @@ class KillSwitchController {
     }
 
     @PostMapping("/kill-switch-changes/{changeId}:reject")
-    @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OPERATOR)
+    @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OpsAuth.BY_CHECKER)
     ResponseEntity<KillSwitchChangeDto> reject(
         @PathVariable String changeId,
         @RequestHeader("Idempotency-Key") String key,
@@ -125,7 +125,8 @@ class KillSwitchController {
     @GetMapping("/kill-switches")
     @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OPERATOR)
     TypeKillSwitchListDto inForce() {
-        return new TypeKillSwitchListDto(switches.switches(Caller.current().tenantId()).stream().map(TypeKillSwitchDto::of).toList());
+        return new TypeKillSwitchListDto(switches.switches(Caller.current().tenantId()).stream().map(TypeKillSwitchDto::of).toList(),
+            switches.switchableTypes());
     }
 
     private static boolean isBlank(String s) {

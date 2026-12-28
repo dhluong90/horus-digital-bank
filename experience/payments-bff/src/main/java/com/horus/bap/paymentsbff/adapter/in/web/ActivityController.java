@@ -4,6 +4,7 @@ import com.horus.bap.commons.web.Caller;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentsbff.application.port.out.ActivityGateway;
 import com.horus.bap.paymentsbff.config.DeviceProperties;
+import com.horus.bap.paymentsbff.config.MethodsProperties;
 import com.horus.bap.paymentsbff.config.WordingProperties;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
@@ -38,25 +39,17 @@ class ActivityController {
     private final ActivityGateway payments;
     private final WordingProperties wording;
     private final DeviceProperties device;
+    private final MethodsProperties methods;
 
-    ActivityController(ActivityGateway payments, WordingProperties wording, DeviceProperties device) {
+    ActivityController(ActivityGateway payments, WordingProperties wording, DeviceProperties device, MethodsProperties methods) {
         this.payments = payments;
         this.wording = wording;
         this.device = device;
+        this.methods = methods;
     }
 
     /** @param stepUpToken one-time token, sent only when the answer to the receipt said {@code recallOptions.stepUpRequired} */
     record RecallRequest(String reason, String evidence, String stepUpToken) {
-    }
-
-    /** The device the customer signed in on, from the verified token; null when the token carries none. */
-    private String deviceOfSession() {
-        if (org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication()
-                instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt) {
-            String id = jwt.getToken().getClaimAsString(device.claim());
-            return id == null || id.isBlank() || id.length() > 128 ? null : id;
-        }
-        return null;
     }
 
     @GetMapping("/recall-reasons")
@@ -93,7 +86,7 @@ class ActivityController {
         Caller c = Caller.current();
         return ResponseEntity.status(201).header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(payments.requestRecall(c.tenantId(), c.requireCustomer(), key, paymentId, b.reason(), b.evidence(), b.stepUpToken(),
-                        deviceOfSession()));
+                        device.ofSession()));
     }
 
     @GetMapping("/{paymentId}/recall")
@@ -109,16 +102,19 @@ class ActivityController {
     ResponseEntity<JsonNode> activity(@PathVariable String accountId, @RequestParam(required = false) String cursor,
                                       @RequestParam(required = false) Integer limit) {
         id("accountId", accountId);
-        if (limit != null && (limit < 1 || limit > 100) || cursor != null && cursor.length() > 512) {
-            throw ProblemException.validation("limit", "limit is 1 to 100; cursor is at most 512 characters");
+        if (limit != null && (limit < 1 || limit > 100) || cursor != null && cursor.length() > 600) {
+            throw ProblemException.validation("limit", "limit is 1 to 100; cursor is at most 600 characters");
         }
         Caller c = Caller.current();
         JsonNode page = payments.activity(c.tenantId(), c.requireCustomer(), accountId, cursor, limit);
         for (JsonNode item : page.path("data")) {
-            addProgress(item.path("payment"));
+            addWords(item.path("payment"));
         }
         for (JsonNode inProgress : page.path("inProgress")) {
-            addProgress(inProgress);
+            addWords(inProgress);
+        }
+        for (JsonNode notSent : page.path("notSent")) {
+            addWords(notSent.path("payment"));
         }
         return noStore(page);
     }
@@ -132,7 +128,7 @@ class ActivityController {
         }
         Caller c = Caller.current();
         JsonNode entry = payments.entry(c.tenantId(), c.requireCustomer(), accountId, reference);
-        addProgress(entry.path("entry").path("payment"));
+        addWords(entry.path("entry").path("payment"));
         return noStore(entry);
     }
 
@@ -141,18 +137,18 @@ class ActivityController {
     ResponseEntity<JsonNode> receipt(@PathVariable String paymentId) {
         paymentId(paymentId);
         Caller c = Caller.current();
-        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, deviceOfSession());
-        addProgress(receipt.path("payment"));
+        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, device.ofSession());
+        addWords(receipt.path("payment"));
         return noStore(receipt);
     }
 
-    /** The same receipt as plain text, for the customer to keep or share. Only the customer's own facts; the payee stays masked. */
+    /** The same receipt as plain text, for the customer to keep or share. Only the customer's own facts, with the payee as {@code payments} names it: a person masked, a biller in full. */
     @GetMapping(value = "/{paymentId}/receipt", produces = MediaType.TEXT_PLAIN_VALUE)
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
     ResponseEntity<String> receiptText(@PathVariable String paymentId) {
         paymentId(paymentId);
         Caller c = Caller.current();
-        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, deviceOfSession());
+        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, device.ofSession());
         JsonNode p = receipt.path("payment");
         StringBuilder t = new StringBuilder("Payment receipt\n");
         line(t, "Reference", p.path("reference").asString(null));
@@ -178,13 +174,20 @@ class ActivityController {
         }
     }
 
-    /** Adds {@code progress}: the bank's words for where the payment stands, by its state and whether the hub reports it pending. */
-    private void addProgress(JsonNode payment) {
+    /**
+     * Adds the bank's words to a payment: {@code progress} for where it stands, by its state and whether the hub reports it pending, and
+     * {@code paymentTypeName} for a type the bank added by configuration (#682).
+     */
+    private void addWords(JsonNode payment) {
         if (payment instanceof ObjectNode o && o.hasNonNull("status")) {
             WordingProperties.Line line = wording.lineFor(o.get("status").asString(), o.path("pending").asBoolean(false));
             ObjectNode progress = o.putObject("progress");
             progress.put("headline", line.headline());
             progress.put("detail", line.detail());
+            String name = methods.nameOfPaymentType(o.path("paymentType").asString(null));
+            if (name != null) {
+                o.put("paymentTypeName", name);
+            }
         }
     }
 

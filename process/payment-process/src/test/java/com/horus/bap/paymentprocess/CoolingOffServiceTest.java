@@ -64,6 +64,11 @@ class CoolingOffServiceTest {
         }
 
         @Override
+        public void changeAmount(String tenantId, String paymentId, Money amount) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public void setInstanceId(String tenantId, String paymentId, String instanceId) {
             throw new UnsupportedOperationException();
         }
@@ -82,7 +87,7 @@ class CoolingOffServiceTest {
     }
 
     private Facts thirdParty(String device, long minor) {
-        return service(true).facts("bank-a", "p1", "C-1001", device, "SG_FAST_ACCOUNT", false, Money.ofMinor("SGD", minor));
+        return service(true).facts("bank-a", "p1", "C-1001", device, "SG_FAST_ACCOUNT", false, Money.ofMinor("SGD", minor), false);
     }
 
     @Test
@@ -108,7 +113,8 @@ class CoolingOffServiceTest {
     void CO_302_anOwnAccountPaymentIsFlaggedExemptAndSumsNothing() {
         device = Optional.of(bound(Duration.ofHours(1)));
         store.earlier = Money.ofMinor("SGD", 99_999);
-        Facts f = service(true).facts("bank-a", "p3", "C-1001", "dev_1", "INTERNAL_TRANSFER", false, Money.ofMinor("SGD", 500_000));
+        Facts f = service(true).facts("bank-a", "p3", "C-1001", "dev_1", "INTERNAL_TRANSFER", false, Money.ofMinor("SGD", 500_000),
+                false);
         assertThat(f.ownAccount()).isTrue();
         assertThat(f.totalDuring().isZero()).isTrue();
     }
@@ -132,15 +138,42 @@ class CoolingOffServiceTest {
         assertThat(f.opensAt()).isEqualTo(NOW.plus(Duration.ofHours(12)));
     }
 
+    /** #716: another device may confirm a waiting payment only when its twelve hours are over. */
+    @Test
+    void aDeviceIsSettledOnlyWhenItsCoolingOffIsOver() {
+        assertThat(service(true).settled("bank-a", "C-1001", null)).isFalse();
+        assertThat(service(true).settled("bank-a", "C-1001", "dev_unknown")).isFalse();
+        device = Optional.of(bound(Duration.ofHours(12).minusSeconds(1)));
+        assertThat(service(true).settled("bank-a", "C-1001", "dev_1")).isFalse();
+        device = Optional.of(bound(Duration.ofHours(12)));
+        assertThat(service(true).settled("bank-a", "C-1001", "dev_1")).isTrue();
+        device = Optional.of(new DeviceGateway.DeviceFacts("dev_1", "REVOKED", NOW.minus(Duration.ofDays(9))));
+        assertThat(service(true).settled("bank-a", "C-1001", "dev_1")).isFalse();
+        assertThat(service(false).settled("bank-a", "C-1001", null)).isTrue();
+    }
+
     @Test
     void CO_302_withTheFeatureOffNoRowCanMatchAndIamIsNotAsked() {
         DeviceGateway failing = (t, p, d) -> {
             throw new AssertionError("iam must not be called");
         };
         Facts f = new CoolingOffService(failing, store, TYPES, CLOCK, false, 12, MAX).facts("bank-a", "p6", "C-1001", "dev_1",
-                "SG_FAST_ACCOUNT", true, Money.ofMinor("SGD", 900_000));
+                "SG_FAST_ACCOUNT", true, Money.ofMinor("SGD", 900_000), false);
         assertThat(f.enabled()).isFalse();
         assertThat(f.deviceAgeHours()).isGreaterThan(1_000);
         assertThat(f.totalDuring().isZero()).isTrue();
+    }
+
+    /** D-122: on its day an approved payment has no device; the approval given with the device present stands. */
+    @Test
+    void aPaymentApprovedAheadIsNotHeldForItsDeviceAndIamIsNotAsked() {
+        DeviceGateway failing = (t, p, d) -> {
+            throw new AssertionError("iam must not be called");
+        };
+        Facts f = new CoolingOffService(failing, store, TYPES, CLOCK, true, 12, MAX).facts("bank-a", "p7", "C-1001", null,
+                "SG_FAST_ACCOUNT", true, Money.ofMinor("SGD", 50_000), true);
+        assertThat(f.deviceAgeHours()).isGreaterThan(1_000);
+        assertThat(f.newPayee()).isTrue();
+        assertThat(f.opensAt()).isNull();
     }
 }

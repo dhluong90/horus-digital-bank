@@ -34,6 +34,18 @@ const openActivity = async (page: Page) => {
   await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
 };
 
+test('a payment that was not sent stays in the list and opens (#752)', async ({ page }) => {
+  await signIn(page);
+  await openActivity(page);
+  const row = page.getByRole('button', { name: /Mei L/ });
+  await expect(row).toContainText('Not sent');
+  await expect(row).toContainText('S$1,003.00');
+  await expect(row).not.toContainText('−');
+  await snap(page, '25-ac-not-sent');
+  await row.click();
+  await expect(page.getByRole('heading', { name: 'Not sent', exact: true })).toBeVisible();
+});
+
 test('activity lists one account, pages 20 at a time and switches account', async ({ page }) => {
   await signIn(page);
   await openActivity(page);
@@ -72,6 +84,30 @@ test('a settled payment shows its status, its receipt and shares it as a file', 
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Share receipt' }).click();
   expect((await download).suggestedFilename()).toMatch(/^receipt-pmt_/);
+});
+
+test('the receipt says To for a payee, and Type when the payment has none', async ({ page }) => {
+  await signIn(page);
+  await openActivity(page);
+  await page.getByRole('button', { name: /Ben L\*\*\*/ }).click();
+  await page.getByRole('button', { name: 'See receipt' }).click();
+  const first = page.getByRole('article', { name: 'Payment receipt' }).locator('dl .kv').first();
+  await expect(first.locator('dt')).toHaveText('To');
+  await expect(first.locator('dd')).toContainText('Ben L***');
+
+  await page.route(/\/v1\/payments\/pmt_\w+\/receipt$/, async (route) => {
+    const answer = await route.fetch();
+    const receipt = await answer.json();
+    delete receipt.payment.payeeName;
+    await route.fulfill({ response: answer, json: receipt });
+  });
+  await signIn(page);
+  await openActivity(page);
+  await page.getByRole('button', { name: /Ben L\*\*\*/ }).click();
+  await page.getByRole('button', { name: 'See receipt' }).click();
+  await expect(first.locator('dt')).toHaveText('Type');
+  await expect(first.locator('dd')).not.toContainText('Ben');
+  await snap(page, '14-rc-receipt-no-payee');
 });
 
 test('in progress payment says we are checking, with no way to ask it back', async ({ page }) => {
@@ -159,4 +195,38 @@ test('alerts list money received and a return, and the note is only on the entry
   await expect(page.getByText('Money received', { exact: true })).toBeVisible();
   await expect(page.getByText('Dinner')).toBeVisible();
   await snap(page, '24-in-detail');
+});
+
+test('an alert about a plan, a limit or a Money Lock opens the screen it is about', async ({ page }) => {
+  await signIn(page);
+  const openAlert = async (title: string) => {
+    await page.getByRole('button', { name: 'Alerts', exact: true }).click();
+    await page.getByRole('button', { name: new RegExp(title) }).click();
+  };
+  for (const [title, screen] of [
+    ['We did not make a repeating payment', 'Upcoming'],
+    ['Your higher limit has started', 'Limits'],
+    ['Your locked money is available again', 'Money Lock'],
+    ['A higher limit was requested', 'Limits'],
+    ['An unlock of your money was requested', 'Money Lock'],
+    ['New direct debit request', 'Direct debits'],
+    ['A repeating payment was stopped', 'Upcoming'],
+    ['A repeating payment was skipped', 'Upcoming'],
+    ['A scheduled payment was cancelled', 'Upcoming'],
+    ['A repeating payment was not set up', 'Upcoming'],
+  ] as const) {
+    await openAlert(title);
+    await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Back' }).first().click();
+    await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  }
+  await openAlert('We could not get this payment back');
+  await expect(page.getByText('S$60.00').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Not sent' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await openAlert('We could not send a repeating payment');
+  await expect(page.getByRole('heading', { name: 'Not sent' })).toBeVisible();
+  await expect(page.getByText('Ben L***').first()).toBeVisible();
+  await expect(page.getByText('Money received', { exact: true })).toHaveCount(0);
 });

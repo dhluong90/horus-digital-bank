@@ -124,19 +124,87 @@ test('pay an account at another bank: the name is typed, the result is pushed', 
   await snap(page, 'acct-05b-payee-saved');
 });
 
-test('pay an account at another bank without step-up', async ({ page }) => {
+test('an account that is not saved asks for the code each time, also for a small amount', async ({ page }) => {
   await signIn(page);
-  await openPayByAccount(page);
-  await chooseBank(page, 'DBS Bank Ltd');
-  await page.getByLabel('Account number').fill('0123456789');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Name on the account').fill('Lim Mei Ling');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await type(page, '120');
+  for (const amount of ['1', '2']) {
+    await openPayByAccount(page);
+    await chooseBank(page, 'DBS Bank Ltd');
+    // The saved payee Landlord has this number; typed in, it is a new payee all the same.
+    await page.getByLabel('Account number').fill('0123456789');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByLabel('Name on the account').fill('Lim Mei Ling');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await type(page, amount);
+    await page.getByRole('button', { name: 'Review' }).click();
+    await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toBeVisible();
+    await page.getByRole('button', { name: `Send S$${amount}.00` }).click();
+    await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
+    // A small payment shows what the code is for: amount, payee and account, and why it is asked.
+    const rows = page.locator('dl.jrows');
+    await expect(rows).toContainText(`S$${amount}.00`);
+    await expect(rows).toContainText('Lim Mei Ling');
+    await expect(rows).toContainText('6789');
+    await expect(page.getByText('New payee.', { exact: true })).toBeVisible();
+    await page.getByLabel('Code').fill(code);
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Done' }).click();
+  }
+});
+
+test('the payment cannot be read: no code is asked for until it can, then amount and payee show with the code field', async ({ page }) => {
+  await signIn(page);
+  let unreadable = true;
+  let steps = 0;
+  await page.route(/\/v1\/payments\/pmt_[^/]+$/, (route) => (unreadable && route.request().method() === 'GET' ? route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Busy' }) }) : route.fallback()));
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/v1\/payments\/step-ups$/.test(r.url())) steps += 1;
+  });
+  // A saved payee that was never paid: the code is asked for on the payment itself, which has to be read first.
+  await page.route('**/v1/payments/payees', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, data: body.data.map((p: object) => ({ ...p, newPayee: true })) } });
+  });
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Payees' }).click();
+  await page.getByRole('button', { name: /Landlord/ }).click();
+  await page.locator('.dock').getByRole('button', { name: 'Pay', exact: true }).click();
+  await type(page, '3');
   await page.getByRole('button', { name: 'Review' }).click();
-  await page.getByRole('button', { name: 'Send S$120.00' }).click();
+  await page.getByRole('button', { name: 'Send S$3.00' }).click();
+  await expect(page.getByRole('alert')).toContainText('We could not read this payment', { timeout: 15_000 });
+  await expect(page.getByLabel('Code')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  expect(steps).toBe(0);
+  await snap(page, 'acct-detail-unreadable');
+  unreadable = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  const rows = page.locator('dl.jrows');
+  await expect(rows).toContainText('S$3.00');
+  await expect(rows).toContainText('Landlord');
+  await expect(page.getByLabel('Code')).toBeVisible();
+  await expect(page.getByText('New payee.', { exact: true })).toBeVisible();
+  expect(steps).toBe(1);
+});
+
+test('a saved payee that was already paid needs no code, until the amount is large', async ({ page }) => {
+  await signIn(page);
+  const pay = async (amount: string, button: string) => {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Payees' }).click();
+    await page.getByRole('button', { name: /Landlord/ }).click();
+    await page.locator('.dock').getByRole('button', { name: 'Pay', exact: true }).click();
+    await type(page, amount);
+    await page.getByRole('button', { name: 'Review' }).click();
+    await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toHaveCount(0);
+    await page.getByRole('button', { name: button }).click();
+  };
+  await pay('120', 'Send S$120.00');
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await pay('1000', 'Send S$1,000.00');
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
 });
 
 async function payDbs(page: Page, account: string, amount: string) {
@@ -150,6 +218,8 @@ async function payDbs(page: Page, account: string, amount: string) {
   await type(page, amount);
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: /^Send S\$/ }).click();
+  await page.getByLabel('Code').fill(code);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 }
 
 test('the other bank says the name does not match', async ({ page }) => {
@@ -184,6 +254,8 @@ test('pay a Harbour Bank account: the name comes from the bank', async ({ page }
   await type(page, '75');
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Send S$75.00' }).click();
+  await page.getByLabel('Code').fill(code);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Rohan N***').first()).toBeVisible();
 });
@@ -276,6 +348,8 @@ test('payees: add with step-up, rename, pay a new payee, delete', async ({ page 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Payees' }).click();
   await expect(page.getByText('Landlord')).toBeVisible();
   await expect(page.getByText('New payee', { exact: true })).toBeVisible();
+  // The region a screen reader listens to is on the page, empty, before anything is said.
+  await expect(page.locator('.sr-only[role="status"]')).toHaveText('');
   await snap(page, 'payees-01-list');
 
   await page.getByRole('button', { name: 'Add a payee' }).click();
@@ -290,6 +364,8 @@ test('payees: add with step-up, rename, pay a new payee, delete', async ({ page 
   await page.getByLabel('Code').fill(code);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('Rohan at DBS')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Payee saved' })).toHaveCount(1);
+  await expect(page.locator('.sline').filter({ hasText: 'Payee saved' })).toBeVisible();
 
   await page.getByRole('button', { name: /Rohan at DBS/ }).click();
   await snap(page, 'payees-04-detail');
@@ -300,6 +376,8 @@ test('payees: add with step-up, rename, pay a new payee, delete', async ({ page 
   await page.getByLabel('Code').fill(code);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Rohan Nair' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Name saved' })).toHaveCount(1);
+  await expect(page.locator('.sline').filter({ hasText: 'Name saved' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Back' }).click();
   await page.getByRole('button', { name: /Siti Rahman/ }).click();
@@ -322,5 +400,7 @@ test('payees: add with step-up, rename, pay a new payee, delete', async ({ page 
   await page.getByLabel('Code').fill(code);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('Landlord')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Payee deleted' })).toHaveCount(1);
+  await expect(page.locator('.sline').filter({ hasText: 'Payee deleted' })).toBeVisible();
   await expect(page.getByText('Rohan Nair')).toHaveCount(0);
 });

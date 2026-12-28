@@ -3,6 +3,9 @@
 // Like the real BFF it never returns the beneficiary in clear, nor any digest or reference: the stand-in keeps the typed beneficiary
 // only long enough to mask it. Fees are the demo figures of profiles/bank-a (SWIFT OUR 35.00, SHA 15.00, BEN 0.00).
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { progress } from './mock-m4.mjs';
+import { shippedPurposes } from './shipped-purposes.mjs';
 
 const sgd = (amountMinor) => ({ currency: 'SGD', amountMinor });
 const mask = (name) => String(name).split(/\s+/).filter(Boolean).map((w) => `${w[0]}***`).join(' ');
@@ -10,28 +13,40 @@ const last4 = (s) => `***${String(s).slice(-4)}`;
 const DEMO_FEES = { OUR: 3500, SHA: 1500, BEN: 0 };
 const PAYNOW_FEE = 50;
 // Rates in ten-thousandths of an SGD per unit of the foreign currency (USD, GBP) or foreign units per SGD (INR).
-const SWIFT_PURPOSES = { SUPP: 'Supplier payment', GDDS: 'Purchase of goods', SERV: 'Services', RENT: 'Rent', SALA: 'Salary', EDUC: 'Education fees', ALMY: 'Family support', OTHR: 'Other' };
-const pick = (...codes) => codes.map((c) => ({ code: c, label: SWIFT_PURPOSES[c] }));
+// The purposes come from the shipped payments configuration (#691), so the stand-in cannot offer one the bank does not.
+const PAYMENTS_YML = readFileSync(new URL('../../../services/payments/src/main/resources/application.yml', import.meta.url), 'utf8');
+const swiftPurposes = (country) => shippedPurposes(PAYMENTS_YML, country);
 const CORRIDORS = [
   { country: 'IN', name: 'India', currency: 'INR', routes: [
     { route: 'PAYNOW_XB', cap: sgd(100000), purposeRequired: false, purposes: [], beneficiaryFields: [], identifierMethods: ['XB_PROXY', 'XB_VPA'] },
-    { route: 'SWIFT', purposeRequired: true, purposes: pick('EDUC', 'ALMY', 'GDDS', 'OTHR'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_IFSC'], identifierMethods: [] },
+    { route: 'SWIFT', purposeRequired: true, purposes: swiftPurposes('IN'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_IFSC'], identifierMethods: [] },
   ] },
   { country: 'US', name: 'United States', currency: 'USD', routes: [
-    { route: 'SWIFT', purposeRequired: true, purposes: pick('ALMY', 'SUPP', 'GDDS', 'SERV', 'RENT', 'SALA', 'EDUC', 'OTHR'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_ABA'], identifierMethods: [] },
+    { route: 'SWIFT', purposeRequired: true, purposes: swiftPurposes('US'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_ABA'], identifierMethods: [] },
   ] },
   { country: 'GB', name: 'United Kingdom', currency: 'GBP', routes: [
-    { route: 'SWIFT', purposeRequired: true, purposes: pick('SUPP', 'GDDS', 'SERV', 'RENT', 'OTHR'), beneficiaryFields: ['NAME', 'ADDRESS', 'IBAN', 'BANK_BIC'], identifierMethods: [] },
+    { route: 'SWIFT', purposeRequired: true, purposes: swiftPurposes('GB'), beneficiaryFields: ['NAME', 'ADDRESS', 'IBAN', 'BANK_BIC'], identifierMethods: [] },
   ] },
 ];
 
-export function createM6({ push, tokens, challenges, ulid }) {
-  let quotes, orders, issued, holdSeconds;
+/** A payment abroad reads back with the type of a payment to another bank (#338). */
+const READ_TYPE = 'SG_FAST_ACCOUNT';
+
+export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challenges, ulid }) {
+  let quotes, orders, issued, holdSeconds, slowNetwork, noApproval;
+  /**
+   * What payments-bff pushes of a payment abroad: that it waits for the customer, completed or was refused, with the type its read has,
+   * and `payment.tracking` with only the payment's id when it passed a step (#659). A late payment and a return are not pushed: an open
+   * page learns of them when it reads again.
+   */
+  const push = (p) => pushAll({ ...p, type: READ_TYPE });
   function reset() {
     quotes = new Map();
     orders = new Map();
     issued = 0;
     holdSeconds = null;
+    slowNetwork = false;
+    noApproval = false;
   }
   reset();
 
@@ -67,13 +82,31 @@ export function createM6({ push, tokens, challenges, ulid }) {
 
   const view = (o) => ({ country: o.country, bank: o.bank, nameMasked: o.nameMasked, accountMasked: o.accountMasked, quoteId: o.quoteId, creditAmount: o.creditAmount, caseVersion: o.caseVersion });
 
-  function place(b, p) {
+  /** The name rule of payment-process (#744): a PayNow link needs its own valid name check and no name, an account needs a full name. */
+  function refuseBeneficiary(c) {
+    const ben = c.beneficiary ?? {};
+    if (!c.proxyLookupId) return /^[\p{L}\p{M}\p{N} .,'/&()\-]{1,140}$/u.test(String(ben.name ?? '').trim()) ? null : 'VALIDATION_FAILED';
+    const check = checkOf(c.proxyLookupId);
+    if (!check || check.value !== ben.proxy?.value) return 'PROXY_LOOKUP_MISMATCH';
+    return Date.parse(check.expiresAt) > Date.now() ? null : 'PROXY_LOOKUP_EXPIRED';
+  }
+
+  /** The bank sends the order: the money leaves the account. */
+  function submit(o, p, accounts) {
+    const from = accounts().find((a) => a.accountId === p.fromAccountId);
+    if (from) { from.balance.amountMinor -= p.amount.amountMinor; from.availableBalance.amountMinor -= p.amount.amountMinor; }
+    o.steps = o.route === 'SWIFT' ? ['SENT'] : []; // the hub tracks bank transfers only
+    if (slowNetwork) { o.network = 'SENT'; return; }
+    settle(o, p);
+  }
+
+  function place(b, p, accounts) {
     const c = b.creditorAccount;
     const q = quotes.get(c.quoteId);
     const ben = c.beneficiary ?? {};
     const o = {
       paymentId: p.paymentId, route: b.type === 'SG_XB_PAYNOW' ? 'PAYNOW_XB' : 'SWIFT', country: c.country, quoteId: c.quoteId, creditAmount: c.creditAmount,
-      bank: c.bank?.bic ?? 'Overseas bank', nameMasked: ben.name ? mask(ben.name) : 'Rahul S***', accountMasked: ben.accountNumber ? last4(ben.accountNumber) : last4(ben.proxy?.value ?? '0000'),
+      bank: c.bank?.bic ?? 'Overseas bank', nameMasked: c.proxyLookupId ? checkOf(c.proxyLookupId).payeeNameMasked : mask(ben.name), accountMasked: ben.accountNumber ? last4(ben.accountNumber) : last4(ben.proxy?.value ?? '0000'),
       caseVersion: randomBytes(16).toString('hex'), steps: [], late: false,
       declined: /declined/i.test(String(ben.name ?? '')),
     };
@@ -85,13 +118,42 @@ export function createM6({ push, tokens, challenges, ulid }) {
         Object.assign(p, { status: 'REJECTED', reasonCode: 'PAYMENT_DECLINED', reasonMessage: 'This payment cannot be made right now. Nothing was sent. Contact us if you need help.' });
       } else {
         q.used = true;
-        Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' } });
+        if (noApproval) return submit(o, p, accounts);
+        Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' }, confirmBy: new Date(Date.now() + 5 * 60_000).toISOString() });
       }
       push(p);
     }, 400);
   }
 
-  const readable = (p, o) => ({ ...p, type: 'SG_FAST_ACCOUNT', ...(p.status === 'PENDING_AUTH' ? { creditor: view(o) } : {}) });
+  const readable = (p, o) => ({ ...p, type: READ_TYPE, creditor: view(o) });
+
+  /**
+   * The same payments as services/payments tells them in activity and receipts: its own states (settled within seconds, long before the
+   * money is credited abroad), the true type, and no payee name, because the order of a payment abroad carries none.
+   */
+  const STATE = { PENDING_AUTH: 'PENDING_AUTH', COMPLETED: 'SETTLED', REJECTED: 'REJECTED' };
+  const stateOf = (o, p) => (o.late ? 'UNKNOWN' : o.network ?? STATE[p?.status]);
+  const asOrders = (payments) => [...orders.values()].reverse().flatMap((o) => {
+    const p = payments.get(o.paymentId);
+    const status = stateOf(o, p);
+    return status ? [{ paymentId: o.paymentId, paymentType: p.type, status, pending: false, amount: p.amount, createdAt: p.createdAt, ...(status === 'SETTLED' || status === 'RETURNED' ? { settledAt: p.completedAt } : {}), progress: progress(status) }] : [];
+  });
+
+  function settle(o, p) {
+    delete o.network;
+    Object.assign(p, { status: 'COMPLETED', completedAt: new Date().toISOString() });
+    push(p);
+  }
+
+  /** The network refuses a payment it already had: the money taken for it goes back. */
+  function refuse(o, p, accounts) {
+    o.network = 'FAILED';
+    o.late = false;
+    const from = accounts().find((a) => a.accountId === p.fromAccountId);
+    if (from) { from.balance.amountMinor += p.amount.amountMinor; from.availableBalance.amountMinor += p.amount.amountMinor; }
+    Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'The receiving bank could not take this payment. No money moved.' });
+    push(p);
+  }
 
   async function handle(req, res, { path, url, json, problem, body, payments, keys, accounts }) {
     const m = req.method;
@@ -110,11 +172,13 @@ export function createM6({ push, tokens, challenges, ulid }) {
       const prior = keys.get(key);
       if (prior) return json(res, 202, { paymentId: prior, status: 'PENDING' }, { Location: `/v1/payments/${prior}`, 'Idempotency-Replayed': 'true' }), true;
       if (b.creditorAccount?.kind !== 'OVERSEAS') return problem(res, 422, 'VALIDATION_FAILED', 'Unprocessable'), true;
+      const wrong = refuseBeneficiary(b.creditorAccount);
+      if (wrong) return problem(res, 422, wrong, 'Unprocessable'), true;
       const paymentId = `pmt_${ulid()}`;
       keys.set(key, paymentId);
       const p = { paymentId, status: 'PENDING', type: b.type, fromAccountId: b.fromAccountId, amount: b.amount, createdAt: new Date().toISOString() };
       payments.set(paymentId, p);
-      place(b, p);
+      place(b, p, accounts);
       return json(res, 202, { paymentId, status: 'PENDING' }, { Location: `/v1/payments/${paymentId}` }), true;
     }
     const gm = path.match(/^\/v1\/payments\/(pmt_\w+)$/);
@@ -126,9 +190,9 @@ export function createM6({ push, tokens, challenges, ulid }) {
     if (m === 'GET' && tm) {
       const o = orders.get(tm[1]);
       if (!o) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found'), true;
-      const WORDS = { SENT: ['Sent from Harbour Bank', 'It left us and is on its way.'], AT_INTERMEDIARY: ['With the intermediary bank', 'It left us and is on its way.'], CREDITED: ['Credited', 'The receiving bank has the money.'] };
-      const steps = o.steps.map((s, i) => ({ step: s, sequence: i + 1, title: WORDS[s][0], line: WORDS[s][1], trackedAt: new Date(Date.now() - (o.steps.length - i) * 3_600_000).toISOString() }));
-      return json(res, 200, { paymentId: o.paymentId, status: payments.get(o.paymentId)?.status ?? 'PENDING', steps, late: o.late, ...(o.late ? { lateNotice: { title: 'We are looking into it', line: 'This is taking longer than usual. Your money is safe.' } } : {}) }, { 'Cache-Control': 'no-store' }), true;
+      const WORDS = { SENT: ['Sent', 'Your bank has sent the payment.'], AT_INTERMEDIARY: ['With another bank', 'The payment is with a bank on the way to the recipient.'], CREDITED: ['Credited', "The recipient's bank has credited the payment."] };
+      const steps = o.steps.map((s, i) => ({ step: s, sequence: i + 1, title: WORDS[s][0], line: WORDS[s][1], trackedAt: new Date(Date.parse(payments.get(o.paymentId).completedAt ?? payments.get(o.paymentId).createdAt) + i * 1000).toISOString() }));
+      return json(res, 200, { paymentId: o.paymentId, status: o.late ? 'SENT' : (stateOf(o, payments.get(o.paymentId)) ?? 'INITIATED'), steps, late: o.late, ...(o.late ? { lateNotice: { title: 'We are looking into it', line: 'This is taking longer than usual. Your money is safe.' } } : {}) }, { 'Cache-Control': 'no-store' }), true;
     }
     if (m === 'POST' && path === '/v1/payments/step-ups') {
       const b = await body(req);
@@ -150,26 +214,38 @@ export function createM6({ push, tokens, challenges, ulid }) {
       tokens.delete(b.stepUpToken);
       p.status = 'PENDING';
       setTimeout(() => {
-        const from = accounts().find((a) => a.accountId === p.fromAccountId);
-        if (from) { from.balance.amountMinor -= p.amount.amountMinor; from.availableBalance.amountMinor -= p.amount.amountMinor; }
-        o.steps = ['SENT'];
-        Object.assign(p, { status: 'COMPLETED', completedAt: new Date().toISOString() });
-        push(p);
+        submit(o, p, accounts);
       }, 300);
       return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` }), true;
     }
-    // Test hooks: a shorter hold, a changed beneficiary, the next tracking step, a late payment.
+    // Test hooks: a shorter hold, a changed beneficiary, the next tracking step, a late payment, a network that keeps payments in
+    // flight, and how those end: settled or refused. A settled one can come back.
     if (m === 'POST' && path === '/__m6/hold') { holdSeconds = Number(url.searchParams.get('seconds')) || null; return json(res, 204, {}), true; }
     if (m === 'POST' && path === '/__m6/change') { for (const o of orders.values()) o.caseVersion = randomBytes(16).toString('hex'); return json(res, 204, {}), true; }
     if (m === 'POST' && path === '/__m6/advance') {
-      for (const o of orders.values()) { const next = o.steps.length === 1 ? 'AT_INTERMEDIARY' : o.steps.length === 2 ? 'CREDITED' : null; if (next) o.steps.push(next); }
-      for (const o of orders.values()) push(payments.get(o.paymentId));
+      for (const o of orders.values()) { const next = o.steps.length === 1 ? 'AT_INTERMEDIARY' : o.steps.length === 2 ? 'CREDITED' : null; if (next) { o.steps.push(next); pushTracking(o.paymentId); } }
       return json(res, 204, {}), true;
     }
-    if (m === 'POST' && path === '/__m6/late') { for (const o of orders.values()) o.late = true; for (const o of orders.values()) push(payments.get(o.paymentId)); return json(res, 204, {}), true; }
+    // A bank whose rules send a payment abroad without a code; and how many orders the bank holds, and how many of them it sent.
+    if (m === 'POST' && path === '/__m6/no-approval') { noApproval = true; return json(res, 204, {}), true; }
+    if (m === 'GET' && path === '/__m6/orders') return json(res, 200, { made: orders.size, sent: [...orders.values()].filter((o) => o.network === 'SENT' || payments.get(o.paymentId).status === 'COMPLETED').length }), true;
+    if (m === 'POST' && path === '/__m6/slow') { slowNetwork = true; return json(res, 204, {}), true; }
+    if (m === 'POST' && (path === '/__m6/settle' || path === '/__m6/refuse')) {
+      for (const o of orders.values()) {
+        if (o.network !== 'SENT') continue;
+        if (path === '/__m6/settle') settle(o, payments.get(o.paymentId));
+        else refuse(o, payments.get(o.paymentId), accounts);
+      }
+      return json(res, 204, {}), true;
+    }
+    if (m === 'POST' && path === '/__m6/return') {
+      for (const o of orders.values()) if (payments.get(o.paymentId).status === 'COMPLETED') o.network = 'RETURNED';
+      return json(res, 204, {}), true;
+    }
+    if (m === 'POST' && path === '/__m6/late') { for (const o of orders.values()) o.late = true; return json(res, 204, {}), true; }
     return false;
   }
-  return { handle, reset };
+  return { handle, reset, asOrders };
 }
 
 /** A cross-border PayNow lookup (India, UPI). */

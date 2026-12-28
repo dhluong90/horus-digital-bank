@@ -14,15 +14,18 @@ import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.CreateV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.OrderPageV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.OrderV2Dto;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.RejectV2;
+import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.RequestAuthorisationV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ResolveV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ReviewV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.SignV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ValidateV2;
+import com.horus.bap.payments.application.port.in.HeldPaymentTimes;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Step;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Transition;
 import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import com.horus.bap.payments.domain.model.v2.Recurrence;
 import java.time.LocalDate;
 import java.util.Map;
@@ -64,9 +67,15 @@ class OrderV2Controller {
     private final IdempotentExecutor idempotent;
     private final Idempotency idempotency;
     private final ObjectMapper json;
+    private final com.horus.bap.payments.application.port.in.HeldPaymentUseCase heldDecisions;
+    private final org.springframework.beans.factory.ObjectProvider<HeldPaymentTimes> holdTimes;
 
-    OrderV2Controller(OrderV2UseCase orders, IdempotentExecutor idempotent, Idempotency idempotency, ObjectMapper json) {
+    OrderV2Controller(OrderV2UseCase orders, IdempotentExecutor idempotent, Idempotency idempotency, ObjectMapper json,
+                      com.horus.bap.payments.application.port.in.HeldPaymentUseCase heldDecisions,
+                      org.springframework.beans.factory.ObjectProvider<HeldPaymentTimes> holdTimes) {
+        this.heldDecisions = heldDecisions;
         this.orders = orders;
+        this.holdTimes = holdTimes;
         this.idempotent = idempotent;
         this.idempotency = idempotency;
         this.json = json;
@@ -114,7 +123,18 @@ class OrderV2Controller {
         if (!CustomerAccess.mayRead(view.order().partyId())) {
             throw ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment not found."); // another customer's order looks like no order
         }
-        return OrderV2Dto.of(view);
+        OrderV2Dto dto = OrderV2Dto.of(view);
+        HeldPaymentTimes times = holdTimes.getIfAvailable();
+        PaymentOrderV2 o = view.order();
+        // The end of a hold for a check is for services: payments:read is also held by the customer apps (D-120, D-137).
+        if (times != null && o.status() == OrderStateV2.PENDING_REVIEW && CustomerAccess.serviceReader()) {
+            dto = dto.withHoldEndsAt(times.holdOf(o.tenantId(), o.paymentId(), o.updatedAt()).endsAt());
+        }
+        // When the accepted rate ends matters to the service that waits for the customer; a customer app already has it from the quote.
+        if (CustomerAccess.serviceReader()) {
+            dto = dto.withValidUntil(orders.rateEndsAt(o).orElse(null));
+        }
+        return dto;
     }
 
     @PostMapping("/{paymentId}:activate")
@@ -148,15 +168,18 @@ class OrderV2Controller {
     ResponseEntity<OrderV2Dto> holdForReview(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                              @RequestBody ReviewV2 b) {
         require(b != null && b.reviewCaseId() != null, "reviewCaseId");
-        return step(paymentId, key, "hold|" + b.reviewCaseId(), Transition.of(Step.HOLD_FOR_REVIEW));
+        boolean waits = Boolean.TRUE.equals(b.waitsForDecision());
+        return step(paymentId, key, "hold|" + b.reviewCaseId() + (waits ? "|waitsForDecision" : ""), Transition.hold(waits));
     }
 
     @PostMapping("/{paymentId}:clear-review")
     @PreAuthorize(WRITE)
-    ResponseEntity<OrderV2Dto> clearReview(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
-                                           @RequestBody ReviewV2 b) {
-        require(b != null && b.reviewCaseId() != null, "reviewCaseId");
-        return step(paymentId, key, "clear|" + b.reviewCaseId(), Transition.of(Step.CLEAR_REVIEW));
+    ResponseEntity<OrderV2Dto> clearReview(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key) {
+        // The body is not read: whatever it holds, the answer is the same and the call is recorded.
+        // A held payment is released only by two people (#676, D-149): this route changes nothing and answers 409, recorded and logged.
+        Caller caller = Caller.current();
+        heldDecisions.refuseOldRelease(caller.tenantId(), paymentId, caller.subject());
+        throw new IllegalStateException("unreachable");
     }
 
     @PostMapping("/{paymentId}:block")
@@ -164,13 +187,21 @@ class OrderV2Controller {
     ResponseEntity<OrderV2Dto> block(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                      @RequestBody BlockV2 b) {
         require(b != null && b.reasonCode() != null, "reasonCode");
-        return step(paymentId, key, "block|" + b.reasonCode(), new Transition(Step.BLOCK, b.reasonCode(), null, null));
+        boolean onlyIfHeld = Boolean.TRUE.equals(b.onlyIfHeld());
+        return step(paymentId, key, "block|" + b.reasonCode() + (onlyIfHeld ? "|onlyIfHeld" : ""),
+                Transition.block(b.reasonCode(), onlyIfHeld));
     }
 
     @PostMapping("/{paymentId}:request-authorisation")
     @PreAuthorize(WRITE)
-    ResponseEntity<OrderV2Dto> requestAuthorisation(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key) {
-        return step(paymentId, key, "request-auth", Transition.of(Step.REQUEST_AUTHORISATION));
+    ResponseEntity<OrderV2Dto> requestAuthorisation(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
+                                                    @RequestBody(required = false) RequestAuthorisationV2 b) {
+        String reservation = b == null ? null : b.limitReservationId();
+        if (reservation != null && !RESERVATION_ID.matcher(reservation).matches()) {
+            throw ProblemException.validation("limitReservationId", "must match ^lim_[0-9A-Z]{26}$");
+        }
+        return step(paymentId, key, "request-auth" + (reservation == null ? "" : "|" + reservation),
+                Transition.requestAuthorisation(reservation));
     }
 
     /**

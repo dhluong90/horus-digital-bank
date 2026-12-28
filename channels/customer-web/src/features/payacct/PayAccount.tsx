@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { fetchHolderName, useBanks } from '../../api/payeesApi';
-import { useCreatePayment, useRefreshBalances } from '../../api/queries';
+import { useQuery } from '@tanstack/react-query';
+import { fetchPayment, useCreatePayment, useRefreshBalances } from '../../api/queries';
+import { useScheduleMade } from '../../api/scheduledApi';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
+import { useRereadStatus } from '../../api/useRereadStatus';
 import { duplicateOf, holdOf } from '../../api/types';
-import { DuplicateWarning } from '../duplicate/DuplicateWarning';
+import { DuplicateWarning, maskedName } from '../duplicate/DuplicateWarning';
 import { HoldView } from '../hold/HoldView';
 import type { Account, Participant, Payee } from '../../api/types';
 import { AmountFigure, AmountKeys } from '../../components/AmountPad';
@@ -14,39 +17,54 @@ import { NoticeView } from '../../components/NoticeView';
 import { SourcePicker, SourceRow } from '../../components/SourcePicker';
 import { OWN_BANK_CODE } from '../../config';
 import { t } from '../../i18n';
-import { formatMoney, parseAmountInput } from '../../money';
+import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
+import type { Again } from '../confirm/again';
+import { coverOf } from '../confirm/cover';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { FailureLine } from './FailureLine';
 import { useAttempt } from './useAttempt';
 import { useSource } from './useSource';
+import { AlreadyScheduled } from '../schedule/already';
+import { Booking } from '../schedule/Booking';
+import { PAY_NOW, firstDayOf, formatDate, isLater, repeatLine, repeatReady, scheduleFields, todayIso, type Schedule } from '../schedule/schedule';
+import { useReviewDay } from '../schedule/useReviewDay';
+import { RepeatScreen, WhenRow, WhenScreen } from '../schedule/When';
 import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import type { Rejection } from '../refusal/refusal';
 import { rejectionOf } from '../refusal/resolve';
 import { Row, Sent, type Rows, type SavePayee } from './Sent';
 
-type Step = 'to' | 'banks' | 'source' | 'name' | 'amount' | 'review' | 'stepup' | 'sending' | 'rejected';
+type Step = 'to' | 'banks' | 'source' | 'name' | 'amount' | 'when' | 'repeat' | 'review' | 'stepup' | 'sending' | 'booking' | 'rejected';
 
 interface Props {
   accounts: ReadonlyArray<Account>;
   /** Paying a saved payee skips the bank, account and name steps. */
   payee?: Payee | null;
+  /** What a payment that was not sent already said: the amount and the account to pay from. */
+  again?: Again | null | undefined;
   onExit: () => void;
+  onUpcoming: () => void;
   /** Where "Open Money Lock" goes from a refusal about locked money. */
   onOpenMoneyLock?: (() => void) | undefined;
   onOpenLimits?: (() => void) | undefined;
 }
 
-export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+export function PayAccount({ accounts, payee, again, onExit, onUpcoming, onOpenMoneyLock, onOpenLimits }: Props) {
   const banks = useBanks();
-  const [from, setFrom] = useSource(accounts);
+  const [from, setFrom] = useSource(accounts, again?.fromAccountId);
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>(payee ? 'amount' : 'to');
+  /** What Review tells: the payee is new to the customer. */
+  const firstPayment = !payee || payee.newPayee === true;
   const [bank, setBank] = useState<Participant | null>(null);
   const [number, setNumber] = useState('');
   const [name, setName] = useState(payee?.name ?? '');
   const [nameFromBank, setNameFromBank] = useState(false);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(again?.amount ? toAmountInput(again.amount) : '');
+  const [schedule, setSchedule] = useState<Schedule>(PAY_NOW);
+  const made = useScheduleMade();
   const [intentKey, setIntentKey] = useState<string | null>(null);
+  const [intentDay, setIntentDay] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
 
@@ -56,8 +74,13 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
   const minor = parseAmountInput(text, currency);
   const amount = minor === null ? null : { currency, amountMinor: minor };
 
+  const editSchedule = (s: Schedule) => {
+    setSchedule(s);
+    setIntentKey(null);
+  };
   const restart = () => {
     setText('');
+    setSchedule(PAY_NOW);
     setIntentKey(null);
     setPaymentId(null);
     setRejection(null);
@@ -100,7 +123,7 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
           banks={banks.data ?? []}
           selected={bank?.bankCode ?? null}
           loading={banks.isPending}
-          failed={banks.isError}
+          failed={banks.isLoadingError}
           onRetry={() => void banks.refetch()}
           onBack={() => setStep('to')}
           onChoose={(b) => {
@@ -133,7 +156,8 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
           from={from}
           text={text}
           currency={currency}
-          canReview={!!amount}
+          canReview={!!amount && repeatReady(schedule)}
+          when={<WhenRow schedule={schedule} onOpen={() => setStep('when')} />}
           onText={(v) => {
             setText(v);
             setIntentKey(null);
@@ -142,6 +166,10 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
           onReview={() => setStep('review')}
         />
       );
+    case 'when':
+      return <WhenScreen schedule={schedule} onChange={editSchedule} onRepeat={() => setStep('repeat')} onBack={() => setStep('amount')} />;
+    case 'repeat':
+      return <RepeatScreen schedule={schedule} onChange={editSchedule} onBack={() => setStep('when')} />;
     case 'source':
       return <SourcePicker accounts={accounts} selected={from.accountId} onBack={() => setStep('review')} onChoose={(a) => { setFrom(a); setIntentKey(null); setStep('review'); }} />;
     case 'review':
@@ -156,27 +184,29 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
           bankCode={payee?.bankCode ?? bank?.bankCode ?? ''}
           payee={payee ?? null}
           amount={amount}
+          schedule={schedule}
           intentKey={intentKey}
-          onKey={setIntentKey}
+          intentDay={intentDay}
+          onKey={(k, d) => {
+            setIntentKey(k);
+            setIntentDay(d);
+          }}
           onBack={() => setStep('amount')}
           onAccepted={(id, needsStepUp) => {
             setPaymentId(id);
-            setStep(needsStepUp ? 'stepup' : 'sending');
+            // A schedule asks for the code itself, when the bank says so.
+            setStep(isLater(schedule) ? 'booking' : needsStepUp ? 'stepup' : 'sending');
           }}
         />
       ) : null;
     case 'stepup':
       return paymentId && amount ? (
-        <ConfirmItsYou
-          action="PAYMENT_ORDER_SIGN"
-          binding={{ paymentId }}
-          doing="payment"
-          onToken={async (token, key, left) => {
-            await deliverToPayment(paymentId, token, key, left);
-            setStep('sending');
-          }}
+        <FirstCode
+          paymentId={paymentId}
+          to={name}
+          account={maskAccount(accountNumber)}
           // It may have ended before it asked for this. The next step shows how it stands, and asks again if it still has to.
-          onNotPending={() => setStep('sending')}
+          onDone={() => setStep('sending')}
           onCancel={onExit}
         />
       ) : null;
@@ -186,6 +216,7 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
           paymentId={paymentId}
           amount={amount}
           name={name}
+          firstPayment={firstPayment}
           rows={[
             [t('acct.rowBank'), bankName],
             [t('acct.rowAccount'), maskAccount(accountNumber)],
@@ -196,6 +227,32 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
             setRejection(r);
             setStep('rejected');
           }}
+          onExit={onExit}
+        />
+      ) : null;
+    case 'booking':
+      return paymentId && amount ? (
+        <Booking
+          paymentId={paymentId}
+          amount={amount}
+          who={name}
+          firstPayment={firstPayment}
+          account={maskAccount(accountNumber)}
+          yearly={schedule.repeat === 'YEARLY'}
+          plan={schedule.repeat !== 'none' ? { firstDay: firstDayOf(schedule, intentDay ?? todayIso()) ?? '', repeats: repeatLine(schedule) } : undefined}
+          rows={[
+            [t('acct.rowTo'), maskedName(name)],
+            [t('acct.rowBank'), bankName],
+            [t('acct.rowAccount'), maskAccount(accountNumber)],
+            [t('acct.rowFrom'), `${from.name} ••• ${from.maskedNumber}`],
+            ...(schedule.repeat !== 'none' ? ([[t('bill.row.repeats'), repeatLine(schedule)]] as const) : []),
+          ]}
+          onBooked={(day) => made(schedule.repeat === 'none' ? { paymentId, who: maskedName(name), amount, day } : null)}
+          onReject={(r) => {
+            setRejection(r);
+            setStep('rejected');
+          }}
+          onSeeUpcoming={onUpcoming}
           onExit={onExit}
         />
       ) : null;
@@ -221,12 +278,16 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
 
 /** How much: the payee on the sheet, the figure, and the keypad pinned above the dock (the frame of the transfer amount). */
 export function PayAmount(props: {
+  /** The bank's name of a payment type it added; without one the screen asks how much (#682). */
+  title?: string | undefined;
   name: string;
   sub: string;
   from: Account;
   text: string;
   currency: string;
   canReview: boolean;
+  /** The row that opens the day and the repeat, for a payment the bank can hold for a later day. */
+  when?: ReactNode;
   onText: (next: string) => void;
   onBack: () => void;
   onReview: () => void;
@@ -234,7 +295,7 @@ export function PayAmount(props: {
   const { from } = props;
   return (
     <JourneyView
-      title={t('acct.amount')}
+      title={props.title ?? t('acct.amount')}
       onBack={props.onBack}
       sheetClass="amountsheet"
       after={
@@ -256,6 +317,7 @@ export function PayAmount(props: {
       <div className="caps amtlabel">{t('transfer.amount')}</div>
       <AmountFigure text={props.text} currency={props.currency} />
       <div className="hint">{t('transfer.availableIn', { amount: formatMoney(from.availableBalance), name: from.name })}</div>
+      {props.when}
     </JourneyView>
   );
 }
@@ -448,20 +510,27 @@ function ReviewStep(props: {
   bankCode: string;
   payee: Payee | null;
   amount: { currency: string; amountMinor: number };
+  schedule: Schedule;
   intentKey: string | null;
+  intentDay: string | null;
   many: boolean;
   onPickSource: () => void;
-  onKey: (k: string) => void;
+  onKey: (k: string, day: string) => void;
   onBack: () => void;
   onAccepted: (paymentId: string, needsStepUp: boolean) => void;
 }) {
-  const { from, payee, amount } = props;
+  const { from, payee, amount, schedule } = props;
+  const later = isLater(schedule);
+  const review = useReviewDay({ key: props.intentKey, day: props.intentDay });
+  const day = firstDayOf(schedule, review.day) ?? undefined;
   const create = useCreatePayment();
-  const attempt = useAttempt('payment');
+  const attempt = useAttempt(later ? 'schedule' : 'payment');
 
   const send = () => {
+    // The day "now" stands for was fixed when Review opened; if the bank's day has moved on, show it again and send nothing.
+    if (!review.allow(schedule)) return;
     const key = props.intentKey ?? crypto.randomUUID();
-    props.onKey(key);
+    props.onKey(key, review.day);
     attempt.clear();
     create.mutate(
       {
@@ -472,6 +541,7 @@ function ReviewStep(props: {
           creditorAccount: { accountNumber: props.accountNumber, bankCode: props.bankCode, name: props.name.trim() },
           amount,
           ...(payee ? { payeeId: payee.payeeId } : {}),
+          ...scheduleFields(schedule, review.day),
         },
       },
       {
@@ -488,23 +558,49 @@ function ReviewStep(props: {
       after={
         <Dock>
           <button type="button" className="btn primary" disabled={create.isPending || attempt.waiting} onClick={send}>
-            {create.isPending ? t('transfer.working') : attempt.notice?.tone === 'wait' ? t('common.retry') : t('acct.send', { amount: formatMoney(amount) })}
+            {create.isPending ? t(later ? 'bill.working' : 'transfer.working') : attempt.notice?.tone === 'wait' ? t('common.retry') : t(later ? 'bill.schedule' : 'acct.send', { amount: formatMoney(amount) })}
           </button>
         </Dock>
       }
     >
-      <div className="caps">{t('acct.paying')}</div>
+      <div className="caps">{t(later ? 'bill.review.scheduling' : 'acct.paying')}</div>
       <MoneyDisplay money={amount} className="big disp" />
       <dl className="jrows">
         <Row k={t('acct.rowTo')} v={props.name} />
         <Row k={t('acct.rowBank')} v={props.bankName} />
         <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
         <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
-        <Row k={t('acct.arrives')} v={t('acct.instantly')} />
+        {day ? <Row k={t('bill.row.when')} v={formatDate(day, schedule.repeat === 'YEARLY')} /> : <Row k={t('acct.arrives')} v={t('acct.instantly')} />}
+        {schedule.repeat !== 'none' ? <Row k={t('bill.row.repeats')} v={repeatLine(schedule)} /> : null}
       </dl>
-      {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
+      {day ? <AlreadyScheduled to={{ name: props.name, accountNumber: props.accountNumber }} amount={amount} day={day} /> : null}
+      {review.moved ? <p className="hint" role="status">{t('sched.dayMoved')}</p> : null}
+      {later ? <p className="hint">{t('sched.shift')}</p> : null}
+      {!payee || payee.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
       <FailureLine notice={attempt.notice} />
     </JourneyView>
+  );
+}
+
+/** The code the bank asks for before the payment is sent, over the payment it is for. */
+function FirstCode(props: { paymentId: string; to: string; account: string; onDone: () => void; onCancel: () => void }) {
+  const { paymentId } = props;
+  const read = useQuery({ queryKey: ['payment-auth', paymentId], retry: false, queryFn: async () => (await fetchPayment(paymentId)).payment });
+  return (
+    <ConfirmItsYou
+      action="PAYMENT_ORDER_SIGN"
+      binding={{ paymentId }}
+      {...coverOf(read.data, { to: props.to, account: props.account, first: true })}
+      reading={read.isFetching}
+      reread={() => void read.refetch()}
+      doing="payment"
+      onToken={async (token, key, left) => {
+        await deliverToPayment(paymentId, token, key, left);
+        props.onDone();
+      }}
+      onNotPending={props.onDone}
+      onCancel={props.onCancel}
+    />
   );
 }
 
@@ -512,16 +608,21 @@ export function Sending(props: {
   paymentId: string;
   amount: { currency: string; amountMinor: number };
   name: string;
+  /** The payee is a biller of the bank's list, so its name is never masked. */
+  biller?: boolean | undefined;
+  /** Review said the payee is new to the customer: the code sheet says so in one line. */
+  firstPayment?: boolean | undefined;
   /** What the result lists under the amount: where it went and where it came from. */
   rows: Rows;
   savePayee?: SavePayee | undefined;
   /** Words for a payment that is not an account payment, for example a bill. */
-  copy?: { sending: string; sent: string } | undefined;
+  copy?: { sending: string; sent: string; note?: string | undefined } | undefined;
   onReject: (rejection: Rejection) => void;
   onExit: () => void;
 }) {
   const { paymentId, amount, name } = props;
   const { status, channel } = usePaymentOutcome(paymentId);
+  const again = useRereadStatus(paymentId);
   const refresh = useRefreshBalances();
   const [confirmed, setConfirmed] = useState(false);
   const [dupAnswered, setDupAnswered] = useState(false);
@@ -546,7 +647,9 @@ export function Sending(props: {
       <ConfirmItsYou
         action="PAYMENT_ORDER_SIGN"
         binding={{ paymentId }}
-        {...(status?.authentication?.kind === 'SIGNING' ? { signing: { amount: status.amount, to: name, ...(signAccount ? { account: signAccount } : {}) } } : {})}
+        {...coverOf(status?.amount ? status : again.data, { to: name, account: signAccount, first: props.firstPayment })}
+        reading={again.reading}
+        reread={again.reread}
         doing="payment"
         onToken={async (token, key, left) => {
           await deliverToPayment(paymentId, token, key, left);
@@ -563,7 +666,7 @@ export function Sending(props: {
 
   // The repeat warning: the payment stays PENDING until the customer answers once.
   const earlier = state === 'PENDING' && !dupAnswered ? duplicateOf(status) : null;
-  if (earlier) return <DuplicateWarning paymentId={paymentId} earlier={earlier} amount={amount} name={name} onAnswered={() => setDupAnswered(true)} />;
+  if (earlier) return <DuplicateWarning paymentId={paymentId} earlier={earlier} amount={amount} name={name} biller={props.biller} onAnswered={() => setDupAnswered(true)} />;
 
   if (state === 'COMPLETED') {
     return (
@@ -573,7 +676,7 @@ export function Sending(props: {
         completedAt={status?.completedAt}
         hubReference={status?.hubReference}
         save={props.savePayee}
-        copy={props.copy ? { sent: props.copy.sent } : undefined}
+        copy={props.copy ? { sent: props.copy.sent, note: props.copy.note } : undefined}
         rows={props.rows}
         onDone={props.onExit}
       />

@@ -1,6 +1,7 @@
 package com.horus.bap.payments.config;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.web.ServiceTokenLimits;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.payments.adapter.in.kafka.HubEventConsumer;
 import com.horus.bap.payments.adapter.in.scheduler.HoldReleaseJob;
@@ -53,6 +54,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -61,7 +63,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Payment Order v2 (#274): the order store, the ACL clients, the hub event inbox and the hold releaser. */
 @Configuration
-@EnableConfigurationProperties(PaymentsV2Properties.class)
+@EnableConfigurationProperties({PaymentsV2Properties.class, KillSwitchProperties.class, BlockProperties.class})
 class PaymentsV2Config {
 
     @Bean
@@ -80,19 +82,22 @@ class PaymentsV2Config {
     }
 
     @Bean
-    OrderV2Policy orderV2Policy(PaymentsV2Properties p) {
+    OrderV2Policy orderV2Policy(PaymentsV2Properties p, KillSwitchProperties switches) {
         Map<String, String> levels = p.paymentTypes().entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().serviceLevel()));
-        var inactive = p.paymentTypes().entrySet().stream().filter(e -> !e.getValue().active()).map(Map.Entry::getKey)
+        var inactive = p.paymentTypes().entrySet().stream().filter(e -> !e.getValue().active()
+                || switches.notSent().contains(e.getKey())).map(Map.Entry::getKey) // no switch can stop a type that is not sent, so none is accepted (#650)
                 .collect(Collectors.toSet());
         var nameCheck = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().nameCheckRequired()).map(Map.Entry::getKey)
                 .collect(Collectors.toSet());
         Map<String, Money> floors = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().signatureFloor() != null)
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().signatureFloor()));
+        Map<String, java.util.Set<String>> kinds = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().proxyMethods() != null)
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> java.util.Set.copyOf(e.getValue().proxyMethods())));
         LoggerFactory.getLogger(PaymentsV2Config.class).info("payments.v2 effective signature-required-from floors: {}",
                 new java.util.TreeMap<>(floors));
         return new OrderV2Policy(levels, inactive, p.validUntil(), p.defaultValidUntil(), p.clockSkewGrace(),
-                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors);
+                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors, kinds);
     }
 
     /**
@@ -100,23 +105,23 @@ class PaymentsV2Config {
      * {@code svc:on-behalf} nor {@code svc:iam.step-up.consume}, so an ACL cannot replay it to iam or name a customer.
      */
     @Bean
-    ServiceTokenProvider aclTokenProvider(PaymentsV2Properties p, Clock clock) {
+    ServiceTokenProvider aclTokenProvider(PaymentsV2Properties p, Clock clock, Environment env) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
-                RestClient.builder(), clock);
+                RestClient.builder(), clock, ServiceTokenLimits.from(env));
     }
 
     /** The token for iam alone (audience iam): it may spend a customer's step-up and name the customer. Never sent to an ACL. */
     @Bean
-    ServiceTokenProvider iamTokenProvider(PaymentsV2Properties p, Clock clock) {
+    ServiceTokenProvider iamTokenProvider(PaymentsV2Properties p, Clock clock, Environment env) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
-                p.serviceAuth().iamScope(), RestClient.builder(), clock);
+                p.serviceAuth().iamScope(), RestClient.builder(), clock, ServiceTokenLimits.from(env));
     }
 
     /** The token for the customer service alone (audience customer): reads and writes as a named customer. Never sent to an ACL. */
     @Bean
-    ServiceTokenProvider customerTokenProvider(PaymentsV2Properties p, Clock clock) {
+    ServiceTokenProvider customerTokenProvider(PaymentsV2Properties p, Clock clock, Environment env) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
-                p.serviceAuth().customerScope(), RestClient.builder(), clock);
+                p.serviceAuth().customerScope(), RestClient.builder(), clock, ServiceTokenLimits.from(env));
     }
 
     @Bean
@@ -217,19 +222,44 @@ class PaymentsV2Config {
     }
 
     @Bean
-    OwnBankNameUseCase ownBankNameUseCase(CoreAccounts core, ProxyLookupUseCase lookups, OwnBankNameProperties props) {
-        return new OwnBankNameService(core, lookups, new OwnBankNamePolicy(props.payableStatuses(), props.blockingRestrictions()));
+    OwnBankNameUseCase ownBankNameUseCase(CoreAccounts core, ProxyLookupUseCase lookups, OwnBankNameProperties props, JdbcClient jdbc,
+                                          ProxyLookupProperties nameChecks, Clock clock) {
+        return new OwnBankNameService(core, lookups, new OwnBankNamePolicy(props.payableStatuses(), props.blockingRestrictions()),
+                new com.horus.bap.payments.adapter.out.persistence.JdbcOwnBankNameChecks(jdbc), nameChecks.validity(), clock);
     }
 
     @Bean
     com.horus.bap.payments.application.port.in.PaymentTypesUseCase paymentTypesUseCase(OrderV2Policy policy,
-            com.horus.bap.payments.application.port.out.KillSwitchStore switches) {
-        return new com.horus.bap.payments.application.service.PaymentTypesService(policy, switches);
+            com.horus.bap.payments.application.port.out.KillSwitchStore switches,
+            com.horus.bap.payments.application.service.SwitchTypes types) {
+        return new com.horus.bap.payments.application.service.PaymentTypesService(policy, switches, types);
     }
 
     @Bean
     AccountFactsUseCase accountFactsUseCase(CoreAccounts core) {
         return new AccountFactsService(core);
+    }
+
+    private static void sleep(java.time.Duration time) {
+        try {
+            Thread.sleep(time);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Bean
+    com.horus.bap.payments.application.service.NameCheckRenewal nameCheckRenewal(OrderV2Store orders,
+            com.horus.bap.payments.application.port.out.ProxyLookupStore lookups, ProxyLookupUseCase budget,
+            org.springframework.jdbc.core.simple.JdbcClient jdbc, PaymentHub hub, OrderV2Policy policy, ProxyLookupProperties props,
+            PaymentsV2Properties v2, Clock clock, io.micrometer.core.instrument.MeterRegistry meters) {
+        props.renewal().requireAnswerInTime(v2.hub().connectTimeout(), v2.hub().readTimeout());
+        return new com.horus.bap.payments.application.service.NameCheckRenewal(orders, lookups, budget,
+                new com.horus.bap.payments.adapter.out.persistence.JdbcNameCheckRenewalStore(jdbc), hub, policy,
+                new com.horus.bap.payments.application.service.NameCheckRenewal.Tries(props.renewal().window(), props.renewal().pause()),
+                clock, PaymentsV2Config::sleep,
+                refusal -> meters.counter("name_check.renewals", "outcome", refusal == null ? "RENEWED" : "REFUSED", "reason",
+                        refusal == null ? "NONE" : refusal.name()).increment());
     }
 
     @Bean
@@ -242,13 +272,26 @@ class PaymentsV2Config {
                                   com.horus.bap.payments.application.service.Scheduling scheduling,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderReturnHooks> returnHooks,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderRepairHooks> repairHooks,
-                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.OverseasOrders> overseas) {
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderHoldHooks> holdHooks,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.HeldPaymentTimes> holdTimes,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.OverseasOrders> overseas,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.PlanAlerts> planAlerts,
+                                  com.horus.bap.payments.application.service.NameCheckRenewal nameCheckRenewal, CoreAccounts accounts) {
         OrderV2Service service = new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
                 v2.stepUp().orderSignAction(), lookups, payees, gate, billers, references, scheduling);
         returnHooks.ifAvailable(service::useReturnHooks);
+        service.usePlanAlerts(planAlerts::getIfAvailable);
         service.useRepairHooks(repairHooks::getIfAvailable);
+        service.useHoldHooks(holdHooks::getIfAvailable, holdTimes::getIfAvailable);
         overseas.ifAvailable(service::useOverseas);
+        service.useNameCheckRenewal(nameCheckRenewal);
+        service.useAccounts(accounts);
         return service;
+    }
+
+    @Bean
+    com.horus.bap.payments.application.service.SwitchTypes switchTypes(OrderV2Policy policy, KillSwitchProperties names) {
+        return new com.horus.bap.payments.application.service.SwitchTypes(policy.serviceLevels().keySet(), names.aliases(), names.notSent());
     }
 
     @Bean
@@ -260,16 +303,17 @@ class PaymentsV2Config {
     com.horus.bap.payments.application.port.in.KillSwitchUseCase killSwitchUseCase(
             com.horus.bap.payments.application.port.out.KillSwitchStore store,
             com.horus.bap.payments.application.port.out.ControlStore audit, EventPublisher events, Clock clock,
-            OrderV2Policy policy) {
+            com.horus.bap.payments.application.service.SwitchTypes types) {
         return new com.horus.bap.payments.application.service.KillSwitchService(store, audit, events, clock,
-                com.horus.bap.commons.web.Ulid::next, type -> policy.serviceLevel(type).isPresent());
+                com.horus.bap.commons.web.Ulid::next, types);
     }
 
     @Bean
     com.horus.bap.payments.application.port.in.ControlGate controlGate(
             com.horus.bap.payments.application.port.out.ControlStore controls,
-            com.horus.bap.payments.application.port.out.KillSwitchStore switches, Clock clock) {
-        return new com.horus.bap.payments.application.service.ControlGateService(controls, switches, clock);
+            com.horus.bap.payments.application.port.out.KillSwitchStore switches,
+            com.horus.bap.payments.application.service.SwitchTypes types) {
+        return new com.horus.bap.payments.application.service.ControlGateService(controls, switches, types);
     }
 
     @Bean

@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Payment Order v2 (ADR-0008, ADR-0009). The tenant always comes from the caller's token. */
-public interface OrderV2UseCase {
+public interface OrderV2UseCase extends FirstPayments {
 
     record Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
                   String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
@@ -66,9 +66,40 @@ public interface OrderV2UseCase {
     }
 
     /** A channel transition without contact to another system. Signing is not one: it spends the customer's step-up ({@link #sign}). */
-    enum Step { ACTIVATE, VALIDATE, HOLD_FOR_REVIEW, CLEAR_REVIEW, BLOCK, REQUEST_AUTHORISATION, EXPIRE, REJECT }
+    enum Step {
+        ACTIVATE, VALIDATE, HOLD_FOR_REVIEW,
+        /** A held order is let go by an approved decision (#676). No request leads here. */
+        CLEAR_REVIEW,
+        /** A held order is refused by an approved decision, before its end (#676). No request leads here. */
+        REFUSE_HELD,
+        /** Stops an order. One that is held for a check only once its hold has ended: before that two people decide (D-149). */
+        BLOCK, REQUEST_AUTHORISATION, EXPIRE, REJECT
+    }
 
-    record Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName) {
+    /**
+     * {@code onlyIfHeld}: refuse unless the order is still held for a check and its hold has ended, so a step that ends a hold never
+     * undoes a decision on it and never comes early (#674). {@code waitsForDecision}: the caller that holds the order waits and sends the
+     * payment on when it is let go; without it the held payment can only be refused (#676).
+     */
+    record Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName, boolean onlyIfHeld,
+                      boolean waitsForDecision, String limitReservationId) {
+        public Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName) {
+            this(step, reasonCode, reasonMessage, creditorDisplayName, false, false, null);
+        }
+
+        public static Transition hold(boolean waitsForDecision) {
+            return new Transition(Step.HOLD_FOR_REVIEW, null, null, null, false, waitsForDecision, null);
+        }
+
+        public static Transition block(String reasonCode, boolean onlyIfHeld) {
+            return new Transition(Step.BLOCK, reasonCode, null, null, onlyIfHeld, false, null);
+        }
+
+        /** Asks the customer to confirm; the order keeps and pins the limit reservation when one is named (#716). */
+        public static Transition requestAuthorisation(String limitReservationId) {
+            return new Transition(Step.REQUEST_AUTHORISATION, null, null, null, false, false, limitReservationId);
+        }
+
         public static Transition of(Step step) {
             return new Transition(step, null, null, null);
         }
@@ -86,6 +117,9 @@ public interface OrderV2UseCase {
     View create(Create command);
 
     View get(String tenantId, String paymentId);
+
+    /** Until when the order can still be sent at the rate the customer accepted (#716); empty for an order without a rate. */
+    java.util.Optional<java.time.Instant> rateEndsAt(PaymentOrderV2 order);
 
     /**
      * The customer cancels an order that is still SCHEDULED (D-089). Only the customer named by {@code partyId} may; any other
@@ -109,6 +143,15 @@ public interface OrderV2UseCase {
     Page scheduledOneOffs(String tenantId, String partyId, String cursor, int limit);
 
     View transition(String tenantId, String paymentId, Transition transition, String correlationId);
+
+    /**
+     * Whether the next order of a plan needs an approval the customer never gave (D-122): the first payment was never confirmed, or the
+     * amount or the payee asks for one and neither the first payment nor a raise of the amount carries it. Such an order is never made.
+     */
+    boolean approvalMissing(com.horus.bap.payments.domain.model.v2.StandingInstruction plan);
+
+    /** The first payment of each plan, by plan id: the one the customer confirmed the payee with. */
+    java.util.Map<String, String> firstPayments(String tenantId, java.util.List<String> instructionIds);
 
     /**
      * PENDING_AUTH to VALIDATED with the customer's step-up (#381, ADR-0010). Spends {@code stepUpToken} at iam with the binding

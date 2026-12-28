@@ -16,7 +16,8 @@ import tools.jackson.databind.ObjectMapper;
  * Correlates {@code payments.order.accepted.v1} and {@code payments.order.rejected.v1} CloudEvents to waiting process
  * catches on {@code uetr}, and {@code payments.order.settled.v2} and {@code payments.order.failed.v2} on {@code paymentId}
  * (the hub wait of {@code pay-hub-submit-v1}, #274). Retries up to 3 times over the configured backoff budget before
- * logging and dropping (W98); the hub wait does not depend on the message, its tick reads the order.
+ * logging and dropping (W98); the hub wait does not depend on the message, its tick reads the order. {@code payments.order.screened.v2}
+ * and {@code payments.order.blocked.v2} wake a payment held for a check (#674); they are tried once, because its beat reads the order too.
  */
 public class OrderEventCorrelator {
 
@@ -27,6 +28,9 @@ public class OrderEventCorrelator {
     /** A scheduled order came due (SCHEDULED to INITIATED), or its customer cancelled it before the day (#311). */
     public static final String ACTIVATED_V2_EVENT_TYPE = "payments.order.activated.v2";
     public static final String CANCELLED_V2_EVENT_TYPE = "payments.order.cancelled.v2";
+    /** A held order was let go, or an order was blocked: with or without a hold before it (#674). */
+    public static final String SCREENED_V2_EVENT_TYPE = "payments.order.screened.v2";
+    public static final String BLOCKED_V2_EVENT_TYPE = "payments.order.blocked.v2";
     public static final List<Duration> DEFAULT_RETRY_BACKOFFS = List.of(
             Duration.ofMillis(500),
             Duration.ofMillis(1500),
@@ -80,7 +84,8 @@ public class OrderEventCorrelator {
         String eventType = event.path("type").asString("");
         boolean v2 = SETTLED_V2_EVENT_TYPE.equals(eventType) || FAILED_V2_EVENT_TYPE.equals(eventType)
                 || ACTIVATED_V2_EVENT_TYPE.equals(eventType) || CANCELLED_V2_EVENT_TYPE.equals(eventType);
-        if (!v2 && !ACCEPTED_EVENT_TYPE.equals(eventType) && !REJECTED_EVENT_TYPE.equals(eventType)) {
+        boolean decision = SCREENED_V2_EVENT_TYPE.equals(eventType) || BLOCKED_V2_EVENT_TYPE.equals(eventType);
+        if (!v2 && !decision && !ACCEPTED_EVENT_TYPE.equals(eventType) && !REJECTED_EVENT_TYPE.equals(eventType)) {
             return Result.IGNORED;
         }
 
@@ -89,13 +94,13 @@ public class OrderEventCorrelator {
         String tenantId = event.path("tenantid").asString("");
         String correlationKey;
         Map<String, Object> variables;
-        if (v2) {
+        if (v2 || decision) {
             correlationKey = data.path("paymentId").asString("");
             if (correlationKey.isBlank()) {
                 LOG.warn("dropping {} event id={} tenant={} because paymentId is missing", eventType, eventId, tenantId);
                 return Result.DROPPED;
             }
-            variables = buildV2Variables(eventType, correlationKey, data);
+            variables = decision ? Map.of("paymentId", correlationKey) : buildV2Variables(eventType, correlationKey, data);
         } else {
             correlationKey = firstNonBlank(event.path("uetr").asString(""), data.path("uetr").asString(""));
             if (correlationKey.isBlank()) {
@@ -105,6 +110,12 @@ public class OrderEventCorrelator {
             variables = buildVariables(eventType, correlationKey, data);
         }
         String idempotencyKey = eventId.isBlank() ? eventType + ":" + correlationKey : eventId;
+
+        if (decision) {
+            // No waiting catch is normal here: an order blocked without a hold has none, and the state is read again on the beat.
+            return correlator.correlate(tenantId, eventType, correlationKey, variables, idempotencyKey) == CorrelationOutcome.DELIVERED
+                    ? Result.CORRELATED : Result.IGNORED;
+        }
 
         int maxAttempts = 1 + retryBackoffs.size();
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {

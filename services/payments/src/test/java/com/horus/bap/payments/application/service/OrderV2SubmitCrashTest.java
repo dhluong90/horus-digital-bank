@@ -160,6 +160,16 @@ class OrderV2SubmitCrashTest {
         final Map<String, String> names = new HashMap<>();
 
         @Override
+        public List<PaymentOrderV2> findAll(String tenantId, List<String> paymentIds) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.Map<String, PayeeName> payeeNames(String tenantId, List<String> paymentIds) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public void insert(PaymentOrderV2 order, String debtorName) {
             rows.put(order.tenantId() + "/" + order.paymentId(), order);
             names.put(order.tenantId() + "/" + order.paymentId(), debtorName);
@@ -184,6 +194,11 @@ class OrderV2SubmitCrashTest {
         @Override
         public Optional<PaymentOrderV2> findForUpdate(String tenantId, String paymentId) {
             return find(tenantId, paymentId);
+        }
+
+        @Override
+        public void updateAmount(PaymentOrderV2 order) {
+            update(order);
         }
 
         @Override

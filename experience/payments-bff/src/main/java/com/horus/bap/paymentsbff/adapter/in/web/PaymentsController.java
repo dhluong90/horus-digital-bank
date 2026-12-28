@@ -37,11 +37,13 @@ class PaymentsController {
 
     private final java.util.Set<String> proxyTypes;
     private final com.horus.bap.paymentsbff.config.MethodsProperties methods;
+    private final com.horus.bap.paymentsbff.config.DeviceProperties device;
     private final PaymentsUseCase payments;
     private final com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled;
 
     PaymentsController(PaymentsUseCase payments, com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled,
-                       com.horus.bap.paymentsbff.config.MethodsProperties methods) {
+                       com.horus.bap.paymentsbff.config.MethodsProperties methods, com.horus.bap.paymentsbff.config.DeviceProperties device) {
+        this.device = device;
         this.proxyTypes = methods.proxyTypes();
         this.methods = methods;
         this.payments = payments;
@@ -79,8 +81,8 @@ class PaymentsController {
             creditor = overseasCreditor(b);
         } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type()) || proxyTypes.contains(b.type())) {
             boolean qr = "SGQR".equals(b.type());
-            if (blank(b.lookupId()) || b.toAccountId() != null || b.creditorAccount() != null || b.payeeId() != null || blank(b.qrPayload()) != !qr) {
-                throw ProblemException.validation("lookupId", qr ? "send lookupId and qrPayload from the scanned QR, and no account"
+            if (blank(b.lookupId()) || b.toAccountId() != null || b.creditorAccount() != null || qr && b.payeeId() != null || blank(b.qrPayload()) != !qr) {
+                throw ProblemException.validation("lookupId", qr ? "send lookupId and qrPayload from the scanned QR, and no account or payeeId"
                         : "send lookupId from the name check, and no account or qrPayload");
             }
         } else if ("BILL".equals(b.type())) {
@@ -96,7 +98,7 @@ class PaymentsController {
                 throw ProblemException.validation("lookupId", "a name check applies to a PayNow or QR payment only");
             }
             if (b.payeeId() != null) {
-                throw ProblemException.validation("payeeId", "a saved payee applies to a payment to another bank only");
+                throw ProblemException.validation("payeeId", "a saved payee applies to a payment to an account or a PayNow payment only");
             }
             if (b.toAccountId() == null || b.creditorAccount() != null) {
                 throw ProblemException.validation("toAccountId", "send toAccountId and no creditorAccount");
@@ -222,7 +224,7 @@ class PaymentsController {
             throw ProblemException.validation("stepUpToken", "is required");
         }
         Caller caller = Caller.current();
-        payments.sendStepUp(caller.tenantId(), caller.requireCustomer(), key, paymentId, b.stepUpToken());
+        payments.sendStepUp(caller.tenantId(), caller.requireCustomer(), key, paymentId, b.stepUpToken(), device.ofSession());
         return ResponseEntity.accepted().header("Location", "/v1/payments/" + paymentId).body(new PaymentAccepted(paymentId, "PENDING"));
     }
 
@@ -250,14 +252,27 @@ class PaymentsController {
     }
 
     /**
-     * The customer's own payments held for a call-back, newest first (screens 26 and 27). The customer comes from the token only; the
+     * The customer's own payments held for a call-back, newest first (screens 26 and 27), and those that wait
+     * for the customer to confirm or were not confirmed in time (#716). The customer comes from the token only; the
      * words say that the bank will cancel the payment if it cannot reach the customer, and nothing about why (D-105).
      */
     @GetMapping("/held")
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
     Dtos.HeldPaymentList held() {
         Caller caller = Caller.current();
-        return new Dtos.HeldPaymentList(payments.held(caller.tenantId(), caller.requireCustomer()).stream().map(Dtos.HeldPaymentDto::of).toList());
+        return Dtos.HeldPaymentList.of(payments.held(caller.tenantId(), caller.requireCustomer()));
+    }
+
+    /**
+     * What became of the request key the app sent to start a payment, for an app that lost the answer. Always 200 and never cached;
+     * the customer and the tenant are the token's, so another customer's key is NONE. An error means "not known yet".
+     */
+    @GetMapping("/requests/{requestKey}")
+    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    ResponseEntity<Dtos.RequestState> requestState(@PathVariable String requestKey) {
+        Caller caller = Caller.current();
+        PaymentProcess.RequestKeyRead r = payments.requestKey(caller.tenantId(), caller.requireCustomer(), requestKey);
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(new Dtos.RequestState(r.state().name(), r.paymentId()));
     }
 
     @GetMapping("/{paymentId}")

@@ -1,15 +1,10 @@
 /** The bank code of this bank in the FAST participant list. Paying it asks Harbour Bank for the holder's name. */
 export const OWN_BANK_CODE: string = import.meta.env['VITE_OWN_BANK_CODE'] ?? 'HORUSSGSG';
 
+
 /**
- * Direct debits (GIRO) are built against a contract that is still in review, so the screens stay off by default.
- * On for a build with VITE_FEATURE_GIRO=true, or for one browser with localStorage `horus.feature.giro` set to `on`.
+ * How long a session lasts from sign-in, in minutes: `horus.session.idle-timeout` of customer-bff, which is also the life of its cookie.
+ * Both must be equal: the API does not send it. The app uses it only to clear the screen in time; the bank decides when a session is over.
  */
-export function giroEnabled(): boolean {
-  if (import.meta.env['VITE_FEATURE_GIRO'] === 'true') return true;
-  try {
-    return localStorage.getItem('horus.feature.giro') === 'on';
-  } catch {
-    return false;
-  }
-}
+const minutes = Number(import.meta.env['VITE_SESSION_MINUTES']);
+export const SESSION_MINUTES: number = minutes >= 1 && minutes <= 1440 ? minutes : 30;

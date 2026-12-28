@@ -16,11 +16,20 @@ public class JdbcRegisteredNameReadAudit implements RegisteredNameReadAudit {
     }
 
     @Override
-    public void record(String tenantId, String lookupId, String caller, boolean found, Instant at) {
+    public void record(String tenantId, String lookupId, String caller, boolean found, Instant at, String kind) {
+        insert(tenantId, lookupId, caller, null, null, found, at, kind);
+    }
+
+    @Override
+    public void recordOwnBank(String tenantId, String accountId, String caller, String partyId, String knownAs, boolean found, Instant at) {
+        insert(tenantId, accountId, caller, partyId, knownAs, found, at, OWN_BANK_NAME);
+    }
+
+    private void insert(String tenantId, String lookupId, String caller, String partyId, String knownAs, boolean found, Instant at, String kind) {
         jdbc.sql("""
-                INSERT INTO pay_registered_name_read_audit (tenant_id, audit_id, lookup_id, caller, found, at)
-                VALUES (:t, :id, :l, :c, :f, :at)""")
+                INSERT INTO pay_registered_name_read_audit (tenant_id, audit_id, lookup_id, caller, found, at, kind, party_id, known_as)
+                VALUES (:t, :id, :l, :c, :f, :at, :k, :p, :kp)""")
             .param("t", tenantId).param("id", Ulid.prefixed("rna")).param("l", lookupId).param("c", caller == null ? "unknown" : caller)
-            .param("f", found).param("at", Timestamp.from(at)).update();
+            .param("k", kind).param("p", partyId, java.sql.Types.VARCHAR).param("kp", knownAs, java.sql.Types.VARCHAR).param("f", found).param("at", Timestamp.from(at)).update();
     }
 }

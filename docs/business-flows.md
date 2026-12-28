@@ -228,7 +228,7 @@ Format: Id, Given / When / Then, example. Source: R regulation, M market practic
 |---|---|---|---|
 | PAY-R-001 | Proxy payee / routed / rail FAST via PayNow | +65 9123 4567, `50000` goes FAST | M |
 | PAY-R-004 | Customer limit set / today plus amount exceeds it / reject `LIMIT_EXCEEDED` | Limit `200000`, sent `180000`, new `30000`: reject | R, M |
-| PAY-R-007 | Payee first used or amount at or above threshold / authorise / step-up bound to amount and payee | Threshold `100000`; bill `150000` needs passkey | R, M |
+| PAY-R-007 | Payee new (D-165: not saved, or not yet paid with a confirmation) or amount at or above threshold / authorise / step-up bound to amount and payee | Threshold `100000`; bill `150000` needs passkey | R, M |
 | PAY-R-008 | Alert threshold `0` / third-party payment completes / real-time alert | `50000` PayNow: push sent | R |
 | PAY-R-011 | Domestic type / priced / fee 0 | PayNow `50000`, fee `0` | M |
 | PAY-R-020 | No rail answer in timeout / enquiry sent / `UNKNOWN`, hold kept, never resent | 20 s then status enquiry [VERIFY] | M |

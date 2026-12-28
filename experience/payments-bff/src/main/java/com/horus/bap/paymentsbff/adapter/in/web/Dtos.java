@@ -145,13 +145,12 @@ final class Dtos {
     record ParticipantList(List<ParticipantDto> data) {
     }
 
-    record MethodDto(String type, boolean available) {
-        static MethodDto of(com.horus.bap.paymentsbff.domain.model.PayMethod m) {
-            return new MethodDto(m.type(), m.available());
-        }
+    /** {@code displayName}, {@code paidLike} and {@code proxyMethods} are set only for a type the bank added by configuration (#682). */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record MethodDto(String type, boolean available, String displayName, String paidLike, List<String> proxyMethods) {
     }
 
-    record MethodList(List<MethodDto> data) {
+    record MethodList(List<MethodDto> data, boolean directDebitsOffered) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -164,6 +163,10 @@ final class Dtos {
     }
 
     record PayeeList(List<PayeeDto> data) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record RequestState(String state, String paymentId) {
     }
 
     record PaymentAccepted(String paymentId, String status) {
@@ -233,7 +236,21 @@ final class Dtos {
         }
     }
 
-    record HeldPaymentList(List<HeldPaymentDto> data) {
+    /** One payment the customer still has to confirm, or did not confirm in time (#716, D-155). */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record PaymentToConfirmDto(String paymentId, String type, String channelType, String fromAccountId, String toAccountId,
+                               String payeeNameMasked, String payeeId, MoneyDto amount, Instant createdAt, Instant confirmBy, String state) {
+        static PaymentToConfirmDto of(com.horus.bap.paymentsbff.domain.model.PaymentToConfirm p) {
+            return new PaymentToConfirmDto(p.paymentId(), readBackType(p.type()), p.channelType(), p.fromAccountId(), p.toAccountId(),
+                    p.payeeNameMasked(), p.payeeId(), MoneyDto.of(p.amount()), p.createdAt(), p.confirmBy(), p.state());
+        }
+    }
+
+    record HeldPaymentList(List<HeldPaymentDto> data, List<PaymentToConfirmDto> toConfirm) {
+        static HeldPaymentList of(com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer p) {
+            return new HeldPaymentList(p.held().stream().map(HeldPaymentDto::of).toList(),
+                    p.toConfirm().stream().map(PaymentToConfirmDto::of).toList());
+        }
     }
 
     /** Present only while the payment waits for the answer to the repeat warning (#303, screens 20 and 21). */

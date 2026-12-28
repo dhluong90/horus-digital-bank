@@ -22,9 +22,10 @@ class PaymentTypeController {
         this.types = types;
     }
 
-    record PaymentTypeDto(String paymentType, String serviceLevel, boolean available) {
+    record PaymentTypeDto(String paymentType, String serviceLevel, boolean available,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) List<String> proxyMethods) {
         static PaymentTypeDto of(PaymentTypeStatus s) {
-            return new PaymentTypeDto(s.paymentType(), s.serviceLevel(), s.available());
+            return new PaymentTypeDto(s.paymentType(), s.serviceLevel(), s.available(), s.proxyMethods());
         }
     }
 

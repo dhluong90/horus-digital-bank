@@ -76,6 +76,21 @@ class CustomerLimitsBffApiTest {
                 .andExpect(jsonPath("$.limits[0].pendingEffectiveAt").value("2026-12-16T09:00:00Z"));
     }
 
+    /** #682: the limit of a type the bank added is named by the bank; the app has its own words for the others. */
+    @Test
+    void theLimitOfATypeAddedByConfigurationCarriesTheBanksName() throws Exception {
+        CustomerLimit allowance = new CustomerLimit("SG_FAMILY_ALLOWANCE", "SGD", Money.ofMinor("SGD", 200_000), null, null, null, null, null);
+        when(payments.list("bank-a", "C-1001")).thenReturn(List.of(WAITING, allowance));
+        mvc.perform(get("/v1/payments/limits").with(customer("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.limits[0].displayName").doesNotExist())
+                .andExpect(jsonPath("$.limits[1].displayName").value("Family allowance"));
+
+        when(payments.set("bank-a", "C-1001", "k-fa", "SG_FAMILY_ALLOWANCE", TWO_HUNDRED, null)).thenReturn(new Changed(allowance, false));
+        mvc.perform(post("/v1/payments/limits/SG_FAMILY_ALLOWANCE:set").with(customer("C-1001")).header("Idempotency-Key", "k-fa")
+                        .contentType(MediaType.APPLICATION_JSON).content(body(20_000, null)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("Family allowance"));
+    }
+
     @Test
     void loweringSendsNoTokenAndTheCustomerIsTheSessions() throws Exception {
         CustomerLimit lowered = new CustomerLimit("SG_P2P", "SGD", null, TWO_HUNDRED, null, null, null, null);

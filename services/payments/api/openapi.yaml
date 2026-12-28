@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.30.0
+  version: 0.58.1
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -28,6 +28,8 @@ tags:
   description: Bank-set caps per payment type and channel; a change is proposed by one operator and approved by a second before it applies.
 - name: callback-holds
   description: A payment held for a bank call-back (D-105, #304). payment-process opens and settles a hold; an operator releases or cancels it by API (D-101).
+- name: held-payment-decisions
+  description: A person's decision on a payment held for a check; one operator proposes and a different one approves (D-148, D-149). Operator session only.
 - name: kill-switch
   description: Kill switch per payment type for every customer; a change is proposed by one operator and approved by a second. Operator session only.
 - name: limit-counters
@@ -49,7 +51,7 @@ tags:
 - name: payment-recalls
   description: A customer's request to get a settled payment back, the operator's decision and the hub's answer (D-113, #319).
 - name: payment-alerts
-  description: What the customer is told when money arrives or a payment comes back (#320, #321).
+  description: What the customer is told when money arrives or comes back, a repeating payment is not made, a raised limit starts or a Money Lock ends.
 - name: activity
   description: Account activity, entry detail and receipts, read from the bank's core through core-acl; nothing is copied (DB-Q-08, #322).
 - name: overseas
@@ -379,12 +381,13 @@ paths:
         `schedule.standingInstructionId`, `payments` also creates the standing instruction and returns its id; this order is its first occurrence.
         Emits `payments.order.initiated.v2` or `payments.order.scheduled.v2`. The same key and body returns the stored order with `200` and
         `Idempotency-Replayed: true`. A proxy or QR creditor is checked against its confirmed lookup (`422 NAME_CHECK_REQUIRED`,
-        `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`); a `qrPayload` that does not decode answers
+        `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`), and the kind of that lookup must be one the payment type takes
+        (`422 PROXY_KIND_NOT_ALLOWED`, see the creditor schema); a `qrPayload` that does not decode answers
         `422 QR_PAYLOAD_INVALID`, and one whose proxy type is not in the method's `resolveWith` map `422 QR_PROXY_TYPE_UNSUPPORTED`.
         A new order is refused with `422 PAYMENT_TYPE_SUSPENDED` while an operator has the payment type switched off, `422 DIGITAL_PAYMENTS_FROZEN`
         while the customer froze payments, and `422 PAYMENT_BLOCKED` while an operator block applies (#305). The refusal fails closed: when the
         controls cannot be read the answer is `503 PAYMENT_CONTROLS_UNAVAILABLE` and no order exists. An order that already exists is never
-        changed by a switch or a block.
+        changed by a switch or a block, except a PayNow order that was let go after it was held: it is checked again just before it is sent.
       security:
       - oidc:
         - payments:write
@@ -433,6 +436,9 @@ paths:
       - VALIDATION_FAILED
       - STANDING_INSTRUCTION_NOT_FOUND
       - STANDING_INSTRUCTION_STOPPED
+      - OCCURRENCE_REPORTED_MISSED
+      - OCCURRENCE_MISMATCH
+      - APPROVAL_MISSING
       - EXECUTION_DATE_IN_PAST
       - EXECUTION_DATE_TOO_FAR
       - PAYMENT_TYPE_UNKNOWN
@@ -449,6 +455,7 @@ paths:
       - BILLER_REFERENCE_INVALID
       - BILLER_DIRECTORY_UNAVAILABLE
       - NAME_CHECK_REQUIRED
+      - PROXY_KIND_NOT_ALLOWED
       - PROXY_LOOKUP_MISMATCH
       - QR_PAYLOAD_INVALID
       - QR_PROXY_TYPE_UNSUPPORTED
@@ -736,9 +743,9 @@ paths:
       description: >-
         Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same
         customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than
-        the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the
+        the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, held for a review, authorised or sent. An order held for a review counts like any other; the answer and `earlier` never say why it waits. An order that was rejected, expired, blocked, never authorised or is the
         order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name
-        masked as D-099 says, the amount and the time. No account number, proxy value or reference.
+        masked as D-099 says (a biller in full), the amount and the time. No account number, proxy value or reference.
       security:
       - oidc:
         - payments:read
@@ -762,6 +769,62 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
+  /api/v2/payment-orders/{paymentId}/send-check:
+    get:
+      operationId: checkBeforeSendingV2
+      tags:
+      - payment-orders-v2
+      summary: Ask whether a payment that waited may still be sent
+      description: >-
+        For the process, right before a payment that waited is sent (#716). The payment is compared with the bank's caps of its channel and the
+        customer's own limit as they are now. `countedToday` is what counts on the day of its reservation up to and including this payment, over
+        all channels; what was reserved after it is not counted, so a payment that fitted when it was made still fits unless a limit was lowered.
+        A reservation that is not known, has ended, or belongs to another payment or party answers `409 PAYMENT_STATE_CONFLICT`. Reading changes
+        nothing.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - name: limitReservationId
+        in: query
+        required: true
+        description: The reservation made for this payment.
+        schema:
+          type: string
+          maxLength: 64
+      - name: channel
+        in: query
+        required: false
+        description: The channel the limit was reserved under; without one every cap of the type applies.
+        schema:
+          type: string
+          maxLength: 32
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The answer as of now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendCheck'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - VALIDATION_FAILED
       - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:activate:
     post:
@@ -852,6 +915,8 @@ paths:
       description: >-
         VALIDATED to PENDING_REVIEW: the channel pre-check found a possible hit and a review case is open. Emits `payments.order.screening-hold.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
+        A caller that waits for the decision and sends the payment on sends `waitsForDecision: true`. Without it the held payment can only be
+        refused, not let go.
       security:
       - oidc:
         - payments:write
@@ -889,12 +954,16 @@ paths:
   /api/v2/payment-orders/{paymentId}:clear-review:
     post:
       operationId: clearPaymentOrderReviewV2
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - payment-orders-v2
       summary: Release an order after a cleared review
       description: >-
-        PENDING_REVIEW to VALIDATED. Emits `payments.order.screened.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
-        allow answers `409 PAYMENT_STATE_CONFLICT`.
+        Changed by #676 (D-149): this route no longer releases anything. A payment held for a check is released only through
+        `/api/v1/held-payment-decisions`, where two people decide. Every call that names an existing order answers
+        `409 PAYMENT_STATE_CONFLICT`, changes nothing, and is recorded with the calling client. An integration that still calls this route
+        gets that 409. The success answer below is kept for compatibility only and is no longer returned. Deprecated, sunset 2027-03-31.
       security:
       - oidc:
         - payments:write
@@ -938,6 +1007,9 @@ paths:
       description: >-
         VALIDATED or PENDING_REVIEW to BLOCKED: a true hit on the channel pre-check, or a kill switch or operator block. Customer text is always the generic `PAYMENT_BLOCKED`; the real reason stays internal. Emits `payments.order.blocked.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
+        Changed by #676 (D-149): an order that is PENDING_REVIEW is blocked only from the end of its hold on (`holdEndsAt`), with or without
+        `onlyIfHeld`; before it the answer is `409 PAYMENT_STATE_CONFLICT` and nothing changes. Until then a held payment is refused only
+        through `/api/v1/held-payment-decisions`, where two people decide. A VALIDATED order is blocked as before.
       security:
       - oidc:
         - payments:write
@@ -979,8 +1051,10 @@ paths:
       - payment-orders-v2
       summary: Ask the customer to sign with step-up
       description: >-
-        VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        VALIDATED to PENDING_AUTH, or SCHEDULED to PENDING_AUTH before the day of an order for a later date (D-122); from its day on that order answers `409 PAYMENT_STATE_CONFLICT` until it is validated. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
+        Added by #716 (D-155): with `limitReservationId` the order keeps the reservation, which then lasts as long as the wait; every end of
+        the order gives it back. A reservation that already ended answers `409 PAYMENT_STATE_CONFLICT` and nothing changes.
       security:
       - oidc:
         - payments:write
@@ -988,6 +1062,12 @@ paths:
       - $ref: '#/components/parameters/PaymentId'
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestAuthorisationV2'
       responses:
         '200':
           $ref: '#/components/responses/OrderV2'
@@ -1016,7 +1096,7 @@ paths:
       - payment-orders-v2
       summary: Sign the order with the customer's step-up
       description: >-
-        PENDING_AUTH to VALIDATED with the customer's verified step-up (#381, ADR-0010). The caller sends only the one-time `stepUpToken`.
+        PENDING_AUTH to VALIDATED with the customer's verified step-up (#381, ADR-0010), or back to SCHEDULED for an order that was asked before its day: the signature stays on the order and is not asked for again (D-122). The caller sends only the one-time `stepUpToken`.
         `payments` rebuilds the binding from the stored order (paymentId, debtorAccountId, creditorRef, currency, amountMinor) and spends
         the token at iam `consumeStepUp` with its own service token (`svc:iam.step-up.consume`, the order's party on behalf). It records
         the `authorisationRef` and `authMethod` that iam answers; no caller supplies them. An `authorisationRef` signs one order once:
@@ -1071,7 +1151,7 @@ paths:
       - payment-orders-v2
       summary: Expire an unsigned order
       description: >-
-        PENDING_AUTH to EXPIRED when the step-up window passes. Emits `payments.order.expired.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        PENDING_AUTH to EXPIRED when the step-up window passes. A repeating payment whose first order expires is stopped with it (D-122). Emits `payments.order.expired.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
@@ -1118,6 +1198,10 @@ paths:
         For step-up, `payments` does not rely on the caller alone: from the payment type's `signature-required-from` amount (bank profile,
         mirroring the `pay-step-up` amount thresholds) an order with no `authorisationRef` answers `409 CONTROL_OUTCOME_MISSING` with
         the violation field `STEP_UP`, even when `:request-authorisation` was never called (#381).
+        A payment to a new payee needs the `authorisationRef` whatever the amount (D-165). A payee is known when the order names a saved
+        `payeeId` that the customer has already confirmed a payment to; a scanned QR never names one. The customer's own accounts, billers
+        and the later payments of a plan whose first payment was signed are not new payees. Whether both accounts are the customer's
+        own is read from the core; `503 CORE_UNAVAILABLE` when it cannot answer, and nothing changes.
       security:
       - oidc:
         - payments:write
@@ -1154,6 +1238,7 @@ paths:
       - FUNDS_LOCKED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - CORE_UNAVAILABLE
       - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:reject:
     post:
@@ -1250,10 +1335,11 @@ paths:
       - standing-instructions
       summary: List a customer's one-off scheduled payments
       description: >-
-        The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment (those are
-        listed under `/api/v1/standing-instructions`). `partyId` names the customer the caller acts for; only that customer's payments are returned, so another
+        The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment. A plan's
+        first payment is never here, also while it waits for its day: `/api/v1/standing-instructions` carries it as the plan's next payment, so no payment is in both
+        lists. `partyId` names the customer the caller acts for; only that customer's payments are returned, so another
         customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next
-        working day (D-111); the day the customer asked for is on the order. The payee name is masked. Page with `cursor` from `nextCursor`.
+        working day (D-111); the day the customer asked for is on the order. The payee name is masked, except a biller and the merchant of a scanned QR. Page with `cursor` from `nextCursor`.
       security:
       - oidc:
         - payments:read
@@ -1304,7 +1390,9 @@ paths:
       tags:
       - standing-instructions
       summary: List a customer's repeating payments
-      description: Newest first. `partyId` names the customer the caller acts for; only that customer's instructions are returned.
+      description: >-
+        Newest first. `partyId` names the customer the caller acts for; only that customer's instructions are returned. This list carries every payment of a plan
+        that is still to come, the first one included: while it waits for its day the plan is `ACTIVE` with `nextOccurrence` 1. `/api/v1/scheduled-payments` leaves it out.
       security:
       - oidc:
         - payments:read
@@ -1363,6 +1451,14 @@ paths:
           type: string
           minLength: 1
           maxLength: 64
+      - name: occurrence
+        in: query
+        required: false
+        description: The number of an announced payment. `lastDue` then describes this payment instead of the one announced last.
+        schema:
+          type: integer
+          format: int32
+          minimum: 2
       - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':
@@ -1386,7 +1482,10 @@ paths:
       summary: Skip the next payment of a repeating payment
       description: >-
         The next occurrence is not paid and the plan carries on with the one after (it counts toward `count`). When it was the last, the instruction is
-        `COMPLETED`. An instruction that is not `ACTIVE` answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.skipped.v1`
+        `COMPLETED`. While the first payment waits for its day it is the next one: its order is cancelled in the same transaction. `occurrence` names the payment the
+        customer saw as next. When that one has started meanwhile it is made, nothing is skipped, and the answer names the one after it without `cancelledOccurrence`;
+        without `occurrence`, whichever is next is skipped. An instruction that is not `ACTIVE`, one whose first payment still waits for the customer's confirmation,
+        and an `occurrence` after the next one answer `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.skipped.v1`
         and writes an audit row.
       security:
       - oidc:
@@ -1400,7 +1499,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StandingInstructionActor'
+              $ref: '#/components/schemas/StandingInstructionSkip'
       responses:
         '200':
           $ref: '#/components/responses/StandingInstruction'
@@ -1427,8 +1526,8 @@ paths:
       - standing-instructions
       summary: Change the amount of a repeating payment
       description: >-
-        Changes the amount of the payments not yet started (D-122); a payment already made or already scheduled is not touched. Only the amount
-        changes here: a change of payee, account, frequency or number of payments is a new plan. The instruction must be `ACTIVE`, else
+        Changes the amount of the payments not yet started (D-122), the first one included while it waits for its day; a payment that has started is not
+        touched. While the first payment still waits for the customer's confirmation the answer is `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Only the amount changes here: a change of payee, account, frequency or number of payments is a new plan. The instruction must be `ACTIVE`, else
         `409 STANDING_INSTRUCTION_STATE_CONFLICT`; another customer's instruction is `404`. The currency must be that of the plan, else `422 VALIDATION_FAILED`.
         The same amount changes nothing. A lower amount needs no step-up and is audited as `AMOUNT_LOWERED`. A raise needs the customer's one-time `stepUpToken`,
         spent at iam `consumeStepUp` with the action `STANDING_INSTRUCTION_AMOUNT_RAISE` (property `payments.step-up-rule.plan-amount-raise-action`) bound to the instruction
@@ -1481,8 +1580,8 @@ paths:
       - standing-instructions
       summary: Stop a repeating payment
       description: >-
-        No occurrence is made from now on. A payment already made, or an order already scheduled, is not touched (cancel a scheduled order by its own id).
-        Stopping a stopped instruction changes nothing. A completed one answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits
+        No occurrence is made from now on. A first payment that still waits for its day, or for the customer's confirmation before it, is cancelled in the same
+        transaction and the answer says `cancelledOccurrence` 1. A payment that has started goes on, and the answer has no `cancelledOccurrence`. Stopping a stopped instruction changes nothing. A completed one answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits
         `payments.standing-instruction.stopped.v1` and writes an audit row.
       security:
       - oidc:
@@ -1526,6 +1625,7 @@ paths:
         The Process layer calls this when an occurrence it was told to pay cannot be started (the plan was stopped meanwhile, or the creditor cannot repeat).
         It writes an audit row and emits `payments.standing-instruction.occurrence-missed.v1`, which carries a mandatory customer alert. Repeating the same report
         changes nothing. An occurrence that was never announced, or already has a payment, answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+        The report is final: from then on an order for that occurrence is refused with `422 OCCURRENCE_REPORTED_MISSED`.
       security:
       - oidc:
         - payments:write
@@ -1616,7 +1716,7 @@ paths:
       - payment-orders-v2
       summary: Hand the order to the bank's payment hub
       description: >-
-        Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. For a `PROXY` order of a payment type with `nameCheck: REQUIRED`, the service first asks the hub for the proxy again (outside any transaction, not counted in the party's lookup budget); when the masked name differs from the one the customer confirmed, or the proxy no longer resolves, it answers `409 PROXY_LOOKUP_MISMATCH` with one fixed detail that names neither name, and sends nothing (#384). Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. For a `PROXY` order of a payment type with `nameCheck: REQUIRED`, the service first asks the hub for the proxy again (outside any transaction, not counted in the party's lookup budget); when the masked name differs from the one the customer confirmed, or the proxy no longer resolves, it answers `409 PROXY_LOOKUP_MISMATCH` with one fixed detail that names neither name, and sends nothing (#384). For a payment that was let go after it was held, the name check is renewed here instead (#701): the hub must give the same registered name, bank and masked name, and the order is then sent to exactly that lookup. When it does not, or gives no answer, the order becomes FAILED with `PROXY_LOOKUP_EXPIRED` and nothing is sent. An overseas order named by a PayNow link ends the same way (#787): when its name check is not confirmed, is past its end, or names another payee now, the order becomes FAILED with `PROXY_LOOKUP_EXPIRED` and nothing is sent. Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
@@ -1646,6 +1746,7 @@ paths:
       - PAYMENT_ALREADY_SUBMITTED
       - PROXY_LOOKUP_MISMATCH
       - HUB_UNAVAILABLE
+      - PAYMENT_CONTROLS_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE
@@ -1895,7 +1996,7 @@ paths:
       tags:
       - payment-blocks
       summary: List operator payment blocks
-      description: Lists operator payment blocks for the tenant, optionally filtered by partyId.
+      description: Lists operator payment blocks for the tenant, optionally filtered by partyId and status. For a payments maker or checker.
       security:
       - oidc:
         - payments:read
@@ -1905,6 +2006,17 @@ paths:
         required: false
         schema:
           type: string
+      - name: status
+        in: query
+        required: false
+        description: Only blocks in one of these statuses, separated by commas.
+        style: form
+        explode: false
+        schema:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/BlockStatus'
       - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':
@@ -1924,7 +2036,12 @@ paths:
       tags:
       - payment-blocks
       summary: Apply an operator payment block immediately with a lapse time
-      description: Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator.
+      description: >-
+        Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator; an
+        approved block runs until it is lifted. A block on a payment type stops its orders under any of the type's names. A type no order
+        uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved. A block always names one customer: without a well-formed `partyId`, or with a field this request does not take, the
+        answer is `422 VALIDATION_FAILED` and nothing is saved. To stop a payment type for everyone, use the two-person switch
+        (`/api/v1/kill-switches`). For a payments maker or checker.
       security:
       - oidc:
         - payments:write
@@ -1972,6 +2089,110 @@ paths:
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
+      - PAYMENT_TYPE_UNKNOWN
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
+  /api/v1/payment-blocks/customers/{partyId}:
+    get:
+      operationId: findBlockCustomer
+      tags:
+      - payment-blocks
+      summary: Find the customer an operator wants to block
+      description: >-
+        Answers whose customer number this is, with the name masked, so the operator can check it before asking for a block. For a payments
+        maker only. Every lookup is audited, whatever the answer.
+      security:
+      - oidc:
+        - payments:operator
+      parameters:
+      - $ref: '#/components/parameters/BlockCustomerNumber'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The customer with this number.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockCustomer'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CUSTOMER_NOT_FOUND
+      - CUSTOMER_UNAVAILABLE
+      - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
+  /api/v1/payment-blocks/customers/{partyId}:block:
+    post:
+      operationId: blockCustomer
+      tags:
+      - payment-blocks
+      summary: Block one customer's payments immediately with a lapse time
+      description: >-
+        Starts a block on the customer in the path at once; it lapses at expiresAt unless a checker approves it. For a payments maker only.
+        A block always names one customer. A field this request does not take is refused with `422 VALIDATION_FAILED`. An unknown number is refused with `422 CUSTOMER_NOT_FOUND`. When the customer service does
+        not answer, the block still starts and has no `partyNameMasked`. `409 BLOCK_ALREADY_IN_FORCE`: a block of this customer already
+        stops this payment type for as long. A block still waiting for approval that ends sooner does not count.
+      security:
+      - oidc:
+        - payments:operator
+      parameters:
+      - $ref: '#/components/parameters/BlockCustomerNumber'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockCustomerRequest'
+      responses:
+        '201':
+          description: Block created and effective immediately.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlock'
+        '200':
+          description: Idempotent replay of a previously created block.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CUSTOMER_NOT_FOUND
+      - BLOCK_ALREADY_IN_FORCE
+      - PAYMENT_TYPE_UNKNOWN
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -2017,7 +2238,13 @@ paths:
       tags:
       - payment-blocks
       summary: Second-person approval for an immediate operator payment block
-      description: Approves a pending block by a second operator so it remains active beyond the initial lapse window.
+      description: >-
+        Approves a pending block by a second operator so it remains active beyond the initial lapse window. A block on a type no order uses
+        is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse. For a payments checker only (D-150); any other
+        role is a `403`. Nobody
+        decides on a block of their own account: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker
+        `NONE` for a person who is no customer). An operator who is that customer gets `422 FOUR_EYES_REQUIRED`; a token without the claim
+        gets `403 FOUR_EYES_IDENTITY_UNKNOWN`.
       security:
       - oidc:
         - payments:write
@@ -2058,7 +2285,9 @@ paths:
       - BLOCK_STATE_CONFLICT
       - VERSION_CONFLICT
       - PRECONDITION_REQUIRED
+      - PAYMENT_TYPE_UNKNOWN
       - FOUR_EYES_REQUIRED
+      - FOUR_EYES_IDENTITY_UNKNOWN
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE
@@ -2068,7 +2297,14 @@ paths:
       tags:
       - payment-blocks
       summary: Lift an active operator payment block
-      description: Lifts a pending or approved operator block, recording the lift reason and emitting a control event.
+      description: >-
+        Lifts a pending or approved operator block, recording the lift reason and emitting a control event. Another block of the same
+        customer stays in force and in the list until it is lifted itself. For a payments checker only (D-150), in one step. `reason` is
+        needed: without one the answer is `422 VALIDATION_FAILED` and the block stays. The checker who asked for a block may lift it until
+        it is approved; after that it takes another checker, else `422 FOUR_EYES_REQUIRED`. Nobody
+        decides on a block of their own account: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker
+        `NONE` for a person who is no customer). An operator who is that customer gets `422 FOUR_EYES_REQUIRED`; a token without the claim
+        gets `403 FOUR_EYES_IDENTITY_UNKNOWN`.
       security:
       - oidc:
         - payments:write
@@ -2115,6 +2351,9 @@ paths:
       - BLOCK_STATE_CONFLICT
       - VERSION_CONFLICT
       - PRECONDITION_REQUIRED
+      - VALIDATION_FAILED
+      - FOUR_EYES_REQUIRED
+      - FOUR_EYES_IDENTITY_UNKNOWN
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE
@@ -2156,7 +2395,7 @@ paths:
       tags:
       - bank-limit-caps
       summary: Propose a new bank cap for a payment type
-      description: The maker proposes a daily and per-payment cap. Nothing changes until a different operator approves it.
+      description: The maker proposes a daily and per-payment cap. Nothing changes until a checker who is not the proposer approves it.
       security:
       - oidc:
         - payments:write
@@ -2250,7 +2489,7 @@ paths:
       tags:
       - bank-limit-caps
       summary: Approve a proposed bank cap change
-      description: A second operator approves the change. The cap applies to the next payment. The proposer cannot approve their own change.
+      description: A checker approves the change; any other caller gets 403. The cap applies to the next payment. The proposer cannot approve their own change.
       security:
       - oidc:
         - payments:write
@@ -2303,7 +2542,7 @@ paths:
       tags:
       - bank-limit-caps
       summary: Reject a proposed bank cap change
-      description: A second operator rejects the change with a reason. The current cap stays in force.
+      description: A checker who is not the proposer rejects the change with a reason; any other role gets 403. The current cap stays in force.
       security:
       - oidc:
         - payments:write
@@ -2505,7 +2744,7 @@ paths:
       tags:
       - callback-holds
       summary: List call-back holds (operator)
-      description: 'For the operator who makes the call: who, how much, what scored, the two times, oldest first. Needs `payments:callback-ops`, held by no BFF client (D-101). Never returned to a customer channel.
+      description: 'For the operator who makes the call: who, how much, what scored, the two times, oldest first. Needs the maker or the checker role (D-158) and `payments:callback-ops`, held by no BFF client (D-101). Never returned to a customer channel.
 
         '
       security:
@@ -2553,7 +2792,7 @@ paths:
       tags:
       - callback-holds
       summary: Read one call-back hold (operator)
-      description: The hold of one payment with its audit-relevant facts. Needs `payments:callback-ops`.
+      description: The hold of one payment with its audit-relevant facts. Needs the maker or the checker role (D-158) and `payments:callback-ops`.
       security:
       - oidc:
         - payments:callback-ops
@@ -2711,13 +2950,307 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE
+  /api/v1/held-payment-decisions:
+    get:
+      operationId: listHeldPaymentDecisions
+      tags:
+      - held-payment-decisions
+      summary: List proposed decisions on held payments
+      description: Lists the decisions of the caller's tenant, newest first; filter by status to see what waits for a second person. A maker or a checker only.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/HeldPaymentDecisionStatus'
+      - name: paymentId
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 64
+      - name: cursor
+        in: query
+        required: false
+        description: The `nextCursor` of the page before.
+        schema:
+          type: string
+          maxLength: 200
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+          default: 25
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Decisions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecisionPage'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
+    post:
+      operationId: proposeHeldPaymentDecision
+      tags:
+      - held-payment-decisions
+      summary: Propose a decision on a held payment
+      description: >-
+        The maker proposes to release a payment held for a check, or to refuse it, and gives a reason. The payment does not move until a
+        different person with the checker role approves. One proposal at most waits per payment (`409 HELD_PAYMENT_DECISION_WAITING`). The hold
+        keeps running while a proposal waits: `holdEndsAt` is its end and `secondsLeft` the time left. After the end nothing can be proposed or
+        decided (`409 HELD_PAYMENT_TIME_ENDED`). A payment whose hold was not made with `waitsForDecision` can only be refused: a release answers
+        `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`. An operator who is the paying customer is refused (`403 OPERATOR_IS_PARTY`), as is a token
+        without the linked-customer claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Emits `payments.held-payment-decision.proposed.v1` and writes
+        an audit row. An attempt on an existing payment by a signed-in operator who holds the scope but not the maker role, who is the paying
+        customer, or whose token lacks the claim is refused and recorded too. A call without the scope is refused with `403` and not recorded.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeHeldPaymentDecisionRequest'
+      responses:
+        '201':
+          description: Proposed and waiting for a second person.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '200':
+          description: Idempotent replay of the first answer, with the time left as it was then.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - ORDER_NOT_FOUND
+      - PAYMENT_NOT_HELD
+      - HELD_PAYMENT_TIME_ENDED
+      - HELD_PAYMENT_RELEASE_NOT_ALLOWED
+      - HELD_PAYMENT_DECISION_WAITING
+      - OPERATOR_IS_PARTY
+      - FOUR_EYES_IDENTITY_UNKNOWN
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
+  /api/v1/held-payment-decisions/{decisionId}:
+    get:
+      operationId: getHeldPaymentDecision
+      tags:
+      - held-payment-decisions
+      summary: Read a decision on a held payment
+      description: Returns who proposed, who decided, when, why, the outcome and the time left. A maker or a checker only.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - $ref: '#/components/parameters/HeldPaymentDecisionId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The decision.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - HELD_PAYMENT_DECISION_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
+  /api/v1/held-payment-decisions/{decisionId}:approve:
+    post:
+      operationId: approveHeldPaymentDecision
+      tags:
+      - held-payment-decisions
+      summary: Approve a proposed decision on a held payment
+      description: >-
+        A different person with the checker role approves, and the payment moves in the same transaction: a release moves it to `VALIDATED`
+        (`payments.order.screened.v2`), a refusal to `BLOCKED` (`payments.order.blocked.v2`). Of two approvals at once one succeeds; the other
+        answers `412` or `409`. After `holdEndsAt` the answer is `409 HELD_PAYMENT_TIME_ENDED` and the payment does not move. Emits
+        `payments.held-payment-decision.approved.v1` and writes an audit row with both people. The proposer, or anyone who holds a customer
+        identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`. That refusal is recorded, as is one for a missing checker role
+        (`403`); a call without the scope is refused with `403` and not recorded. A release of a payment whose hold was not made with
+        `waitsForDecision` answers `409 HELD_PAYMENT_RELEASE_NOT_ALLOWED`. An approval that reaches the end of the hold while it runs changes
+        nothing and answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - $ref: '#/components/parameters/HeldPaymentDecisionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Approved; the payment has moved.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - HELD_PAYMENT_DECISION_NOT_FOUND
+      - HELD_PAYMENT_DECISION_STATE_CONFLICT
+      - PAYMENT_NOT_HELD
+      - PAYMENT_STATE_CONFLICT
+      - HELD_PAYMENT_TIME_ENDED
+      - HELD_PAYMENT_RELEASE_NOT_ALLOWED
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - FOUR_EYES_REQUIRED
+      - OPERATOR_IS_PARTY
+      - FOUR_EYES_IDENTITY_UNKNOWN
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
+  /api/v1/held-payment-decisions/{decisionId}:reject:
+    post:
+      operationId: rejectHeldPaymentDecision
+      tags:
+      - held-payment-decisions
+      summary: Turn down a proposed decision on a held payment
+      description: >-
+        A different person with the checker role turns the proposal down with a reason. The payment stays held, its time keeps running, and a
+        maker can propose again. Emits `payments.held-payment-decision.rejected.v1` and writes an audit row with both people. The proposer, or
+        anyone who holds a customer identity the proposer also holds, gets `422 FOUR_EYES_REQUIRED`. That refusal is
+        recorded, as is one for a missing checker role (`403`); a call without the scope is refused with `403` and not recorded.
+      security:
+      - oidc:
+        - svc:payments.held-decisions
+      parameters:
+      - $ref: '#/components/parameters/HeldPaymentDecisionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectHeldPaymentDecisionRequest'
+      responses:
+        '200':
+          description: Turned down; the payment stays held.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentDecision'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - HELD_PAYMENT_DECISION_NOT_FOUND
+      - HELD_PAYMENT_DECISION_STATE_CONFLICT
+      - PAYMENT_NOT_HELD
+      - HELD_PAYMENT_TIME_ENDED
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - FOUR_EYES_REQUIRED
+      - OPERATOR_IS_PARTY
+      - FOUR_EYES_IDENTITY_UNKNOWN
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/kill-switch-changes:
     get:
       operationId: listKillSwitchChanges
       tags:
       - kill-switch
       summary: List proposed kill switch changes
-      description: Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session only.
+      description: Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session with the maker or the checker role only (D-158).
       security:
       - oidc:
         - payments:operator
@@ -2748,8 +3281,10 @@ paths:
       - kill-switch
       summary: Propose switching a payment type off or on
       description: >-
-        The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a different operator
-        approves it. Operator session only: a customer, exchanged or service token is refused with 403. Emits
+        The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a checker who is not
+        the proposer approves it. A payment type known by more than one name has one switch, kept under the name its orders are sent under: the
+        answer names it, whichever name was asked for. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is
+        saved. Operator session only: a customer, exchanged or service token is refused with 403. Emits
         `payments.control.type-switch-proposed.v1` and writes an audit entry.
       security:
       - oidc:
@@ -2806,7 +3341,7 @@ paths:
       tags:
       - kill-switch
       summary: Read a proposed kill switch change
-      description: Returns one change with who proposed and who decided it. Operator session only.
+      description: Returns one change with who proposed and who decided it. Operator session with the maker or the checker role only (D-158).
       security:
       - oidc:
         - payments:operator
@@ -2842,7 +3377,10 @@ paths:
       - kill-switch
       summary: Approve a proposed kill switch change
       description: >-
-        A second operator approves the change; it applies to the next new order. The proposer cannot approve their own change.
+        A checker approves the change; any other caller gets 403. It applies to the next new order of the payment type, under any of its names. A stop
+        joins the stops already in force; resuming lifts them all. The proposer cannot approve their own change.
+        A request to resume is refused with `KILL_SWITCH_CHANGED` when the stops in force are not the ones in its `liftsChangeIds`;
+        reject it and propose a new one.
         Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
       security:
       - oidc:
@@ -2882,8 +3420,10 @@ paths:
       x-horus-error-codes:
       - KILL_SWITCH_CHANGE_NOT_FOUND
       - KILL_SWITCH_CHANGE_STATE_CONFLICT
+      - KILL_SWITCH_CHANGED
       - VERSION_CONFLICT
       - PRECONDITION_REQUIRED
+      - PAYMENT_TYPE_UNKNOWN
       - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -2894,7 +3434,7 @@ paths:
       tags:
       - kill-switch
       summary: Reject a proposed kill switch change
-      description: A second operator rejects the change with a reason. The current state stays in force. Operator session only.
+      description: A checker who is not the proposer rejects the change with a reason; any other role gets 403. The current state stays in force. Operator session only.
       security:
       - oidc:
         - payments:operator
@@ -2951,7 +3491,9 @@ paths:
       tags:
       - kill-switch
       summary: List the kill switches in force
-      description: Lists the payment types that were ever switched and whether each is off now. Operator session only.
+      description: >-
+        Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now.
+        A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session with the maker or the checker role only (D-158).
       security:
       - oidc:
         - payments:operator
@@ -2977,7 +3519,7 @@ paths:
       tags:
       - payment-controls
       summary: Read immutable audit entries for kill switch and operator block changes
-      description: Returns control audit entries ordered newest-first for the caller's tenant.
+      description: Returns control audit entries ordered newest-first for the caller's tenant. Needs an operator session with the maker or the checker role (D-158).
       security:
       - oidc:
         - payments:read
@@ -3420,6 +3962,81 @@ paths:
       x-horus-error-codes:
       - PROXY_LOOKUP_NOT_FOUND
       - IDENTITY_UNAVAILABLE
+  /api/v1/proxy-lookups/{lookupId}/payee:
+    get:
+      operationId: getProxyLookupPayee
+      tags:
+      - proxy-lookups
+      summary: Read the payee of a proxy lookup as the customer gave it (service use)
+      description: Returns the PayNow kind (`scheme`, `MOBILE`, `NRIC` or `UEN`) and the value of the lookup in full, so the bank's fraud assessment can
+        score the payee as it is. The customer is only ever shown the masked value; this operation needs a service scope (contract scope `payments:read` or
+        `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The value is
+        personal data and is never logged. 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup,
+        time; never the value), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId` and
+        `status` let the caller check that the lookup is its order's own and confirmed before it uses the value.
+      security:
+      - oidc:
+        - payments:read
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/LookupId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The payee of the lookup.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the body is personal data.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - lookupId
+                - tenantId
+                - partyId
+                - status
+                - scheme
+                - value
+                properties:
+                  lookupId:
+                    type: string
+                  tenantId:
+                    type: string
+                  partyId:
+                    type:
+                    - string
+                    - 'null'
+                  status:
+                    type: string
+                    enum:
+                    - PENDING
+                    - CONFIRMED
+                    - EXPIRED
+                  scheme:
+                    type: string
+                    description: The kind of proxy, as the fraud adapter names a payee scheme.
+                    example: MOBILE
+                  value:
+                    type: string
+                    description: The proxy as the customer gave it.
+                  bankCode:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PROXY_LOOKUP_NOT_FOUND
   /api/v1/proxy-lookups/{lookupId}:confirm:
     post:
       operationId: confirmProxyLookup
@@ -4563,6 +5180,78 @@ paths:
       - PROXY_LOOKUP_RATE_LIMITED
       - CORE_UNAVAILABLE
       - IDENTITY_UNAVAILABLE
+  /api/v1/accounts/{accountId}/registered-name:
+    get:
+      operationId: getAccountRegisteredName
+      tags:
+      - accounts
+      summary: Read the holder's full name of an account at this bank (service use)
+      description: >-
+        The full name behind `getAccountHolderName`, so the bank can screen the payee and make the order with it. The customer is only ever
+        shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service
+        token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The name comes from the
+        name check the customer (`X-Customer-Id`) made for this account while it counts (`payments.proxy-lookup.validity`). Without one the
+        answer is `422 NAME_CHECK_REQUIRED`, unless `knownAs` is sent: then the name is read from the bank's core now. Reads with
+        `knownAs` have a ceiling for the whole tenant, one for saved payees and one for plans: above it, `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After`. An account that is
+        unknown, closed, blocked for credit or without a name is `422 ACCOUNT_NAME_UNAVAILABLE`; a core that does not answer is
+        `503 CORE_UNAVAILABLE`, never a refusal. Every read is audited (caller, tenant, customer, account, `knownAs`, time; never the name), answered or not. The
+        name is personal data: never logged, never in an event, never cached (`Cache-Control: no-store`).
+      security:
+      - oidc:
+        - payments:read
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/CoreAccountId'
+      - name: knownAs
+        in: query
+        required: false
+        description: Sent when the calling service found, in the bank's own records, that the customer saved this payee (`SAVED_PAYEE`) or
+          that this is a payment of the customer's plan (`PLAN`). Never passed on from a client.
+        schema:
+          type: string
+          enum: [SAVED_PAYEE, PLAN]
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The holder's full name.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the body is personal data.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - accountId
+                - registeredName
+                properties:
+                  accountId:
+                    type: string
+                  registeredName:
+                    type: string
+              example:
+                accountId: 100-300001-5
+                registeredName: Rohan Nair
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - NAME_CHECK_REQUIRED
+      - ACCOUNT_NAME_UNAVAILABLE
+      - PROXY_LOOKUP_RATE_LIMITED
+      - CUSTOMER_MISSING
+      - CORE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /api/v1/accounts/balances:query:
     post:
       operationId: queryAccountBalances
@@ -5154,8 +5843,8 @@ paths:
       - payment-alerts
       summary: List my alerts
       description: >-
-        The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the
-        bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked.
+        The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference), once per return, once per payment of a repeating plan that was not made, once per raised limit that starts and once per Money Lock that ends. The wording comes from the
+        bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked, except a biller.
       security:
       - oidc:
         - payments:read
@@ -5207,7 +5896,7 @@ paths:
       description: >-
         Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default
         (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are
-        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
+        shown above the first page, and payments that were not sent are in `notSent`. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
       security:
       - oidc:
         - payments:read
@@ -5440,7 +6129,7 @@ paths:
       - repair-cases
       summary: List repair cases
       description: >-
-        The four-eyes queue, oldest first, in pages. Needs a payments operations role (viewer, maker or checker) and the scope `svc:payments.ops.read`. Tenant comes from the token.
+        The four-eyes queue, oldest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158). Tenant comes from the token.
       security:
       - oidc:
         - svc:payments.ops.read
@@ -5556,7 +6245,7 @@ paths:
       - repair-cases
       summary: Read a repair case
       description: >-
-        The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised.
+        The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
       security:
       - oidc:
         - svc:payments.ops.read
@@ -5819,12 +6508,13 @@ paths:
       - repair-cases
       summary: Approve what another person prepared
       description: >-
-        A checker who is not the person who prepared (`422 FOUR_EYES_REQUIRED`, enforced in the service and by the table). If the stored hub answer is older than the profile limit (one hour by default), the hub is asked again first; if it no longer supports the action the approval is `409 REPAIR_EVIDENCE_CHANGED` and the checker rejects instead. Applies the action to the order and writes the audit (both people) and the events in one transaction. Nothing is ever resubmitted to the hub. Emits `payments.repair.approved.v1`.
+        A checker who is not the person who prepared (`422 FOUR_EYES_REQUIRED`, enforced in the service and by the table). If the stored hub answer is older than the profile limit (one hour by default), the hub is asked again first; if it no longer supports the action the approval is `409 REPAIR_EVIDENCE_CHANGED` and the checker rejects instead. Applies the action to the order and writes the audit (both people) and the events in one transaction. Nothing is ever resubmitted to the hub. Send `If-Match` with the `version` that was read: when the case changed since, for example because something new was prepared, the answer is `412 VERSION_CONFLICT` and nothing is applied. Emits `payments.repair.approved.v1`.
       security:
       - oidc:
         - svc:payments.ops.check
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatchRead'
       - $ref: '#/components/parameters/CorrelationId'
       requestBody:
         required: false
@@ -5855,6 +6545,10 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
@@ -5862,6 +6556,8 @@ paths:
       - REPAIR_CASE_NOT_FOUND
       - FOUR_EYES_REQUIRED
       - REPAIR_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
       - REPAIR_EVIDENCE_CHANGED
       - HUB_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
@@ -5880,12 +6576,13 @@ paths:
       - repair-cases
       summary: Send a prepared action back
       description: >-
-        A checker. The case returns to the queue unclaimed with the reason kept; after the profile count of rejections (two by default) it is flagged for a supervisor (D-125). A reason is required. Emits `payments.repair.rejected.v1`.
+        A checker. The case returns to the queue unclaimed with the reason kept; after the profile count of rejections (two by default) it is flagged for a supervisor (D-125). A reason is required. Send `If-Match` with the `version` that was read: when the case changed since, for example because something new was prepared, the answer is `412 VERSION_CONFLICT` and nothing is applied. Emits `payments.repair.rejected.v1`.
       security:
       - oidc:
         - svc:payments.ops.check
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatchRead'
       - $ref: '#/components/parameters/CorrelationId'
       requestBody:
         required: true
@@ -5916,12 +6613,18 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - REPAIR_CASE_NOT_FOUND
       - REPAIR_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - IDENTITY_UNAVAILABLE
@@ -6026,7 +6729,7 @@ paths:
       - ops-trace
       summary: See every step of a payment
       description: >-
-        One list in time order: the process steps, the rule decisions with the rule set and version that decided, the hub calls and answers, and the audit events. Names are masked. Opening a trace is audited with the person and the role (D-128).
+        One list in time order: the process steps, the rule decisions with the rule set and version that decided, the hub calls and answers, and the audit events. Names are masked. Where a colleague wrote a note, `detail` holds the text for a maker or a checker and `note recorded` for a viewer (D-158). Rule steps show stage, rule set and version. Opening a trace is audited with the person and the role (D-128).
       security:
       - oidc:
         - svc:payments.ops.read
@@ -6068,7 +6771,7 @@ paths:
       - ops-trace
       summary: Export the evidence of a payment
       description: >-
-        Names are masked and a reason is required (D-128). `unmasked: true` needs a checker and the check scope (`403 UNMASKED_EXPORT_FORBIDDEN`); its body is not kept for replay, so a repeat of the key builds the evidence again and is audited again. Audited with the person, the role, the reason and a SHA-256 fingerprint of the content.
+        The file is internal to the bank and says so in `notice`. Names are masked, notes read `note recorded`, and a reason is required (D-128, D-158). `unmasked: true` gives the names and the notes (a money-back request still reads `note recorded`, and a decision on a held payment has no reason) and needs a checker and the check scope (`403 UNMASKED_EXPORT_FORBIDDEN`); its body is not kept for replay, so a repeat of the key builds the evidence again and is audited again. Audited with the person, the role, the reason and a SHA-256 fingerprint of the content.
       security:
       - oidc:
         - svc:payments.ops.read
@@ -6260,6 +6963,63 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
+  /api/v1/ops/match-days/missed:
+    get:
+      operationId: listMissedMatchDays
+      tags:
+      - reconciliation
+      summary: Days the daily match did not run
+      description: >-
+        The daily timer matches the day before at a time the bank sets and tries again while the hub's report is missing or not complete. A day it gave up on, with no run since (an operator may still match it by hand), is listed here, newest first, at most 10. The operations page shows each as "The match for 27 Dec did not run". Reads only.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The days that did not run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - businessDate
+                      - dueAt
+                      - attempts
+                      - reason
+                      - gaveUpAt
+                      properties:
+                        businessDate:
+                          type: string
+                          format: date
+                        dueAt:
+                          type: string
+                          format: date-time
+                        attempts:
+                          type: integer
+                          format: int32
+                        reason:
+                          type: string
+                          description: A short code or fixed text, such as `HUB_REPORT_INCOMPLETE`; never a customer's data.
+                        gaveUpAt:
+                          type: string
+                          format: date-time
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
       - IDENTITY_UNAVAILABLE
   /api/v1/ops/match-runs/{runId}:
     parameters:
@@ -6490,7 +7250,7 @@ paths:
       - reconciliation
       summary: List money cases
       description: >-
-        Newest first, in pages.
+        Newest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
       security:
       - oidc:
         - svc:payments.ops.read
@@ -6547,14 +7307,24 @@ components:
             payments:callback-ops: List, read, release and cancel call-back holds (D-101); held by no BFF client
             payments:recall-approve: Read the recall queue and approve or reject recalls (D-113, #319); held by the operator sign-in client only, never by a BFF client
             payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
+            svc:payments.held-decisions: Propose, read and decide on a payment held for a check; the maker and checker roles on an operator session only (D-148, D-149)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
             svc:payments.screening-exempt: Service token scope (#309, D-110). Records that an own-account payment skipped name screening. Held by payment-process-svc only, never by a BFF client.
-            svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
+            svc:payments.ops.read: Search, trace and read the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128). Repair cases and money cases also need the maker or the checker role (D-158)
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
             svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions
             svc:payments.trace-write: Record rule decisions for the trace; held by the payment process only and grants nothing else (D-142)
   parameters:
+    BlockCustomerNumber:
+      name: partyId
+      in: path
+      required: true
+      description: The customer number.
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
+      example: C-1001
     MandateId:
       name: mandateId
       in: path
@@ -6657,6 +7427,14 @@ components:
       schema:
         type: string
         pattern: ^bcc_[0-9A-Z]{26}$
+    HeldPaymentDecisionId:
+      name: decisionId
+      in: path
+      required: true
+      description: Decision id, hpd_-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^hpd_[0-9A-Z]{26}$
     KillSwitchChangeId:
       name: changeId
       in: path
@@ -6670,6 +7448,13 @@ components:
       in: header
       required: true
       description: ETag version of the resource being modified (AP-09).
+      schema:
+        type: string
+    IfMatchRead:
+      name: If-Match
+      in: header
+      required: false
+      description: The `version` of the resource the caller read, as an ETag. Without it the present state is decided; an empty one is `428 PRECONDITION_REQUIRED`.
       schema:
         type: string
     InstructionId:
@@ -6920,6 +7705,10 @@ components:
           type: boolean
         ageing:
           $ref: '#/components/schemas/Ageing'
+        version:
+          type: integer
+          format: int64
+          description: Changes with every change of the case. Send it as `If-Match` when approving or refusing.
     Ageing:
       type: object
       description: How long a case has been open (until it was decided, when it was), when it is due and whether it is late. The queue lists the oldest first; the target of a repair case is set per kind in the bank profile, a money case is due at its `dueAt`.
@@ -7161,7 +7950,7 @@ components:
             type: string
     OpsPaymentHit:
       type: object
-      description: One search hit. Names are masked.
+      description: One search hit. Names are masked, except a biller.
       required:
       - paymentId
       - paymentType
@@ -7192,6 +7981,7 @@ components:
           type: string
         creditorName:
           type: string
+          description: The payee's name for staff. Masked (`Ben L***`), except a biller, which shows in full. Left out when the payment has no payee name.
         createdAt:
           type: string
           format: date-time
@@ -7284,6 +8074,10 @@ components:
       properties:
         fileName:
           type: string
+        notice:
+          type: string
+          description: The line at the head of every evidence file, set by the bank. It says the file is internal.
+          example: Internal to the bank. Do not give to the customer.
         paymentId:
           type: string
         exportedAt:
@@ -7675,7 +8469,7 @@ components:
           $ref: '#/components/schemas/Money'
         payeeName:
           type: string
-          description: The payee's name, masked.
+          description: The payee's name for the customer who paid. A person or company is masked (`Ben L***`); a biller shows in full, and a scanned QR shows the merchant's name as the customer confirmed it. Left out when the payment has no payee name.
         reference:
           type: string
         runsOn:
@@ -7822,6 +8616,21 @@ components:
         answeredAt:
           type: string
           format: date-time
+        amount:
+          $ref: '#/components/schemas/Money'
+          description: The amount of the payment.
+        creditorNameMasked:
+          type: string
+          description: The payee's name, masked for display; a biller of the bank's list is a company and shows in full. For an account number it
+            is the name the customer typed, not a checked name. Left out when the payment has no payee name.
+          example: Tan W*** M***
+        paymentType:
+          type: string
+          description: The payment type the order was sent under. Clients must accept a name they do not know.
+        paidAt:
+          type: string
+          format: date-time
+          description: When the payment was made.
     OperatorRecallList:
       type: object
       description: Recall cases in one status.
@@ -7849,6 +8658,20 @@ components:
           enum:
           - CREDIT_RECEIVED
           - PAYMENT_RETURNED
+          description: >-
+            What the alert is about, for a client that does not read `topic`. An alert with a `topic` has the kind `PAYMENT_RETURNED`. Its `title` and `body` say what happened, so showing those is enough.
+        topic:
+          type: string
+          description: >-
+            What the alert is about when `kind` has no value for it; absent otherwise. When present it is used instead of `kind` (D-144). More values
+            may come, so a client shows the title and body of one it does not know. `PLAN_PAYMENT_MISSED`: a payment of a repeating plan was never
+            made, so there is no payment to open. `PLAN_PAYMENT_FAILED`: a payment of a repeating plan did not go through on its day; `paymentId`
+            names it. `LIMIT_RAISED`: a higher daily limit has started. `MONEY_LOCK_RELEASED`: locked money is free again.
+            `LIMIT_RAISE_REQUESTED` and `MONEY_LOCK_UNLOCK_REQUESTED`: a higher limit or an unlock was asked for and can still be cancelled.
+            `RECALL_REFUSED`: a payment asked back will not come back; `paymentId` names it. `MANDATE_REQUESTED`: an organisation asks for a new
+            direct debit. `PLAN_STOPPED`, `PLAN_PAYMENT_SKIPPED` and `SCHEDULED_PAYMENT_CANCELLED`: a plan was stopped, one payment of it skipped or a
+            scheduled payment cancelled on request; `paymentId` names the cancelled payment. `PLAN_NOT_SET_UP`: a plan ended because nobody
+            confirmed its first payment; `paymentId` names that payment.
         title:
           type: string
         body:
@@ -7861,6 +8684,7 @@ components:
           $ref: '#/components/schemas/Money'
         counterpartyNameMasked:
           type: string
+          description: The other party's name. Masked (`Ben L***`), except a biller, which shows in full. Left out when it is not known.
         reasonCode:
           type: string
         entryReference:
@@ -7902,6 +8726,7 @@ components:
           type: string
         payeeName:
           type: string
+          description: The payee's name for the customer who paid. A person or company is masked (`Ben L***`); a biller shows in full, and a scanned QR shows the merchant's name as the customer confirmed it. Left out when the payment has no payee name.
         reference:
           type: string
         endToEndId:
@@ -7914,6 +8739,12 @@ components:
         settledAt:
           type: string
           format: date-time
+        fromAccountId:
+          type: string
+          description: The account the money left. Present only for a transfer between two accounts of the customer.
+        toAccountId:
+          type: string
+          description: The account the money went to. Present only for a transfer between two accounts of the customer; a payment to anyone else names no account here.
     ActivityEntry:
       type: object
       description: One core entry, enriched with its payment when there is one.
@@ -7943,8 +8774,22 @@ components:
           type: string
         counterpartyNameMasked:
           type: string
+          description: The other party's name. For the customer's own payment it is the payment's `payeeName`; otherwise the masked name the core sent.
         description:
           type: string
+        payment:
+          $ref: '#/components/schemas/ActivityPayment'
+    NotSentPayment:
+      type: object
+      description: A payment that the customer confirmed and that was not sent.
+      required:
+      - at
+      - payment
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: Where it stands in the activity. The time it was made; for a payment for a later date, the start of that date.
         payment:
           $ref: '#/components/schemas/ActivityPayment'
     ActivityPage:
@@ -7962,6 +8807,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ActivityPayment'
+        notSent:
+          type: array
+          description: Payments of this account that were not sent (`REJECTED`, `BLOCKED` or `FAILED`), newest first, at most `limit`. No money moved. Each is on the page whose entries are around it in time, and on one page only, so a page can hold payments here and no entries. One that the customer cancelled or declined is left out.
+          items:
+            $ref: '#/components/schemas/NotSentPayment'
         nextCursor:
           type: string
         hasNext:
@@ -8215,7 +9065,7 @@ components:
           $ref: '#/components/schemas/Money'
         payeeNameMasked:
           type: string
-          description: The payee name masked as D-099 says, for example `Ben L***`. Absent when no name was stored.
+          description: The payee name masked as D-099 says, for example `Ben L***`; a biller shows in full. Absent when no name was stored.
           example: Ben L***
         createdAt:
           type: string
@@ -8308,7 +9158,8 @@ components:
       type: object
       properties:
         paymentType:
-          $ref: '#/components/schemas/PaymentType'
+          type: string
+          description: A payment type, under any of its names.
     CreateBlockRequest:
       type: object
       required:
@@ -8316,8 +9167,10 @@ components:
       properties:
         partyId:
           type: string
+          description: The customer number. Needed, although the schema does not mark it required; without it the answer is `422 VALIDATION_FAILED`.
         paymentType:
-          $ref: '#/components/schemas/PaymentType'
+          type: string
+          description: A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type.
         reason:
           type: string
           maxLength: 200
@@ -8326,14 +9179,47 @@ components:
           format: int64
           minimum: 1
           maximum: 2592000
+          description: How long the block runs without approval. Left out, it is the bank's own time, which is 24 hours or up to 72 as the bank sets. That time is also the longest one may ask for, whatever `maximum` says; else `422 VALIDATION_FAILED`.
         expiresAt:
           type: string
           format: date-time
+          description: The end time, instead of `lapseAfterSeconds`. Later than now and within the same limit as `lapseAfterSeconds`; else `422 VALIDATION_FAILED`, as for a request with both.
+    BlockCustomer:
+      type: object
+      description: The customer with this number, for an operator to check before asking for a block.
+      required:
+      - partyId
+      - nameMasked
+      properties:
+        partyId:
+          type: string
+        nameMasked:
+          type: string
+          description: The customer's name, masked for display.
+          example: Tan W*** M***
+    BlockCustomerRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        paymentType:
+          type: string
+          description: A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type.
+        reason:
+          type: string
+          maxLength: 200
+        lapseAfterSeconds:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 2592000
+          description: How long the block runs without approval. Left out, it is the bank's own time, which is 24 hours or up to 72 as the bank sets. That time is also the longest one may ask for, whatever `maximum` says; else `422 VALIDATION_FAILED`.
     LiftBlockRequest:
       type: object
       properties:
         reason:
           type: string
+          description: Why the block is lifted. Needed; a request without it is a `422 VALIDATION_FAILED`.
           maxLength: 200
     PaymentBlock:
       type: object
@@ -8352,6 +9238,16 @@ components:
           type: string
         paymentType:
           $ref: '#/components/schemas/PaymentType'
+          description: |
+            The blocked payment type, when this closed list has a name for it: `SG_FAST` for a block on `SG_FAST_ACCOUNT`. It is left out
+            for a type the list has no name for, so a missing `paymentType` alone does not mean every type. Read `orderPaymentType`.
+        orderPaymentType:
+          type: string
+          description: |
+            The blocked payment type under the name its orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), present on
+            every block that names a type. Clients must accept a name they do not know. Only a block with neither this field nor
+            `paymentType` covers every type.
+          example: SG_FAST_ACCOUNT
         status:
           $ref: '#/components/schemas/BlockStatus'
         reason:
@@ -8376,6 +9272,20 @@ components:
           format: date-time
         liftedReason:
           type: string
+        partyNameMasked:
+          type: string
+          description: The customer's name, masked for display. Left out when it was not known when the block started.
+          example: Tan W*** M***
+        createdByName:
+          type: string
+          description: The name of the operator who asked. Left out, like the other names, on a block of an earlier release.
+          example: Aisha Tan
+        approvedByName:
+          type: string
+          description: The name of the operator who approved.
+        liftedByName:
+          type: string
+          description: The name of the operator who lifted.
         version:
           type: integer
           format: int64
@@ -8417,6 +9327,7 @@ components:
           type: string
         activeBlocks:
           type: array
+          description: What is blocked and until when. `reason` and `createdBy` are always empty here, and no other field about the operators or the customer's name is present.
           items:
             $ref: '#/components/schemas/PaymentBlock'
         version:
@@ -8450,6 +9361,38 @@ components:
         reason:
           type: string
         occurredAt:
+          type: string
+          format: date-time
+        replacedSwitches:
+          type: array
+          description: On `TYPE_SWITCH_APPROVED`, the stored switches the approval removed. Absent when there were none.
+          items:
+            $ref: '#/components/schemas/ReplacedSwitch'
+    ReplacedSwitch:
+      type: object
+      description: A stored switch of a payment type that an approval removed.
+      required:
+      - changeId
+      - paymentType
+      - killSwitch
+      - reason
+      - approvedBy
+      - approvedAt
+      properties:
+        changeId:
+          type: string
+        paymentType:
+          type: string
+          description: The name the switch was stored under.
+        killSwitch:
+          type: boolean
+        reason:
+          type: string
+        proposedBy:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
           type: string
           format: date-time
     ControlAuditList:
@@ -8739,6 +9682,123 @@ components:
         version:
           type: integer
           format: int64
+    HeldPaymentDecisionStatus:
+      type: string
+      description: >-
+        Where a proposed decision stands. `LAPSED` means the payment left the held state before a second person decided, for example because
+        its time ended. A client must tolerate a value it does not know.
+      enum:
+      - PENDING_APPROVAL
+      - APPROVED
+      - REJECTED
+      - LAPSED
+    HeldPaymentOutcome:
+      type: string
+      description: RELEASE lets the payment continue; REFUSE ends it.
+      enum:
+      - RELEASE
+      - REFUSE
+    ProposeHeldPaymentDecisionRequest:
+      type: object
+      required:
+      - paymentId
+      - outcome
+      - reason
+      properties:
+        paymentId:
+          type: string
+          maxLength: 64
+        outcome:
+          $ref: '#/components/schemas/HeldPaymentOutcome'
+        reason:
+          type: string
+          maxLength: 500
+          description: Why, for the second person and the audit. Never shown to a customer and not in the events.
+    RejectHeldPaymentDecisionRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+    HeldPaymentDecision:
+      type: object
+      required:
+      - decisionId
+      - paymentId
+      - outcome
+      - status
+      - reason
+      - proposedBy
+      - proposedByName
+      - proposedAt
+      - heldAt
+      - holdEndsAt
+      - version
+      properties:
+        decisionId:
+          type: string
+        paymentId:
+          type: string
+        outcome:
+          $ref: '#/components/schemas/HeldPaymentOutcome'
+        status:
+          $ref: '#/components/schemas/HeldPaymentDecisionStatus'
+        reason:
+          type: string
+        proposedBy:
+          type: string
+        proposedByName:
+          type: string
+        proposedAt:
+          type: string
+          format: date-time
+        decidedBy:
+          type: string
+          description: The second person. Absent while the proposal waits and when it lapsed.
+        decidedByName:
+          type: string
+        decidedAt:
+          type: string
+          format: date-time
+          description: When the second person decided, or when the proposal lapsed.
+        decisionReason:
+          type: string
+          description: Why the second person turned the proposal down.
+        heldAt:
+          type: string
+          format: date-time
+          description: When the hold began.
+        holdEndsAt:
+          type: string
+          format: date-time
+          description: When the hold ends. Nothing can be decided from this moment on.
+        secondsLeft:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Whole seconds until `holdEndsAt`, by the server's clock. Present while the proposal waits; 0 after the end.
+        nameCheckEnded:
+          type: boolean
+          description: >-
+            True when the payment's name check has already ended: "The name check has ended. If you let this go, it will be refused." Nothing is
+            sent then. False while the name check is still valid at the time of the answer, or when it is renewed before the payment is sent. Present while the proposal waits, and absent for a
+            payment that needs no name check.
+        version:
+          type: integer
+          format: int64
+    HeldPaymentDecisionPage:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/HeldPaymentDecision'
+        nextCursor:
+          type: string
     KillSwitchChangeStatus:
       type: string
       description: Where a proposed change stands. A closed state machine, like BankLimitChangeStatus.
@@ -8755,7 +9815,7 @@ components:
       properties:
         paymentType:
           type: string
-          description: A payment type code from the bank profile.
+          description: A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it.
         killSwitch:
           type: boolean
           description: true switches the type off for every customer; false switches it back on.
@@ -8805,6 +9865,11 @@ components:
         version:
           type: integer
           format: int64
+        liftsChangeIds:
+          type: array
+          description: On a request to resume, the change ids of the stops it lifts, as they stood when it was proposed.
+          items:
+            type: string
     KillSwitchChangeList:
       type: object
       required:
@@ -8839,6 +9904,30 @@ components:
         approvedAt:
           type: string
           format: date-time
+        stops:
+          type: array
+          description: Every stop in force for the type, newest first. Empty while the type is on. Resuming lifts them all.
+          items:
+            $ref: '#/components/schemas/KillSwitchStop'
+    KillSwitchStop:
+      type: object
+      required:
+      - changeId
+      - reason
+      - approvedBy
+      - approvedAt
+      properties:
+        changeId:
+          type: string
+        reason:
+          type: string
+        proposedBy:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
+          type: string
+          format: date-time
     KillSwitchList:
       type: object
       required:
@@ -8848,6 +9937,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/KillSwitch'
+        paymentTypes:
+          type: array
+          description: The payment types a switch can be set on, each once, by code.
+          items:
+            type: string
+          example: [INTERNAL_TRANSFER, SG_BILL, SG_FAST_ACCOUNT, SG_P2P]
     BankLimitChangeList:
       type: object
       required:
@@ -9018,6 +10113,30 @@ components:
           format: date-time
         limits:
           $ref: '#/components/schemas/AppliedLimits'
+    SendCheck:
+      type: object
+      required:
+      - paymentId
+      - fitsLimits
+      - countedToday
+      properties:
+        paymentId:
+          type: string
+        fitsLimits:
+          type: boolean
+          description: True when the payment still fits every limit that applies now.
+        reasonCode:
+          type: string
+          enum:
+          - PER_PAYMENT_LIMIT_EXCEEDED
+          - LIMIT_EXCEEDED
+          description: Which limit it is over; absent when it fits.
+        countedToday:
+          $ref: '#/components/schemas/Money'
+        validUntil:
+          type: string
+          format: date-time
+          description: The end of the accepted rate; absent for a payment without one.
     AppliedLimits:
       type: object
       description: >-
@@ -9205,6 +10324,12 @@ components:
         confirmedAt:
           type: string
           format: date-time
+        renewable:
+          type: boolean
+          description: >-
+            For the bank's own services only (contract scope `payments:read`); a customer token never receives it. Present when the payment
+            that uses this lookup was let go after it was held. True: `:submit-to-hub` checks the payee again before it sends, so
+            `expiresAt` does not end the payment. False: the check cannot be renewed and the payment would be refused. Absent: `expiresAt` applies.
       if:
         required:
         - method
@@ -9408,6 +10533,14 @@ components:
         available:
           type: boolean
           description: False when the profile or an operator kill switch has the type off.
+        proxyMethods:
+          type: array
+          items:
+            type: string
+            enum: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR]
+          description: |
+            The kinds of PayNow payee the type takes, set by `payments.v2.payment-types.<type>.proxy-methods`. Left out for a type that
+            takes none. A creditor of another kind is refused with `422 PROXY_KIND_NOT_ALLOWED`.
     FastParticipantList:
       type: object
       required:
@@ -9624,7 +10757,11 @@ components:
         through the QR decoder (which may in turn yield a proxy or an account). Send exactly one of `value` or `qrPayload`. `proxyLookupId` points at the
         confirmed lookup whose masked name the customer saw; the payment type may require it (profile `nameCheck: REQUIRED`), else
         `422 NAME_CHECK_REQUIRED`; a record-mode lookup never counts as a name check. The lookup must belong to the order's `partyId` and,
-        for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`.
+        for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`. The kind of the lookup (`PAYNOW_MOBILE`,
+        `PAYNOW_NRIC`, `PAYNOW_UEN`, and `SGQR` with the method that resolved it) must be one of the PayNow `methods` the bank profile gives the
+        payment type, else `422 PROXY_KIND_NOT_ALLOWED` with a fixed text and no number or name. A type with no PayNow list takes no PayNow payee, and a recorded (record-mode) lookup, which stores no kind, is refused for every type. A bank
+        that added its own PayNow type must list its kinds before upgrading. The check
+        runs when the order is created, before any hold or hub call.
         When the QR payload fixes an amount or a reference, they are not editable: the order's `amount` must equal the QR amount and the
         reference (`remittance.creditorReference`) the QR reference, else `422 QR_AMOUNT_MISMATCH` or `422 QR_REFERENCE_MISMATCH`.
       required:
@@ -10055,6 +11192,21 @@ components:
           minLength: 1
           maxLength: 64
           description: The customer acting. Only the customer who owns the instruction may change it.
+    StandingInstructionSkip:
+      type: object
+      required:
+      - partyId
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The customer acting. Only the customer who owns the instruction may change it.
+        occurrence:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The `nextOccurrence` the customer saw. When that payment has started meanwhile, nothing is skipped. Left out, whichever payment is next is skipped.
     MissedOccurrence:
       type: object
       required:
@@ -10116,6 +11268,9 @@ components:
           $ref: '#/components/schemas/Money'
         creditor:
           $ref: '#/components/schemas/Creditor'
+        payeeName:
+          type: string
+          description: 'The payee''s name as the customer confirmed it with the first payment, for "Upcoming": the same rule as `payeeName` of a scheduled payment. A person or company is masked (`Ben L***`); a biller shows in full. Left out when no name was stored.'
         remittance:
           type: string
           maxLength: 140
@@ -10129,17 +11284,49 @@ components:
           type: integer
           format: int32
           minimum: 1
-          description: The number of the next payment that has not started yet.
+          description: The number of the next payment that has not started yet. It is 1 while the first payment waits for its day.
         nextRun:
           type: string
           format: date
           description: The day that payment runs, after the calendar moved it. Absent once the instruction is stopped or complete.
+        cancelledOccurrence:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The number of the payment that this skip or stop cancelled. Only on the answer to `:skip` and `:stop`; absent when the call cancelled no payment, so the one the customer saw has started.
+        lastDue:
+          $ref: '#/components/schemas/LastDueOccurrence'
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+    LastDueOccurrence:
+      type: object
+      description: >-
+        The payment of the plan that was announced last, or the one named by `occurrence`. Only on the read of one instruction; absent
+        when that payment was not announced: while only the first one has come, or when the customer skipped it. An order can be made for
+        every announced payment that is `payable`, once each.
+      required:
+      - occurrence
+      - executionDate
+      - payable
+      properties:
+        occurrence:
+          type: integer
+          format: int32
+          minimum: 2
+        executionDate:
+          type: string
+          format: date
+          description: The plan's own date for it, after the calendar moved it. The order of this payment must name it as `requestedExecutionDate`.
+        payable:
+          type: boolean
+          description: False once the date is further back than the catch-up window, or the payment was reported as missed. No order can be made for it then.
+        approvalMissing:
+          type: boolean
+          description: True when this payment needs an approval the customer never gave for the plan (D-122). No order can be made for it, `422 APPROVAL_MISSING`.
     StandingInstructionList:
       type: object
       required:
@@ -10190,7 +11377,7 @@ components:
         endDate:
           type: string
           format: date
-          description: No occurrence after this date. Absent with no `count` means until cancelled.
+          description: No occurrence after this date. Absent with no `count` means until cancelled. A date before `requestedExecutionDate` is refused, `422 VALIDATION_FAILED`.
         count:
           type: integer
           format: int32
@@ -10396,6 +11583,19 @@ components:
         settledAt:
           type: string
           format: date-time
+        holdEndsAt:
+          type: string
+          format: date-time
+          description: >-
+            When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the
+            order is PENDING_REVIEW, and only for a caller with `svc:payments.read`; no other caller gets it. After it, a step with
+            `onlyIfHeld` may end the hold, and `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`.
+        validUntil:
+          type: string
+          format: date-time
+          description: >-
+            When the rate of an overseas order ends (#716). Only on the order read, only for an order with a rate, and only for a caller with
+            `svc:payments.read`.
     PaymentOrderPageV2:
       type: object
       required:
@@ -10426,6 +11626,12 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+        waitsForDecision:
+          type: boolean
+          default: false
+          description: >-
+            Read by `:hold-for-review` only. True when the caller waits for the decision on the hold and sends the payment on once it is let
+            go. When it is false or absent, nothing would send the payment on, so it can only be refused. Counts for this hold only.
     BlockOrderV2:
       type: object
       required:
@@ -10439,6 +11645,13 @@ components:
         reviewCaseId:
           type: string
           maxLength: 64
+        onlyIfHeld:
+          type: boolean
+          default: false
+          description: >-
+            True when the step ends a hold for a check because its time ran out (#674, D-146): the order is blocked only while it is still
+            PENDING_REVIEW and its hold has reached the end payments fixed, otherwise `409 PAYMENT_STATE_CONFLICT`. A decision that came
+            first then stands. For an order that is PENDING_REVIEW the time rule applies without the field too.
     MoneyLockRequest:
       type: object
       required:
@@ -10856,6 +12069,13 @@ components:
           type: string
           format: date-time
           description: When the customer verified the step-up.
+    RequestAuthorisationV2:
+      type: object
+      properties:
+        limitReservationId:
+          type: string
+          pattern: ^lim_[0-9A-Z]{26}$
+          description: The limit counter reservation made for this order; it is kept until the order ends (#716).
     AuthoriseOrderV2:
       type: object
       required:

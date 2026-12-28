@@ -1,11 +1,13 @@
 package com.horus.bap.payments.adapter.out.persistence;
 
 import com.horus.bap.payments.application.port.out.ControlStore;
+import com.horus.bap.payments.domain.model.BlockNames;
 import com.horus.bap.payments.domain.model.BlockStatus;
 import com.horus.bap.payments.domain.model.ControlAuditEntry;
 import com.horus.bap.payments.domain.model.ControlKind;
 import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
+import com.horus.bap.payments.domain.model.TypeKillSwitch;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -13,13 +15,19 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 public class JdbcControlStore implements ControlStore {
 
-    private final JdbcClient jdbc;
+    private static final TypeReference<List<TypeKillSwitch>> SWITCHES = new TypeReference<>() {};
 
-    public JdbcControlStore(JdbcClient jdbc) {
+    private final JdbcClient jdbc;
+    private final ObjectMapper json;
+
+    public JdbcControlStore(JdbcClient jdbc, ObjectMapper json) {
         this.jdbc = jdbc;
+        this.json = json;
     }
 
     @Override
@@ -79,12 +87,23 @@ public class JdbcControlStore implements ControlStore {
     }
 
     @Override
+    public Instant now() {
+        return jdbc.sql("SELECT clock_timestamp()").query((rs, n) -> rs.getTimestamp(1).toInstant()).single();
+    }
+
+    @Override
+    public void lockBlocksOf(String tenantId, String partyId) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))").param("customer-block|" + tenantId + "|" + partyId)
+            .query().singleRow();
+    }
+
+    @Override
     public void insertBlock(PaymentBlock b) {
         jdbc.sql("""
             INSERT INTO pay_payment_block (
                 tenant_id, block_id, party_id, payment_type, status, reason,
-                created_by, created_at, expires_at, version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_by, created_at, expires_at, version, party_name_masked, created_by_name
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
             .params(
                 b.tenantId(),
@@ -96,7 +115,9 @@ public class JdbcControlStore implements ControlStore {
                 b.createdBy(),
                 ts(b.createdAt()),
                 ts(b.expiresAt()),
-                b.version()
+                b.version(),
+                b.names().partyMasked(),
+                b.names().createdBy()
             )
             .update();
     }
@@ -122,7 +143,7 @@ public class JdbcControlStore implements ControlStore {
         int rows = jdbc.sql("""
             UPDATE pay_payment_block
                SET status = ?, approved_by = ?, approved_at = ?, lifted_by = ?, lifted_at = ?,
-                   lifted_reason = ?, version = ?
+                   lifted_reason = ?, version = ?, approved_by_name = ?, lifted_by_name = ?
              WHERE tenant_id = ? AND block_id = ? AND version = ?
             """)
             .params(
@@ -133,6 +154,8 @@ public class JdbcControlStore implements ControlStore {
                 ts(b.liftedAt()),
                 b.liftedReason(),
                 b.version(),
+                b.names().approvedBy(),
+                b.names().liftedBy(),
                 b.tenantId(),
                 b.blockId(),
                 expectedVersion
@@ -195,8 +218,9 @@ public class JdbcControlStore implements ControlStore {
     public void insertAudit(ControlAuditEntry e) {
         jdbc.sql("""
             INSERT INTO pay_control_audit (
-                tenant_id, audit_id, control_kind, subject_id, party_id, action, actor, reason, occurred_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                tenant_id, audit_id, control_kind, subject_id, party_id, action, actor, reason, occurred_at,
+                replaced_switches
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
             """)
             .params(
                 e.tenantId(),
@@ -207,7 +231,8 @@ public class JdbcControlStore implements ControlStore {
                 e.action(),
                 e.actor(),
                 e.reason(),
-                ts(e.occurredAt())
+                ts(e.occurredAt()),
+                e.replacedSwitches().isEmpty() ? null : json.writeValueAsString(e.replacedSwitches())
             )
             .update();
     }
@@ -222,7 +247,7 @@ public class JdbcControlStore implements ControlStore {
                  LIMIT ?
                 """)
                 .params(tenantId, limit)
-                .query(JdbcControlStore::mapAudit)
+                .query(this::mapAudit)
                 .list();
         }
         return jdbc.sql("""
@@ -232,7 +257,7 @@ public class JdbcControlStore implements ControlStore {
              LIMIT ?
             """)
             .params(tenantId, partyId, limit)
-            .query(JdbcControlStore::mapAudit)
+            .query(this::mapAudit)
             .list();
     }
 
@@ -272,11 +297,14 @@ public class JdbcControlStore implements ControlStore {
             rs.getString("lifted_by"),
             instant(rs.getTimestamp("lifted_at")),
             rs.getString("lifted_reason"),
-            rs.getLong("version")
+            rs.getLong("version"),
+            new BlockNames(rs.getString("party_name_masked"), rs.getString("created_by_name"), rs.getString("approved_by_name"),
+                rs.getString("lifted_by_name"))
         );
     }
 
-    private static ControlAuditEntry mapAudit(ResultSet rs, int n) throws SQLException {
+    private ControlAuditEntry mapAudit(ResultSet rs, int n) throws SQLException {
+        String replaced = rs.getString("replaced_switches");
         return new ControlAuditEntry(
             rs.getString("tenant_id"),
             rs.getString("audit_id"),
@@ -286,7 +314,8 @@ public class JdbcControlStore implements ControlStore {
             rs.getString("action"),
             rs.getString("actor"),
             rs.getString("reason"),
-            instant(rs.getTimestamp("occurred_at"))
+            instant(rs.getTimestamp("occurred_at")),
+            replaced == null ? List.of() : json.readValue(replaced, SWITCHES)
         );
     }
 }

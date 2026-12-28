@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { useCancelLimitRaise, useCustomerLimits, useSetLimit } from '../../api/limitsApi';
@@ -28,8 +29,8 @@ const TYPE_LABELS: Record<string, MessageKey> = {
   SG_FAST: 'limits.type.SG_FAST',
   BILL_PAYMENT: 'limits.type.BILL_PAYMENT',
 };
-/** The payment type as the customer knows it. A type this app has no word for reads "Daily limit"; the code never shows. */
-const nameOf = (l: CustomerLimit) => t(TYPE_LABELS[l.limitType] ?? 'limits.type.other');
+/** The bank's name of a type it added (#682), else the app's words. A type with neither reads "Daily limit"; the code never shows. */
+const nameOf = (l: CustomerLimit) => l.displayName ?? t(TYPE_LABELS[l.limitType] ?? 'limits.type.other');
 
 /** The figure that governs today: the limit the customer set, else the bank's own maximum. Both are the server's. */
 const shownLimit = (l: CustomerLimit): Money | undefined => l.limit ?? l.bankMaximum;
@@ -52,7 +53,7 @@ function Row({ limit, onOpen }: { limit: CustomerLimit; onOpen: () => void }) {
     <button type="button" className="limrow" onClick={onOpen}>
       <span className="top">
         <b>{nameOf(limit)}</b>
-        <span className="amt">{shown ? <MoneyInline money={shown} /> : null}</span>
+        <span className="amt">{shown ? <MoneyInline money={shown} /> : t('limits.noneSet')}</span>
         <Icon name="chev" />
       </span>
       <span className="gtrack" aria-hidden="true">
@@ -61,6 +62,7 @@ function Row({ limit, onOpen }: { limit: CustomerLimit; onOpen: () => void }) {
       <span className="sub">
         <MoneyInline money={used} /> {t('limits.usedToday')}
       </span>
+      {shown ? null : <span className="sub">{t('limits.bankStill')}</span>}
       {limit.pendingLimit && limit.pendingEffectiveAt ? (
         <span className="sub wait">
           <Icon name="clock" /> <span><Pending limit={limit} /></span>
@@ -287,11 +289,12 @@ export function Limits({ onExit }: { onExit: () => void }) {
       <div className="content">
         <h2 className="pagetitle">{t('limits.head')}</h2>
         <p className="pagesub">{t('limits.sub')}</p>
+        <StaleNote of={[limits]} />
         {limits.isPending ? (
           <p className="hint" role="status">
             {t('common.loading')}
           </p>
-        ) : limits.isError ? (
+        ) : limits.isError && (!limits.data || limits.error.code === 'FEATURE_NOT_ENABLED') ? (
           <>
             <ErrorBanner>{limits.error.code === 'FEATURE_NOT_ENABLED' ? t('limits.off') : (bffWording(limits.error) ?? t('limits.loadError'))}</ErrorBanner>
             {limits.error.code === 'FEATURE_NOT_ENABLED' ? null : (

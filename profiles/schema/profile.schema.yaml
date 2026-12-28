@@ -5,7 +5,7 @@ $schema: https://json-schema.org/draft/2020-12/schema
 $id: https://horus.dev/schemas/digital-bank/profile/v2
 title: HORUS Digital Bank profile
 type: object
-required: [profile, version, market, currency, timeZone, calendar, stages, paymentTypes, methods, serviceLevels, acl]
+required: [profile, version, market, currency, timeZone, calendar, ownBankCodes, stages, paymentTypes, methods, serviceLevels, acl]
 additionalProperties: false
 properties:
   profile:
@@ -20,6 +20,12 @@ properties:
   currency: { type: string, pattern: '^[A-Z]{3}$', description: Home currency (ISO 4217). }
   timeZone: { type: string, description: IANA time zone of the bank's business day. }
   calendar: { type: string, description: Business-day calendar id. }
+  ownBankCodes:
+    type: array
+    minItems: 1
+    uniqueItems: true
+    items: { type: string, pattern: '^[A-Z0-9]{4,11}$' }
+    description: The bank's own codes at the hub. tools/apply-profile.sh --emit-env writes PAYMENTS_ON_US_BANK_CODES from it, one value for payments and payment-process.
   stages:
     type: object
     description: |
@@ -46,6 +52,7 @@ properties:
       amlMonitoringFeed: { type: boolean, default: false }
       inboundReturns: { type: boolean, default: false }
       recalls: { type: boolean, default: false }
+      directDebits: { type: boolean, default: false, description: The app offers direct debits. payments-bff.methods.direct-debits carries the same value. }
   ruleSets:
     type: object
     description: Default rule set per variation point. A payment type may override any entry in its own ruleSets.
@@ -172,6 +179,34 @@ properties:
         maximum: 100
         default: 70
         description: Points (0 to 100) from which the payment is held for a call-back.
+  heldPayment:
+    type: object
+    description: A payment held for a check (D-146, #674). Our choice, not regulated. tools/apply-profile.sh --emit-env writes the payments environment from it.
+    additionalProperties: false
+    properties:
+      expiryHours:
+        type: integer
+        minimum: 1
+        maximum: 720
+        default: 24
+        description: Hours after the hold at which a payment nobody decided on ends as refused, never as released. A change applies to payments held after it.
+  releasedPayment:
+    type: object
+    description: A payment the bank let go on and that waits for its customer (D-155, #716). Our choice, not regulated. tools/apply-profile.sh --emit-env writes the payment-process environment from it.
+    additionalProperties: false
+    properties:
+      confirmMinutes:
+        type: integer
+        minimum: 5
+        maximum: 1440
+        default: 120
+        description: Minutes the customer has to confirm the payment. It ends earlier when the accepted rate ends first.
+      notConfirmedListedHours:
+        type: integer
+        minimum: 1
+        maximum: 168
+        default: 24
+        description: Hours a payment that was not confirmed in time stays in the customer's list.
   scamHold:
     type: object
     description: The call-back hold (D-105, #304). Our choice, not regulated. The customer is shown only the two times, never why.
@@ -213,6 +248,17 @@ properties:
         minimum: 1
         default: 48
         description: Hours between a customer's proved unlock request and the release of the lien. Our choice, not a MAS rule; the customer can cancel during the wait with no step-up.
+  operatorBlocks:
+    type: object
+    description: A block an operator puts on one customer (D-151, #666).
+    additionalProperties: false
+    properties:
+      lapseHours:
+        type: integer
+        minimum: 1
+        maximum: 72
+        default: 24
+        description: Hours a block runs without approval, and the longest one may ask for. An approved block runs until it is lifted.
   customerLimits:
     type: object
     description: Customer-set lower limits; the feature itself is features.customerLimits (D-104, #300).

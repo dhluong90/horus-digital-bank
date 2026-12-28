@@ -26,6 +26,8 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
     public static final String OVERSEAS_COUNTRY = "overseasCountry";
     public static final String OVERSEAS_ROUTE = "overseasRoute";
     public static final String OVERSEAS_BANK = "overseasBank";
+    /** The name check of a PayNow link abroad; absent for a beneficiary with an account. */
+    public static final String OVERSEAS_LOOKUP = "overseasLookup";
     /** Prefix of one attribute per bank identifier (name, BIC, clearing code), each of which screening asks about. */
     public static final String OVERSEAS_BANK_ID_PREFIX = "overseasBankId.";
     public static final String OVERSEAS_ACCOUNT_MASKED = "overseasAccountMasked";
@@ -130,9 +132,17 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
     public static PaymentCase openProxy(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
                                         String proxyLookupId, String qrRef, Money amount, String remittanceInformation,
                                         String endToEndId, String uetr, Instant now) {
+        return openProxy(tenantId, paymentId, customerId, paymentType, debtorAccountId, proxyLookupId, qrRef, null, amount,
+                remittanceInformation, endToEndId, uetr, now);
+    }
+
+    /** As above, for a payment to a saved PayNow payee: {@code payeeId} is the customer's payee record, passed on to payments. */
+    public static PaymentCase openProxy(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
+                                        String proxyLookupId, String qrRef, String payeeId, Money amount, String remittanceInformation,
+                                        String endToEndId, String uetr, Instant now) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, null, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
-                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, null, proxyLookupId, qrRef);
+                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, payeeId, proxyLookupId, qrRef);
     }
 
     /**
@@ -160,6 +170,9 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         attrs.put(OVERSEAS_COUNTRY, to.country());
         attrs.put(OVERSEAS_ROUTE, route);
         attrs.put(OVERSEAS_BANK, to.bankLabel());
+        if (to.proxyLookupId() != null) {
+            attrs.put(OVERSEAS_LOOKUP, to.proxyLookupId());
+        }
         to.bankIdentifiers().forEach((k, v) -> attrs.put(OVERSEAS_BANK_ID_PREFIX + k, v));
         attrs.put(OVERSEAS_ACCOUNT_MASKED, to.maskedAccount());
         attrs.put(OVERSEAS_QUOTE_ID, to.quoteId());
@@ -192,6 +205,11 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
             }
         });
         return out;
+    }
+
+    /** The name check the payment is made on: its own, or the one of a PayNow link abroad; null when it has none. */
+    public String nameCheckId() {
+        return proxyLookupId != null ? proxyLookupId : attrs.get(OVERSEAS_LOOKUP);
     }
 
     public String overseasBank() {
@@ -232,6 +250,14 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, reserve, screen,
                 creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, device, opensAt, attrs);
+    }
+
+    /** The reference of the scanned QR payload, set when the payload is stored with the case. */
+    public PaymentCase withQrRef(String ref) {
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
+                createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, reserve, screen,
+                creditorBankCode, creditorName, payeeId, proxyLookupId, ref, deviceId, opensAt, attrs);
     }
 
     /** When payments open again for this customer, set on a payment the new-device cooling-off refused (#302). */

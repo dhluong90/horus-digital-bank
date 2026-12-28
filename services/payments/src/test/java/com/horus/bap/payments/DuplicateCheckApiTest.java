@@ -121,6 +121,17 @@ class DuplicateCheckApiTest {
         assertThat(body).doesNotContain("0123456789").doesNotContain("Ben Lim").doesNotContain("DBSSSGSG");
     }
 
+    /** #723: a biller is a company of the bank's list, so the warning names it in full, from the name kept with the bill. */
+    @Test
+    void theSameBillAgainNamesTheBillerInFull() throws Exception {
+        String bill = "{\"kind\":\"BILLER\",\"billerCode\":\"SP-SERVICES\",\"name\":\"SP Services\"}";
+        order(EARLIER_ID, "bank-a", "C-1001", EVERYDAY, "SG_BILL", 25_000, "SETTLED", Instant.now().minus(4, ChronoUnit.MINUTES), bill, "SP-SERVICES", "Typed Name");
+        order(NOW_ID, "bank-a", "C-1001", EVERYDAY, "SG_BILL", 25_000, "VALIDATED", Instant.now(), bill, "SP-SERVICES", null);
+
+        check("bank-a", NOW_ID).andExpect(status().isOk()).andExpect(jsonPath("$.duplicate").value(true))
+                .andExpect(jsonPath("$.earlier.payeeNameMasked").value("SP Services"));
+    }
+
     @Test
     void theSamePaymentElevenMinutesLaterIsOutsideTheConfiguredWindowOfTenMinutes() throws Exception {
         benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "SETTLED", Instant.now().minus(11, ChronoUnit.MINUTES));
@@ -206,6 +217,15 @@ class DuplicateCheckApiTest {
         check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(true)).andExpect(jsonPath("$.earlier.payeeNameMasked").value("Ben L***"));
         // Another mobile number whose masked form is the same ("+65****0001") is another payee.
         check("bank-a", "pmt_01JD00000000000000000OTHER").andExpect(jsonPath("$.duplicate").value(false));
+    }
+
+    @Test
+    void anEarlierOrderHeldForAReviewCountsAndTheAnswerSaysNothingOfWhy() throws Exception {
+        benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "PENDING_REVIEW", Instant.now().minus(2, ChronoUnit.MINUTES));
+        thisPayment();
+
+        String body = check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(true)).andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("PENDING_REVIEW").doesNotContainIgnoringCase("review");
     }
 
     /** Two identical payments sent at once with different keys: the later one finds the earlier one while it is only VALIDATED. */

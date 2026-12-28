@@ -12,6 +12,7 @@ import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Create;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.QrResolution;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Resolution;
 import com.horus.bap.payments.application.port.out.RegisteredNameReadAudit;
+import com.horus.bap.payments.application.service.NameCheckRenewal;
 import com.horus.bap.payments.application.service.ProxyLookupNotFound;
 import com.horus.bap.payments.application.service.ProxyLookupPolicy;
 import com.horus.bap.payments.domain.model.ProxyLookup;
@@ -56,9 +57,12 @@ class ProxyLookupController {
     private final ObjectMapper json;
     private final Clock clock;
     private final RegisteredNameReadAudit nameReads;
+    private final NameCheckRenewal renewal;
 
     ProxyLookupController(ProxyLookupUseCase lookups, IdempotentExecutor idempotent, Idempotency idempotency,
-                          TransactionTemplate tx, ObjectMapper json, Clock clock, RegisteredNameReadAudit nameReads) {
+                          TransactionTemplate tx, ObjectMapper json, Clock clock, RegisteredNameReadAudit nameReads,
+                          NameCheckRenewal renewal) {
+        this.renewal = renewal;
         this.nameReads = nameReads;
         this.lookups = lookups;
         this.idempotent = idempotent;
@@ -195,7 +199,18 @@ class ProxyLookupController {
     @GetMapping("/{lookupId}")
     @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')")
     ProxyLookupDto get(@PathVariable String lookupId) {
-        return ProxyLookupDto.of(lookups.get(Caller.current().tenantId(), lookupId));
+        String tenant = Caller.current().tenantId();
+        return ProxyLookupDto.of(lookups.get(tenant, lookupId), bankService() ? renewal.renewable(tenant, lookupId).orElse(null) : null);
+    }
+
+    /** A token of a bank service that carries no customer scope; only it learns whether a check can be renewed (#701). */
+    private static boolean bankService() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && has(auth, "SCOPE_svc:payments.read") && !has(auth, "SCOPE_svc:payments.customer.read");
+    }
+
+    private static boolean has(Authentication auth, String authority) {
+        return auth.getAuthorities().stream().anyMatch(a -> authority.equals(a.getAuthority()));
     }
 
     /**
@@ -210,10 +225,10 @@ class ProxyLookupController {
         try {
             l = lookups.get(caller.tenantId(), lookupId);
         } catch (ProxyLookupNotFound e) {
-            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant()); // a probe for an unknown lookup is on the trail too
+            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant(), RegisteredNameReadAudit.REGISTERED_NAME); // a probe for an unknown lookup is on the trail too
             throw e;
         }
-        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant()); // who, tenant, lookup, time; never the name
+        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant(), RegisteredNameReadAudit.REGISTERED_NAME); // who, tenant, lookup, time; never the name
         // Never cached by a client or an intermediary: the body is personal data.
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(new RegisteredNameDto(l.lookupId(), l.tenantId(), l.partyId(), l.status().name(), l.expiresAt(), l.payeeNameRegistered()));
@@ -227,6 +242,34 @@ class ProxyLookupController {
         @Override
         public String toString() {
             return "RegisteredNameDto[lookupId=" + lookupId + "]";
+        }
+    }
+
+    /**
+     * The payee of a lookup as the customer gave it, for the bank's fraud assessment (payment-process, #717): the proxy kind
+     * (MOBILE, NRIC or UEN) and its value in full. Service scope only, never cached, every read audited like the registered name, found or
+     * not; the value is personal data and is not logged.
+     */
+    @GetMapping("/{lookupId}/payee")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.write')")
+    ResponseEntity<PayeeDto> payee(@PathVariable String lookupId) {
+        Caller caller = Caller.current();
+        ProxyLookup l;
+        try {
+            l = lookups.get(caller.tenantId(), lookupId);
+        } catch (ProxyLookupNotFound e) {
+            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant(), RegisteredNameReadAudit.PAYEE);
+            throw e;
+        }
+        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant(), RegisteredNameReadAudit.PAYEE);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(new PayeeDto(l.lookupId(), l.tenantId(), l.partyId(), l.status().name(), l.proxyType(), l.proxyValue(), l.bankCode()));
+    }
+
+    record PayeeDto(String lookupId, String tenantId, String partyId, String status, String scheme, String value, String bankCode) {
+        @Override
+        public String toString() {
+            return "PayeeDto[lookupId=" + lookupId + "]";
         }
     }
 

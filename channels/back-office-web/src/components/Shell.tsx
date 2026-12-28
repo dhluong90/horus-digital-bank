@@ -14,6 +14,7 @@ const AREA_UI: Record<AreaId, { icon: IconName; label: MessageKey; path: string 
   repair: { icon: 'tool', label: 'nav.repair', path: '/repair' },
   approvals: { icon: 'approve', label: 'nav.approvals', path: '/approvals' },
   limits: { icon: 'lock', label: 'nav.limits', path: '/limits' },
+  blocks: { icon: 'shield', label: 'nav.blocks', path: '/blocks' },
   search: { icon: 'search', label: 'nav.search', path: '/search' },
   match: { icon: 'match', label: 'nav.match', path: '/match' },
 };
@@ -120,7 +121,7 @@ function Bar({ area, detail }: { area: AreaId; detail?: string | undefined }) {
       {canSearch ? (
         <form className="find" role="search" onSubmit={submit}>
           <Icon name="search" size="sm" />
-          <input aria-label={t('find.label')} placeholder={t('find.placeholder')} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input data-no-unsent aria-label={t('find.label')} placeholder={t('find.placeholder')} value={q} onChange={(e) => setQ(e.target.value)} />
         </form>
       ) : null}
       <span className="tenant">

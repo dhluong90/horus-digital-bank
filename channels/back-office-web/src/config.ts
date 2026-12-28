@@ -2,7 +2,7 @@
  * Runtime settings and the area table. Nothing here is a business rule: the table says which scope in the
  * token opens which area. The API checks scope and role again on every call, so hiding an area is a courtesy.
  */
-export type AreaId = 'home' | 'repair' | 'approvals' | 'limits' | 'search' | 'match';
+export type AreaId = 'home' | 'repair' | 'approvals' | 'limits' | 'blocks' | 'search' | 'match';
 
 export interface AreaConfig {
   id: AreaId;
@@ -27,7 +27,7 @@ export interface AppConfig {
   timeZone: string;
   /** The bank's own currency, used for amount inputs. */
   currency: string;
-  /** Payment type codes of the bank profile, offered when a limit or switch is requested. */
+  /** Payment type codes of the bank profile, offered when a limit is requested. The types of a switch come from the payments API. */
   paymentTypes: readonly string[];
   /** Reasons offered when an evidence file is exported. */
   evidenceReasons: readonly string[];
@@ -40,8 +40,7 @@ export const SCOPE = {
   make: 'svc:payments.ops.make',
   check: 'svc:payments.ops.check',
   operator: 'payments:operator',
-  write: 'payments:write',
-  paymentsRead: 'payments:read',
+  recall: 'svc:payments.recall-approve',
 } as const;
 
 export const DEFAULT_CONFIG: AppConfig = {
@@ -52,7 +51,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   timeZone: 'Asia/Singapore',
   currency: 'SGD',
   paymentTypes: ['SG_P2P', 'SG_FAST', 'SG_BILL', 'SG_INTERNAL_THIRD_PARTY'],
-  evidenceReasons: ['Customer question', 'Audit request', 'Dispute', 'Regulator request'],
+  evidenceReasons: ['Customer question', 'Audit request', 'Payment dispute', 'Regulator request'],
   // Highest authority first: the first match is the name shown under the person's name.
   roles: [
     { id: 'payments-ops-checker', label: 'Checker' },
@@ -64,6 +63,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     { id: 'repair', anyScope: [SCOPE.make, SCOPE.check], group: 'work' },
     { id: 'approvals', anyScope: [SCOPE.make, SCOPE.check, SCOPE.operator], group: 'work' },
     { id: 'limits', anyScope: [SCOPE.operator], group: 'work' },
+    { id: 'blocks', anyScope: [SCOPE.operator], group: 'work' },
     { id: 'search', anyScope: [SCOPE.read], group: 'lookup' },
     { id: 'match', anyScope: [SCOPE.read], group: 'lookup' },
   ],

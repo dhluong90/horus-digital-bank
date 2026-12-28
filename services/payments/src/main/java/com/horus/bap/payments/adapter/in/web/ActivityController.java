@@ -9,6 +9,7 @@ import com.horus.bap.payments.application.port.out.OrderReferences.Brief;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -40,10 +41,19 @@ class ActivityController {
     }
 
     record PaymentDto(String paymentId, String paymentType, String status, String payeeName, String reference, String endToEndId,
-                      MoneyDto amount, Instant createdAt, Instant settledAt, boolean pending) {
+                      MoneyDto amount, Instant createdAt, Instant settledAt, boolean pending, String fromAccountId,
+                      String toAccountId) {
+        /** The payment types that move money between two accounts of the customer; only these name the receiving account. */
+        private static final Set<String> OWN = Set.of("OWN_TRANSFER", "INTERNAL_TRANSFER", "SG_INTERNAL_OWN");
+
         static PaymentDto of(Brief b) {
-            return b == null ? null : new PaymentDto(b.paymentId(), b.paymentType(), b.status(), b.payeeName(), b.reference(),
-                    b.endToEndId(), MoneyDto.of(b.amount()), b.createdAt(), b.settledAt(), b.hubPending());
+            if (b == null) {
+                return null;
+            }
+            boolean own = OWN.contains(b.paymentType());
+            return new PaymentDto(b.paymentId(), b.paymentType(), b.status(), b.payeeName(), b.reference(), b.endToEndId(),
+                    MoneyDto.of(b.amount()), b.createdAt(), b.settledAt(), b.hubPending(), own ? b.debtorAccountId() : null,
+                    own ? b.creditorAccountId() : null);
         }
     }
 
@@ -55,7 +65,10 @@ class ActivityController {
         }
     }
 
-    record ActivityPage(List<ItemDto> data, List<PaymentDto> inProgress, String nextCursor, boolean hasNext,
+    record NotSentDto(Instant at, PaymentDto payment) {
+    }
+
+    record ActivityPage(List<ItemDto> data, List<PaymentDto> inProgress, List<NotSentDto> notSent, String nextCursor, boolean hasNext,
                         LocalDate earliestAvailableDate) {
     }
 
@@ -83,7 +96,8 @@ class ActivityController {
         Caller caller = Caller.current();
         ActivityUseCase.Page p = read(() -> activity.activity(caller.tenantId(), caller.requireCustomer(), accountId, cursor, limit));
         return noStore(new ActivityPage(p.data().stream().map(ItemDto::of).toList(),
-                p.inProgress().stream().map(PaymentDto::of).toList(), p.nextCursor(), p.hasNext(), p.earliestAvailableDate()));
+                p.inProgress().stream().map(PaymentDto::of).toList(),
+                p.notSent().stream().map(x -> new NotSentDto(x.at(), PaymentDto.of(x.payment()))).toList(), p.nextCursor(), p.hasNext(), p.earliestAvailableDate()));
     }
 
     @GetMapping("/api/v1/accounts/{accountId}/activity/entry")

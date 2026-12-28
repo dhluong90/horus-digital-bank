@@ -72,6 +72,22 @@ class PaymentProcessContractTest {
     }
 
     @Test
+    void aStartedRequestKeyReadsBackWithItsPayment() {
+        var r = adapter().readRequestKey("bank-a", "C-1001", "k-contract-started");
+        assertThat(r.state()).isEqualTo(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.RequestKeyState.STARTED);
+        assertThat(r.paymentId()).isEqualTo("pmt_01JD00000000000000000000C1");
+    }
+
+    @Test
+    void aRunningRequestKeyReadsBackInProgressAndAnUnusedOneAsNone() {
+        var running = adapter().readRequestKey("bank-a", "C-1001", "k-contract-running");
+        assertThat(running.state()).isEqualTo(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.RequestKeyState.IN_PROGRESS);
+        assertThat(running.paymentId()).isNull();
+        var none = adapter().readRequestKey("bank-a", "C-1001", "k-contract-never");
+        assertThat(none.state()).isEqualTo(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.RequestKeyState.NONE);
+    }
+
+    @Test
     void aFinishedTransferReadsBackAsCompleted() {
         var s = adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000C1").orElseThrow();
         assertThat(s.status()).isEqualTo(State.COMPLETED);
@@ -110,14 +126,14 @@ class PaymentProcessContractTest {
     @Test
     void theStepUpTokenOfAPendingAuthPaymentIsDelivered() {
         adapter().sendStepUpToken("bank-a", "C-1001", "contract-step-up-ok", "pmt_01JD00000000000000000000C3",
-                "sut_contractbffprocesscontractbffprocesscontract");
+                "sut_contractbffprocesscontractbffprocesscontract", "dev_satish");
     }
 
     @Test
     void aTokenForAPaymentThatIsNoLongerPendingAuthIsRefusedWithItsCode() {
         var e = org.junit.jupiter.api.Assertions.assertThrows(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused.class,
                 () -> adapter().sendStepUpToken("bank-a", "C-1001", "contract-step-up-late", "pmt_01JD00000000000000000000C4",
-                        "sut_contractbffprocesscontractbffprocesscontract"));
+                        "sut_contractbffprocesscontractbffprocesscontract", "dev_satish"));
         assertThat(e.status()).isEqualTo(409);
         assertThat(e.code()).isEqualTo("PAYMENT_NOT_PENDING");
     }
@@ -126,7 +142,7 @@ class PaymentProcessContractTest {
     void aValueThatIsNotAStepUpTokenIsRefusedWithStepUpInvalid() {
         var e = org.junit.jupiter.api.Assertions.assertThrows(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused.class,
                 () -> adapter().sendStepUpToken("bank-a", "C-1001", "contract-step-up-junk", "pmt_01JD00000000000000000000C3",
-                        "not-a-step-up-token"));
+                        "not-a-step-up-token", "dev_satish"));
         assertThat(e.status()).isEqualTo(422);
         assertThat(e.code()).isEqualTo("STEP_UP_INVALID");
     }
@@ -182,7 +198,7 @@ class PaymentProcessContractTest {
 
     @Test
     void satishSeesOnlyHisOwnHeldPaymentWithTheTwoTimesAndNothingElse() {
-        var held = adapter().listHeld("bank-a", "C-1001");
+        var held = adapter().listHeld("bank-a", "C-1001").held();
         assertThat(held).hasSize(1);
         var h = held.getFirst();
         assertThat(h.paymentId()).isEqualTo("pmt_01JD00000000000000000000C8");

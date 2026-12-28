@@ -8,7 +8,7 @@ Satish sees a firm exchange rate and the fees before he confirms, then pays a Pa
 - **PayNow cross-border** (`SG_XB_PAYNOW`). A corridor cap applies on the converted amount. Over the cap the payment is refused with `CORRIDOR_CAP_EXCEEDED`, and the customer is offered bank transfer as a plain link, never as a way around the cap (D-132).
 - **SWIFT** (`SG_SWIFT_OUT`). The customer chooses who pays the fees (`OUR`, `SHA`, `BEN`) and gives a purpose. The beneficiary details depend on the corridor, such as a US ABA routing number or an Indian IFSC.
 - **Signing.** The beneficiary is shown masked (`A*** K*** ***9012`). A signature binds to a keyed digest of the whole creditor (ADR-0014), so the customer signs exactly what was shown. A changed view is refused with `409 CASE_CHANGED`.
-- **Tracking.** At most four steps: Sent, In progress, At another bank, Credited. A late payment shows "We are looking into it" and opens a repair case. A screening hold is never shown (D-137).
+- **Tracking.** At most four steps: Sent, In progress, At another bank, Credited. A late payment shows "We are looking into it" and opens a repair case. An open tracking page updates by itself when a new step arrives. A screening hold is never shown (D-137).
 
 ## Configure it
 
@@ -20,6 +20,7 @@ Satish sees a firm exchange rate and the fees before he confirms, then pays a Pa
 | `PAYMENTS_OVERSEAS_SWEEP_ENABLED`, `_INTERVAL` | `true` | Looks at overdue orders |
 | `PAYMENTS_CREDITOR_KEYS_FILE`, `PROCESS_CREDITOR_KEYS_FILE` | none | One key file, same keys in both services, readable by those two only. With no file an overseas order is refused `503 CREDITOR_BINDING_UNAVAILABLE` |
 | `PAYMENTS_BILL_REFERENCE_KEY`, `PROCESS_BILL_REFERENCE_KEY` | none | Seals the beneficiary at rest; it is dropped when the order ends |
+| `purposes` per corridor | profile | What the customer picks from, in the order listed: Family support first, Other last (D-154). A bank's own list is merged with the shipped one, so it must name every shipped code. A code it leaves out is still offered, after the bank's own and so after Other |
 | `purposeRequired` per corridor | profile | PayNow India asks no purpose; SWIFT asks for one (D-131) |
 
 `tools/gen-dev-creditor-keys.sh` writes dev keys and compose mounts them. Rotation is in the `payments` README, section "Creditor-binding keys".

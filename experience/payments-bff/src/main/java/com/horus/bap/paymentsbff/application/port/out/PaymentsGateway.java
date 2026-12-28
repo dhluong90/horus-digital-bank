@@ -19,8 +19,8 @@ public interface PaymentsGateway {
     /** The holder's name of a payable account at this bank. Refused with code ACCOUNT_NAME_UNAVAILABLE when none can be shown. */
     OwnBankName ownBankName(String tenantId, String partyId, String accountNumber);
 
-    /** Payment type of the bank profile to whether it is available now for the tenant (#191). */
-    java.util.Map<String, Boolean> listPaymentTypes(String tenantId, String partyId);
+    /** Payment type of the bank profile to its state now for the tenant (#191): available or not, and the PayNow kinds it takes (#682). */
+    java.util.Map<String, com.horus.bap.paymentsbff.domain.model.PaymentTypeStatus> listPaymentTypes(String tenantId, String partyId);
 
     List<FastParticipant> listParticipants(String tenantId, String partyId, Boolean active);
 

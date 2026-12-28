@@ -289,7 +289,7 @@ c_all="$(propose ALL 100000 50000)"; c_web="$(propose WEB 100000 20000)"; c_mob=
 [[ -n "$c_all$c_web$c_mob" ]] || bad "three cap proposals" "no change ids; last answer $http"
 et="$(etag "$capmaker" "/api/v1/bank-limit-changes/$c_web")"
 op "$capmaker" POST "/api/v1/bank-limit-changes/$c_web:approve" '' -H "If-Match: $et" >/dev/null
-expect "the proposer cannot approve their own cap" "$http $(jq -r .code <<<"$body")" "422 FOUR_EYES_REQUIRED" "nothing applies until a second person approves"
+expect "a maker cannot approve a cap" "$http $(jq -r .code <<<"$body")" "403 FORBIDDEN" "nothing applies until a checker approves"
 op "$capchecker" GET /api/v1/bank-limit-caps '' >/dev/null
 expect "no cap in force before approval" "$(jq -r '.data // [] | length' <<<"$body")" 0 "GET /api/v1/bank-limit-caps"
 for c in "$c_all" "$c_web" "$c_mob"; do [[ "$(decide "$c")" == 200 ]] || bad "approve $c" "http $http $body"; done
@@ -337,18 +337,19 @@ expect "a service token cannot use the operator hold API" "$http" 403
 # ---------------------------------------------------------------------------------------------------------------------
 step "5. Screening (#305, #487)"
 id="$(pay_dbs "m2-$run-scr1" 2000 0123456789 "SANCTIONS Test Trading")"; s="$(settled "$id" 40)"
-expect "a true screening hit is refused" "$(brief "$s")" "REJECTED PAYMENT_BLOCKED" "$id; the customer is not told why"
+expect "a true screening hit is refused" "$(brief "$s")" "REJECTED PAYMENT_DECLINED" "$id; the customer is not told why"
 id="$(pay_dbs "m2-$run-scr2" 2000 0123456789 "POSSIBLE Match Holdings")"; sleep 12; s="$(status "$id")"
 expect "a possible hit waits for review: not sent, not rejected" "$(jq -r .status <<<"$s")" PENDING "$id held for compliance review"
 
 # ---------------------------------------------------------------------------------------------------------------------
 tokens
 step "6. Kill switch and operator block, maker-checker (#305, #487, D-101)"
-op "$maker" POST /api/v1/kill-switch-changes '{"paymentType":"SG_FAST_ACCOUNT","killSwitch":true,"reason":"M2 demo: payment type off"}' >/dev/null
+# SG_FAST is the other name of the type: the switch must stop the orders the app sends as SG_FAST_ACCOUNT (#650).
+op "$maker" POST /api/v1/kill-switch-changes '{"paymentType":"SG_FAST","killSwitch":true,"reason":"M2 demo: payment type off"}' >/dev/null
 ks="$(jq -r '.changeId // empty' <<<"$body")"; expect "op-maker proposes switching SG_FAST_ACCOUNT off" "$http" 201 "$ks"
 et="$(etag "$maker" "/api/v1/kill-switch-changes/$ks")"
 op "$maker" POST "/api/v1/kill-switch-changes/$ks:approve" '' -H "If-Match: $et" >/dev/null
-expect "the maker cannot approve their own change" "$http $(jq -r .code <<<"$body")" "422 FOUR_EYES_REQUIRED"
+expect "a maker cannot approve the change" "$http $(jq -r .code <<<"$body")" "403 FORBIDDEN"
 id="$(pay_dbs "m2-$run-ks0" 1501)"; s="$(settled "$id" 40)"
 expect "nothing changes before the second person approves" "$(accepted "$s")" ACCEPTED "$id"
 op "$checker" POST "/api/v1/kill-switch-changes/$ks:approve" '' -H "If-Match: $et" >/dev/null
@@ -369,13 +370,13 @@ op "$maker" POST /api/v1/payment-blocks '{"partyId":"C-1001","reason":"M2 demo: 
 blk="$(jq -r '.blockId // empty' <<<"$body")"; expect "op-maker proposes a block of Satish" "$http" 201 "$blk"
 op "$maker" GET "/api/v1/payment-blocks/$blk" '' >/dev/null; et="$(etag "$maker" "/api/v1/payment-blocks/$blk")"
 op "$maker" POST "/api/v1/payment-blocks/$blk:approve" '' -H "If-Match: $et" >/dev/null
-expect "the maker cannot approve their own block" "$http" 422 "$(jq -r .code <<<"$body")"
+expect "a maker cannot approve a block" "$http" 403 "$(jq -r .code <<<"$body")"
 op "$checker" POST "/api/v1/payment-blocks/$blk:approve" '' -H "If-Match: $et" >/dev/null
 [[ "$http" == 200 ]] && blk_open="$blk"
 expect "op-checker approves the block" "$http" 200 "$(jq -r .status <<<"$body")"
 force block-open
 id="$(pay_dbs "m2-$run-blk1" 1504)"; s="$(settled "$id" 40)"
-expect "a blocked customer's payment is refused" "$(brief "$s")" "REJECTED PAYMENT_BLOCKED" "$id"
+expect "a blocked customer's payment is refused" "$(brief "$s")" "REJECTED PAYMENT_DECLINED" "$id"
 et="$(etag "$checker" "/api/v1/payment-blocks/$blk")"
 op "$checker" POST "/api/v1/payment-blocks/$blk:lift" '{"reason":"M2 demo: lifted"}' -H "If-Match: $et" >/dev/null
 [[ "$http" == 200 ]] && blk_open=""

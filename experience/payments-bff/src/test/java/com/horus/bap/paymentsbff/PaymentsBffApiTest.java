@@ -178,6 +178,17 @@ class PaymentsBffApiTest {
                 .andExpect(jsonPath("$.limit.ownLimit").doesNotExist());
     }
 
+    /** #695: a PayNow payee kind the payment type does not take keeps its own code and words, not the general text. */
+    @Test
+    void aPayeeKindTheTypeDoesNotTakeKeepsItsOwnWords() throws Exception {
+        when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.REJECTED, "SG_FAMILY_ALLOWANCE", E, null,
+                Money.ofMinor("SGD", 5000), null, "PROXY_KIND_NOT_ALLOWED", null, null, Instant.parse("2026-11-27T09:14:02Z"), null)));
+        String body = mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reasonCode").value("PROXY_KIND_NOT_ALLOWED")).andReturn().getResponse().getContentAsString();
+        assertThat(body).contains("This kind of payment does not take that PayNow payee. Nothing was sent.")
+                .doesNotContain("The payment could not be completed");
+    }
+
     /** #628: the customer's own limit is named as such, so the app can offer to change it. */
     @Test
     void aRefusalByTheCustomersOwnLimitSaysSo() throws Exception {

@@ -51,6 +51,11 @@ class StepKeyTest {
             }
 
             @Override
+            public Order readAgain(String tenantId, String paymentId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public Order validate(String tenantId, String key, String paymentId) {
                 keysSeen.add(key);
                 return new Order(paymentId, "VALIDATED", false, null, null, null, null, null, null);
@@ -62,7 +67,12 @@ class StepKeyTest {
             }
 
             @Override
-            public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+            public boolean rejectUnlessEnded(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision) {
                 throw new UnsupportedOperationException();
             }
 

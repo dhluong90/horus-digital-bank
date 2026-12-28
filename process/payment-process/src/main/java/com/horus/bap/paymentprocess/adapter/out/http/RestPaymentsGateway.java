@@ -95,6 +95,23 @@ public class RestPaymentsGateway implements PaymentsGateway {
         }
     }
 
+    record PayeeReply(String lookupId, String tenantId, String partyId, String status, String scheme, String value, String bankCode) {
+        @Override
+        public String toString() {
+            return "PayeeReply[lookupId=" + lookupId + "]";
+        }
+    }
+
+    @Override
+    public Optional<ProxyPayee> proxyPayee(String tenantId, String lookupId) {
+        return getOptional(() -> client.get()
+                .uri("/api/v1/proxy-lookups/{lookupId}/payee", lookupId)
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
+                .retrieve()
+                .body(PayeeReply.class))
+                .map(r -> new ProxyPayee(r.lookupId(), r.tenantId(), r.partyId(), r.status(), r.scheme(), r.value(), r.bankCode()));
+    }
+
     @Override
     public Optional<ProxyRegisteredName> proxyRegisteredName(String tenantId, String lookupId) {
         return getOptional(() -> client.get()
@@ -104,6 +121,44 @@ public class RestPaymentsGateway implements PaymentsGateway {
                 .body(RegisteredNameReply.class))
                 .map(r -> new ProxyRegisteredName(r.lookupId(), r.tenantId(), r.partyId(), r.status(), r.expiresAt(),
                         r.registeredName() == null ? null : r.registeredName().trim()));
+    }
+
+    record OwnBankNameReply(String accountId, String registeredName) {
+        @Override
+        public String toString() {
+            return "OwnBankNameReply[accountId=" + accountId + "]";
+        }
+    }
+
+    @Override
+    public OwnBankName ownBankName(String tenantId, String customerId, String accountId, KnownAs knownAs) {
+        try {
+            OwnBankNameReply r = HttpSupport.call("payments", () -> client.get()
+                    .uri(b -> b.path("/api/v1/accounts/{accountId}/registered-name")
+                            .queryParamIfPresent("knownAs", Optional.ofNullable(knownAs)).build(accountId))
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, customerId, null))
+                    .retrieve()
+                    .body(OwnBankNameReply.class));
+            return new OwnBankName(r == null ? null : r.registeredName(), null);
+        } catch (RestClientResponseException e) {
+            Problem p = HttpSupport.is(e, 422) ? readProblem(e) : null;
+            if (p == null || p.code() == null) {
+                throw new DownstreamUnavailableException("payments answered " + e.getStatusCode().value() + " for a name", e);
+            }
+            return new OwnBankName(null, p.code());
+        }
+    }
+
+    record NameCheckReply(java.time.Instant expiresAt, Boolean renewable) {
+    }
+
+    @Override
+    public Optional<NameCheck> nameCheck(String tenantId, String lookupId) {
+        return getOptional(() -> client.get()
+                .uri("/api/v1/proxy-lookups/{lookupId}", lookupId)
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
+                .retrieve()
+                .body(NameCheckReply.class)).map(r -> new NameCheck(r.expiresAt(), r.renewable()));
     }
 
     private <T> Optional<T> getOptional(Supplier<T> call) {

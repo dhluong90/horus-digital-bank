@@ -138,11 +138,12 @@ class OtherBankPaymentFlowTest {
     static RequestPostProcessor satish() {
         return ExchangedTokens.jwt("bank-a", "C-1001").authorities(
                 new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
+                new SimpleGrantedAuthority("SCOPE_svc:payment.step-up"),
                 new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
     }
 
     private static String toDbs(long minor, String bankCode, String accountNumber) {
-        return "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+        return "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
                 + "\"creditorAccount\":{\"accountNumber\":\"" + accountNumber + "\",\"bankCode\":\"" + bankCode
                 + "\",\"name\":\"Lim Mei Ling\"},\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":" + minor
                 + "},\"remittanceInformation\":{\"unstructured\":\"Dinner\"}}";
@@ -156,6 +157,20 @@ class OtherBankPaymentFlowTest {
     private String paymentId(MvcResult accepted) throws Exception {
         assertThat(accepted.getResponse().getStatus()).isEqualTo(202);
         return json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+    }
+
+    /** Satish enters the code: a payee he has not saved and confirmed before is asked for it each time (D-122). */
+    private void confirm(String id) {
+        org.awaitility.Awaitility.await("order " + id + " in PENDING_AUTH").atMost(java.time.Duration.ofSeconds(20))
+                .pollInterval(java.time.Duration.ofMillis(100)).until(() -> "PENDING_AUTH".equals(downstream.statusOf(id, "none")));
+        org.awaitility.Awaitility.await("token delivered").atMost(java.time.Duration.ofSeconds(10)).pollInterval(java.time.Duration.ofMillis(200))
+                .until(() -> mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(satish()).header("Idempotency-Key", "t-" + id)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_faceid\"}")).andReturn()
+                        .getResponse().getStatus() == 202);
+    }
+
+    private static String notSaved(String body) {
+        return body.replace("\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",", "");
     }
 
     /** Waits for the whole payment-order process to end (see {@link PaymentProcessDrain}), then reads the case. */
@@ -235,17 +250,18 @@ class OtherBankPaymentFlowTest {
 
     @Test
     void aSavedPayeeIdReachesThePaymentsOrderSoTheFirstPaymentRuleCanApply() throws Exception {
-        String body = toDbs(12_000, "DBSSSGSG", "0123456789").replaceFirst("\\{", "{\"payeeId\":\"pye_01JD0000000000000000000001\",");
+        String body = toDbs(12_000, "DBSSSGSG", "0123456789");
         String id = paymentId(start("k-dbs-payee", body));
         awaitFinished(id);
-        assertThat(downstream.created.get(id).payeeId()).isEqualTo("pye_01JD0000000000000000000001");
-        String plain = paymentId(start("k-dbs-nopayee", toDbs(12_000, "DBSSSGSG", "0123456789")));
+        assertThat(downstream.created.get(id).payeeId()).isEqualTo(FakeDownstreams.SAVED_PAYEE);
+        String plain = paymentId(start("k-dbs-nopayee", notSaved(toDbs(12_000, "DBSSSGSG", "0123456789"))));
+        confirm(plain);
         awaitFinished(plain);
         assertThat(downstream.created.get(plain).payeeId()).isNull();
     }
 
     private static String toProxy(long minor, String qrPayload) {
-        return "{\"paymentType\":\"SG_P2P\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\","
+        return "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYNOW_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\","
                 + (qrPayload == null ? "" : "\"qrPayload\":\"" + qrPayload + "\",")
                 + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":" + minor + "},\"remittanceInformation\":{\"unstructured\":\"Lunch\"}}";
     }
@@ -261,10 +277,13 @@ class OtherBankPaymentFlowTest {
         OrdersV2Gateway.NewOrder proxyOrder = downstream.created.get(proxyId);
         assertThat(proxyOrder.proxyLookupId()).isEqualTo("pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB");
         assertThat(proxyOrder.qrPayload()).isNull();
+        assertThat(proxyOrder.payeeId()).isEqualTo(FakeDownstreams.SAVED_PAYNOW_PAYEE);
         assertThat(proxyOrder.creditorAccountNumber()).isNull();
 
         String qrId = paymentId(start("k-qr", toProxy(1_250, qr)));
+        confirm(qrId); // a QR code is a new payee each time, even when the request names a saved one
         JsonNode qrDone = awaitFinished(qrId);
+        assertThat(downstream.created.get(qrId).payeeId()).isNull();
         assertThat(qrDone.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.created.get(qrId).qrPayload()).isEqualTo(qr);
         assertThat(qrDone.toString()).doesNotContain("ROHAN SHOP", qr);
@@ -394,6 +413,7 @@ class OtherBankPaymentFlowTest {
     /** #450: the number the own-bank name check accepted (100-300001-5) is accepted on pay and completes. */
     @Test
     void satishPaysAnOwnBankAccountNumberTheNameCheckAccepted() throws Exception {
+        downstream.payeeAccounts.put(FakeDownstreams.SAVED_PAYEE, java.util.List.of("100-300001-5", "HORUSSGSG"));
         String id = paymentId(start("k-own-bank-450", toDbs(5_000, "HORUSSGSG", "100-300001-5")));
 
         JsonNode done = awaitFinished(id);
@@ -401,9 +421,63 @@ class OtherBankPaymentFlowTest {
         assertThat(done.at("/creditorAccount/bankCode").asString()).isEqualTo("HORUSSGSG");
     }
 
+    private static String toRohan(String name, String payeeId) {
+        return "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+                + (payeeId == null ? "" : "\"payeeId\":\"" + payeeId + "\",")
+                + "\"creditorAccount\":{\"accountNumber\":\"100-300001-5\",\"bankCode\":\"HORUSSGSG\",\"name\":\"" + name
+                + "\"},\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":2500}}";
+    }
+
+    /** #744: the app only has the masked name; screening and the order get the full one, the answers never do. */
+    @Test
+    void aCustomerOfThisBankIsPaidWithTheFullNameOfTheNameCheckAndTheAppSeesItMasked() throws Exception {
+        MvcResult accepted = start("k-own-744", toRohan("Rohan N***", null));
+        String id = paymentId(accepted);
+        confirm(id);
+        JsonNode done = awaitFinished(id);
+
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.screened).containsOnly("Rohan Nair");
+        assertThat(downstream.created.get(id).creditorName()).isEqualTo("Rohan Nair");
+        assertThat(downstream.ownBankNameReads).containsExactly("bank-a/C-1001/100-300001-5/null");
+        assertThat(accepted.getResponse().getContentAsString() + done).doesNotContain("Rohan Nair");
+        // the same request again, even with another text for the name, is the same payment
+        MvcResult again = start("k-own-744", toRohan("Mallory", null));
+        assertThat(again.getResponse().getStatus()).isEqualTo(200);
+        assertThat(again.getResponse().getHeader("Idempotency-Replayed")).isEqualTo("true");
+        assertThat(again.getResponse().getContentAsString()).isEqualTo(accepted.getResponse().getContentAsString());
+    }
+
+    @Test
+    void aSavedPayeeOfThisBankIsReadAsKnownAndAnotherCustomersPayeeIsNot() throws Exception {
+        downstream.payeeAccounts.put("pye_01JD0000000000000000000001", java.util.List.of("100-300001-5", "HORUSSGSG"));
+        awaitFinished(paymentId(start("k-own-saved", toRohan("Rohan N***", "pye_01JD0000000000000000000001"))));
+        downstream.payeeOwners.put("pye_01JD0000000000000000000002", "C-2002");
+        downstream.ownBankName = new com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.OwnBankName(null, "NAME_CHECK_REQUIRED");
+        MvcResult refused = start("k-own-foreign", toRohan("Rohan N***", "pye_01JD0000000000000000000002"));
+
+        assertThat(refused.getResponse().getStatus()).isEqualTo(422);
+        assertThat(refused.getResponse().getContentAsString()).contains("NAME_CHECK_REQUIRED").doesNotContain("Rohan");
+        assertThat(downstream.ownBankNameReads).containsExactly("bank-a/C-1001/100-300001-5/SAVED_PAYEE", "bank-a/C-1001/100-300001-5/null");
+    }
+
+    @Test
+    void aNameThatCannotBeReadNowStartsNothingAndTheSameKeyWorksLater() throws Exception {
+        downstream.ownBankNameDown = true;
+        MvcResult down = start("k-own-down", toRohan("Rohan N***", null));
+        assertThat(down.getResponse().getStatus()).isEqualTo(503);
+        assertThat(down.getResponse().getContentAsString()).contains("NAME_CHECK_UNAVAILABLE").doesNotContain("Rohan");
+        assertThat(downstream.created).isEmpty();
+
+        downstream.ownBankNameDown = false;
+        String id = paymentId(start("k-own-down", toRohan("Rohan N***", null)));
+        confirm(id);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
     @Test
     void anOtherBankPaymentWithoutTheAccountIsRefused() throws Exception {
-        String noCreditor = "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+        String noCreditor = "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
                 + "\"creditorAccountId\":\"" + FakeDownstreams.SAVINGS + "\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":12000}}";
         mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-no-creditor")
                         .contentType(MediaType.APPLICATION_JSON).content(noCreditor))
@@ -422,7 +496,7 @@ class OtherBankPaymentFlowTest {
     }
 
     private static String toDbs(String accountNumber, String bankCode, String name, String remittance, String endToEndId) {
-        return "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+        return "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
                 + "\"creditorAccount\":{\"accountNumber\":" + json(accountNumber) + ",\"bankCode\":" + json(bankCode)
                 + ",\"name\":" + json(name) + "},\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":12000},"
                 + "\"remittanceInformation\":{\"unstructured\":" + json(remittance) + "}"

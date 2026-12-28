@@ -136,8 +136,7 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
         return tx.inTransaction(() -> {
             RepairCase c = lock(tenantId, caseId);
             Instant now = store.now();
-            RepairCase next = guard(() -> c.claim(actor, now, props.leaseFor(tenantId)));
-            store.update(next);
+            RepairCase next = store.update(guard(() -> c.claim(actor, now, props.leaseFor(tenantId))));
             store.audit(tenantId, caseId, c.paymentId(), "CLAIMED", actor.id(), actor.name(), MAKER, null, null,
                     "lease until " + next.leaseUntil(), now);
             return next;
@@ -149,9 +148,8 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
         return tx.inTransaction(() -> {
             RepairCase c = lock(tenantId, caseId);
             Instant now = store.now();
-            RepairCase next = guard(() -> c.releaseLease(actor, now));
             boolean cleared = c.isCheckerClearing(actor);
-            store.update(next);
+            RepairCase next = store.update(guard(() -> c.releaseLease(actor, now)));
             store.audit(tenantId, caseId, c.paymentId(), cleared ? "LEASE_CLEARED_BY_CHECKER" : "LEASE_RELEASED", actor.id(), actor.name(),
                     cleared ? CHECKER : MAKER, cleared ? c.claimedBy() : null, cleared ? c.claimedByName() : null,
                     cleared ? "The lease of " + c.claimedByName() + " had run out." : null, now);
@@ -195,8 +193,7 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
             Instant now = store.now();
             RepairCase held = guard(() -> c.requireHolderAndRenew(actor, now, props.leaseFor(tenantId)));
             String checkId = requireEvidence(c, p);
-            RepairCase next = guard(() -> held.prepared(actor, p.action(), blankToNull(p.reasonCode()), blankToNull(p.note()), checkId, now));
-            store.update(next);
+            RepairCase next = store.update(guard(() -> held.prepared(actor, p.action(), blankToNull(p.reasonCode()), blankToNull(p.note()), checkId, now)));
             store.audit(tenantId, caseId, c.paymentId(), "PREPARED", actor.id(), actor.name(), MAKER, null, null,
                     p.action() + (isBlank(p.reasonCode()) ? "" : " " + p.reasonCode().strip()), now);
             events.repairPrepared(next, correlationId);
@@ -276,21 +273,22 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
     // ---- the checker -------------------------------------------------------------------------------------------------
 
     @Override
-    public RepairCase approve(String tenantId, String caseId, OpsActor actor, String note, String correlationId) {
+    public RepairCase approve(String tenantId, String caseId, OpsActor actor, String note, Long readVersion, String correlationId) {
         checkText("note", note);
         // Outside any transaction: validate who asks, and fetch the hub's answer again when the stored one is old (D-126).
         RepairCase seen = load(tenantId, caseId);
-        guard(() -> seen.approved(actor, RepairCase.Outcome.SETTLED, store.now()));
+        guard(() -> seen.asRead(readVersion).approved(actor, RepairCase.Outcome.SETTLED, store.now()));
         if (seen.preparedAction() != Action.RAISE_MONEY_CASE) {
             refreshEvidenceIfOld(seen, actor);
         }
         return tx.inTransaction(() -> {
             RepairCase c = lock(tenantId, caseId);
             Instant now = store.now();
-            RepairCase done = guard(() -> c.approved(actor, outcomeOf(c.preparedAction()), now));
+            guard(() -> c.asRead(readVersion));
+            RepairCase approved = guard(() -> c.approved(actor, outcomeOf(c.preparedAction()), now));
             HubCheck evidence = c.preparedAction() == Action.RAISE_MONEY_CASE
                     ? store.latestCheck(tenantId, caseId).orElse(null) : requireStillTrue(c);
-            store.update(done);
+            RepairCase done = store.update(approved);
             store.audit(tenantId, caseId, c.paymentId(), "APPROVED", actor.id(), actor.name(), CHECKER, c.preparedBy(), c.preparedByName(),
                     c.preparedAction() + (isBlank(note) ? "" : ": " + note.strip()), now);
             apply(c, actor, evidence, correlationId);
@@ -350,8 +348,8 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
     /** The customer is told what became of the payment, in the transaction of the approval, through the alert and its outbox event (#328). */
     private void tellCustomer(RepairCase c, OrderV2UseCase.View view, AlertService.RepairOutcome outcome, String correlationId) {
         var o = view.order();
-        alerts.repairResolved(c.tenantId(), o.partyId(), c.caseId(), c.paymentId(), o.debtorAccountId(), o.amount(), o.creditorDisplayName(), outcome,
-                store.now(), correlationId);
+        alerts.repairResolved(c.tenantId(), o.partyId(), c.caseId(), c.paymentId(), o.debtorAccountId(), o.amount(), outcome, store.now(),
+                correlationId);
     }
 
     private void raiseMoneyCase(RepairCase c, HubCheck evidence, String correlationId) {
@@ -368,7 +366,7 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
     }
 
     @Override
-    public RepairCase reject(String tenantId, String caseId, OpsActor actor, String reason, String correlationId) {
+    public RepairCase reject(String tenantId, String caseId, OpsActor actor, String reason, Long readVersion, String correlationId) {
         if (isBlank(reason)) {
             throw ProblemException.validation("reason", "a reason is required to reject");
         }
@@ -376,8 +374,7 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
         return tx.inTransaction(() -> {
             RepairCase c = lock(tenantId, caseId);
             Instant now = store.now();
-            RepairCase back = guard(() -> c.rejected(actor, reason.strip(), now, props.flagAfterRejections()));
-            store.update(back);
+            RepairCase back = store.update(guard(() -> c.asRead(readVersion).rejected(actor, reason.strip(), now, props.flagAfterRejections())));
             store.audit(tenantId, caseId, c.paymentId(), "REJECTED", actor.id(), actor.name(), CHECKER, c.preparedBy(), c.preparedByName(),
                     reason.strip(), now);
             events.repairRejected(back, correlationId);

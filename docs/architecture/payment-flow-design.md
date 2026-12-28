@@ -420,18 +420,54 @@ flowchart TD
 | `422 PROXY_NOT_FOUND` | lookup | The directory does not know the proxy, or knows it but cannot name-check it; the caller cannot tell the two apart |
 | `429 PROXY_LOOKUP_RATE_LIMITED` | lookup | The party has used its lookup budget; retry after `Retry-After` |
 | `422 NAME_CHECK_REQUIRED` | order | The payment type has `nameCheck: REQUIRED` and the order has no confirmed `proxyLookupId` |
+| `422 PROXY_KIND_NOT_ALLOWED` | order | The kind of the name check (mobile number, NRIC, UEN or QR) is not in `methods` of the payment type in the bank profile (#695) |
 | `422 PROXY_LOOKUP_MISMATCH` | order | The lookup belongs to another party, or was not made from the same `qrPayload` or proxy as the order |
 | `422 QR_AMOUNT_MISMATCH`, `422 QR_REFERENCE_MISMATCH` | order | The QR fixes an amount or reference and the order sends another |
 
 **Security rules in the contract** (review of #358):
 
 - **The lookup is an opaque reference.** A resolve-mode response carries `lookupId`, the masked name, `onUs`, `qr` and `expiresAt`. It never carries the creditor's account number or bank code, and the proxy value is masked. `payments` keeps the destination, bound to `lookupId` and `partyId`, and routes the order from it. A proxy can therefore never be turned into an account number through this API.
-- **The server owns the lifecycle.** In resolve mode the caller cannot send `lookupId`, `expiresAt` or `ttlSeconds`. `payments` generates the id and sets the expiry from its configuration, never more than 24 hours ahead. A caller cannot keep a name check alive after the payee's account changes, and cannot collide with another lookup. `partyId` is required: it is the customer the Process layer authenticated, and it carries the binding and the rate limit.
+- **The server owns the lifecycle.** In resolve mode the caller cannot send `lookupId`, `expiresAt` or `ttlSeconds`. `payments` generates the id and sets the expiry from its configuration, never more than 24 hours ahead. A caller cannot keep a name check alive, and cannot collide with another lookup; only `payments` renews one, for a payment that was let go after it was held (next section). `partyId` is required: it is the customer the Process layer authenticated, and it carries the binding and the rate limit.
 - **Record mode is fenced.** The legacy shape stores fields its caller asserts, so it needs the separate scope `payments:proxy-record`, which no client holds by default. Its field bounds stay as they are inside `/v1` (AP-05; the mode leaves with the next major version), its `expiresAt` must fall within the next 24 hours, and a record-mode lookup never satisfies `nameCheck: REQUIRED`.
 - **Errors never echo input.** Problem `detail` and `violations`, logs and events never contain `value`, `qrPayload`, a decoded merchant name or a payee name. `QR_PAYLOAD_INVALID` gives only `FORMAT`, `CRC` or `LENGTH`. `QR_PROXY_TYPE_UNSUPPORTED` never lists the proxy types the bank supports.
 - **The decoder is closed.** It checks the CRC (tag 63) before it reads any other tag, accepts at most two levels of nested TLV templates, and never fetches a URL or file named in the payload.
 
 Every code is in `x-horus-error-codes` of the operation, so generated clients list them. A wrong `resolveWith` in a profile is caught earlier: `tools/apply-profile.sh --check` refuses a value that is not a defined `PROXY_DIRECTORY` method whose `proxyType` equals its key (`RESOLVE_WITH_METHOD_UNKNOWN`, `RESOLVE_WITH_NOT_PROXY_DIRECTORY`, `RESOLVE_WITH_PROXY_TYPE_MISMATCH`), a QR decoder without the map (`RESOLVE_WITH_MISSING`) and the map on another plug-in (`RESOLVE_WITH_NOT_QR_DECODER`), and a key that is not a proxy type (`RESOLVE_WITH_KEY_INVALID`). The checker reads YAML without a library, so it fails closed: a shape it cannot read (anchors, aliases, lists, tabs, duplicate keys, a flow mapping on the `methods:` line, nesting deeper than four) fails with `PROFILE_UNPARSED` instead of being skipped. `QR_PROXY_TYPE_UNSUPPORTED` therefore means "the bank chose not to support this proxy type", never "the profile has a typo".
+
+### 4.7 A fresh name check for a payment that was let go
+
+The name check of a held PayNow payment may end before the bank lets the payment go. `payments` then looks the payee up again, once, as part of `:submit-to-hub` (#701, D-156). The end of the first check neither stops the payment nor shortens the time to confirm. A scanned QR, an overseas payment and a payment that was never held keep the end of their check.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant PP as payment-process
+  participant PAY as payments
+  participant HA as payment-hub-acl
+  PP->>PAY: submit-to-hub
+  Note over PAY: no transaction open, payment was let go
+  PAY->>HA: look the payee up again
+  HA-->>PAY: new lookupId, registered name, bank, end
+  Note over PAY: compare full name, bank and masked name with the confirmed check
+  alt same payee
+    rect rgba(232, 245, 233, 0.6)
+      Note over PAY: TX lock order and lookup, store new lookupId and end, renewal row, claim the submission
+    end
+    PAY->>HA: submit with exactly this lookupId
+    HA-->>PAY: accepted, pays the account of this lookupId
+    PAY-->>PP: ROUTED
+  else another payee, not registered, a value is missing or no answer
+    rect rgba(255, 235, 238, 0.6)
+      Note over PAY: TX order FAILED, limit given back, renewal row with the reason, outbox failed
+    end
+    PAY-->>PP: FAILED with PROXY_LOOKUP_EXPIRED, nothing was sent
+  end
+```
+
+- **At most three questions.** Each one counts against the order's own cap, and no new one starts after 6 seconds (`payments.proxy-lookup.renewal`), so the answer comes before the process hands an unsent payment to a person. `payments` does not start when this time and one whole hub call exceed 18 seconds.
+- **Stops are read again.** The transaction that claims the order reads the kill switch, the freeze and the operator blocks once more. A stop set while the hub was asked ends the payment unsent, with the same general text.
+- **One renewal per payment.** When the hub says that nothing was sent, a repeat uses the same `lookupId` while it is valid. A unique index allows one renewal row per payment.
+- **The process asks first.** `GET /api/v1/proxy-lookups/{lookupId}` gives the bank's services `renewable`: `true` means no end, `false` ends the payment before the customer is asked to confirm, and without it the end of the check applies.
 
 ## 5. Event catalogue
 

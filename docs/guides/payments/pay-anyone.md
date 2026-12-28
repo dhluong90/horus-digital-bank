@@ -12,7 +12,7 @@ Satish pays an account in the bank, an account at another bank in Singapore, a P
 | SGQR or PayNow QR | `SG_P2P` | The QR is decoded and its amount and reference are fixed |
 | Account at Harbour Bank | own-bank payee | The holder name is shown masked, only for an account that can be paid |
 
-A payee is saved with a name. The first payment to a new payee asks the customer to confirm it is them (step-up). After that payment is signed, the next one does not.
+A payee is saved with a name. A payee is known when the customer has saved it and has already confirmed a payment to it. Every other payee is new, and a payment to a new payee asks the customer to confirm it is them (step-up), whatever the amount. A payee that is not saved is new each time, and so is a scanned or pasted QR. The customer's own accounts need no confirmation, and bills follow their own rule.
 
 ```mermaid
 sequenceDiagram
@@ -34,7 +34,7 @@ sequenceDiagram
     Note over Proc,Pay: TX 1: create order, reserve limit
     Proc->>Pay: create and validate order
   end
-  alt first payment to a new payee
+  alt payment to a new payee
     Pay-->>App: PENDING_AUTH, "Confirm it's you"
     App->>BFF: step-up token
     BFF->>Proc: deliver token
@@ -51,14 +51,16 @@ sequenceDiagram
 |---|---|---|---|
 | `paymentTypes` | `profiles/bank-a/profile.yaml` | per bank | Which types exist, their creditor kinds, name check and limits |
 | `payments-bff.methods.channel-types` | payments-bff `application.yml` | profile types | The ways to pay the app lists (`GET /v1/payments/methods`) |
+| `payments-bff.methods.names` | payments-bff `application.yml` | none | The bank's name of each type in `proxy-types`; each one needs a name |
+| `payments-bff.methods.direct-debits` | payments-bff `application.yml` | `true` as shipped, off if not set | Whether the app shows Direct debits; keep it equal to `features.directDebits` of the profile |
 | `PAYMENTS_PROXY_LOOKUP_VALIDITY` | payments | `PT15M` | How long a confirmed name check can be used |
 | `PAYMENTS_PROXY_LOOKUP_MAX`, `_WINDOW` | payments | `10`, `PT1M` | Name checks one customer may make per window; the next gets `429 PROXY_LOOKUP_RATE_LIMITED` |
 | `PAYMENTS_PROXY_LOOKUP_TENANT_MAX` | payments | `1000` | Name checks all customers of a tenant may make together |
 | `PAYMENTS_PROXY_RECHECK_MAX` | payments | `3` | Payee re-checks at the hub when an order is submitted |
-| `PAYMENTS_ON_US_BANK_CODES` | payments | `HORUSSGSG` | The bank's codes at the hub; a proxy resolving to one is on-us |
+| `PAYMENTS_ON_US_BANK_CODES` | payments and payment-process, the same value (`ownBankCodes` of the bank profile) | `HORUSSGSG` | The bank's codes at the hub; a proxy resolving to one is on-us |
 | `payments.proxy-lookup.methods` | payments | `PAYNOW_MOBILE`, `PAYNOW_NRIC`, `PAYNOW_UEN` | Maps a profile method to a proxy type |
 
-The step-up thresholds are rule data, not code: `process/payment-process/src/main/resources/rules/pay-step-up.yaml`. By default a new payee or S$1,000.00 asks for a confirmation, and S$3,000.00 asks for a signature (S$10,000.00 for an internal transfer). The product owner replaces these through maker-checker.
+The step-up thresholds are rule data, not code: `process/payment-process/src/main/resources/rules/pay-step-up.yaml`. By default a new payee asks for a confirmation whatever the amount, a known payee from S$1,000.00, and S$3,000.00 asks for a signature (S$10,000.00 for an internal transfer). The product owner replaces these through maker-checker.
 
 ## Run it
 
@@ -76,6 +78,8 @@ curl -s -b /tmp/jar localhost:8080/v1/payments/methods | jq -c '.data[] | {type,
 {"type":"SG_FAST_ACCOUNT","available":true}
 {"type":"PAYNOW_PROXY","available":true}
 {"type":"SGQR","available":true}
+{"type":"SG_XB_PAYNOW","available":true}
+{"type":"SG_SWIFT_OUT","available":true}
 {"type":"FAMILY_ALLOWANCE","available":true}
 ```
 

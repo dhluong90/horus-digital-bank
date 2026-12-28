@@ -1,3 +1,4 @@
+import { FRESH_MS } from './queries';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { ApiError, paymentsApi, toApiError } from './client';
 import type { Money } from './types';
@@ -15,11 +16,16 @@ export interface ActPayment {
   status: string;
   pending: boolean;
   paymentType?: string;
+  /** The bank's own name of a type it added by configuration (#682). */
+  paymentTypeName?: string;
   payeeName?: string;
   reference?: string;
   amount?: Money;
   createdAt?: string;
   settledAt?: string;
+  /** Only a transfer between two of the customer's own accounts names them. */
+  fromAccountId?: string;
+  toAccountId?: string;
   progress: Progress;
 }
 
@@ -36,8 +42,15 @@ export interface ActEntry {
   payment?: ActPayment;
 }
 
+/** A payment that was not sent, and where it stands in the list. */
+export interface ActNotSent {
+  at: string;
+  payment: ActPayment;
+}
+
 export interface ActPage {
   entries: ActEntry[];
+  notSent: ActNotSent[];
   inProgress: ActPayment[];
   nextCursor?: string;
   hasNext: boolean;
@@ -50,6 +63,8 @@ export interface RecallCase {
   status: string;
   caseReference?: string;
   requestedAt?: string;
+  /** When our team answered, whichever way. A request turned down shows only this. */
+  decidedAt?: string;
   answeredAt?: string;
 }
 
@@ -59,10 +74,13 @@ export interface Receipt {
   hubReference?: string;
   bookingDate?: string;
   recall?: RecallCase;
+  /** The server's answer to whether the customer may ask for it back now; absent when it did not say. */
+  recallAllowed?: boolean;
 }
 
 export interface Alert {
   alertId: string;
+  /** The contract's `topic` when there is one, else its `kind` (D-144). */
   kind: string;
   title: string;
   body: string;
@@ -110,11 +128,14 @@ export function parsePayment(v: unknown): ActPayment | undefined {
     status,
     pending: p['pending'] === true,
     paymentType: str(p['paymentType']),
+    paymentTypeName: str(p['paymentTypeName']),
     payeeName: str(p['payeeName']),
     reference: str(p['reference']),
     amount: money(p['amount']),
     createdAt: str(p['createdAt']),
     settledAt: str(p['settledAt']),
+    fromAccountId: str(p['fromAccountId']),
+    toAccountId: str(p['toAccountId']),
     progress: { headline: str(pr?.['headline']) ?? '', detail: str(pr?.['detail']) ?? '' },
   });
 }
@@ -143,11 +164,19 @@ function list<T>(raw: unknown, one: (v: unknown) => T | undefined): T[] {
   return Array.isArray(raw) ? raw.map(one).filter((x): x is T => x !== undefined) : [];
 }
 
+function parseNotSent(v: unknown): ActNotSent | undefined {
+  const n = obj(v);
+  const at = str(n?.['at']);
+  const payment = parsePayment(n?.['payment']);
+  return at && payment && !Number.isNaN(Date.parse(at)) ? { at, payment } : undefined;
+}
+
 export function parseActivity(raw: unknown): ActPage {
   const r = obj(raw);
   return only<ActPage>({
     entries: list(r?.['data'], parseEntry),
     inProgress: list(r?.['inProgress'], parsePayment),
+    notSent: list(r?.['notSent'], parseNotSent),
     nextCursor: r?.['hasNext'] === true ? str(r['nextCursor']) : undefined,
     hasNext: r?.['hasNext'] === true && str(r['nextCursor']) !== undefined,
   });
@@ -158,14 +187,19 @@ export function parseRecall(v: unknown): RecallCase | undefined {
   const recallId = str(r?.['recallId']);
   const status = str(r?.['status']);
   if (!r || !recallId || !status) return undefined;
-  return only<RecallCase>({ recallId, status, caseReference: str(r['caseReference']), requestedAt: str(r['requestedAt']), answeredAt: str(r['answeredAt']) });
+  return only<RecallCase>({ recallId, status, caseReference: str(r['caseReference']), requestedAt: str(r['requestedAt']), decidedAt: str(r['decidedAt']), answeredAt: str(r['answeredAt']) });
 }
+
+const allowed = (v: unknown): boolean | undefined => {
+  const a = obj(v)?.['allowed'];
+  return typeof a === 'boolean' ? a : undefined;
+};
 
 export function parseReceipt(raw: unknown): Receipt | undefined {
   const r = obj(raw);
   const payment = parsePayment(r?.['payment']);
   if (!r || !payment) return undefined;
-  return only<Receipt>({ payment, fromAccountId: str(r['fromAccountId']), hubReference: str(r['hubReference']), bookingDate: str(r['bookingDate']), recall: parseRecall(r['recall']) });
+  return only<Receipt>({ payment, fromAccountId: str(r['fromAccountId']), hubReference: str(r['hubReference']), bookingDate: str(r['bookingDate']), recall: parseRecall(r['recall']), recallAllowed: allowed(r['recallOptions']) });
 }
 
 export function parseAlerts(raw: unknown): AlertPage {
@@ -177,7 +211,7 @@ export function parseAlerts(raw: unknown): AlertPage {
     if (!a || !alertId || !createdAt || Number.isNaN(Date.parse(createdAt))) return undefined;
     return only<Alert>({
       alertId,
-      kind: str(a['kind']) ?? '',
+      kind: str(a['topic']) ?? str(a['kind']) ?? '',
       title: str(a['title']) ?? '',
       body: str(a['body']) ?? '',
       paymentId: str(a['paymentId']),
@@ -234,6 +268,8 @@ export function useAlerts() {
 export function useReceipt(paymentId: string) {
   return useQuery<Receipt, ApiError>({
     queryKey: receiptKey(paymentId),
+    staleTime: FRESH_MS,
+    refetchOnWindowFocus: 'always',
     retry: false,
     queryFn: async () => {
       const { data, error, response } = await paymentsApi.GET('/v1/payments/{paymentId}/receipt', { params: { path: { paymentId } } });
@@ -274,11 +310,11 @@ export function useEntryDetail(accountId: string, reference: string) {
 
 /** Asks for a payment back. The caller keeps one key per intent, so a repeat returns the first case. */
 export function useRequestRecall(paymentId: string) {
-  return useMutation<RecallCase, ApiError, { reason: string; idempotencyKey: string }>({
-    mutationFn: async ({ reason, idempotencyKey }) => {
+  return useMutation<RecallCase, ApiError, { reason: string; evidence?: string; idempotencyKey: string }>({
+    mutationFn: async ({ reason, evidence, idempotencyKey }) => {
       const { data, error, response } = await paymentsApi.POST('/v1/payments/{paymentId}/recall', {
         params: { path: { paymentId }, header: { 'Idempotency-Key': idempotencyKey } },
-        body: { reason },
+        body: { reason, ...(evidence ? { evidence } : {}) },
       });
       const made = data ? parseRecall(data) : undefined;
       if (!made) throw toApiError(error, response.status);

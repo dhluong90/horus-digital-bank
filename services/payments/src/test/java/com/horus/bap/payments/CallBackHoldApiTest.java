@@ -95,7 +95,8 @@ class CallBackHoldApiTest {
 
     static RequestPostProcessor operator(String tenant, String who) {
         return jwt().jwt(j -> j.claim("tenant_id", tenant).subject(who).claim("azp", "payments-operator")
-                        .claim("preferred_username", who).claim("realm_access", java.util.Map.of("roles", java.util.List.of("payments-operator"))))
+                        .claim("preferred_username", who)
+                        .claim("realm_access", java.util.Map.of("roles", java.util.List.of("payments-operator", "payments-ops-maker"))))
                 .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.callback-ops"));
     }
 

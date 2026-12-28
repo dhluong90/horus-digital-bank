@@ -1,20 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, isTooMany, isUnknown, NotSentError } from '../../api/client';
 import { sendPaymentStepUp, startStepUp, verifyStepUp } from '../../api/payeesApi';
-import type { Money, StepUpChallenge } from '../../api/types';
+import type { StepUpChallenge } from '../../api/types';
 import { MoneyInline } from '../../components/Money';
 import { formatMoney } from '../../money';
 import { Dock, JRow, JourneyView } from '../../components/Chrome';
 import { t } from '../../i18n';
 import type { Doing } from '../payacct/problems';
 import { useAttempt } from '../payacct/useAttempt';
+import { coverRows, hasDetails, type Cover } from '../confirm/cover';
 import { canUseFaceId, faceIdProof } from './proof';
 
 interface Props {
   action: string;
   binding: Record<string, string>;
+  /** What is confirmed, in place of the general sentence. */
+  line?: string;
   /** Set when the server asked for signing: the sheet then shows what the approval covers. Never says why it was asked. */
-  signing?: { amount: Money; to: string; account?: string };
+  signing?: Cover;
+  /** Any other code on a payment: the same rows under the plain title, so the customer sees what the code is for. */
+  cover?: Cover;
+  /**
+   * A payment's sheet (`doing` "payment" or "schedule") takes no code, and starts no step-up, until it shows the amount and the payee.
+   * While they are read, `reading` is true; after a failed read, `reread` is offered as "Try again". `by` is the time left to confirm,
+   * as the customer reads it, kept on screen while the details are missing so an expiry is never hidden.
+   */
+  reading?: boolean;
+  reread?: () => void;
+  by?: string;
   /** What the guarded request does, for the words when it fails. */
   doing?: Exclude<Doing, 'check'>;
   /**
@@ -28,6 +41,8 @@ interface Props {
   onCaseChanged?: () => void;
   /** The payment is not waiting for this confirmation (409 PAYMENT_NOT_PENDING): the screen shows how it stands instead. */
   onNotPending?: () => void;
+  /** This phone was set up too recently to confirm the payment, which keeps waiting. `opensAt` is empty when the bank gives no time. */
+  onPhoneTooNew?: (opensAt: string) => void;
 }
 
 interface Problem {
@@ -48,6 +63,11 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const isNotPending = (e: unknown): boolean => e instanceof ApiError && e.code === 'PAYMENT_NOT_PENDING';
 
+/** The bank's code for a phone that was set up too recently (#716). */
+const PHONE_TOO_NEW = 'DEVICE_NOT_ALLOWED_YET';
+const isPhoneTooNew = (e: unknown): e is ApiError => e instanceof ApiError && e.code === PHONE_TOO_NEW;
+const opensAtOf = (e: ApiError): string => (Number.isFinite(Date.parse(e.problem.opensAt ?? '')) ? (e.problem.opensAt ?? '') : '');
+
 /** Few and spread out: every try counts towards the limit on what this device may send in a minute. */
 const PENDING_WAITS_MS = [1000, 3000, 6000, 10_000];
 
@@ -66,7 +86,7 @@ export async function deliverToPayment(paymentId: string, token: string, idempot
 }
 
 /** "Confirm it's you" (screens 22, 43, 48). The server decided it is needed; this screen only gets the proof. */
-export function ConfirmItsYou({ action, binding, signing, doing = 'change', onToken, onCancel, onCaseChanged, onNotPending }: Props) {
+export function ConfirmItsYou({ action, binding, line, signing, cover, reading = false, reread, by, doing = 'change', onToken, onCancel, onCaseChanged, onNotPending, onPhoneTooNew }: Props) {
   const [phase, setPhase] = useState<Phase>('starting');
   const [challenge, setChallenge] = useState<StepUpChallenge | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -84,6 +104,10 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const left = useRef(new AbortController());
+  const shown = signing ?? cover;
+  const paying = doing === 'payment' || doing === 'schedule';
+  const ready = !paying || hasDetails(shown);
+  const started = useRef(false);
   useEffect(() => {
     const open = (left.current = new AbortController());
     return () => open.abort();
@@ -122,13 +146,19 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
         if (signal.aborted) return;
         if (onCaseChanged && e instanceof ApiError && e.code === 'CASE_CHANGED') return onCaseChanged();
         if (onNotPending && isNotPending(e)) return onNotPending();
+        if (onPhoneTooNew && isPhoneTooNew(e)) return onPhoneTooNew(opensAtOf(e));
         explain(e);
         setPhase('expired');
       },
     );
   };
 
-  useEffect(begin, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // No step-up is started, and no code is sent, before the sheet can show what it is for.
+  useEffect(() => {
+    if (!ready || started.current) return;
+    started.current = true;
+    begin();
+  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The challenge has an end time; after it the only way forward is to start again, unless it was already accepted.
   useEffect(() => {
@@ -154,6 +184,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
     } catch (e) {
       if (left.current.signal.aborted) return;
       if (onNotPending && isNotPending(e)) return onNotPending();
+      if (onPhoneTooNew && isPhoneTooNew(e)) return onPhoneTooNew(opensAtOf(e));
       if (isTooMany(e) || isUnknown(e) || e instanceof NotSentError) {
         command.fail(e);
         setConfirmed(c);
@@ -248,6 +279,44 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
       </Dock>
   );
 
+  if (!ready) {
+    return (
+      <JourneyView
+        title={t(signing ? 'stepup.sign.title' : 'stepup.title')}
+        onBack={leave}
+        sheetClass="stepsheet"
+        after={
+          <Dock>
+            {reading ? (
+              <button type="button" className="btn primary" disabled>
+                {t('stepup.starting')}
+              </button>
+            ) : reread ? (
+              <button type="button" className="btn primary" onClick={reread}>
+                {t('common.retry')}
+              </button>
+            ) : null}
+            <button type="button" className="btn quiet" onClick={leave}>
+              {t('stepup.cancel')}
+            </button>
+          </Dock>
+        }
+      >
+        {reading ? (
+          <p className="steplead" role="status">
+            {t('stepup.details.loading')}
+          </p>
+        ) : (
+          <div className="stepnote" role="alert">
+            <h2>{t('stepup.details.title')}</h2>
+            <p>{t('stepup.details.body')}</p>
+          </div>
+        )}
+        {by ? <p className="hint">{t('waiting.by', { time: by })}</p> : null}
+      </JourneyView>
+    );
+  }
+
   return (
     <JourneyView
       title={t(signing ? 'stepup.sign.title' : 'stepup.title')}
@@ -255,16 +324,20 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
       sheetClass="stepsheet"
       after={dock}
     >
-        {signing || !confirmed ? <p className="steplead">{t(signing ? 'stepup.sign.line' : 'stepup.line')}</p> : null}
-        {signing ? (
-          <dl className="jrows" aria-label={formatMoney(signing.amount)}>
+        {signing || !confirmed ? <p className="steplead">{signing ? t('stepup.sign.line') : (line ?? t('stepup.line'))}</p> : null}
+        {shown ? (
+          <dl className="jrows" aria-label={formatMoney(shown.amount)}>
             <JRow label={t('stepup.sign.amount')}>
-              <MoneyInline money={signing.amount} />
+              <MoneyInline money={shown.amount} />
             </JRow>
-            <JRow label={t('stepup.sign.to')}>{signing.to}</JRow>
-            {signing.account ? <JRow label={t('stepup.sign.account')}>{signing.account}</JRow> : null}
+            {coverRows(shown).map((r) => (
+              <JRow key={r.key} label={t(`stepup.sign.${r.key === 'firstDay' ? 'when' : r.key}`)}>
+                {r.value}
+              </JRow>
+            ))}
           </dl>
         ) : null}
+        {shown?.first ? <p className="hint">{t('stepup.firstPayment')}</p> : null}
         {notice ? (
           <div className="stepnote" role="alert">
             {notice.title ? <h2>{notice.title}</h2> : null}

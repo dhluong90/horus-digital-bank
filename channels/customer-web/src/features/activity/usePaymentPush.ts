@@ -1,28 +1,75 @@
 import { useEffect } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type Query } from '@tanstack/react-query';
 import { receiptKey } from '../../api/activityApi';
+import { overseasKeys } from '../../api/overseasApi';
+import { FRESH_MS, keys } from '../../api/queries';
+import { isTerminal, type PaymentState } from '../../api/types';
+import { changedSince, followPayments, hasStream } from '../../api/paymentStream';
+
+/** A change often comes as several frames at once: they are read together. */
+const TOGETHER_MS = 500;
+/** While the stream is down the page is still kept right, slowly: three reads each time. */
+const DOWN_MS = 20_000;
 
 /**
- * Follows the customer's payment stream while a payment is on screen and reads its receipt again when it changes. There is no
- * polling loop: the first read is the fallback, and a reconnect reads once more (the stream does not replay events).
+ * Follows the customer's payment stream while a payment is on screen and reads it again when it changes: its receipt, the payment and
+ * its tracking together, so the page never mixes an old answer with a new one. An update is only a signal, whatever it says. The stream
+ * does not replay events, so what was missed before it opened, or while it was down, is read once more.
  */
-export function usePaymentPush(paymentId: string, active: boolean, queryKey: readonly unknown[] = receiptKey(paymentId)): void {
+export function usePaymentPush(paymentId: string, active: boolean): void {
   const qc = useQueryClient();
   useEffect(() => {
-    if (!active || typeof EventSource === 'undefined') return;
-    const refresh = () => void qc.invalidateQueries({ queryKey });
-    const source = new EventSource('/v1/payments/stream', { withCredentials: true });
-    const onFrame = (e: MessageEvent<string>) => {
-      try {
-        const v: unknown = JSON.parse(e.data);
-        if (v && typeof v === 'object' && (v as { paymentId?: unknown }).paymentId === paymentId) refresh();
-      } catch {
-        /* a malformed frame is ignored */
-      }
+    if (!active || !hasStream()) return;
+    let last = -Infinity;
+    let later: ReturnType<typeof setTimeout> | undefined;
+    let down: ReturnType<typeof setInterval> | undefined;
+    const reread = (predicate?: (q: Query) => boolean) => {
+      last = Date.now();
+      for (const queryKey of [receiptKey(paymentId), overseasKeys.payment(paymentId), overseasKeys.tracking(paymentId)]) void qc.invalidateQueries({ queryKey, ...(predicate ? { predicate } : {}) });
     };
-    source.addEventListener('payment.status', onFrame as EventListener);
-    source.onerror = refresh;
-    return () => source.close();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paymentId, active, qc, JSON.stringify(queryKey)]);
+    const read = () => {
+      later = undefined;
+      reread();
+    };
+    const refresh = () => {
+      const wait = last + TOGETHER_MS - Date.now();
+      if (wait <= 0) read();
+      else later ??= setTimeout(read, wait);
+    };
+    const stop = followPayments({
+      onFrame: (v) => {
+        if (!v || typeof v !== 'object' || (v as { paymentId?: unknown }).paymentId !== paymentId) return;
+        refresh();
+        // Home is behind this page and does not listen itself: its balances may have changed.
+        const status = (v as { status?: PaymentState }).status;
+        if (status && isTerminal(status)) void qc.invalidateQueries({ queryKey: keys.home });
+      },
+      onOpen: refresh,
+      onUp: () => {
+        clearInterval(down);
+        down = undefined;
+      },
+      onError: () => {
+        // A read that failed is asked for again by itself, after the pause the bank wants.
+        down ??= setInterval(() => reread((q) => q.state.status !== 'error'), DOWN_MS);
+      },
+    });
+    // What the page before had just read is shown without a read. If the payment changed since, it is read now; otherwise a moment later,
+    // as not every change is told on the stream (a payment that runs late is not).
+    const readAt = () => qc.getQueryState(receiptKey(paymentId))?.dataUpdatedAt ?? 0;
+    const known = readAt();
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    if (known > 0 && changedSince(known, paymentId)) refresh();
+    else if (known + FRESH_MS > Date.now()) {
+      soon = setTimeout(() => {
+        if (readAt() === known) refresh();
+      }, known + FRESH_MS - Date.now());
+    }
+    return () => {
+      stop();
+      clearTimeout(later);
+      clearTimeout(soon);
+      clearInterval(down);
+    };
+  }, [paymentId, active, qc]);
 }

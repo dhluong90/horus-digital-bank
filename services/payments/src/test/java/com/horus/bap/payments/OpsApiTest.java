@@ -93,6 +93,10 @@ class OpsApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired javax.sql.DataSource dataSource;
+    @Autowired com.horus.bap.payments.application.port.out.MatchScheduleStore schedule;
+    @Autowired com.horus.bap.payments.application.port.out.MatchScheduleStore.Tenants tenants;
+    @Autowired com.horus.bap.payments.application.port.in.MatchUseCase matchUseCase;
+    @Autowired com.horus.bap.payments.config.MatchScheduleProperties scheduleProps;
     @MockitoBean PaymentHub hub;
     @MockitoBean HubOrderReports reports;
     @MockitoBean CoreHolds holds;
@@ -106,9 +110,11 @@ class OpsApiTest {
         jdbc.sql("ALTER TABLE pay_repair_audit DISABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_ops_audit DISABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_recon_audit DISABLE TRIGGER ALL").update();
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_repair_case, pay_repair_hub_check, pay_repair_audit, "
+        jdbc.sql("ALTER TABLE pay_callback_hold_audit DISABLE TRIGGER ALL").update();
+        jdbc.sql("TRUNCATE pay_callback_hold_audit, pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_repair_case, pay_repair_hub_check, pay_repair_audit, "
                 + "pay_rule_decision, pay_ops_audit, pay_match_run, pay_match_item, pay_money_case, pay_recon_audit, pay_alert, "
-                + "pay_limit_counter, pay_limit_reservation").update();
+                + "pay_limit_counter, pay_limit_reservation, pay_match_schedule, pay_match_timer").update();
+        jdbc.sql("ALTER TABLE pay_callback_hold_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_repair_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_ops_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_recon_audit ENABLE TRIGGER ALL").update();
@@ -193,9 +199,16 @@ class OpsApiTest {
     }
 
     private ResultActions repair(String who, String verb, String body) throws Exception {
+        return repair(who, verb, body, null);
+    }
+
+    private ResultActions repair(String who, String verb, String body, Long readVersion) throws Exception {
         var req = post("/api/v1/repair-cases/" + caseId() + ":" + verb).header("Idempotency-Key", "r" + keys++);
         if (body != null) {
             req = req.contentType(MediaType.APPLICATION_JSON).content(body);
+        }
+        if (readVersion != null) {
+            req = req.header("If-Match", "\"" + readVersion + "\"");
         }
         return mvc.perform(req.with(switch (who) {
             case "aisha" -> aisha();
@@ -222,7 +235,9 @@ class OpsApiTest {
     @Test
     void anUnknownOrderIsResolvedAsSettledFromTheHubAnswerAndApprovedByASecondPerson() throws Exception {
         unknownOrder();
-        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        // As the payment process leaves it: the payee is the name typed with the account number, and no checked name is stored (#723).
+        jdbc.sql("UPDATE pay_order SET creditor_display_name = NULL, creditor = creditor || '{\"name\":\"Lim Mei Ling\"}'::jsonb").update();
+        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].paymentId").value(P1)).andExpect(jsonPath("$.data[0].kind").value("UNKNOWN_OUTCOME"));
 
         // A checker cannot claim; a viewer cannot claim.
@@ -264,9 +279,9 @@ class OpsApiTest {
         verify(hub, never()).submit(anyString(), any());
         // The customer is told, through the alert and its outbox event, in the same transaction as the approval.
         assertThat(jdbc.sql("SELECT body FROM pay_alert WHERE kind = 'REPAIR_RESOLVED' AND party_id = 'C-1001' AND payment_id = ?").param(P1)
-                .query(String.class).single()).startsWith("SGD 250.00.").contains("went through");
+                .query(String.class).single()).startsWith("S$250.00.").contains("went through");
         assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(String.class).single())
-                .contains("REPAIR_RESOLVED").contains("C-1001");
+                .contains("REPAIR_RESOLVED").contains("C-1001").contains("Lim M*** L***").doesNotContain("Mei Ling");
         // The same key again returns the first result.
         // (a replay of approve is answered from the stored result)
     }
@@ -327,12 +342,73 @@ class OpsApiTest {
     }
 
     @Test
+    void anApprovalCountsOnlyForTheProposalThatWasRead() throws Exception {
+        unknownOrder();
+        hubSays(HubStatus.ACSC, "HUB-77");
+        long read = prepareSettled();
+        repair("daniel", "reject", "{\"reason\":\"check the reference\"}", read).andExpect(status().isOk());
+        // Aisha prepares the same repair anew. Daniel's other window still shows the first proposal.
+        long anew = prepareSettled();
+        assertThat(anew).isGreaterThan(read);
+        assertThat(versionInList()).isEqualTo(anew);
+
+        repair("daniel", "approve", "{}", read).andExpect(status().isPreconditionFailed()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+        repair("daniel", "reject", "{\"reason\":\"old window\"}", read).andExpect(status().isPreconditionFailed());
+
+        for (String verb : List.of("approve", "reject")) {
+            mvc.perform(post("/api/v1/repair-cases/" + caseId() + ":" + verb).with(daniel()).header("Idempotency-Key", "empty-" + verb)
+                    .header("If-Match", "").contentType(MediaType.APPLICATION_JSON).content(verb.equals("approve") ? "{}" : "{\"reason\":\"empty version\"}"))
+                    .andExpect(status().isPreconditionRequired()).andExpect(jsonPath("$.code").value("PRECONDITION_REQUIRED"));
+        }
+
+        // Nothing moved: the order, the case, the audit, the events and the customer's alerts.
+        assertThat(orderStatus()).isEqualTo("UNKNOWN");
+        assertThat(versionInList()).isEqualTo(anew);
+        assertThat(jdbc.sql("SELECT status FROM pay_repair_case").query(String.class).single()).isEqualTo("AWAITING_APPROVAL");
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_repair_audit WHERE action = 'APPROVED'").query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_repair_audit WHERE action = 'REJECTED'").query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type IN ('payments.repair.approved.v1', 'payments.order.settled.v2')")
+                .query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_alert WHERE kind = 'REPAIR_RESOLVED'").query(Integer.class).single()).isZero();
+
+        repair("daniel", "approve", "{}", anew).andExpect(status().isOk()).andExpect(jsonPath("$.outcome").value("SETTLED"));
+        assertThat(orderStatus()).isEqualTo("SETTLED");
+    }
+
+    /** Aisha claims, asks the hub and prepares "settled". Answers the version of the case a checker then reads. */
+    private long prepareSettled() throws Exception {
+        repair("aisha", "claim", null).andExpect(status().isOk());
+        repair("aisha", "check-hub", null).andExpect(status().isOk());
+        String body = repair("aisha", "prepare", "{\"action\":\"RESOLVE_SETTLED\",\"hubCheckId\":\"" + latestCheck() + "\"}")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return ((Number) com.jayway.jsonpath.JsonPath.read(body, "$.version")).longValue();
+    }
+
+    private long versionInList() throws Exception {
+        String body = mvc.perform(get("/api/v1/repair-cases").param("status", "AWAITING_APPROVAL").with(daniel())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) com.jayway.jsonpath.JsonPath.read(body, "$.data[0].version")).longValue();
+    }
+
+    @Test
     void aRepairCaseOfAnotherTenantIsNotFound() throws Exception {
         unknownOrder();
-        mvc.perform(get("/api/v1/repair-cases/" + caseId()).with(person("bank-b", "zoe", "payments-ops-viewer", "SCOPE_svc:payments.ops.read")))
+        mvc.perform(get("/api/v1/repair-cases/" + caseId()).with(person("bank-b", "zoe", "payments-ops-maker", "SCOPE_svc:payments.ops.read")))
                 .andExpect(status().isNotFound());
-        mvc.perform(get("/api/v1/repair-cases").with(person("bank-b", "zoe", "payments-ops-viewer", "SCOPE_svc:payments.ops.read")))
+        mvc.perform(get("/api/v1/repair-cases").with(person("bank-b", "zoe", "payments-ops-maker", "SCOPE_svc:payments.ops.read")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void aMakerAndACheckerReadTheCasesAndAViewerDoesNot() throws Exception {
+        unknownOrder();
+        for (String url : List.of("/api/v1/repair-cases", "/api/v1/repair-cases/" + caseId(), "/api/v1/money-cases")) {
+            mvc.perform(get(url).with(mei())).andExpect(status().isForbidden()).andExpect(openApi().isValid(SPEC));
+            mvc.perform(get(url).with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+            mvc.perform(get(url).with(daniel())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+        }
+        // An unknown case answers a viewer the same way, so the answer does not say which cases exist (D-158).
+        mvc.perform(get("/api/v1/repair-cases/rpr_none").with(mei())).andExpect(status().isForbidden());
     }
 
     // ---- #329 trace -------------------------------------------------------------------------------------------------
@@ -382,6 +458,73 @@ class OpsApiTest {
                 .andExpect(status().isNotFound());
     }
 
+    /** The rows are written as earlier releases stored them: the rule applies when the trace is built (D-158). */
+    @Test
+    void aViewerAndAMaskedFileReadNoteRecordedAndAMakerAndACheckerReadTheNotes() throws Exception {
+        unknownOrder();
+        String[] stored = {"RESOLVE_SETTLED: spoke to finance", "ask the hub again", "customer confirmed by phone", "customer dispute 4471"};
+        jdbc.sql("""
+                INSERT INTO pay_repair_audit (tenant_id, audit_id, case_id, payment_id, action, actor, actor_name, actor_role, detail, at)
+                VALUES (:t, 'rau_old1', :c, :p, 'APPROVED', 'daniel', 'daniel', 'CHECKER', :approved, now() - interval '9 days'),
+                       (:t, 'rau_old2', :c, :p, 'REJECTED', 'daniel', 'daniel', 'CHECKER', :rejected, now() - interval '10 days')""")
+                .param("t", TENANT).param("c", caseId()).param("p", P1).param("approved", stored[0]).param("rejected", stored[1]).update();
+        jdbc.sql("""
+                INSERT INTO pay_callback_hold_audit (tenant_id, payment_id, action, actor, detail, at)
+                VALUES (:t, :p, 'HELD', 'svc', 'score 82; NEW_PAYEE', now() - interval '12 days'),
+                       (:t, :p, 'RELEASED', 'daniel', :released, now() - interval '11 days')""")
+                .param("t", TENANT).param("p", P1).param("released", stored[2]).update();
+        jdbc.sql("""
+                INSERT INTO pay_ops_audit (tenant_id, audit_id, action, payment_id, actor, actor_name, actor_role, reason, unmasked, at)
+                VALUES (:t, 'oau_old1', 'EXPORTED_EVIDENCE', :p, 'daniel', 'daniel', 'CHECKER', :reason, false, now() - interval '8 days')""")
+                .param("t", TENANT).param("p", P1).param("reason", stored[3]).update();
+
+        String viewer = traceAs(mei());
+        assertThat(viewer).doesNotContain(stored).doesNotContain("score 82", "NEW_PAYEE").contains("RESOLVE_SETTLED: note recorded", "\"RELEASED\"");
+        assertThat(traceAs(aisha())).contains(stored).contains("score 82; NEW_PAYEE").doesNotContain("note recorded");
+        assertThat(traceAs(daniel())).contains(stored).contains("score 82; NEW_PAYEE").doesNotContain("note recorded");
+        // The file decides, not the person: a checker's masked file has no note, and no file has the assessment.
+        for (var who : List.of(mei(), aisha(), daniel())) {
+            assertThat(fileAs(who, false)).contains("Internal to the bank.").doesNotContain(stored).doesNotContain("score 82", "NEW_PAYEE").contains("RESOLVE_SETTLED: note recorded");
+        }
+        assertThat(fileAs(daniel(), true)).contains(stored).doesNotContain("score 82", "NEW_PAYEE");
+    }
+
+    /** The stage, the rule set and the version are for everyone; the outcome, the rule and the summary of these stages are not (D-158). */
+    @Test
+    void theResultOfAnAssessmentStepIsOnTheScreenOfAMakerAndACheckerOnly() throws Exception {
+        unknownOrder();
+        String[] results = {"R-SCREEN", "R-SIGNAL", "R-SCAM", "RESULT_ONE", "RESULT_TWO", "RESULT_THREE", "summary one", "summary two", "summary three",
+            "R-STEP", "summary five"};
+        jdbc.sql("""
+                INSERT INTO pay_rule_decision (tenant_id, decision_id, payment_id, decision_key, stage, rule_set, rule_set_version, rule_id, outcome,
+                                               summary, decided_at)
+                VALUES (:t, 'rdc_1', :p, 'k1', 'SCREENING', 'pay-screening', 3, 'R-SCREEN', 'RESULT_ONE', 'summary one', now() - interval '13 days'),
+                       (:t, 'rdc_2', :p, 'k2', 'SCAM_SIGNALS', 'scam-signals', 4, 'R-SIGNAL', 'RESULT_TWO', 'summary two', now() - interval '13 days'),
+                       (:t, 'rdc_3', :p, 'k3', 'SCAM_OUTCOME', 'scam-outcome', 5, 'R-SCAM', 'RESULT_THREE', 'summary three', now() - interval '13 days'),
+                       (:t, 'rdc_4', :p, 'k4', 'LIMITS', 'pay-limits', 6, 'R-LIMIT', 'WITHIN', 'within the limit', now() - interval '13 days'),
+                       (:t, 'rdc_5', :p, 'k5', 'STEP_UP', 'pay-step-up', 7, 'R-STEP', 'SIGN', 'summary five', now() - interval '13 days')""")
+                .param("t", TENANT).param("p", P1).update();
+        for (var who : List.of(aisha(), daniel())) {
+            assertThat(traceAs(who)).contains(results).contains("\"title\":\"SCAM_OUTCOME: RESULT_THREE\"");
+        }
+        for (String seen : List.of(traceAs(mei()), fileAs(mei(), false), fileAs(daniel(), false), fileAs(daniel(), true))) {
+            assertThat(seen).doesNotContain(results)
+                    .contains("\"title\":\"SCREENING\"", "\"title\":\"SCAM_SIGNALS\"", "\"title\":\"SCAM_OUTCOME\"", "scam-outcome", "\"title\":\"LIMITS: WITHIN\"", "\"title\":\"STEP_UP: SIGN\"", "R-LIMIT", "within the limit");
+        }
+        assertThat(fileAs(daniel(), true)).contains("\"notice\":\"Internal to the bank. Do not give to the customer.\"");
+    }
+
+    private String traceAs(RequestPostProcessor who) throws Exception {
+        return mvc.perform(get("/api/v1/ops/payments/" + P1 + "/trace").with(who)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    private String fileAs(RequestPostProcessor who, boolean unmasked) throws Exception {
+        return mvc.perform(post("/api/v1/ops/payments/" + P1 + ":export-evidence").with(who).header("Idempotency-Key", "f" + keys++)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"yearly audit\",\"unmasked\":" + unmasked + "}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString();
+    }
+
     // ---- #330 match -------------------------------------------------------------------------------------------------
 
     private HubReport report(Instant lastChange) {
@@ -390,6 +533,174 @@ class OpsApiTest {
                 new HubReport.Line("E2E-ONLY-AT-THE-HUB", null, "HUB-99", HubStatus.ACSC, null, null, "SGD", 8000, "INSTANT", false, null, Instant.now()));
         return new HubReport(LocalDate.now(ZoneId.of("Asia/Singapore")), "snap-1", "OPEN", null, lastChange, Instant.now(), lines.size(),
                 MatchEngine.totalsOfLines(lines), lines, List.of(), 0);
+    }
+
+    /**
+     * A bill payment names no person, so the order keeps no display name; the biller is in its creditor. The search names it in full: a company of the
+     * bank's list. An account payee reads masked, in the search and the trace, and only masked in an unmasked export without a checked name (#723).
+     */
+    @Test
+    void theSearchAndTheTraceNameABillerInFullAndAnAccountPayeeMasked() throws Exception {
+        unknownOrder();
+        jdbc.sql("""
+                UPDATE pay_order SET payment_type = 'BILL_PAYMENT', creditor_display_name = 'Typed Name',
+                       creditor = '{"kind":"BILLER","billerCode":"ISLANDTEL","name":"Island Telco"}'::jsonb
+                WHERE payment_id = ?""").param(P1).update();
+        mvc.perform(get("/api/v1/ops/payments?reference=" + E2E).with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].paymentId").value(P1)).andExpect(jsonPath("$.data[0].creditorName").value("Island Telco"));
+        // The unmasked export names the biller too, never a name sent with the validation.
+        mvc.perform(post("/api/v1/ops/payments/" + P1 + ":export-evidence").with(daniel()).header("Idempotency-Key", "x8")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"customer dispute 4471\",\"unmasked\":true}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.trace.steps[0].detail.creditorName").value("Island Telco"));
+        jdbc.sql("UPDATE pay_order SET creditor_display_name = NULL, creditor = '{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"}'::jsonb, payment_type = 'SG_FAST_ACCOUNT' WHERE payment_id = ?")
+                .param(P1).update();
+        mvc.perform(get("/api/v1/ops/payments?reference=" + E2E).with(mei())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].creditorName").value("Lim M*** L***"));
+        mvc.perform(get("/api/v1/ops/payments/" + P1 + "/trace").with(mei())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.steps[0].detail.creditorName").value("Lim M*** L***"));
+        mvc.perform(post("/api/v1/ops/payments/" + P1 + ":export-evidence").with(daniel()).header("Idempotency-Key", "x9")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"customer dispute 4471\",\"unmasked\":true}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.trace.steps[0].detail.creditorName").value("Lim M*** L***"));
+    }
+
+    /** #734: a day is owned by one copy at a time; a day given up shows on the page until somebody matches it. */
+    @Test
+    void theDailyMatchDayIsClaimedOnceAndADayGivenUpIsListedUntilItIsMatched() throws Exception {
+        Instant now = Instant.parse("2026-12-28T00:00:00Z");
+        LocalDate day = LocalDate.of(2026, 12, 27);
+        assertThat(schedule.ensure(TENANT, day, now, now)).isTrue();
+        assertThat(schedule.ensure(TENANT, day, now, now)).isFalse();
+        assertThat(schedule.claim(TENANT, now, java.time.Duration.ofMinutes(10))).isPresent();
+        assertThat(schedule.claim(TENANT, now, java.time.Duration.ofMinutes(10))).as("the other copy finds the day owned").isEmpty();
+        assertThat(schedule.claim(TENANT, now.plus(java.time.Duration.ofMinutes(11)), java.time.Duration.ofMinutes(10)))
+                .as("a copy that died is taken over after its lease").isPresent();
+        schedule.giveUp(TENANT, day, "HUB_REPORT_INCOMPLETE", now.plusSeconds(7200));
+        assertThat(schedule.claim(TENANT, now.plus(java.time.Duration.ofHours(3)), java.time.Duration.ofMinutes(10))).isEmpty();
+
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].businessDate").value("2026-12-27")).andExpect(jsonPath("$.data[0].attempts").value(2))
+                .andExpect(jsonPath("$.data[0].reason").value("HUB_REPORT_INCOMPLETE"));
+
+        // An operator matches that day by hand: the notice goes.
+        hubSays(TENANT, "CLOSED_PROVISIONAL"); // only a run of a closed day clears the notice
+        mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "m-dm")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2026-12-27\"}")).andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    // ---- the daily match on PostgreSQL: open and closed reports (#734) --------------------------------------------
+
+    static final LocalDate DEC27 = LocalDate.of(2026, 12, 27);
+    private static final ZoneId SG = ZoneId.of("Asia/Singapore");
+
+    /** A clock the test moves, set in Singapore local time. */
+    private static final class Moving extends java.time.Clock {
+        Instant now;
+
+        void at(String sg) {
+            now = java.time.LocalDateTime.parse(sg).atZone(SG).toInstant();
+        }
+
+        @Override public ZoneId getZone() { return ZoneId.of("UTC"); }
+        @Override public java.time.Clock withZone(ZoneId zone) { return this; }
+        @Override public Instant instant() { return now; }
+    }
+
+    private com.horus.bap.payments.application.service.DailyMatchService timer(Moving clock) {
+        return new com.horus.bap.payments.application.service.DailyMatchService(schedule, tenants, matchUseCase, scheduleProps, clock, SG);
+    }
+
+    /** The hub's report of 27 Dec in the given state; the last change of the orders stays the same when the day closes. */
+    private void hubSays(String bank, String dayStatus) throws Exception {
+        HubReport r = report(Instant.parse("2026-12-27T09:00:00Z"));
+        when(reports.read(eq(bank), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(new HubReport(DEC27, r.snapshotId(), dayStatus, r.cutOffAt(), r.lastChangeAt(), r.generatedAt(), r.orderCount(),
+                        r.totals(), r.lines(), r.oursOnly(), r.oursOnlyCount()));
+    }
+
+    private int runsOf(String bank, String status) {
+        return jdbc.sql("SELECT count(*) FROM pay_match_run WHERE tenant_id = ? AND business_date = ? AND day_status = ?")
+                .param(bank).param(DEC27).param(status).query(Integer.class).single();
+    }
+
+    private String stateOf(String bank) {
+        return jdbc.sql("SELECT state FROM pay_match_schedule WHERE tenant_id = ? AND business_date = ?").param(bank).param(DEC27)
+                .query(String.class).single();
+    }
+
+    /** An operator matches 27 Dec on 27 Dec while the hub still reports the day open: the 06:00 timer matches the closed day all the same. */
+    @Test
+    void aMatchByHandWhileTheDayWasOpenIsNotTheDaysMatchAndTheClosedReportIsAnotherRun() throws Exception {
+        unknownOrder();
+        Moving clock = new Moving();
+        clock.at("2026-12-27T20:00:00");
+        timer(clock).tick(); // the timer first sees the bank
+        hubSays(TENANT, "OPEN");
+        mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "m-early")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2026-12-27\"}")).andExpect(status().isCreated());
+        assertThat(runsOf(TENANT, "OPEN")).isEqualTo(1);
+
+        // At 06:00 the hub still has the day open: the same report, no new run, and the day is not done.
+        clock.at("2026-12-28T06:00:00");
+        timer(clock).tick();
+        assertThat(stateOf(TENANT)).isEqualTo("PENDING");
+        assertThat(runsOf(TENANT, "OPEN")).isEqualTo(1);
+
+        // The hub closes the day. No order changed, so the last change is the same; the closed report is a run of its own.
+        hubSays(TENANT, "CLOSED_PROVISIONAL");
+        clock.at("2026-12-28T06:15:00");
+        timer(clock).tick();
+        assertThat(stateOf(TENANT)).isEqualTo("DONE");
+        assertThat(runsOf(TENANT, "CLOSED_PROVISIONAL")).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT started_by FROM pay_match_run WHERE day_status = 'CLOSED_PROVISIONAL'").query(String.class).single())
+                .isEqualTo("system:daily-match");
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    /** The demo seed stores a run of an open day. A stack past 06:00 must still match the closed day and never give up on that run. */
+    @Test
+    void aReportThatStaysOpenIsListedAsDidNotRunAlthoughARunIsStored() throws Exception {
+        unknownOrder();
+        Moving clock = new Moving();
+        clock.at("2026-12-27T20:00:00");
+        timer(clock).tick();
+        hubSays(TENANT, "OPEN");
+        for (String at : new String[] {"06:00", "06:15", "06:30", "06:45", "07:00", "07:15", "07:30", "07:45", "08:01"}) {
+            clock.at("2026-12-28T" + at + ":00");
+            timer(clock).tick();
+        }
+        assertThat(stateOf(TENANT)).isEqualTo("GAVE_UP");
+        assertThat(runsOf(TENANT, "OPEN")).as("the same open report is stored once").isEqualTo(1);
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].businessDate").value("2026-12-27"));
+
+        // Later the hub closes the day and an operator matches it: the notice goes.
+        hubSays(TENANT, "CLOSED_PROVISIONAL");
+        mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "m-late")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2026-12-27\"}")).andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/ops/match-days/missed").with(aisha())).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    /** Two banks side by side: one bank's open day does not hold up or hide the other's, and each bank lists only its own missed days. */
+    @Test
+    void twoBanksAreMatchedSideBySideAndTheBankListIsFoundFromTheIndex() throws Exception {
+        unknownOrder();
+        jdbc.sql("INSERT INTO pay_order SELECT (jsonb_populate_record(NULL::pay_order, to_jsonb(o) || '{\"tenant_id\":\"bank-b\"}'::jsonb)).* "
+                + "FROM pay_order o WHERE o.tenant_id = 'bank-a'").update();
+        assertThat(tenants.tenants()).containsExactly("bank-a", "bank-b");
+        Moving clock = new Moving();
+        clock.at("2026-12-27T20:00:00");
+        timer(clock).tick();
+        hubSays("bank-a", "CLOSED_PROVISIONAL");
+        hubSays("bank-b", "OPEN");
+        for (String at : new String[] {"06:00", "06:15", "06:30", "06:45", "07:00", "07:15", "07:30", "07:45", "08:01"}) {
+            clock.at("2026-12-28T" + at + ":00");
+            timer(clock).tick();
+        }
+        assertThat(stateOf("bank-a")).isEqualTo("DONE");
+        assertThat(stateOf("bank-b")).isEqualTo("GAVE_UP");
+        assertThat(schedule.missed("bank-a", 10)).isEmpty();
+        assertThat(schedule.missed("bank-b", 10)).hasSize(1);
     }
 
     @Test
@@ -437,7 +748,7 @@ class OpsApiTest {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"HUB-99 has no order of ours\"}"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.moneyCase.owner").value("Payments Operations"))
                 .andExpect(jsonPath("$.moneyCase.securityRaised").value(true));
-        mvc.perform(get("/api/v1/money-cases").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/money-cases").with(daniel())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].ageing.breached").value(false));
         // Opening it again returns the first case: one event, one audit row for the case, and one for the run.
         mvc.perform(post("/api/v1/ops/match-items/" + hubOnly + ":open-money-case").with(aisha()).header("Idempotency-Key", "o4")
@@ -549,11 +860,11 @@ class OpsApiTest {
     @Test
     void theQueueShowsAgeAndABreachAfterTheTargetOfItsKind() throws Exception {
         unknownOrder();
-        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].ageing.breached").value(false));
         // An UNKNOWN order unresolved for five hours is late: the target is four.
         jdbc.sql("UPDATE pay_repair_case SET opened_at = now() - interval '5 hours'").update();
-        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].ageing.breached").value(true)).andExpect(jsonPath("$.data[0].ageing.ageSeconds").value(
                         org.hamcrest.Matchers.greaterThanOrEqualTo(5 * 3600 - 60)));
     }
@@ -574,7 +885,7 @@ class OpsApiTest {
         // No customer alert: nothing was decided about the payment itself.
         assertThat(jdbc.sql("SELECT count(*) FROM pay_alert").query(Integer.class).single()).isZero();
         jdbc.sql("UPDATE pay_money_case SET due_at = now() - interval '1 hour'").update();
-        mvc.perform(get("/api/v1/money-cases").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/money-cases").with(daniel())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].ageing.breached").value(true));
         assertThat(id).isNotBlank();
     }
@@ -587,7 +898,7 @@ class OpsApiTest {
         demoSeed(); // repeatable: a second run changes nothing
         String seededOrder = "pmt_01JD0000000000000000SEED01";
         String seededCase = "rpr_01JD0000000000000000SEED01";
-        mvc.perform(get("/api/v1/repair-cases/" + seededCase).with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/api/v1/repair-cases/" + seededCase).with(aisha())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.repairCase.paymentId").value(seededOrder))
                 .andExpect(jsonPath("$.failedReasons").value(org.hamcrest.Matchers.hasItem("NOT_RECEIVED_BY_HUB")));
         mvc.perform(get("/api/v1/ops/match-runs").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))

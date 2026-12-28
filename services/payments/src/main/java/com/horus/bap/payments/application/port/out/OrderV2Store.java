@@ -6,6 +6,7 @@ import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** Payment Orders v2. Every query carries the tenant. */
@@ -15,6 +16,23 @@ public interface OrderV2Store {
 
     Optional<PaymentOrderV2> find(String tenantId, String paymentId);
 
+    /** The tenant's orders with these ids, in one query and in no order; an unknown id is left out. */
+    List<PaymentOrderV2> findAll(String tenantId, List<String> paymentIds);
+
+    /**
+     * The payee name a payment keeps.
+     *
+     * @param name       for a biller the name the bank's biller list gave when the payment was made; for any other kind the checked, typed or
+     *                   looked-up name, which may be a person's full name. Null when there is only {@code qrMerchant}
+     * @param biller     true when the payee is a biller of the bank's list
+     * @param qrMerchant the merchant name of a scanned QR, which is what the customer confirmed; null for every other payment
+     */
+    record PayeeName(String name, boolean biller, String qrMerchant) {
+    }
+
+    /** The payee name of each payment by payment id, in one query; a payment without any name is left out. Read it through {@code MaskedPayees}. */
+    Map<String, PayeeName> payeeNames(String tenantId, List<String> paymentIds);
+
     /** True when an order of the tenant already routes by this proxy lookup (#292: one lookup backs one order). */
     boolean proxyLookupUsed(String tenantId, String proxyLookupId);
 
@@ -22,6 +40,9 @@ public interface OrderV2Store {
     Optional<PaymentOrderV2> findForUpdate(String tenantId, String paymentId);
 
     void update(PaymentOrderV2 order);
+
+    /** Writes a new amount, and the approval that goes with it, of an order that has not started. */
+    void updateAmount(PaymentOrderV2 order);
 
     /** The debtor name from KYC that the Process layer gave at creation, for the hub instruction. */
     Optional<String> debtorName(String tenantId, String paymentId);

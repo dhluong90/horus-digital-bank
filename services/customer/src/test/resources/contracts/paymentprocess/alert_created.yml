@@ -1,6 +1,6 @@
 # Edge payment-process -> customer (W51, W75). Consumer: RestCustomerGateway.sendAlert.
 name: alert_created
-description: Dispatches a real-time payment alert idempotently and returns SENT status
+description: Dispatches a real-time payment alert idempotently and returns SENT status; the message has no amount and no payee (D-162)
 request:
   method: POST
   url: /api/v1/alerts
@@ -12,11 +12,7 @@ request:
     channel: PUSH
     event: COMPLETED
     template: PAYMENT_COMPLETED
-    message: Paid S$200.00 to Rohan
-    amount:
-      currency: SGD
-      amountMinor: 20000
-    payeeNameMasked: "ROHAN **"
+    message: Your payment has been sent.
     reference: pmt_01JD00000000000000000000P1
   matchers:
     headers:

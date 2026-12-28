@@ -18,6 +18,7 @@ Sign-in: `POST /v1/sessions` exchanges username and password for tokens at Keycl
 | `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET` | `customer-bff`, required | confidential client; no default for the secret |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | local Keycloak | token validation |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `customer-bff`, `customer-pwa,customer-bff` | customer tokens only; a service token is refused |
+| `HORUS_SERVICE_TOKEN_CONNECT_TIMEOUT`, `HORUS_SERVICE_TOKEN_READ_TIMEOUT` | PT1S, PT3S | how long to wait for the token endpoint. After a failure the service does not ask again for 2 seconds; a token that is still valid stays in use |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `customer-bff-svc`, empty | client-credentials sign-in for the calls to `customer` and `payments`, which name the customer in `X-Customer-Id`; the client holds `svc:customer.read`, `svc:payments.balances.read` and `svc:on-behalf` |
 | `SESSION_REFRESH_MARGIN` | 2m | the access token is renewed with the refresh token when it expires within this long |
 | `SESSION_COOKIE_NAME`, `SESSION_COOKIE_SECURE` | hb_session, false | cookie name; set `SESSION_COOKIE_SECURE=true` behind https |

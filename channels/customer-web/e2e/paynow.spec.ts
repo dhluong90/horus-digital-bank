@@ -51,6 +51,13 @@ test('pay a PayNow mobile number, with step-up, then save the payee', async ({ p
   await openHubRow(page, /^PayNow/);
   await expect(page.getByPlaceholder('8 digits')).toBeVisible();
   await snap(page, 'pn-01-enter-proxy');
+  // A short mobile number is said so when the field is left, and the words go at 8 digits.
+  await page.getByPlaceholder('8 digits').fill('876543');
+  await page.getByPlaceholder('8 digits').blur();
+  await expect(page.getByText('A Singapore mobile number has 8 digits.')).toBeVisible();
+  await expect(page.getByPlaceholder('8 digits')).toHaveAttribute('aria-invalid', 'true');
+  await page.getByPlaceholder('8 digits').fill('87654321');
+  await expect(page.getByText('A Singapore mobile number has 8 digits.')).toHaveCount(0);
   await checkMobile(page, '87654321');
   await expect(page.getByTestId('lookup-name')).toHaveText('LIM S** H**');
   await snap(page, 'pn-02-name');
@@ -58,6 +65,8 @@ test('pay a PayNow mobile number, with step-up, then save the payee', async ({ p
   await type(page, '1250.5');
   await expect(page.getByRole('status', { name: 'Amount 1250.5' })).toContainText('1,250.50');
   await snap(page, 'pn-03-amount');
+  // This kind of payment cannot wait for a later day.
+  await expect(page.getByText('Sent straight away')).toHaveCount(0);
   await page.getByRole('button', { name: 'Review' }).click();
   await expect(page.getByText('+65 ****4321')).toBeVisible();
   await snap(page, 'pn-04-review');
@@ -72,7 +81,7 @@ test('pay a PayNow mobile number, with step-up, then save the payee', async ({ p
   await expect(page.getByText('Saved to payees')).toBeVisible();
 });
 
-test('pay a PayNow NRIC and UEN without step-up', async ({ page }) => {
+test('pay a PayNow NRIC that is not saved: the code is asked for a small amount too; a UEN gives its name', async ({ page }) => {
   await signIn(page);
   await openHubRow(page, /^PayNow/);
   await page.getByRole('button', { name: 'NRIC/FIN' }).click();
@@ -82,9 +91,15 @@ test('pay a PayNow NRIC and UEN without step-up', async ({ page }) => {
   await page.getByRole('button', { name: 'Continue' }).click();
   await type(page, '20');
   await page.getByRole('button', { name: 'Review' }).click();
+  await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toBeVisible();
   await page.getByRole('button', { name: 'Send S$20.00' }).click();
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
+  // A small payment shows what the code is for: amount and payee, and why it is asked.
+  await expect(page.locator('dl.jrows')).toContainText('S$20.00');
+  await expect(page.locator('dl.jrows')).toContainText('BEN L*M');
+  await expect(page.getByText('New payee.', { exact: true })).toBeVisible();
+  await confirm(page);
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Done' }).click();
   await openHubRow(page, /^PayNow/);
   await page.getByRole('button', { name: 'UEN' }).click();
@@ -116,6 +131,7 @@ test('PayNow name check states: not registered, timed out, too many, name no lon
   await type(page, '15');
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Send S$15.00' }).click();
+  await confirm(page);
   await expect(page.getByRole('heading', { name: 'The name no longer matches' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('TAN')).toHaveCount(0);
   await snap(page, 'pn-08-name-no-longer-matches');
@@ -132,8 +148,12 @@ test('pay a saved PayNow payee: the name check runs at once', async ({ page }) =
   await page.getByRole('button', { name: 'Continue' }).click();
   await type(page, '5');
   await page.getByRole('button', { name: 'Review' }).click();
+  await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toHaveCount(0);
+  const sent = page.waitForRequest((q) => q.method() === 'POST' && new URL(q.url()).pathname === '/v1/payments');
   await page.getByRole('button', { name: 'Send S$5.00' }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ type: 'PAYNOW_PROXY', payeeId: 'pye_03' });
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /as a payee/ })).toHaveCount(0);
 });
 
@@ -152,21 +172,29 @@ test('pay by QR: a shop code fixes the amount', async ({ page }) => {
   await expect(page.getByText('INV-1001')).toBeVisible();
   await snap(page, 'qr-03-review');
   await page.getByRole('button', { name: 'Send S$4.50' }).click();
+  await confirm(page);
   await expect(page.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: /Save .* as a payee/ })).toHaveCount(0);
   await snap(page, 'qr-04-sent');
 });
 
-test('pay by QR: an open code takes any amount', async ({ page }) => {
+test('pay by QR: an open code takes any amount, and asks for the code each time', async ({ page }) => {
   await signIn(page);
-  await openHubRow(page, /Scan or paste a QR/);
-  await page.getByLabel('QR code text').fill('QR-OPEN');
-  await page.getByRole('button', { name: 'Read the code' }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await type(page, '12');
-  await page.getByRole('button', { name: 'Review' }).click();
-  await page.getByRole('button', { name: 'Send S$12.00' }).click();
-  await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
+  for (const amount of ['12', '13']) {
+    await openHubRow(page, /Scan or paste a QR/);
+    await page.getByLabel('QR code text').fill('QR-OPEN');
+    await page.getByRole('button', { name: 'Read the code' }).click();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await type(page, amount);
+    // This kind of payment cannot wait for a later day.
+    await expect(page.getByText('Sent straight away')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Review' }).click();
+    await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toBeVisible();
+    await page.getByRole('button', { name: `Send S$${amount}.00` }).click();
+    await confirm(page);
+    await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Done' }).click();
+  }
 });
 
 test('QR states: cannot be read, not supported, expired', async ({ page }) => {
@@ -194,12 +222,16 @@ test('receive with PayNow: link a mobile, then remove it', async ({ page }) => {
   await page.getByRole('button', { name: /Receive with PayNow/ }).click();
   await expect(page.getByText('Nothing linked yet.')).toBeVisible();
   await snap(page, 'rg-01-start');
+  await page.getByLabel('Your mobile number or NRIC').fill('8111');
+  await page.getByLabel('Your mobile number or NRIC').blur();
+  await expect(page.getByText('A Singapore mobile number has 8 digits.')).toBeVisible();
   await page.getByLabel('Your mobile number or NRIC').fill('81110001');
   await page.getByRole('button', { name: 'Link it' }).click();
   await expect(page.getByText('Confirm it’s you to continue.')).toBeVisible();
   await snap(page, 'rg-02-stepup');
   await confirm(page);
   await expect(page.getByRole('heading', { name: 'PayNow is linked' })).toBeVisible();
+  await expect(page.getByText('People checking this will see S***** K****.')).toBeVisible();
   await snap(page, 'rg-03-linked');
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByText('Mobile ****0001')).toBeVisible();

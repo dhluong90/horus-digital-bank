@@ -229,26 +229,64 @@ class CustomerRoutesApiTest {
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].bankName").value("DBS Bank"));
     }
 
-    /** #191: Satish's bank has SG_P2P switched off by an operator; the app gets the five types in the configured order, the family allowance (#340) among them. */
+    private static com.horus.bap.paymentsbff.domain.model.PaymentTypeStatus type(boolean available, String... proxyMethods) {
+        return new com.horus.bap.paymentsbff.domain.model.PaymentTypeStatus(available, List.of(proxyMethods));
+    }
+
+    /** #191: Satish's bank has SG_P2P switched off by an operator; the app gets the seven types in the configured order, the two overseas (#680) and the family allowance (#340) among them. */
     @Test
     void theWaysToPayFollowTheBanksProfileInTheConfiguredOrder() throws Exception {
-        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("OWN_TRANSFER", true, "SG_FAST_ACCOUNT", true,
-                "SG_P2P", false, "SG_FAMILY_ALLOWANCE", true));
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("OWN_TRANSFER", type(true), "SG_FAST_ACCOUNT", type(true),
+                "SG_P2P", type(false), "SG_XB_PAYNOW", type(false), "SG_SWIFT_OUT", type(true), "SG_FAMILY_ALLOWANCE", type(true)));
         mvc.perform(get("/v1/payments/methods").with(satish()))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(jsonPath("$.data.length()").value(5))
+                .andExpect(jsonPath("$.data.length()").value(7))
                 .andExpect(jsonPath("$.data[0].type").value("OWN_TRANSFER")).andExpect(jsonPath("$.data[0].available").value(true))
                 .andExpect(jsonPath("$.data[1].type").value("SG_FAST_ACCOUNT")).andExpect(jsonPath("$.data[1].available").value(true))
                 .andExpect(jsonPath("$.data[2].type").value("PAYNOW_PROXY")).andExpect(jsonPath("$.data[2].available").value(false))
-                .andExpect(jsonPath("$.data[3].type").value("SGQR")).andExpect(jsonPath("$.data[3].available").value(false))
-                .andExpect(jsonPath("$.data[4].type").value("FAMILY_ALLOWANCE")).andExpect(jsonPath("$.data[4].available").value(true));
+                .andExpect(jsonPath("$.data[4].type").value("SGQR")).andExpect(jsonPath("$.data[4].available").value(false))
+                .andExpect(jsonPath("$.data[5].type").value("SG_XB_PAYNOW")).andExpect(jsonPath("$.data[5].available").value(false))
+                .andExpect(jsonPath("$.data[6].type").value("SG_SWIFT_OUT")).andExpect(jsonPath("$.data[6].available").value(true))
+                .andExpect(jsonPath("$.data[3].type").value("FAMILY_ALLOWANCE")).andExpect(jsonPath("$.data[3].available").value(true));
+    }
+
+    /** #682: a type the bank added carries its own name and the known way it is paid; the app has its own words for the built-in ones. */
+    @Test
+    void aTypeAddedByConfigurationCarriesTheBanksNameAndTheWayItIsPaid() throws Exception {
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("SG_FAMILY_ALLOWANCE", type(true, "PAYNOW_MOBILE", "SGQR"),
+                "SG_P2P", type(true, "PAYNOW_MOBILE", "PAYNOW_NRIC", "PAYNOW_UEN", "SGQR")));
+        mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[3].displayName").value("Family allowance"))
+                .andExpect(jsonPath("$.data[3].paidLike").value("PAYNOW_PROXY"))
+                .andExpect(jsonPath("$.data[3].proxyMethods").value(org.hamcrest.Matchers.contains("PAYNOW_MOBILE")))
+                .andExpect(jsonPath("$.data[2].proxyMethods").doesNotExist())
+                .andExpect(jsonPath("$.data[2].displayName").doesNotExist())
+                .andExpect(jsonPath("$.data[2].paidLike").doesNotExist());
+    }
+
+    /** #682: a payments service from before the field names no kinds. PayNow and QR stay as they are; an added type has no list, so the app hides it. */
+    @Test
+    void anOlderPaymentsWithoutTheKindsKeepsPayNowAndGivesAnAddedTypeNoList() throws Exception {
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("SG_P2P", type(true), "SG_FAMILY_ALLOWANCE", type(true)));
+        mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[2].type").value("PAYNOW_PROXY")).andExpect(jsonPath("$.data[2].available").value(true))
+                .andExpect(jsonPath("$.data[4].type").value("SGQR")).andExpect(jsonPath("$.data[4].available").value(true))
+                .andExpect(jsonPath("$.data[3].type").value("FAMILY_ALLOWANCE")).andExpect(jsonPath("$.data[3].proxyMethods").doesNotExist());
+    }
+
+    /** #681: the app shows direct debits only when the bank says it offers them. */
+    @Test
+    void theListSaysThatTheBankOffersDirectDebits() throws Exception {
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of());
+        mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.directDebitsOffered").value(true));
     }
 
     /** #191: a type the profile does not list is not available; payments down is a 503, never an empty list the app would trust. */
     @Test
     void aTypeTheProfileDoesNotKnowIsOffAndAnOutageIs503() throws Exception {
-        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("OWN_TRANSFER", true));
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("OWN_TRANSFER", type(true)));
         mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[1].type").value("SG_FAST_ACCOUNT")).andExpect(jsonPath("$.data[1].available").value(false));
 

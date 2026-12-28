@@ -18,7 +18,7 @@ The customer service owns the saved payees. A customer changes them only with a 
 - Every call needs an `Idempotency-Key`; a replay answers the first result (`Idempotency-Replayed: true`) and iam spends the token once.
 - `POST .../payees/{payeeId}/first-payment` is called by `payments-svc` only and needs `svc:customer.payee.first-payment` (plus `svc:on-behalf`); the BFF holds `svc:customer.write` and gets 403 there.
 - Every change writes an append-only `cus_payee_audit` row (who, what, which step-up reference and method; no token, no account number) and an outbox event `customer.payee.added.v1`, `.renamed.v1`, `.deleted.v1` keyed by the payee id.
-- `newPayee` is true until the first payment to the payee was signed with step-up. It is keyed by the payee, not the account number.
+- `newPayee` is true until a payment to the payee that the customer confirmed with step-up was sent. It is keyed by the payee, not the account number. Paying the same account without its `payeeId` neither reads nor clears it.
 
 ## Ongoing re-screening, slice 1 (ADR-0012, #309)
 
@@ -81,6 +81,7 @@ WHERE (p.restricted, p.status) IS DISTINCT FROM (SELECT o_restricted, o_status F
 |---|---|---|
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local customer database | PostgreSQL |
 | `IAM_URL` | http://localhost:8087 | where step-ups are spent |
+| `HORUS_SERVICE_TOKEN_CONNECT_TIMEOUT`, `HORUS_SERVICE_TOKEN_READ_TIMEOUT` | PT1S, PT3S | how long to wait for the token endpoint. After a failure the service does not ask again for 2 seconds; a token that is still valid stays in use |
 | `SERVICE_TOKEN_URI` | empty | token endpoint of Keycloak |
 | `CUSTOMER_SVC_CLIENT_ID`, `CUSTOMER_SVC_CLIENT_SECRET` | `customer-svc`, empty | this service's own client (scopes `svc:iam.step-up.consume`, `svc:on-behalf`); set the secret from the environment |
 | `OIDC_ALLOWED_CLIENTS` | `customer-bff-svc,payment-process-svc,payments-bff-svc,payments-svc` | service clients that may call |

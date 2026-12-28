@@ -8,7 +8,7 @@ import java.util.Optional;
 /** The read side of search and trace, and the rule decisions and operator audit it keeps. Every query carries the tenant. */
 public interface TraceStore {
 
-    /** What the search and the trace read of an order. Names are raw here; the service masks them. */
+    /** What the search and the trace read of an order. Names are raw here: the service masks the payer, and takes the payee it shows from {@code MaskedPayees}. */
     record OrderRow(String paymentId, String paymentType, String partyId, String status, String currency, long amountMinor,
                     String endToEndId, String uetr, String hubReference, String hubStatus, String debtorName, String creditorName,
                     Instant createdAt, Instant submittedAt, Instant statusAt, String reasonCode, String submissionState,

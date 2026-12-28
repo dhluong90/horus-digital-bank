@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { useReceipt, useRecallCase, useRequestRecall, type RecallCase } from '../../api/activityApi';
@@ -13,6 +14,8 @@ import { methodLabel, clock, when } from './format';
 
 /** The reasons a customer may give. The server holds the list per bank (MISTAKE, WRONG_AMOUNT, OTHER by default); the words are here. */
 const REASONS = ['MISTAKE', 'WRONG_AMOUNT', 'OTHER'] as const;
+/** The longest note the bank takes; the API refuses a longer one. */
+const NOTE_MAX = 105;
 const REFUSED_CODES = new Set(['RECALL_NOT_ALLOWED', 'RECALL_WINDOW_PASSED']);
 
 /** Screen 15: choose why, send the request. One idempotency key per intent, so a repeat opens the first case. */
@@ -22,20 +25,25 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
   const [reason, setReason] = useState<string>(REASONS[0]);
   const [refused, setRefused] = useState(false);
   const attempt = useAttempt('change');
+  const [more, setMore] = useState('');
   const key = useRef(crypto.randomUUID());
   const p = receipt.data?.payment;
 
-  /** Another reason is another request, so it gets its own key; the same one retried keeps its key. */
+  /** Another reason or another note is another request, so it gets its own key; the same one retried keeps its key. */
   const choose = (next: string) => {
     if (next !== reason) key.current = crypto.randomUUID();
     setReason(next);
+  };
+  const note = (next: string) => {
+    if (next !== more) key.current = crypto.randomUUID();
+    setMore(next);
   };
 
   const submit = () => {
     setRefused(false);
     attempt.clear();
     send.mutate(
-      { reason, idempotencyKey: key.current },
+      { reason, ...(more.trim() ? { evidence: more.trim() } : {}), idempotencyKey: key.current },
       {
         onSuccess: onSent,
         onError: (e) => {
@@ -50,11 +58,12 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
   return (
     <div className="view">
       <AppBar title={t('ask.title')} onBack={onBack} />
+      <StaleNote of={[receipt]} />
       {receipt.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
         </div>
-      ) : receipt.isError || !p ? (
+      ) : !p ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void receipt.refetch()} />
       ) : (
         <>
@@ -70,9 +79,9 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
             </div>
             <div className="amtcard">
               <div>
-                <b>{p.payeeName ?? methodLabel(p.paymentType)}</b>
+                <b>{p.payeeName ?? methodLabel(p)}</b>
                 <span>
-                  {methodLabel(p.paymentType)} · {when(p.settledAt ?? p.createdAt)}
+                  {methodLabel(p)} · {when(p.settledAt ?? p.createdAt)}
                 </span>
               </div>
               {p.amount ? (
@@ -81,7 +90,7 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
                 </span>
               ) : null}
             </div>
-            <p className="caps" id="ask-why" style={{ marginTop: 20 }}>
+            <p className="caps" id="ask-why" style={{ marginTop: 20, marginBottom: 8 }}>
               {t('ask.why')}
             </p>
             <div role="radiogroup" aria-labelledby="ask-why" className="opts-list">
@@ -94,6 +103,15 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
                 </button>
               ))}
             </div>
+            <label className="caps fieldlbl" htmlFor="ask-more" style={{ marginTop: 20, display: 'block' }}>
+              {t('ask.more')}
+            </label>
+            <div className="field">
+              <textarea id="ask-more" maxLength={NOTE_MAX} aria-describedby="ask-more-hint" autoComplete="off" value={more} onChange={(e) => note(e.target.value)} style={{ minHeight: 64 }} />
+            </div>
+            <p className="hint" id="ask-more-hint">
+              {t('ask.moreHint')}
+            </p>
             <p className="hint hintrow">
               <Icon name="clock" />
               {t('ask.hint')}
@@ -145,8 +163,9 @@ export function RecallSent({ onSee, onDone }: { onSee: () => void; onDone: () =>
   );
 }
 
-type Stage = 'open' | 'agreed' | 'refused';
-const stageOf = (status: string): Stage => (status === 'ACCEPTED' ? 'agreed' : status === 'REFUSED' || status === 'REJECTED' ? 'refused' : 'open');
+type Stage = 'open' | 'agreed' | 'refused' | 'turnedDown';
+/** Our team turning a request down (REJECTED) is not their bank saying no (REFUSED): the words and the steps differ. */
+const stageOf = (status: string): Stage => (status === 'ACCEPTED' ? 'agreed' : status === 'REFUSED' ? 'refused' : status === 'REJECTED' ? 'turnedDown' : 'open');
 /** How many of the four steps are done: the next one is under way. */
 const DONE_STEPS: Record<string, number> = { REQUESTED: 1, APPROVED: 2, SENT: 3, ACCEPTED: 4, REFUSED: 4, REJECTED: 4 };
 
@@ -157,16 +176,23 @@ export function RecallCaseView({ paymentId, known, onBack, onPayment, onDone }: 
   const receipt = useReceipt(paymentId);
   const p = receipt.data?.payment;
   const stage = c ? stageOf(c.status) : 'open';
-  const done = c ? (DONE_STEPS[c.status] ?? 1) : 1;
-  const steps: Array<[MessageKey, string]> = [
-    ['case.step.sent', clock(c?.requestedAt)],
-    ['case.step.team', ''],
-    ['case.step.bank', ''],
-    ['case.step.answer', clock(c?.answeredAt)],
-  ];
+  const done = stage === 'turnedDown' ? 2 : c ? (DONE_STEPS[c.status] ?? 1) : 1;
+  const steps: Array<[MessageKey, string]> =
+    stage === 'turnedDown'
+      ? [
+          ['case.step.sent', clock(c?.requestedAt)],
+          ['case.step.checked', clock(c?.decidedAt)],
+        ]
+      : [
+          ['case.step.sent', clock(c?.requestedAt)],
+          ['case.step.team', c && c.status !== 'REQUESTED' ? clock(c.decidedAt) : ''],
+          ['case.step.bank', ''],
+          ['case.step.answer', clock(c?.answeredAt)],
+        ];
   return (
     <div className="view">
       <AppBar title={t('case.title')} onBack={onBack} />
+      <StaleNote of={[q, receipt]} />
       {!c && q.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
@@ -178,7 +204,7 @@ export function RecallCaseView({ paymentId, known, onBack, onPayment, onDone }: 
           <div className="content">
             <div className="sthead" role="status">
               <span className={stage === 'agreed' ? 'sttile moved' : 'sttile'}>
-                <Icon name={stage === 'agreed' ? 'check' : stage === 'refused' ? 'x' : 'clock'} />
+                <Icon name={stage === 'agreed' ? 'check' : stage === 'refused' || stage === 'turnedDown' ? 'x' : 'clock'} />
               </span>
               <div>
                 <h2>{t(`case.${stage}.title` as MessageKey)}</h2>
@@ -188,9 +214,9 @@ export function RecallCaseView({ paymentId, known, onBack, onPayment, onDone }: 
             {p ? (
               <div className="amtcard">
                 <div>
-                  <b>{p.payeeName ?? methodLabel(p.paymentType)}</b>
+                  <b>{p.payeeName ?? methodLabel(p)}</b>
                   <span>
-                    {methodLabel(p.paymentType)} · {when(p.settledAt ?? p.createdAt)}
+                    {methodLabel(p)} · {when(p.settledAt ?? p.createdAt)}
                   </span>
                 </div>
                 {p.amount ? (

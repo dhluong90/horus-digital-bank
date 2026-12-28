@@ -21,3 +21,6 @@ networkPolicy:
     - { name: payments, port: 8443 }
     - { name: customer, port: 8086 }
     - { name: iam, port: 8087 }
+# ownBankCodes of the bank profile (#744). payments and payment-process must have the same value: set both charts from tools/apply-profile.sh --emit-env.
+env:
+  PAYMENTS_ON_US_BANK_CODES: HORUSSGSG

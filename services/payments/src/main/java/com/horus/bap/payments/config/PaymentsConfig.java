@@ -77,13 +77,21 @@ class PaymentsConfig {
     }
 
     @Bean
-    ControlStore controlStore(JdbcClient jdbc) {
-        return new JdbcControlStore(jdbc);
+    ControlStore controlStore(JdbcClient jdbc, tools.jackson.databind.ObjectMapper json) {
+        return new JdbcControlStore(jdbc, json);
     }
 
     @Bean
-    ControlUseCase controlUseCase(ControlStore store, EventPublisher events, Clock clock) {
-        return new ControlService(store, events, clock, Ulid::next);
+    ControlUseCase controlUseCase(ControlStore store, EventPublisher events, Clock clock,
+                                  com.horus.bap.payments.application.service.SwitchTypes types, BlockProperties blocks) {
+        return new ControlService(store, events, clock, Ulid::next, types, blocks.lapse());
+    }
+
+    @Bean
+    com.horus.bap.payments.application.port.in.BlockCustomerUseCase blockCustomerUseCase(
+            com.horus.bap.payments.application.port.out.CustomerDirectory customers, JdbcClient jdbc, Clock clock) {
+        return new com.horus.bap.payments.application.service.BlockCustomerService(customers,
+            new com.horus.bap.payments.adapter.out.persistence.JdbcCustomerLookupAudit(jdbc), clock, Ulid::next);
     }
 
     @Bean
@@ -143,7 +151,8 @@ class PaymentsConfig {
                                           PaymentHub hub, Clock clock, PaymentsProperties payments) {
         ProxyLookupPolicy policy = new ProxyLookupPolicy(props.validity(), props.rateLimit().maxLookups(),
             props.rateLimit().window(), props.methods(), props.onUsBankCodes(), props.qrMethods(),
-            props.rateLimit().tenantMaxLookups(), props.rateLimit().maxRechecksPerOrder());
+            props.rateLimit().tenantMaxLookups(), props.rateLimit().maxRechecksPerOrder(),
+            props.rateLimit().tenantMaxSavedPayeeReads(), props.rateLimit().tenantMaxPlanReads());
         return new ProxyLookupService(store, budget, policy, hub, clock, Ulid::next, ZoneId.of(payments.businessZone()));
     }
 

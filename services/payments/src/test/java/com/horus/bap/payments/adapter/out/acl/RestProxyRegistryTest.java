@@ -95,6 +95,18 @@ class RestProxyRegistryTest {
                 .isInstanceOf(HubDown.class).hasMessageNotContaining("+6591234567");
     }
 
+    /** A key still in progress is "try again", not a refusal of the registration; a real conflict stays a refusal. */
+    @Test
+    void aKeyStillInProgressIsHubDownNotARefusalAndARealConflictStaysARefusal() throws IOException {
+        assertThatThrownBy(() -> registry(serve(409, "{\"code\":\"IDEMPOTENCY_IN_FLIGHT\",\"status\":409}"))
+                .register("bank-a", "prx-r-2", "C-1001", "100-200001-1", "Satish Kumar", "MOBILE", "+6591234567"))
+                .isInstanceOf(HubDown.class).hasMessageNotContaining("+6591234567");
+        stop();
+        assertThat(registry(serve(409, "{\"code\":\"PROXY_ALREADY_REGISTERED\",\"status\":409}"))
+                .register("bank-a", "prx-r-3", "C-1001", "100-200001-1", "Satish Kumar", "MOBILE", "+6591234567"))
+                .isEqualTo(new RegisterRefused("PROXY_ALREADY_REGISTERED"));
+    }
+
     @Test
     void anAnswerWithoutAnIdIsNotTrusted() throws IOException {
         assertThatThrownBy(() -> registry(serve(201, "{}")).register("bank-a", "k", "C", "a", "n", "MOBILE", "+6591234567"))
@@ -127,6 +139,34 @@ class RestProxyRegistryTest {
         assertThat(directory(serve(200, "{\"fullName\":\"Satish Kumar\"}")).holderName("bank-a", "C-1001")).isEqualTo("Satish Kumar");
         stop();
         assertThatThrownBy(() -> directory(serve(200, "{}")).holderName("bank-a", "C-1001")).isInstanceOf(CustomerDirectory.Unavailable.class);
+    }
+
+    /** "No such customer" refuses a block; anything else is an outage, and an outage must not look like an unknown customer (#666). */
+    @Test
+    void onlyTheCustomerServicesOwnAnswerMeansThereIsNoSuchCustomer() throws IOException {
+        assertThat(directory(serve(200, "{\"fullName\":\"Tan Wei Ming\"}")).findHolderName("bank-a", "C-1001")).contains("Tan Wei Ming");
+        assertThat(path.get()).isEqualTo("GET /api/v1/parties/C-1001/payment-facts");
+        stop();
+        assertThat(directory(serve(404, "{\"code\":\"PARTY_NOT_FOUND\"}")).findHolderName("bank-a", "C-9999")).isEmpty();
+        stop();
+        for (int status : new int[] {404, 403, 500}) {
+            assertThatThrownBy(() -> directory(serve(status, "{}")).findHolderName("bank-a", "C-1001"))
+                    .isInstanceOf(CustomerDirectory.Unavailable.class);
+            stop();
+        }
+    }
+
+    /** The token call comes first. When it gets no answer the customer service counts as down, so an urgent block still starts (D-151). */
+    @Test
+    void aSilentTokenEndpointIsAnOutageOfTheCustomerServiceAndNotAWait() throws IOException {
+        try (var silent = new java.net.ServerSocket(0, 10, java.net.InetAddress.getLoopbackAddress())) {
+            var tokens = new ServiceTokenProvider("http://127.0.0.1:" + silent.getLocalPort() + "/token", "payments-svc", "s",
+                    RestClient.builder(), Clock.systemUTC());
+            var directory = new RestCustomerDirectory(RestClient.builder(), "http://127.0.0.1:1", Duration.ofSeconds(1), Duration.ofSeconds(1),
+                    tokens);
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(8),
+                    () -> assertThatThrownBy(() -> directory.findHolderName("bank-a", "C-1001")).isInstanceOf(CustomerDirectory.Unavailable.class));
+        }
     }
 
     @Test

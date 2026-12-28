@@ -2,6 +2,7 @@ package com.horus.bap.paymentprocess.config;
 
 import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
+import com.horus.bap.commons.web.ServiceTokenLimits;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.paymentprocess.adapter.in.kafka.OrderEventConsumer;
@@ -25,11 +26,13 @@ import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.application.port.in.NotifySteps;
 import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
+import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
 import com.horus.bap.paymentprocess.application.port.in.RepairStubSteps;
+import com.horus.bap.paymentprocess.application.port.in.StepUpSteps;
+import com.horus.bap.paymentprocess.application.port.in.StepUpTokens;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
-import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
@@ -37,19 +40,19 @@ import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort;
+import com.horus.bap.paymentprocess.application.port.out.StepUpRequirements;
+import com.horus.bap.paymentprocess.application.port.out.StepUpTokenVault;
 import com.horus.bap.paymentprocess.application.service.AccountValidationService;
+import com.horus.bap.paymentprocess.application.service.ConfirmMessages;
 import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.NotifyService;
 import com.horus.bap.paymentprocess.application.service.OrderEventCorrelator;
 import com.horus.bap.paymentprocess.application.service.OrderV2StepsService;
-import com.horus.bap.paymentprocess.application.port.out.StepUpRequirements;
-import com.horus.bap.paymentprocess.application.port.out.StepUpTokenVault;
-import com.horus.bap.paymentprocess.application.service.StepUpStepsService;
-import com.horus.bap.paymentprocess.application.port.in.StepUpSteps;
-import com.horus.bap.paymentprocess.application.port.in.StepUpTokens;
-import com.horus.bap.paymentprocess.application.service.StepUpTokenService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
 import com.horus.bap.paymentprocess.application.service.RepairStubService;
+import com.horus.bap.paymentprocess.application.service.StepUpStepsService;
+import com.horus.bap.paymentprocess.application.service.StepUpTokenService;
+import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import io.github.dhluong90.bpm.process.api.MessageService;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
@@ -57,16 +60,17 @@ import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
 import io.github.dhluong90.bpm.rules.api.DecisionLogService;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
-import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
 import tools.jackson.databind.ObjectMapper;
 
 /** Wires the application to its adapters. The engines' own beans come from their starters. */
@@ -85,6 +89,7 @@ import tools.jackson.databind.ObjectMapper;
     com.horus.bap.paymentprocess.adapter.out.process.OverseasLimitProperties.class,
     StartTokenProperties.class,
     NewDeviceProperties.class,
+    OwnBankProperties.class,
     ScreeningExemptionProperties.class,
     RuleDecisionProperties.class
 })
@@ -123,8 +128,9 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ServiceTokenProvider serviceTokenProvider(DownstreamProperties props, Clock clock) {
-        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock);
+    ServiceTokenProvider serviceTokenProvider(DownstreamProperties props, Clock clock, Environment env) {
+        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock,
+                ServiceTokenLimits.from(env));
     }
 
     @Bean
@@ -189,8 +195,9 @@ class PaymentProcessConfig {
 
     @Bean
     AccountValidationSteps accountValidationSteps(AccountFactsGateway accountFacts, CustomerGateway customers,
-                                                  PaymentsGateway payments, LimitDecisionLookup decisions) {
-        return new AccountValidationService(accountFacts, customers, payments, decisions);
+                                                  PaymentsGateway payments, LimitDecisionLookup decisions,
+                                                  com.horus.bap.paymentprocess.application.service.PayeeNames names, OwnBankProperties ownBank) {
+        return new AccountValidationService(accountFacts, customers, payments, decisions, names, ownBank.mainCode());
     }
 
     @Bean
@@ -205,9 +212,10 @@ class PaymentProcessConfig {
 
     @Bean
     ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages, PaymentTypeProperties types,
-                                    CustomerGateway customers,
+                                    CustomerGateway customers, PaymentsGateway payments,
                                     com.horus.bap.paymentprocess.adapter.out.process.OverseasLimitProperties overseasLimits) {
-        return new EngineProcessLauncher(engine, stages, types.catalog(), EngineProcessLauncher.payeeNewness(customers), overseasLimits);
+        return new EngineProcessLauncher(engine, stages, types.catalog(), EngineProcessLauncher.payeeNewness(customers, payments),
+                overseasLimits);
     }
 
     @Bean
@@ -244,7 +252,7 @@ class PaymentProcessConfig {
             com.horus.bap.paymentprocess.application.port.out.AlertDeadLetters deadLetters) {
         var routes = new java.util.HashMap<String, com.horus.bap.paymentprocess.application.service.AlertNotifier.Route>();
         props.kinds().forEach((kind, r) -> routes.put(kind,
-                new com.horus.bap.paymentprocess.application.service.AlertNotifier.Route(r.enabled(), r.channel(), r.template())));
+                new com.horus.bap.paymentprocess.application.service.AlertNotifier.Route(r.enabled(), r.channel(), r.template(), r.text())));
         return new com.horus.bap.paymentprocess.application.service.AlertNotifier(customers, notices, json, routes, deadLetters,
                 props.retryBackoffs(), d -> Thread.sleep(d.toMillis()));
     }
@@ -271,9 +279,26 @@ class PaymentProcessConfig {
     com.horus.bap.paymentprocess.application.service.OccurrenceStarter occurrenceStarter(
             com.horus.bap.paymentprocess.application.port.out.StandingInstructions instructions,
             com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts starts, PaymentUseCase payments, ObjectMapper json,
-            OrderEventsProperties props) {
-        return new com.horus.bap.paymentprocess.application.service.OccurrenceStarter(instructions, starts, payments, json,
-                props.occurrenceLimitChannel(), props.occurrenceClaimLease());
+            OrderEventsProperties props, PlatformTransactionManager tm, io.micrometer.core.instrument.MeterRegistry metrics) {
+        TransactionTemplate tx = new TransactionTemplate(tm);
+        return new com.horus.bap.paymentprocess.application.service.OccurrenceStarter(instructions, starts, payments,
+                occurrenceLaunch(payments, tx), json, props.occurrenceLimitChannel(), props.occurrenceClaimLease(),
+                reason -> metrics.counter("payment.plan_occurrences.missed", "reason", reason).increment());
+    }
+
+    /** What other services know is read before the transaction, so no connection waits for them; only the start is inside it. */
+    static com.horus.bap.paymentprocess.application.service.OccurrenceStarter.Launch occurrenceLaunch(
+            PaymentUseCase payments, org.springframework.transaction.support.TransactionOperations tx) {
+        return command -> {
+            PaymentUseCase.Prepared prepared = payments.prepare(command);
+            return tx.execute(s -> payments.start(prepared));
+        };
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.adapter.in.scheduling.UnstartedOccurrencesGauge unstartedOccurrencesGauge(
+            com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts starts, io.micrometer.core.instrument.MeterRegistry registry) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.UnstartedOccurrencesGauge(starts, registry);
     }
 
     @Bean
@@ -286,8 +311,9 @@ class PaymentProcessConfig {
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnProperty(prefix = "payment-process.events", name = "consumer-enabled", havingValue = "true")
     com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep occurrenceSweep(
-            com.horus.bap.paymentprocess.application.service.OccurrenceStarter starter, OrderEventsProperties props) {
-        return new com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep(starter, props.occurrenceSweepInterval());
+            com.horus.bap.paymentprocess.application.service.OccurrenceStarter starter, OrderEventsProperties props,
+            com.horus.bap.paymentprocess.adapter.in.scheduling.UnstartedOccurrencesGauge gauge) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep(starter, props.occurrenceSweepInterval(), gauge);
     }
 
     @Bean
@@ -359,15 +385,33 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    com.horus.bap.paymentprocess.application.port.out.StartedRequests startedRequests(JdbcClient jdbc, ObjectMapper json) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcStartedRequests(jdbc, json);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.in.RequestKeyReads requestKeyReads(
+            com.horus.bap.paymentprocess.application.port.out.StartedRequests requests) {
+        return new com.horus.bap.paymentprocess.application.service.RequestKeyReadService(requests);
+    }
+
+    @Bean
     PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
                                   Clock clock, LimitProperties limit, PaymentTypeProperties types,
                                   com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault,
                                   @org.springframework.beans.factory.annotation.Value("${horus.payment-process.qr-payload-ttl:PT1H}")
                                   java.time.Duration qrPayloadTtl,
                                   com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas,
-                                  com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder) {
+                                  com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder,
+                                  com.horus.bap.paymentprocess.application.service.PayeeNames names) {
         return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone(),
-                types.catalog(), qrVault, qrPayloadTtl, overseas, binder);
+                types.catalog(), qrVault, qrPayloadTtl, overseas, binder, names);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.service.PayeeNames payeeNames(com.horus.bap.paymentprocess.application.port.out.PaymentsGateway payments,
+                                  com.horus.bap.paymentprocess.application.port.out.CustomerGateway customers, OwnBankProperties ownBank, Clock clock) {
+        return new com.horus.bap.paymentprocess.application.service.PayeeNames(payments, customers, ownBank.bankCodes(), clock);
     }
 
     @Bean
@@ -381,20 +425,24 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock) {
-        return new OrderV2StepsService(orders, customers, wait::policyFor, clock);
+    OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock, CaseStore cases) {
+        return new OrderV2StepsService(orders, customers, wait::policyFor, clock, cases);
     }
 
     @Bean
     StepUpSteps stepUpSteps(OrdersV2Gateway orders, StepUpWaitProperties wait, Clock clock, StepUpTokenVault vault,
-                            StepUpRequirements requirements) {
-        return new StepUpStepsService(orders, wait::windowFor, clock, wait.maxRefusedSigns(), vault, requirements);
+                            StepUpRequirements requirements,
+                            com.horus.bap.paymentprocess.application.service.NameCheckValidity nameCheck) {
+        return new StepUpStepsService(orders, wait::windowFor, clock, wait.maxRefusedSigns(), vault, requirements, nameCheck,
+                wait.sendMargin());
     }
 
     @Bean
     StepUpTokens stepUpTokens(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator,
-                              StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock, StepUpRequirements requirements) {
-        return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX, requirements);
+                              StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock, StepUpRequirements requirements,
+                              com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps devices) {
+        return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX, requirements,
+                stepUp.notConfirmedListedFor(), devices, stepUp::windowFor);
     }
 
     @Bean
@@ -425,6 +473,21 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    ConfirmMessages confirmMessages(CustomerGateway customers, StepUpWaitProperties stepUp) {
+        var m = stepUp.messages();
+        return new ConfirmMessages(customers, Map.of(
+                ConfirmMessages.Kind.WAITING, new ConfirmMessages.Message(m.waiting().channel(), m.waiting().template(), m.waiting().text()),
+                ConfirmMessages.Kind.NOT_CONFIRMED,
+                new ConfirmMessages.Message(m.notConfirmed().channel(), m.notConfirmed().template(), m.notConfirmed().text())),
+                m.retryBackoffs(), Thread::sleep);
+    }
+
+    @Bean
+    ServiceAdapter tellConfirmationStep(ConfirmMessages messages) {
+        return OrderV2ProcessSteps.tellCustomer(messages);
+    }
+
+    @Bean
     ServiceAdapter signOrderStep(StepUpSteps steps) {
         return OrderV2ProcessSteps.signOrder(steps);
     }
@@ -432,6 +495,11 @@ class PaymentProcessConfig {
     @Bean
     ServiceAdapter expireOrderStep(StepUpSteps steps) {
         return OrderV2ProcessSteps.expireOrder(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler stepUpNotNeededAheadStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.notNeededAhead(steps);
     }
 
     @Bean
