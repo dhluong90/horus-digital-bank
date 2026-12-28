@@ -97,14 +97,24 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
   if (state === 'REJECTED') return <NotSent line={status?.reasonMessage ?? t('os.rejected.default')} canRequote={canRequote} onNewRate={onNewRate} onExit={onExit} />;
 
   if (state === 'PENDING_AUTH' && (!confirmed || again)) {
-    if (read.isError && !read.isFetching) {
+    // While the code sheet is open, no background read (app back in front, poll, failed read) replaces it; only a 409 CASE_CHANGED,
+    // a read with a new caseVersion, or the end of the question does.
+    const keep = signing !== null && !confirmed && view !== undefined;
+    if (!keep && read.isError && !read.isFetching) {
       return <NoRead onRetry={() => void read.refetch()} onExit={onExit} />;
     }
-    if (!view || read.isFetching || (again && !readNew)) {
+    if (!keep && (!view || read.isFetching || (again && !readNew))) {
       return <Getting />;
     }
+    if (!view) return <Getting />;
     // After a code the old sheet is never shown again, not even for the one render before it is dropped: it would start a step-up.
-    if (signing && !confirmed) {
+    // The same payment with a new caseVersion: the sheet is not shown, not even for this render; the page asks again with the notice.
+    const stale = signing !== null && view.caseVersion !== signing.caseVersion;
+    if (stale && !confirmed) {
+      setSigning(null);
+      setChanged(true);
+    }
+    if (signing && !stale && !confirmed) {
       return (
         <ConfirmItsYou
           action="PAYMENT_ORDER_SIGN"
