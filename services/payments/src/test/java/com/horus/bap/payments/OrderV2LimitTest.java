@@ -124,9 +124,11 @@ class OrderV2LimitTest {
     @BeforeEach
     void clean() {
         CLOCK.set(T0);
-        // the credited account is his own: the core names him as its owner
-        org.mockito.Mockito.when(core.facts("bank-a", "0123456789")).thenReturn(java.util.Optional.of(
-                new com.horus.bap.payments.domain.model.AccountFacts("0123456789", "C-1001", "EVERYDAY", "SGD", "ACTIVE", java.util.List.of())));
+        // both accounts are his own: the core names him as their owner
+        for (String account : java.util.List.of("100-200001-1", "0123456789")) {
+            org.mockito.Mockito.when(core.facts("bank-a", account)).thenReturn(java.util.Optional.of(
+                    new com.horus.bap.payments.domain.model.AccountFacts(account, "C-1001", "EVERYDAY", "SGD", "ACTIVE", java.util.List.of())));
+        }
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_limit_counter, pay_limit_reservation")
                 .update();
     }

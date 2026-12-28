@@ -80,7 +80,7 @@ class AppPaymentBodiesTest {
         when(cipher.fingerprint(anyString(), anyString())).thenReturn("fp");
         when(idempotent.execute(anyString(), anyString(), anyString(), anyString(), anyInt(), eq(Accepted.class), any(), any()))
                 .thenReturn(new IdempotentExecutor.Result<>(202, new Accepted("pmt_1", "PENDING", null), false));
-        PaymentController controller = new PaymentController(null, idempotent, null, tokens,
+        PaymentController controller = new PaymentController(null, null, idempotent, null, tokens,
                 new NewDeviceProperties(false, 12, 20000, "SGD", "device_id", "http://localhost:8087"), null, null, cipher,
                 new PayeeNames(mock(PaymentsGateway.class), mock(CustomerGateway.class), Set.of("HORUSSGSG"), Clock.systemUTC()));
         Jwt token = Jwt.withTokenValue("t").header("alg", "none").claim("azp", "payments-bff").build();

@@ -1,6 +1,5 @@
 package com.horus.bap.paymentprocess.application.port.out;
 
-import com.horus.bap.commons.money.Money;
 import java.util.Optional;
 
 /** Customer service port: party payment facts, account relationships, payees, and alerts. */
@@ -27,9 +26,9 @@ public interface CustomerGateway {
         }
     }
 
-    /** Command payload sent to {@code POST /api/v1/alerts}. */
+    /** What leaves the bank for a customer: a general text. It has no field for an amount or a payee, so no sender can pass one on (D-162). */
     record AlertCommand(String partyId, String channel, String event, String template, String message,
-                        Money amount, String payeeNameMasked, String reference) {
+                        String reference) {
     }
 
     /** Outcome of an alert dispatch returned by customer alerts. */

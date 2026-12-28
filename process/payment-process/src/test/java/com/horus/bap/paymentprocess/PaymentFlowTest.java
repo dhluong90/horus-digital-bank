@@ -460,6 +460,28 @@ class PaymentFlowTest {
     }
 
     @Test
+    void aStartRefusedAtOnceLeavesNothingUnderItsKey() throws Exception {
+        mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-refused-now")
+                        .contentType(MediaType.APPLICATION_JSON).content(body(10_000, "100-300001-5")))
+                .andExpect(status().isUnprocessableEntity());
+
+        mvc.perform(get("/process/v1/payments/requests/k-refused-now").with(satish())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("NONE"));
+    }
+
+    @Test
+    void anAcceptedStartWhoseOrderIsRefusedLaterReadsStartedAndThePaymentReadsAsRefused() throws Exception {
+        downstream.reserveRefusal = new com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Exceeded("LIMIT_EXCEEDED",
+                "This payment would take today's total above your daily limit.");
+        MvcResult accepted = start("k-refused-later", body(350_000, FakeDownstreams.SAVINGS));
+        String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("REJECTED");
+
+        mvc.perform(get("/process/v1/payments/requests/k-refused-later").with(satish())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("STARTED")).andExpect(jsonPath("$.paymentId").value(id));
+    }
+
+    @Test
     void anotherCustomerCannotReadTheCase() throws Exception {
         MvcResult accepted = start("k-private", body(10_000, FakeDownstreams.SAVINGS));
         String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();

@@ -101,7 +101,7 @@ class MaskedPayeesTest {
         when(references.byReference(eq(T), eq("C-1001"), any())).thenReturn(Map.of("HUB-1", brief("pmt_1"), "HUB-4", brief("pmt_4")));
         when(references.inProgress(eq(T), eq("C-1001"), eq("acc-1"), anyInt())).thenReturn(List.of(brief("pmt_2")));
         ActivityUseCase.Page page = new ActivityService(core, references, orders, payees, mock(RecallStore.class), mock(RecallUseCase.class),
-                Clock.fixed(NOW, ZoneOffset.UTC), ZoneOffset.UTC, new M4Properties.Activity(20, 50, 12, 5)).activity(T, "C-1001", "acc-1", null, null);
+                Clock.fixed(NOW, ZoneOffset.UTC), ZoneOffset.UTC, new M4Properties.Activity(20, 50, 12, 5, java.util.Set.of("SCHEDULE_CANCELLED"))).activity(T, "C-1001", "acc-1", null, null);
 
         assertThat(page.data().get(0).payment().payeeName()).isEqualTo("Lim M*** L***");
         assertThat(page.data().get(0).counterpartyNameMasked()).isEqualTo("Lim M*** L***"); // one payee reads one way, not as the core masks it

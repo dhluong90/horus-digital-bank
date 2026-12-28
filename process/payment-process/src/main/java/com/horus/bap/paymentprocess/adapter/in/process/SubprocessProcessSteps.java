@@ -398,7 +398,7 @@ public final class SubprocessProcessSteps {
                 ProcessStepSupport.str(in, "payeeConfirmationMode"));
     }
 
-    /** Remote step dispatching a payer alert for {@code pay-notify-v1}. */
+    /** Remote step dispatching a payer alert for {@code pay-notify-v1}. It ignores the amount and payee that an instance started earlier still passes. */
     public static ServiceAdapter sendAlert(NotifySteps steps) {
         return new ServiceAdapter() {
             @Override
@@ -418,8 +418,6 @@ public final class SubprocessProcessSteps {
                         ProcessStepSupport.str(in, "event"),
                         ProcessStepSupport.str(in, "template"),
                         ProcessStepSupport.str(in, "message"),
-                        ProcessStepSupport.money(in, "currency", "amountMinor"),
-                        ProcessStepSupport.str(in, "payeeNameMasked"),
                         ProcessStepSupport.str(in, "paymentId"));
                 return AdapterResult.completed(Map.of("alertId", alertId == null ? "" : alertId));
             }

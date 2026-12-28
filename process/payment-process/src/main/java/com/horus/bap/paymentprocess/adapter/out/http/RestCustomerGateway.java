@@ -106,8 +106,6 @@ public class RestCustomerGateway implements CustomerGateway {
                             command.event(),
                             command.template(),
                             command.message(),
-                            MoneyDto.of(command.amount()),
-                            command.payeeNameMasked(),
                             command.reference()))
                     .retrieve()
                     .body(AlertDto.class);
@@ -143,7 +141,7 @@ public class RestCustomerGateway implements CustomerGateway {
     }
 
     private record AlertBody(String partyId, String channel, String event, String template, String message,
-                             MoneyDto amount, String payeeNameMasked, String reference) {
+                             String reference) {
     }
 
     private record AlertDto(String alertId, String status) {

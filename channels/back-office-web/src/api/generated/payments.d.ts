@@ -289,7 +289,7 @@ export interface paths {
         };
         /**
          * Does the order repeat an earlier payment
-         * @description Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name masked as D-099 says (a biller in full), the amount and the time. No account number, proxy value or reference.
+         * @description Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, held for a review, authorised or sent. An order held for a review counts like any other; the answer and `earlier` never say why it waits. An order that was rejected, expired, blocked, never authorised or is the order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name masked as D-099 says (a biller in full), the amount and the time. No account number, proxy value or reference.
          */
         get: operations["checkPaymentOrderDuplicateV2"];
         put?: never;
@@ -493,7 +493,7 @@ export interface paths {
         /**
          * Record that every control passed
          * @description VALIDATED to AUTHORISED: controls, limits, screening and step-up passed; the limit reservation is recorded, and the channel hold reference from core-acl when the tenant uses pattern B (D-080); under pattern B without a hold reference `payments` places the hold itself and answers `422 INSUFFICIENT_FUNDS` when the core refuses it, or `422 FUNDS_LOCKED` when the balance would cover the amount but active Money Lock liens hold the money. Emits `payments.order.authorised.v3`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
-         *     Guard: screening review and step-up both return the order to `VALIDATED`, so the state alone does not show which controls passed. `payments` refuses the call with `409 CONTROL_OUTCOME_MISSING` unless every control stage enabled for the payment type (profile stages minus `disabledStages`) has a recorded outcome: screening cleared (or the stage disabled), step-up signed when the `pay-step-up` rule set required it, name check confirmed when the type requires it. The response lists the stages still missing. For step-up, `payments` does not rely on the caller alone: from the payment type's `signature-required-from` amount (bank profile, mirroring the `pay-step-up` amount thresholds) an order with no `authorisationRef` answers `409 CONTROL_OUTCOME_MISSING` with the violation field `STEP_UP`, even when `:request-authorisation` was never called (#381). A payment to a new payee needs the `authorisationRef` whatever the amount (D-165). A payee is known when the order names a saved `payeeId` that the customer has already confirmed a payment to; a scanned QR never names one. The customer's own accounts, billers and the later payments of a plan whose first payment was signed are not new payees. Whether an account at this bank is the customer's own is read from the core; `503 CORE_UNAVAILABLE` when it cannot answer, and nothing changes.
+         *     Guard: screening review and step-up both return the order to `VALIDATED`, so the state alone does not show which controls passed. `payments` refuses the call with `409 CONTROL_OUTCOME_MISSING` unless every control stage enabled for the payment type (profile stages minus `disabledStages`) has a recorded outcome: screening cleared (or the stage disabled), step-up signed when the `pay-step-up` rule set required it, name check confirmed when the type requires it. The response lists the stages still missing. For step-up, `payments` does not rely on the caller alone: from the payment type's `signature-required-from` amount (bank profile, mirroring the `pay-step-up` amount thresholds) an order with no `authorisationRef` answers `409 CONTROL_OUTCOME_MISSING` with the violation field `STEP_UP`, even when `:request-authorisation` was never called (#381). A payment to a new payee needs the `authorisationRef` whatever the amount (D-165). A payee is known when the order names a saved `payeeId` that the customer has already confirmed a payment to; a scanned QR never names one. The customer's own accounts, billers and the later payments of a plan whose first payment was signed are not new payees. Whether both accounts are the customer's own is read from the core; `503 CORE_UNAVAILABLE` when it cannot answer, and nothing changes.
          */
         post: operations["authorisePaymentOrderV2"];
         delete?: never;
@@ -2324,7 +2324,7 @@ export interface paths {
         };
         /**
          * List the activity of one account
-         * @description Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
+         * @description Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are shown above the first page, and payments that were not sent are in `notSent`. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
          */
         get: operations["listAccountActivity"];
         put?: never;
@@ -3318,11 +3318,11 @@ export interface components {
         Alert: {
             alertId: string;
             /**
-             * @description What the alert is about, for a client that does not read `topic`. An alert with a `topic` has the kind `PAYMENT_RETURNED`: the money is with the customer. Its `title` and `body` say what happened, so showing those is enough.
+             * @description What the alert is about, for a client that does not read `topic`. An alert with a `topic` has the kind `PAYMENT_RETURNED`. Its `title` and `body` say what happened, so showing those is enough.
              * @enum {string}
              */
             kind: "CREDIT_RECEIVED" | "PAYMENT_RETURNED";
-            /** @description What the alert is about when `kind` has no value for it; absent otherwise. When present it is used instead of `kind` (D-144). More values may come, so a client shows the title and body of one it does not know. `PLAN_PAYMENT_MISSED`: a payment of a repeating plan was never made, so there is no payment to open. `PLAN_PAYMENT_FAILED`: a payment of a repeating plan did not go through on its day; `paymentId` names it. `LIMIT_RAISED`: a higher daily limit has started. `MONEY_LOCK_RELEASED`: locked money is free again. */
+            /** @description What the alert is about when `kind` has no value for it; absent otherwise. When present it is used instead of `kind` (D-144). More values may come, so a client shows the title and body of one it does not know. `PLAN_PAYMENT_MISSED`: a payment of a repeating plan was never made, so there is no payment to open. `PLAN_PAYMENT_FAILED`: a payment of a repeating plan did not go through on its day; `paymentId` names it. `LIMIT_RAISED`: a higher daily limit has started. `MONEY_LOCK_RELEASED`: locked money is free again. `LIMIT_RAISE_REQUESTED` and `MONEY_LOCK_UNLOCK_REQUESTED`: a higher limit or an unlock was asked for and can still be cancelled. `RECALL_REFUSED`: a payment asked back will not come back; `paymentId` names it. `MANDATE_REQUESTED`: an organisation asks for a new direct debit. `PLAN_STOPPED`, `PLAN_PAYMENT_SKIPPED` and `SCHEDULED_PAYMENT_CANCELLED`: a plan was stopped, one payment of it skipped or a scheduled payment cancelled on request; `paymentId` names the cancelled payment. `PLAN_NOT_SET_UP`: a plan ended because nobody confirmed its first payment; `paymentId` names that payment. */
             topic?: string;
             title: string;
             body: string;
@@ -3381,10 +3381,21 @@ export interface components {
             description?: string;
             payment?: components["schemas"]["ActivityPayment"];
         };
+        /** @description A payment that the customer confirmed and that was not sent. */
+        NotSentPayment: {
+            /**
+             * Format: date-time
+             * @description Where it stands in the activity. The time it was made; for a payment for a later date, the start of that date.
+             */
+            at: string;
+            payment: components["schemas"]["ActivityPayment"];
+        };
         /** @description A page of activity. */
         ActivityPage: {
             data: components["schemas"]["ActivityEntry"][];
             inProgress?: components["schemas"]["ActivityPayment"][];
+            /** @description Payments of this account that were not sent (`REJECTED`, `BLOCKED` or `FAILED`), newest first, at most `limit`. No money moved. Each is on the page whose entries are around it in time, and on one page only, so a page can hold payments here and no entries. One that the customer cancelled or declined is left out. */
+            notSent?: components["schemas"]["NotSentPayment"][];
             nextCursor?: string;
             hasNext: boolean;
             /** Format: date */

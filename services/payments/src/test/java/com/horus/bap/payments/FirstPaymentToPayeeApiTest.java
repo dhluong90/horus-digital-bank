@@ -201,10 +201,22 @@ class FirstPaymentToPayeeApiTest {
 
     @Test
     void aTransferToTheCustomersOwnAccountNeedsNoSignature() throws Exception {
-        when(core.facts("bank-a", "100-200002-1")).thenReturn(Optional.of(
-                new AccountFacts("100-200002-1", "C-1001", "SAVINGS", "SGD", "ACTIVE", List.of())));
+        accountBelongsTo("100-200002-1", "C-1001");
+        accountBelongsTo("100-200001-1", "C-1001");
         validated(P1, null, "100-200002-1");
         authorise(P1).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("AUTHORISED"));
+    }
+
+    @Test
+    void aTransferFromAnotherCustomersAccountToTheOwnAccountNeedsTheSignature() throws Exception {
+        accountBelongsTo("100-200002-1", "C-1001");
+        accountBelongsTo("100-200001-1", "C-1002");
+        validated(P1, null, "100-200002-1");
+        authorise(P1).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONTROL_OUTCOME_MISSING"));
+    }
+
+    private void accountBelongsTo(String account, String party) {
+        when(core.facts("bank-a", account)).thenReturn(Optional.of(new AccountFacts(account, party, "SAVINGS", "SGD", "ACTIVE", List.of())));
     }
 
     @Test

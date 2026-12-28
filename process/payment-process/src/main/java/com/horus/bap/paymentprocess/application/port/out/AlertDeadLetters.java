@@ -6,7 +6,7 @@ package com.horus.bap.paymentprocess.application.port.out;
  */
 public interface AlertDeadLetters {
 
-    /** Reason codes: MALFORMED, MISSING_FIELD, BAD_TENANT, BAD_CURRENCY, REJECTED, RETRIES_EXHAUSTED. */
+    /** Reason codes: MALFORMED, MISSING_FIELD, BAD_TENANT, REJECTED, RETRIES_EXHAUSTED. */
     void park(String tenantId, String eventId, String kind, String reason);
 
     /** Counts one retry of a transient failure ({@code payment.alert_notify.retry}). */

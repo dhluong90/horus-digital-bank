@@ -44,7 +44,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Payments does not authorise one cent to a new payee without the customer's signature (D-122), whoever calls it. Satish (C-1001) pays;
+ * Payments does not authorise one cent to a new payee without the customer's signature (D-165), whoever calls it. Satish (C-1001) pays;
  * a payee is known only when he saved it and already confirmed a payment to it.
  */
 class OrderV2NewPayeeTest {
@@ -54,6 +54,7 @@ class OrderV2NewPayeeTest {
     static final Instant T0 = OrderV2SubmitCrashTest.T0;
     static final String PAYEE = "pye_01JD0000000000000000000001";
     static final String MOBILE = "+6591234567";
+    static final String DEBTOR = "100-200001-1";
     static final String OWN = "100-200002-1";
     static final String ROHAN = "100-300001-1";
     static final Map<String, Object> TO_DBS = Map.of("kind", "ACCOUNT", "accountNumber", "0123456789", "bankCode", "DBSSSGSG");
@@ -84,10 +85,15 @@ class OrderV2NewPayeeTest {
     @BeforeEach
     void facts() {
         service.useAccounts(core);
+        debtorBelongsTo("C-1001");
         when(core.facts(TENANT, OWN)).thenReturn(Optional.of(new AccountFacts(OWN, "C-1001", "SAVINGS", "SGD", "ACTIVE", List.of())));
         when(core.facts(TENANT, ROHAN)).thenReturn(Optional.of(new AccountFacts(ROHAN, "C-1002", "SAVINGS", "SGD", "ACTIVE", List.of())));
         when(lookups.get(TENANT, "pxl_1")).thenReturn(lookup("pxl_1", null));
         when(lookups.get(TENANT, "pxl_qr")).thenReturn(lookup("pxl_qr", new QrFacts("PAYNOW_MOBILE", "Ah Hock Noodles", null, null)));
+    }
+
+    private void debtorBelongsTo(String party) {
+        when(core.facts(TENANT, DEBTOR)).thenReturn(Optional.of(new AccountFacts(DEBTOR, party, "EVERYDAY", "SGD", "ACTIVE", List.of())));
     }
 
     private static ProxyLookup lookup(String id, QrFacts qr) {
@@ -97,7 +103,7 @@ class OrderV2NewPayeeTest {
 
     /** One cent, checked and ready to be authorised. */
     private PaymentOrderV2 validated(String paymentId, String type, String payeeId, Map<String, Object> creditor) {
-        PaymentOrderV2 o = PaymentOrderV2.create(TENANT, paymentId, type, "C-1001", payeeId, "100-200001-1", Money.ofMinor("SGD", 1), creditor,
+        PaymentOrderV2 o = PaymentOrderV2.create(TENANT, paymentId, type, "C-1001", payeeId, DEBTOR, Money.ofMinor("SGD", 1), creditor,
                 null, null, "7c9e6679-7425-40de-944b-e07fc1f90ae7", "E2E-" + paymentId, null, LocalDate.of(2026, 12, 9), T0)
                 .validated("B** L***", T0).order();
         store.insert(o, "Satish Kumar");
@@ -206,6 +212,16 @@ class OrderV2NewPayeeTest {
         }
     }
 
+    /** Money from another customer's account is no payment between own accounts, also when the credited account is the customer's. */
+    @Test
+    void anOwnAccountPaidFromAnAccountOfAnotherCustomerAsksForTheCode() {
+        debtorBelongsTo("C-1002");
+        validated("p-1", "SG_INTERNAL_OWN", null, Map.of("kind", "ACCOUNT", "accountNumber", OWN));
+        refused("p-1");
+        plan("SG_INTERNAL_OWN", Map.of("kind", "ACCOUNT", "accountNumber", OWN));
+        assertThat(service.approvalMissing(plans.find(TENANT, "sin_1").orElseThrow())).isTrue();
+    }
+
     @Test
     void whenTheCoreCannotSayWhoOwnsTheAccountTheCallIsRepeatedLater() {
         CoreAccounts down = mock(CoreAccounts.class);
@@ -258,7 +274,7 @@ class OrderV2NewPayeeTest {
 
     /** Payments p-1 and p-2 are the first two of the customer's plan. */
     private void plan(String type, Map<String, Object> creditor) {
-        when(plans.find(TENANT, "sin_1")).thenReturn(Optional.of(new StandingInstruction(TENANT, "sin_1", "C-1001", type, "100-200001-1",
+        when(plans.find(TENANT, "sin_1")).thenReturn(Optional.of(new StandingInstruction(TENANT, "sin_1", "C-1001", type, DEBTOR,
                 Money.ofMinor("SGD", 1), creditor, null, null, null, LocalDate.of(2026, 12, 9), StandingInstruction.Status.ACTIVE, 3, null, T0, T0)));
         when(plans.linkOf(TENANT, "p-1")).thenReturn(Optional.of(new OrderV2UseCase.Schedule(null, "sin_1", 1)));
         when(plans.linkOf(TENANT, "p-2")).thenReturn(Optional.of(new OrderV2UseCase.Schedule(null, "sin_1", 2)));

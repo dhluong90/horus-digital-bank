@@ -51,6 +51,13 @@ test('pay a PayNow mobile number, with step-up, then save the payee', async ({ p
   await openHubRow(page, /^PayNow/);
   await expect(page.getByPlaceholder('8 digits')).toBeVisible();
   await snap(page, 'pn-01-enter-proxy');
+  // A short mobile number is said so when the field is left, and the words go at 8 digits.
+  await page.getByPlaceholder('8 digits').fill('876543');
+  await page.getByPlaceholder('8 digits').blur();
+  await expect(page.getByText('A Singapore mobile number has 8 digits.')).toBeVisible();
+  await expect(page.getByPlaceholder('8 digits')).toHaveAttribute('aria-invalid', 'true');
+  await page.getByPlaceholder('8 digits').fill('87654321');
+  await expect(page.getByText('A Singapore mobile number has 8 digits.')).toHaveCount(0);
   await checkMobile(page, '87654321');
   await expect(page.getByTestId('lookup-name')).toHaveText('LIM S** H**');
   await snap(page, 'pn-02-name');
@@ -207,12 +214,16 @@ test('receive with PayNow: link a mobile, then remove it', async ({ page }) => {
   await page.getByRole('button', { name: /Receive with PayNow/ }).click();
   await expect(page.getByText('Nothing linked yet.')).toBeVisible();
   await snap(page, 'rg-01-start');
+  await page.getByLabel('Your mobile number or NRIC').fill('8111');
+  await page.getByLabel('Your mobile number or NRIC').blur();
+  await expect(page.getByText('A Singapore mobile number has 8 digits.')).toBeVisible();
   await page.getByLabel('Your mobile number or NRIC').fill('81110001');
   await page.getByRole('button', { name: 'Link it' }).click();
   await expect(page.getByText('Confirm it’s you to continue.')).toBeVisible();
   await snap(page, 'rg-02-stepup');
   await confirm(page);
   await expect(page.getByRole('heading', { name: 'PayNow is linked' })).toBeVisible();
+  await expect(page.getByText('People checking this will see S***** K****.')).toBeVisible();
   await snap(page, 'rg-03-linked');
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByText('Mobile ****0001')).toBeVisible();

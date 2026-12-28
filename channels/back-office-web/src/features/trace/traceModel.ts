@@ -41,7 +41,7 @@ export function detailRows(step: Step): { label: string; value: string }[] {
   return rows;
 }
 
-/** "Pay Anyone limits, version 14, published 2 Dec 2026" for a rule step; null for any other step. */
+/** "Payment limits, version 14, published 2 Dec 2026" for a rule step; null for any other step. */
 export function ruleVersion(step: Step): { ruleSet: string; version: string; published: string | null } | null {
   if (step.kind !== 'RULE') return null;
   const d = step.detail ?? {};

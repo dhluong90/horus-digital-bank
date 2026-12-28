@@ -46,6 +46,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/process/v1/payments")
 class PaymentController {
 
+    private final com.horus.bap.paymentprocess.application.port.in.RequestKeyReads requestKeys;
     private final PaymentUseCase payments;
     private final IdempotentExecutor idempotent;
     private final StepUpTokens stepUps;
@@ -56,11 +57,12 @@ class PaymentController {
     private final com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher;
     private final PayeeNames names;
 
-    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
+    PaymentController(com.horus.bap.paymentprocess.application.port.in.RequestKeyReads requestKeys, PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
                       NewDeviceProperties newDevice, DuplicateAnswers duplicates,
                       com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds,
                       com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher, PayeeNames names) {
         this.names = names;
+        this.requestKeys = requestKeys;
         this.holds = holds;
         this.cipher = cipher;
         this.duplicates = duplicates;
@@ -164,7 +166,7 @@ class PaymentController {
         boolean overseas = b.creditorAccount() != null && b.creditorAccount().overseas();
         ExternalCreditor creditorAccount = overseas ? null : creditor(b.creditorAccount());
         OverseasCreditor overseasCreditor = overseas ? overseas(b) : null;
-        Result<Accepted> r = idempotent.execute(who.tenantId(), "startPayment:" + customer, key,
+        Result<Accepted> r = idempotent.execute(who.tenantId(), com.horus.bap.paymentprocess.application.port.in.RequestKeyReads.START_OPERATION + customer, key,
                 fingerprint(b, remittance, creditorAccount) + overseasFingerprint(who.tenantId(), overseasCreditor)
                         + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
                 () -> payments.prepare(new StartPayment(who.tenantId(), customer, b.paymentType(),
@@ -383,6 +385,18 @@ class PaymentController {
                 .map(h -> Dtos.HeldPaymentDto.of(payments.get(caller.tenantId(), customer, h.paymentId()), Dtos.HoldDto.of(h.hold())))
                 .toList(), stepUps.toConfirm(caller.tenantId(), customer, MAX_HELD).stream()
                 .map(w -> Dtos.PaymentToConfirmDto.of(payments.get(caller.tenantId(), customer, w.paymentId()), w)).toList());
+    }
+
+    /**
+     * What became of a request key the app sent to start a payment, for an app that lost the answer. Always 200; the customer and the
+     * tenant come from the token only, so another customer's key is NONE. It changes nothing and never frees or takes a key.
+     */
+    @GetMapping("/requests/{requestKey}")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.read')")
+    ResponseEntity<Dtos.RequestState> requestState(@PathVariable String requestKey) {
+        Caller caller = Caller.current();
+        var answer = requestKeys.read(caller.tenantId(), caller.requireCustomer(), requestKey);
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(new Dtos.RequestState(answer.state().name(), answer.paymentId()));
     }
 
     @GetMapping("/{paymentId}")

@@ -69,9 +69,10 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - Payments already waiting at the update keep the earlier time.
   - Keep the new-device cooling-off (`NEW_DEVICE_COOLING_OFF_ENABLED`) off until the customer's token carries the `device_id` claim. With it on and no claim, no payment can be confirmed.
 - **A code for every new payee** (#762, D-165). Install in this order: all `payment-process` replicas, publish the new `pay-step-up` rule set, then `payments`, `payments-bff` and the app. In any other order a payment to a payee that is not saved can end unsent with `CONTROL_OUTCOME_MISSING`.
+  - The updates for later payments of a plan (#732, #740) and for alerts (#741, #759, #771) need `payments` before `payment-process`. Install them completely first, with a version that does not have #762 yet, and then this one. Do not install both in one step.
   - A payment to a payee that is not saved, started before the update and authorised after it, ends unsent; the customer starts it again.
   - The same happens on its day to a payment with a later date, or the first payment of a plan, that already waits for that date. Before the update, list the orders in status `SCHEDULED`, and ask the customers who pay a payee that is not saved, or was never paid, to cancel the payment and make it again after the update.
-  - `payments` now reads the owner of an own account from the core when it authorises; with the core down the call answers `503 CORE_UNAVAILABLE` and is repeated.
+  - `payments` now reads the owner of both accounts of an own transfer from the core when it authorises; with the core down the call answers `503 CORE_UNAVAILABLE` and is repeated.
 - **A released PayNow payment gets a fresh name check** (#701, D-156). Just before sending, `payments` looks the payee up again and sends only when it is the same person at the same bank; otherwise the payment ends unsent with the text of the name check. A QR payment keeps the end of its check. The installation order is the one above; update every `payments` replica before the bank lets PayNow payments go on; hub adapters must meet hub contract 1.5.0, where a `lookupId` pays the account it was resolved to. [Details](../../services/payments/README.md#paying-a-paynow-proxy)
 
 ## Known limits
@@ -112,6 +113,32 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - Replace all copies of `payments` without a long pause. An older copy cannot read the new alerts, so the alerts list fails for a customer who has one, during the update and after a rollback. Payments are not affected.
 - Only changes after the upgrade raise an alert.
 - Alerts write Singapore dollars as `S$`. Alerts stored before the upgrade keep `SGD`.
+
+## Upgrade note: more customer alerts (#759)
+
+- Install in the order given for #741. An older `payment-process` does not send the new alerts and does not come back to them.
+- Every message that leaves the app now has a general text. A bank that added an alert kind of its own under `payment-process.alert-notify.kinds` must give it a `text`, or the service does not start.
+- A bank with its own notification adapter: `amount` and `payeeNameMasked` are now empty in every message, also in the one about the result of a payment. The adapter gets these templates for the first time: `PAYMENT_RECEIVED`, `PAYMENT_RETURNED` (as an alert), `PAYMENT_RECALL_REFUSED`, `MANDATE_REQUESTED`, `LIMIT_RAISE_REQUESTED`, `MONEY_LOCK_UNLOCK_REQUESTED`. Teach it these names before the update: an alert that the adapter refuses with a 4xx is not sent, and it is not sent again later.
+- Money received and money returned are now sent to the phone. To keep them in the app only, set `enabled: false` for `CREDIT_RECEIVED` and `PAYMENT_RETURNED`.
+- From this version the alerts list leaves out a kind it does not know. After a rollback to an older version it fails for a customer who has a new alert, as described for #741.
+
+## Upgrade note: alerts on a stop, a skip and a cancel (#771)
+
+- Install in the order given for #741. An older `payment-process` does not send these alerts and does not come back to them.
+- A bank can change the channel and the words of these alerts, not switch them off: `payment-process` does not start with `enabled: false` for `PLAN_STOPPED`, `PLAN_PAYMENT_SKIPPED` or `SCHEDULED_PAYMENT_CANCELLED`.
+- A bank with its own notification adapter gets these three names as new templates. Teach it the names before the update.
+
+## Upgrade note: a repeating payment that was not set up (#774)
+
+- A plan whose first payment nobody confirmed raises `PLAN_NOT_SET_UP` in the alerts list. The phone gets nothing extra. Only plans that end after the upgrade raise it.
+- An older app shows the title and text of the alert. After a rollback of `payments` the alerts list leaves it out.
+
+## Upgrade note: payments that were not sent stay in Activity (#752)
+
+- The customer finds the payment at its place by time, as "Not sent", with its amount and no minus.
+- Install all `payments` replicas, then `payments-bff`, then the app. With #741 in the same update, keep the order given there; the app comes last.
+- Replace all copies of `payments` without a long pause. An older copy does not know the new page cursor, so "Show earlier" can fail during the update and after a rollback. Opening Activity again helps. Payments are not affected.
+- Payments that the customer cancelled or declined are left out. `payments.activity.not-confirmed-reasons` sets which reasons count as that. A repeat warning that nobody answered in time (`DUPLICATE_NOT_CONFIRMED`) is shown as "Not sent". [Settings](../../services/payments/README.md).
 
 ## Daily match with the hub (#734)
 

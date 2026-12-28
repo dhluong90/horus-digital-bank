@@ -90,7 +90,7 @@ export const overseasEn = {
   'os.arrived.line': '{amount} reached {name}.',
   'os.sending': 'Sending',
   'os.rejected.title': 'It was not sent',
-  'os.rejected.default': 'Nothing was sent. Your money did not move.',
+  'os.rejected.default': 'The payment was not sent and no money moved.',
   'os.returned.title': 'It came back',
   'os.returned.line': 'The money is back in your account.',
   'os.rejected.again': 'Get a new rate',

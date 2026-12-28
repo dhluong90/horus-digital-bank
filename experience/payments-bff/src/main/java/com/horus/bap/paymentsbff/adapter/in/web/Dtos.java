@@ -165,6 +165,10 @@ final class Dtos {
     record PayeeList(List<PayeeDto> data) {
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record RequestState(String state, String paymentId) {
+    }
+
     record PaymentAccepted(String paymentId, String status) {
     }
 

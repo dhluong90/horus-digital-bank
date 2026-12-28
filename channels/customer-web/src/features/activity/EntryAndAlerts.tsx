@@ -101,11 +101,11 @@ export function EntryView({ accountId, reference, accounts, onBack, onDone }: { 
 }
 
 /** The screen an alert is about, when it is not a payment or money received. */
-export type AlertScreen = 'upcoming' | 'limits' | 'moneylock';
+export type AlertScreen = 'upcoming' | 'limits' | 'moneylock' | 'giro';
 
-const SCREEN_OF: Partial<Record<string, AlertScreen>> = { PLAN_PAYMENT_MISSED: 'upcoming', LIMIT_RAISED: 'limits', MONEY_LOCK_RELEASED: 'moneylock' };
-const ICON_OF: Partial<Record<string, IconName>> = { PAYMENT_RETURNED: 'undo', PLAN_PAYMENT_MISSED: 'clock', PLAN_PAYMENT_FAILED: 'clock', LIMIT_RAISED: 'gauge', MONEY_LOCK_RELEASED: 'lock' };
-const ABOUT_A_PAYMENT = ['PAYMENT_RETURNED', 'PLAN_PAYMENT_FAILED'];
+const SCREEN_OF: Partial<Record<string, AlertScreen>> = { PLAN_PAYMENT_MISSED: 'upcoming', LIMIT_RAISED: 'limits', MONEY_LOCK_RELEASED: 'moneylock', LIMIT_RAISE_REQUESTED: 'limits', MONEY_LOCK_UNLOCK_REQUESTED: 'moneylock', MANDATE_REQUESTED: 'giro', PLAN_STOPPED: 'upcoming', PLAN_PAYMENT_SKIPPED: 'upcoming', SCHEDULED_PAYMENT_CANCELLED: 'upcoming', PLAN_NOT_SET_UP: 'upcoming' };
+const ICON_OF: Partial<Record<string, IconName>> = { PAYMENT_RETURNED: 'undo', PLAN_PAYMENT_MISSED: 'clock', PLAN_PAYMENT_FAILED: 'clock', LIMIT_RAISED: 'gauge', MONEY_LOCK_RELEASED: 'lock', LIMIT_RAISE_REQUESTED: 'gauge', MONEY_LOCK_UNLOCK_REQUESTED: 'lock', RECALL_REFUSED: 'undo', MANDATE_REQUESTED: 'bill', PLAN_STOPPED: 'clock', PLAN_PAYMENT_SKIPPED: 'clock', SCHEDULED_PAYMENT_CANCELLED: 'clock', PLAN_NOT_SET_UP: 'clock' };
+const ABOUT_A_PAYMENT = ['PAYMENT_RETURNED', 'PLAN_PAYMENT_FAILED', 'RECALL_REFUSED'];
 
 /** Screen 12: what the bank tells the customer, newest first, in the bank's words. A payer's note never appears here (D-115). */
 export function AlertsView({ onBack, onOpenPayment, onOpenAlert, onOpenScreen }: { onBack: () => void; onOpenPayment: (paymentId: string) => void; onOpenAlert: (alert: Alert) => void; onOpenScreen: (screen: AlertScreen) => void }) {

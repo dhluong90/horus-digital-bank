@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
 
 /**
  * The customer's alerts (#320, #321). An alert is raised once per kind and source, in the transaction of the event that caused it,
- * with the outbox event that `payments-bff` turns into a push (D-051). Wording comes from {@link M4Properties.Alerts}; the payer is
+ * with the outbox event from which `payment-process` sends a message with a general text (D-163). Wording comes from {@link M4Properties.Alerts}; the payer is
  * masked here again whatever the hub sent, and the payer's note never reaches an alert (D-115). An alert about a payment names its payee
  * from {@link MaskedPayees}, never from the caller.
  */
@@ -113,20 +113,23 @@ public class AlertService implements AlertUseCase {
                 accountId, null, null, endedBy, null, props.mandateEndedTitle(), body, at, null), correlationId);
     }
 
+    /** What is left of a plan after a payment that was not made. */
+    enum PlanAfter { GOES_ON, NONE_LEFT, NOT_SET_UP }
+
     /**
      * A payment of a repeating plan was not made: {@code failed} is null when it never started, else the payment that did not go
      * through, told with its own amount: the plan may have another one by now.
      * Once per plan and occurrence; call inside a transaction. The amount and payee of a payment that never started are in the words only,
      * so no client shows them as money that moved. It names no reason: the payment's own screen says what may be said.
      */
-    public boolean planPaymentNotMade(StandingInstruction plan, int occurrence, LocalDate dueOn, PaymentOrderV2 failed, String payeeMasked,
-                                      boolean last, Instant at, String correlationId) {
+    boolean planPaymentNotMade(StandingInstruction plan, int occurrence, LocalDate dueOn, PaymentOrderV2 failed, String payeeMasked,
+                                      PlanAfter after, Instant at, String correlationId) {
         boolean made = failed != null;
         Kind kind = made ? Kind.PLAN_PAYMENT_FAILED : Kind.PLAN_PAYMENT_MISSED;
         Money amount = made ? failed.amount() : plan.amount();
         String payment = shown(amount) + (payeeMasked == null ? "" : " to " + payeeMasked);
-        String body = fill(props.planPaymentText(), Map.of("payment", payment, "date", DAY.format(dueOn)))
-                + (last ? " " + props.planLastText() : "");
+        String body = fill(after == PlanAfter.NOT_SET_UP ? props.planNotSetUpText() : props.planPaymentText(),
+                Map.of("payment", payment, "date", DAY.format(dueOn))) + (after == PlanAfter.NONE_LEFT ? " " + props.planLastText() : "");
         String source = plan.instructionId() + ":" + occurrence;
         return raise(new PaymentAlert(plan.tenantId(), id(plan.tenantId(), kind, source), plan.partyId(), kind, source,
                 made ? failed.paymentId() : null, plan.debtorAccountId(), made ? amount : null, made ? payeeMasked : null, null, null,
@@ -151,6 +154,81 @@ public class AlertService implements AlertUseCase {
         return raise(new PaymentAlert(lock.tenantId(), id(lock.tenantId(), Kind.MONEY_LOCK_RELEASED, lock.lockId()), lock.partyId(),
                 Kind.MONEY_LOCK_RELEASED, lock.lockId(), null, lock.accountId(), lock.amount(), null, null, null,
                 props.lockReleasedTitle(), body, at, null), correlationId);
+    }
+
+    /** The customer asked for a higher daily limit, which starts after a wait. Once per request; call inside a transaction. */
+    public boolean limitRaiseRequested(String tenantId, String partyId, String limitType, Money daily, Instant requestedAt, String correlationId) {
+        String name = props.limitNames().getOrDefault(limitType, props.limitNameOther());
+        return notice(tenantId, partyId, Kind.LIMIT_RAISE_REQUESTED, partyId + ":" + limitType + ":" + requestedAt, null, null,
+                props.limitRequestedTitle(), fill(props.limitRequestedText(), Map.of("limit", name, "amount", shown(daily))), requestedAt,
+                correlationId);
+    }
+
+    /** The customer asked to unlock a Money Lock, which happens after a wait. Once per request; call inside a transaction. */
+    public boolean unlockRequested(MoneyLock lock, String correlationId) {
+        return notice(lock.tenantId(), lock.partyId(), Kind.MONEY_LOCK_UNLOCK_REQUESTED, lock.lockId() + ":" + lock.unlockRequestedAt(), null,
+                lock.accountId(), props.unlockRequestedTitle(), fill(props.unlockRequestedText(), Map.of("amount", shown(lock.amount()))),
+                lock.unlockRequestedAt(), correlationId);
+    }
+
+    /**
+     * A payment asked back will not come back, whether our operator or the receiving bank said so. Once per case; call inside the transaction
+     * of the answer. It gives no reason and does not say who refused.
+     */
+    public boolean recallRefused(String tenantId, String partyId, String recallId, String paymentId, String accountId, Money amount, Instant at,
+                                 String correlationId) {
+        String payee = payees.of(tenantId, paymentId);
+        String payment = shown(amount) + (payee == null ? "" : " to " + payee);
+        return notice(tenantId, partyId, Kind.RECALL_REFUSED, recallId, paymentId, accountId, props.recallRefusedTitle(),
+                fill(props.recallRefusedText(), Map.of("payment", payment)), at, correlationId);
+    }
+
+    /** An organisation asks for a new direct debit, which lapses after {@code lastDay}. Once per mandate; call inside a transaction. */
+    public boolean mandateRequested(String tenantId, String partyId, String mandateId, String accountId, String billerName, LocalDate lastDay,
+                                    Instant at, String correlationId) {
+        String organisation = billerName == null || billerName.isBlank() ? props.mandateOrganisationOther() : billerName;
+        return notice(tenantId, partyId, Kind.MANDATE_REQUESTED, mandateId, null, accountId, props.mandateRequestedTitle(),
+                fill(props.mandateRequestedText(), Map.of("organisation", organisation, "date", DAY.format(lastDay))), at, correlationId);
+    }
+
+    /** A repeating plan was stopped on request (D-122). Once per plan; call inside a transaction. */
+    public boolean planStopped(StandingInstruction plan, String payeeMasked, Instant at, String correlationId) {
+        return notice(plan.tenantId(), plan.partyId(), Kind.PLAN_STOPPED, plan.instructionId(), null, plan.debtorAccountId(), props.planStoppedTitle(),
+                fill(props.planStoppedText(), Map.of("payment", payment(plan.amount(), payeeMasked))), at, correlationId);
+    }
+
+    /** One payment of a plan was skipped on request (D-122). Once per plan and occurrence; call inside a transaction. */
+    public boolean planPaymentSkipped(StandingInstruction plan, int occurrence, LocalDate dueOn, String payeeMasked, Instant at, String correlationId) {
+        String text = plan.status() == StandingInstruction.Status.COMPLETED ? props.planSkippedLastText() : props.planSkippedText();
+        return notice(plan.tenantId(), plan.partyId(), Kind.PLAN_PAYMENT_SKIPPED, plan.instructionId() + ":" + occurrence, null,
+                plan.debtorAccountId(), props.planSkippedTitle(), fill(text, Map.of("payment", payment(plan.amount(), payeeMasked), "date",
+                        DAY.format(dueOn))), at, correlationId);
+    }
+
+    /** A scheduled payment was cancelled on request before its day (D-122). Once per payment; call inside a transaction. */
+    public boolean scheduledPaymentCancelled(PaymentOrderV2 order, Instant at, String correlationId) {
+        return notice(order.tenantId(), order.partyId(), Kind.SCHEDULED_PAYMENT_CANCELLED, order.paymentId(), order.paymentId(),
+                order.debtorAccountId(), props.scheduledCancelledTitle(), fill(props.scheduledCancelledText(), Map.of("payment",
+                        payment(order.amount(), payees.of(order.tenantId(), order.paymentId())), "date", DAY.format(order.requestedExecutionDate()))), at,
+                correlationId);
+    }
+
+    /** A plan ended because nobody confirmed its first payment. Once per plan; call inside a transaction. */
+    boolean planNotSetUp(StandingInstruction plan, PaymentOrderV2 first, String payeeMasked, Instant at, String correlationId) {
+        return notice(plan.tenantId(), plan.partyId(), Kind.PLAN_NOT_SET_UP, plan.instructionId(), first.paymentId(), plan.debtorAccountId(),
+                props.planNotConfirmedTitle(), fill(props.planNotConfirmedText(), Map.of("payment", payment(first.amount(), payeeMasked))), at,
+                correlationId);
+    }
+
+    private String payment(Money amount, String payeeMasked) {
+        return shown(amount) + (payeeMasked == null ? "" : " to " + payeeMasked);
+    }
+
+    /** An alert with words only: no money moved, so it has no amount a client could show as money. */
+    private boolean notice(String tenantId, String partyId, Kind kind, String source, String paymentId, String accountId, String title, String body,
+                           Instant at, String correlationId) {
+        return raise(new PaymentAlert(tenantId, id(tenantId, kind, source), partyId, kind, source, paymentId, accountId, null, null, null, null,
+                title, body, at, null), correlationId);
     }
 
     /** How a repair ended for the customer. */

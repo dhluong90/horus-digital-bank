@@ -132,12 +132,14 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             }
             events.standingInstructionChanged("payments.standing-instruction.skipped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(next, Map.of("skippedOccurrence", skipped, "customerAlert", MANDATORY_ALERT)));
+            alerts.skipped(next, skipped, correlationId);
             store.purgeReferenceWhenDone(tenantId, instructionId); // nothing is left to pay: the sealed reference goes with the plan
             return new Changed(next, skipped);
         });
     }
 
-    /** Its day came while it waits for the customer's code. It still ends by itself, and then the customer is not told that it was not sent. */
+    /** Its day came while it waits for the customer's code. It still ends by itself, and then the customer is told that the plan was
+     * not set up instead of that the payment was not sent. */
     private void noteSkipOfUnconfirmed(String tenantId, String instructionId, String partyId, int occurrence) {
         String detail = "occurrence " + occurrence;
         if (occurrence == 1 && !store.audited(tenantId, instructionId, SKIP_ASKED_AFTER_START, detail)
@@ -163,6 +165,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             store.purgeReference(tenantId, instructionId);
             events.standingInstructionChanged("payments.standing-instruction.stopped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(stopped, Map.of("customerAlert", MANDATORY_ALERT)));
+            alerts.stopped(stopped, correlationId);
             return new Changed(stopped, first.isPresent() ? 1 : null);
         });
     }

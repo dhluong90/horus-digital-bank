@@ -11,6 +11,16 @@ public interface PaymentProcess {
 
     Optional<PaymentStatus> find(String tenantId, String customerId, String paymentId);
 
+    /** What became of a request key of this customer's start: a payment (STARTED), a first request still running, or nothing. */
+    enum RequestKeyState { STARTED, IN_PROGRESS, NONE }
+
+    /** {@code paymentId} is set only when STARTED. */
+    record RequestKeyRead(RequestKeyState state, String paymentId) {
+    }
+
+    /** Never throws for an unknown key: that is NONE. A failure to ask is {@link Unavailable} or {@link Refused}, which means "not known yet". */
+    RequestKeyRead readRequestKey(String tenantId, String customerId, String requestKey);
+
     /**
      * Hands the customer's one-time step-up token to the payment waiting in PENDING_AUTH. The process passes it to payments, which
      * spends it at iam; this service never calls iam consume. Refusals: 404 PAYMENT_NOT_FOUND, 409 PAYMENT_NOT_PENDING or

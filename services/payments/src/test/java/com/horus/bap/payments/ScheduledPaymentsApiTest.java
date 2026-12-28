@@ -126,9 +126,15 @@ class ScheduledPaymentsApiTest {
         accountBelongsTo("C-1001"); // the plans here go to the customer's own second account unless a test says otherwise
     }
 
+    /** Who owns the credited account; the debited one is the customer's own. */
     private void accountBelongsTo(String party) {
-        when(core.facts("bank-a", "100-300001-1")).thenReturn(java.util.Optional.of(new com.horus.bap.payments.domain.model.AccountFacts(
-                "100-300001-1", party, "SAVINGS", "SGD", "ACTIVE", java.util.List.of())));
+        owner("acc_01JD00000000000000000000A1", "C-1001");
+        owner("100-300001-1", party);
+    }
+
+    private void owner(String account, String party) {
+        when(core.facts("bank-a", account)).thenReturn(java.util.Optional.of(new com.horus.bap.payments.domain.model.AccountFacts(
+                account, party, "SAVINGS", "SGD", "ACTIVE", java.util.List.of())));
     }
 
     /** 10:00 in Singapore on the date. */
@@ -654,13 +660,32 @@ class ScheduledPaymentsApiTest {
     }
 
     @Test
-    void whatTheCustomerDidToAPlanThemselvesRaisesNoAlert() throws Exception {
+    void aCancelASkipAndAStopAreEachToldOnceAndNothingElseIsToldAboutThem() throws Exception {
         String first = pmt();
         String sti = planOf(first);
         send("/api/v2/payment-orders/" + first + ":cancel", "a1", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
         send("/api/v1/standing-instructions/" + sti + ":skip", "a2", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
         send("/api/v1/standing-instructions/" + sti + ":stop", "a3", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
-        assertThat(alerts()).isEmpty();
+        send("/api/v2/payment-orders/" + first + ":cancel", "a4", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        send("/api/v1/standing-instructions/" + sti + ":stop", "a5", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        assertThat(alerts()).hasSize(3).anySatisfy(a -> assertThat(a).startsWith("SCHEDULED_PAYMENT_CANCELLED: S$500.00"))
+                .anySatisfy(a -> assertThat(a).startsWith("PLAN_PAYMENT_SKIPPED: S$500.00").contains("1 Feb 2027"))
+                .anySatisfy(a -> assertThat(a).startsWith("PLAN_STOPPED: S$500.00"));
+        mvc.perform(get("/api/v1/payment-alerts").with(bff()).header("X-Customer-Id", "C-1001")).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data.length()").value(3));
+    }
+
+    /** The first payment ends with the plan, or alone when it is skipped (#740); the customer asked for one thing and is told one thing. */
+    @Test
+    void aStopOrASkipThatAlsoEndsTheFirstPaymentIsToldOnce() throws Exception {
+        String stopped = planOf(pmt());
+        act(stopped, "stop", "b1", "").andExpect(status().isOk()).andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_STOPPED: ");
+
+        String skipped = planOf(pmt());
+        act(skipped, "skip", "b2", ",\"occurrence\":1").andExpect(status().isOk()).andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        act(skipped, "skip", "b3", ",\"occurrence\":1").andExpect(status().isOk());
+        assertThat(alerts()).hasSize(2).anySatisfy(a -> assertThat(a).startsWith("PLAN_PAYMENT_SKIPPED: ").contains("30 Dec 2026"));
     }
 
     @Test
@@ -870,12 +895,22 @@ class ScheduledPaymentsApiTest {
         assertThat(audits(sti, "STOPPED")).isEqualTo(1);
         assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.standing-instruction.stopped.v1'")
                 .query(String.class).single()).contains("NOT_CONFIRMED").contains("\"customerAlert\": \"MANDATORY\"");
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_NOT_SET_UP: S$500.00").contains("was not confirmed. Nothing was sent.");
         NOW.set(day("2027-02-01"));
         assertThat(instructions.announceDue(10)).isZero();
     }
 
-    /** A first payment asked for at 23:59 and never confirmed; its day has come. */
+    /** Its day has come, it was checked, and it waits for the customer's code. */
     private String unconfirmedOnItsDay(String first) throws Exception {
+        String sti = planOf(first);
+        startFirst("2026-12-30");
+        order(first, "validate", "{}").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VALIDATED"));
+        order(first, "request-authorisation", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        return sti;
+    }
+
+    /** Asked for at 23:59, so it still counts as waiting for its day after midnight: no check of the day was made. */
+    private String askedJustBeforeItsDay(String first) throws Exception {
         String sti = planOf(first);
         NOW.set(Instant.parse("2026-12-29T15:59:00Z"));
         order(first, "request-authorisation", "").andExpect(status().isOk());
@@ -883,22 +918,42 @@ class ScheduledPaymentsApiTest {
         return sti;
     }
 
+    @Test
+    void aFirstPaymentAskedForJustBeforeItsDayEndsWithTheStop() throws Exception {
+        String first = pmt();
+        String sti = askedJustBeforeItsDay(first);
+        act(sti, "stop", "n5", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("STOPPED"))
+                .andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        assertThat(statusOf(first)).isEqualTo("EXPIRED");
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_STOPPED: ");
+    }
+
+    @Test
+    void aFirstPaymentAskedForJustBeforeItsDayCannotBeSkippedAndIsToldWhenItRunsOut() throws Exception {
+        String first = pmt();
+        String sti = askedJustBeforeItsDay(first);
+        act(sti, "skip", "n6", ",\"occurrence\":1").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STANDING_INSTRUCTION_STATE_CONFLICT"));
+        runsOut(first);
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: ").contains("This repeating payment was not set up.");
+    }
+
     private void runsOut(String first) throws Exception {
         order(first, "expire", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("EXPIRED"));
     }
 
-    /** #740: the customer no longer wanted it, so nothing tells them that it could not be sent. */
+    /** #740: the customer stopped it, so nothing tells them that it could not be sent. */
     @Test
-    void aFirstPaymentStoppedOnItsDayBeforeItWasConfirmedRaisesNoAlertWhenItRunsOut() throws Exception {
+    void aFirstPaymentStoppedOnItsDayBeforeItWasConfirmedTellsTheStopOnlyWhenItRunsOut() throws Exception {
         String first = pmt();
         String sti = unconfirmedOnItsDay(first);
         act(sti, "stop", "n1", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("STOPPED"));
         runsOut(first);
-        assertThat(alerts()).isEmpty();
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_STOPPED: ");
     }
 
     @Test
-    void aFirstPaymentSkippedOnItsDayBeforeItWasConfirmedRaisesNoAlertWhenItRunsOut() throws Exception {
+    void aFirstPaymentSkippedOnItsDayBeforeItWasConfirmedSaysThePlanWasNotSetUpWhenItRunsOut() throws Exception {
         String first = pmt();
         String sti = unconfirmedOnItsDay(first);
         for (String key : new String[] {"n2", "n3"}) { // asked twice, noted once; the payment after it is not touched
@@ -906,8 +961,9 @@ class ScheduledPaymentsApiTest {
                     .andExpect(jsonPath("$.cancelledOccurrence").doesNotExist());
         }
         assertThat(audits(sti, "SKIP_ASKED_AFTER_START")).isEqualTo(1);
-        runsOut(first);
         assertThat(alerts()).isEmpty();
+        runsOut(first);
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_NOT_SET_UP: S$500.00").contains("was not confirmed. Nothing was sent.");
     }
 
     @Test
@@ -915,7 +971,19 @@ class ScheduledPaymentsApiTest {
         String first = pmt();
         unconfirmedOnItsDay(first);
         runsOut(first);
-        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: S$500.00").contains("30 Dec 2026");
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: S$500.00").contains("30 Dec 2026")
+                .contains("This repeating payment was not set up. No later payments will be sent.");
+    }
+
+    @Test
+    void aFirstPaymentRefusedOnItsDayForANewDeviceSaysThatThePlanWasNotSetUp() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        startFirst("2026-12-30");
+        order(first, "reject", "{\"reasonCode\":\"COOLING_OFF_ACTIVE\",\"reasonMessage\":\"Not open yet.\"}").andExpect(status().isOk());
+        assertThat(audits(sti, "STOPPED")).isEqualTo(1);
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: ")
+                .contains("This repeating payment was not set up. No later payments will be sent.");
     }
 
     /** Skipping a first payment that was confirmed and has started changes nothing, so a failure of it is still told. */
@@ -940,6 +1008,7 @@ class ScheduledPaymentsApiTest {
         assertThat(audits(sti, "STOPPED")).isEqualTo(1);
         assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.standing-instruction.stopped.v1'")
                 .query(String.class).single()).contains("NOT_CONFIRMED").contains("\"customerAlert\": \"MANDATORY\"");
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_NOT_SET_UP: S$500.00").contains("was not confirmed. Nothing was sent.");
         NOW.set(day("2027-02-01"));
         assertThat(instructions.announceDue(10)).isZero();
     }

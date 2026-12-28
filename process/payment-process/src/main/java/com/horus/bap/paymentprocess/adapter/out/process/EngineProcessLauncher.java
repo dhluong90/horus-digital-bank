@@ -246,7 +246,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
     }
 
     /**
-     * A payee is known when the customer has saved it and already confirmed a payment to it; every other payee is new (D-122). Own accounts
+     * A payee is known when the customer has saved it and already confirmed a payment to it; every other payee is new (D-165). Own accounts
      * (their owner was read when the case was opened) and billers from the bank's list are not new payees; a later payment of a plan uses
      * the approval given when the plan was made.
      */

@@ -390,7 +390,7 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     /** The first payment ended before the customer could approve it: not confirmed in time, or refused because the device was too new. */
-    private static boolean neverApproved(PaymentOrderV2 first) {
+    static boolean neverApproved(PaymentOrderV2 first) {
         return first.status() == OrderStateV2.EXPIRED
                 || first.status() == OrderStateV2.REJECTED && DEVICE_TOO_NEW.equals(first.reasonCode()) && first.authorisationRef() == null;
     }
@@ -704,7 +704,12 @@ public class OrderV2Service implements OrderV2UseCase {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not SCHEDULED.");
         }
         Instant now = clock.instant();
-        return view(commit(apply(order, o -> o.cancelled(CANCELLED_BY_CUSTOMER, now)), correlationId));
+        PaymentOrderV2 cancelled = commit(apply(order, o -> o.cancelled(CANCELLED_BY_CUSTOMER, now)), correlationId);
+        PlanAlerts alerts = planAlerts.get();
+        if (alerts != null) {
+            alerts.cancelled(cancelled, correlationId);
+        }
+        return view(cancelled);
     }
 
     @Override
@@ -822,13 +827,13 @@ public class OrderV2Service implements OrderV2UseCase {
         // No channel transition settles or returns an order, so the return hooks of commit() have nothing to do here.
         PaymentOrderV2 moved = commitOne(apply(order, step), correlationId, t.waitsForDecision());
         if (neverApproved(moved)) {
-            stopUnconfirmedPlan(moved, now, correlationId);
+            stopUnconfirmedPlan(moved, order.status(), now, correlationId);
         }
         return view(moved);
     }
 
     /** Nobody could approve the first payment of a plan, so nobody approved the plan: it stops with the payment (D-122). */
-    private void stopUnconfirmedPlan(PaymentOrderV2 ended, Instant now, String correlationId) {
+    private void stopUnconfirmedPlan(PaymentOrderV2 ended, OrderStateV2 previous, Instant now, String correlationId) {
         if (!scheduling.on()) {
             return;
         }
@@ -836,6 +841,10 @@ public class OrderV2Service implements OrderV2UseCase {
         scheduling.instructions().linkOf(tenantId, ended.paymentId()).filter(l -> l.occurrence() == 1)
                 .flatMap(l -> scheduling.instructions().findForUpdate(tenantId, l.standingInstructionId()))
                 .filter(StandingInstruction::active).ifPresent(plan -> {
+                    PlanAlerts alerts = planAlerts.get();
+                    if (alerts != null) {
+                        alerts.notSetUp(plan, ended, previous, correlationId);
+                    }
                     StandingInstruction stopped = plan.stopped(now);
                     scheduling.instructions().update(stopped, "STOPPED", "system:payments", PLAN_NOT_CONFIRMED, now);
                     scheduling.instructions().purgeReference(tenantId, plan.instructionId());
@@ -1051,7 +1060,10 @@ public class OrderV2Service implements OrderV2UseCase {
         return !known && !paysOwnAccount(order) && !laterPaymentOfApprovedPlan(order);
     }
 
-    /** The core names the paying customer as the owner of the credited account at this bank. The payment type is only the caller's word. */
+    /**
+     * The core names the paying customer as the owner of both accounts at this bank, the credited and the debited one. The payment type and
+     * the debited account are only the caller's word.
+     */
     private boolean paysOwnAccount(PaymentOrderV2 order) {
         CoreAccounts core = accounts;
         String account = order.creditorField("accountNumber");
@@ -1059,11 +1071,16 @@ public class OrderV2Service implements OrderV2UseCase {
             return false;
         }
         try {
-            return core.facts(order.tenantId(), account).filter(f -> !blank(f.partyId()) && f.partyId().equals(order.partyId())).isPresent();
+            return ownedByPayer(core, order, account) && ownedByPayer(core, order, order.debtorAccountId());
         } catch (CoreAccounts.CoreUnavailable e) {
-            LOG.warn("order {} not authorised: the owner of the credited account could not be read ({})", order.paymentId(), e.getMessage());
+            LOG.warn("order {} not authorised: the owner of the accounts could not be read ({})", order.paymentId(), e.getMessage());
             throw ProblemException.unavailable("CORE_UNAVAILABLE", "The account could not be checked. Repeat the call.");
         }
+    }
+
+    private static boolean ownedByPayer(CoreAccounts core, PaymentOrderV2 order, String account) {
+        return !blank(account) && core.facts(order.tenantId(), account)
+                .filter(f -> !blank(f.partyId()) && f.partyId().equals(order.partyId())).isPresent();
     }
 
     /**

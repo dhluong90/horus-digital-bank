@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Reads of our own orders to join to what the core shows (#322). Read only; every query carries the tenant and the customer. */
 public interface OrderReferences {
@@ -29,4 +30,21 @@ public interface OrderReferences {
 
     /** Orders the hub has but that the core has not booked yet, for one account, newest first. */
     List<Brief> inProgress(String tenantId, String partyId, String accountId, int limit);
+
+    /** @param at when it stands in the activity: when it was made or, for a later date, the start of its day */
+    record NotSent(Instant at, Brief payment) {
+    }
+
+    /** A place in the activity, newest first; the payment id orders payments of the same instant. */
+    record Position(Instant at, String paymentId) {
+    }
+
+    /**
+     * Payments of one account that the customer confirmed and that were not sent, newest first.
+     *
+     * @param before       only payments that come after this place
+     * @param from         only payments at or after this instant
+     * @param notConfirmed reason codes of orders that the customer cancelled or declined, which are left out
+     */
+    List<NotSent> notSent(String tenantId, String partyId, String accountId, Position before, Instant from, Set<String> notConfirmed, int limit);
 }

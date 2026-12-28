@@ -2,7 +2,6 @@ package com.horus.bap.paymentprocess.adapter.out.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.in.process.OrderV2ProcessSteps;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway.AlertCommand;
@@ -111,7 +110,7 @@ class OutboundAuthTenantContractTest {
             assertThat(accountFacts.accountFacts("bank-b", "acc_B1")).isPresent();
             assertThat(customers.sendAlert("bank-b", "pmt_1:pay-notify-v1:alert:1",
                     new AlertCommand("C-2001", "PUSH", "COMPLETED", "PAYMENT_COMPLETED", "Sent",
-                            Money.ofMinor("SGD", 20000L), "R***", "pmt_1")).alertId()).isEqualTo("alt_1");
+                            "pmt_1")).alertId()).isEqualTo("alt_1");
 
             // 2. Every order step propagates the process instance tenantId (from the AdapterCall only).
             // Creating the order first reads the debtor's name from the customer service.

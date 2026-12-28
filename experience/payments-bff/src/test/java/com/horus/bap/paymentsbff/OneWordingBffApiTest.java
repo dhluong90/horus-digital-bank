@@ -76,7 +76,7 @@ class OneWordingBffApiTest {
                         + "\"createdAt\":\"2026-12-24T02:00:00Z\",\"pending\":false}";
                 String path = ex.getRequestURI().getPath();
                 String body = path.endsWith("/entry") ? "{\"entry\":{\"entryId\":\"E1\",\"payment\":" + order + "}}"
-                        : path.endsWith("/activity") ? "{\"data\":[{\"entryId\":\"E1\",\"payment\":" + order + "}],\"inProgress\":[" + order + "],\"hasNext\":false}"
+                        : path.endsWith("/activity") ? "{\"data\":[{\"entryId\":\"E1\",\"payment\":" + order + "}],\"inProgress\":[" + order + "],\"notSent\":[{\"at\":\"2026-12-24T02:00:00Z\",\"payment\":" + order + "}],\"hasNext\":false}"
                         : path.endsWith("/receipt") ? "{\"payment\":" + order + ",\"fromAccountId\":\"100-200001-1\",\"recallOptions\":{\"allowed\":false,\"reasonCode\":\"RECALL_NOT_ALLOWED\"}}"
                         : path.endsWith("/tracking") ? "{\"paymentId\":\"" + PMT + "\",\"status\":\"" + STATE.get() + "\",\"steps\":[],\"late\":false}"
                         : "{\"data\":[" + order + "],\"hasNext\":false}";
