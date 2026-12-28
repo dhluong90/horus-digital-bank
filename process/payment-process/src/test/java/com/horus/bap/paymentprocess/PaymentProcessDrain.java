@@ -70,7 +70,7 @@ final class PaymentProcessDrain {
     void awaitListening(JdbcClient jdbc, String paymentId) {
         String instance = cases.find(TENANT, paymentId).map(PaymentCase::instanceId).orElseThrow();
         await("the case of " + paymentId + " listens for its day").atMost(TIMEOUT).pollInterval(Duration.ofMillis(50))
-                .until(() -> jdbc.sql("select count(*) from pre_event_subscription where instance_id = :i and event_name = :e")
+                .until(() -> jdbc.sql("select count(*) from pre_message_subscription where instance_id = :i and message_name = :e")
                         .param("i", instance).param("e", "payments.order.activated.v2").query(Integer.class).single() == 1);
     }
 
