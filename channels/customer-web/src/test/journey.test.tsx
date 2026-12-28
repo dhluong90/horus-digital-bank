@@ -289,16 +289,19 @@ describe('the Pay page follows what the bank configures (#681, #682)', () => {
     const user = userEvent.setup();
     renderApp();
     await signIn(user);
-    // The read at sign-in is over (its one more try too) before the visit is counted.
-    await waitFor(() => expect(asked).toBe(2), { timeout: 5000 });
-    await new Promise((ok) => setTimeout(ok, 100));
+    // The first visit may join a read that sign-in started, so only the next visit is counted, once that read is over.
     await user.click(await screen.findByRole('button', { name: 'Pay' }));
     expect(await screen.findByText('We could not load the ways to pay. Some may be missing, and some shown here may be off for now.', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Trying again' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).toBeInTheDocument();
+    const before = asked;
+    await user.click(screen.getByRole('button', { name: 'Home' }));
+    await user.click(screen.getByRole('button', { name: 'Pay' }));
     // The rows can be used while this visit's read is still out: no loading rows a second time.
-    expect(screen.getByRole('button', { name: 'Trying again' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Trying again' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /To an account number/ })).toBeEnabled();
     expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).toBeInTheDocument();
-    expect(asked).toBe(4);
+    expect(asked).toBe(before + 2);
     expect(screen.getByRole('button', { name: /To an account number/ })).toBeEnabled();
     down = false;
     await user.click(screen.getByRole('button', { name: 'Home' }));
