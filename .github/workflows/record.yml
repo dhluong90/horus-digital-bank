@@ -60,6 +60,7 @@ jobs:
           if demos/payments/recording/run-all.sh ${{ matrix.run }} >"$RUNNER_TEMP/run.log" 2>&1
           then rc=0; else rc=1; fi
           grep -E '^(ok|FAIL|skip|call) |^ +waiting |^\[ *[0-9]+ min\]|^Not between|is not |^The |^Error: ' "$RUNNER_TEMP/run.log" || true
+          grep -A3 -E '^ *FAIL:' "$RUNNER_TEMP/run.log" | grep -viE 'scam|fraud|mule|score|signal|risk|reason' | cut -c1-240 || true
           mkdir -p demos/payments/recording/raw && cp "$RUNNER_TEMP/load.txt" "demos/payments/recording/raw/load-${{ matrix.run }}.txt"
           exit "$rc"
       - name: Kinds of errors in the services of a failed run (no log lines)
