@@ -271,6 +271,7 @@ export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, again
           paymentId={paymentId}
           amount={amount}
           name={shownName}
+          firstPayment={!payee || payee.newPayee === true}
           rows={[
             ...(configured ? [[t('pn.rowType'), configured.name] as const] : []),
             [t(mode === 'qr' ? 'qr.rowFor' : 'pn.rowTo'), lookup?.proxyValueMasked ?? ''],

@@ -14,6 +14,7 @@ import { StatusHead } from '../activity/StatusHead';
 import { Order } from '../overseas/Order';
 import { routeOfType } from '../overseas/logic';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
+import { coverOf } from './cover';
 import { limitText } from './Waiting';
 
 /** The bank pushes every change; this only covers a stream that is down while the customer waits for an answer. */
@@ -74,7 +75,7 @@ export function WaitingDetail({ receipt, accounts, onBack, onTrack, onDone, onAg
       <ConfirmItsYou
         action="PAYMENT_ORDER_SIGN"
         binding={{ paymentId: p.paymentId }}
-        {...(auth.data.authentication?.kind === 'SIGNING' ? { signing: { amount: auth.data.amount, to: name ?? methodLabel(p) } } : {})}
+        {...coverOf(auth.data, { to: name, signingTo: methodLabel(p) })}
         doing="payment"
         onToken={async (token, key, left) => {
           await deliverToPayment(p.paymentId, token, key, left);

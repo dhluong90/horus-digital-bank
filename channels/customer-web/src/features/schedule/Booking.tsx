@@ -14,6 +14,7 @@ import { HoldView } from '../hold/HoldView';
 import type { Rejection } from '../refusal/refusal';
 import { rejectionOf } from '../refusal/resolve';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
+import { coverOf } from '../confirm/cover';
 import { formatDate, waitingDay } from './schedule';
 
 interface Props {
@@ -22,7 +23,9 @@ interface Props {
   who: string;
   /** The payee is a biller of the bank's list, so its name is never masked. */
   biller?: boolean | undefined;
-  /** The payee's account line, shown when the approval is a signature. */
+  /** Review said the payee is new to the customer: the code sheet says so in one line. */
+  firstPayment?: boolean | undefined;
+  /** The payee's account line, shown on the code sheet. */
   account?: string | undefined;
   /** A plan: the day of its first payment and how it repeats, shown with the rest of what the code approves. */
   plan?: { firstDay: string; repeats: string } | undefined;
@@ -87,7 +90,7 @@ export function Booking(props: Props) {
       <ConfirmItsYou
         action="PAYMENT_ORDER_SIGN"
         binding={{ paymentId }}
-        {...(status?.authentication?.kind === 'SIGNING' ? { signing: { amount, to: who, ...(props.account ? { account: props.account } : {}), ...(props.plan ? { firstDay: formatDate(props.plan.firstDay, props.yearly), repeats: props.plan.repeats } : {}) } } : {})}
+        {...coverOf(status, { to: who, account: props.account, firstDay: props.plan?.firstDay ? formatDate(props.plan.firstDay, props.yearly) : undefined, repeats: props.plan?.repeats, first: props.firstPayment })}
         doing="schedule"
         onToken={async (token, key, left) => {
           await deliverToPayment(paymentId, token, key, left);

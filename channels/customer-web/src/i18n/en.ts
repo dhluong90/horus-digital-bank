@@ -195,6 +195,7 @@ export const en = {
   'acct.newPayee': 'New payee. We will ask you to confirm it is you.',
   'stepup.title': 'Confirm it’s you',
   'stepup.line': 'Confirm it’s you to continue.',
+  'stepup.firstPayment': 'First payment to this person.',
   'stepup.sign.title': 'Approve this payment',
   'stepup.sign.line': 'Your approval covers these details.',
   'stepup.sign.amount': 'Amount',

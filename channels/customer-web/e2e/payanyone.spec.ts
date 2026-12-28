@@ -139,6 +139,12 @@ test('an account that is not saved asks for the code each time, also for a small
     await expect(page.getByText('New payee. We will ask you to confirm it is you.')).toBeVisible();
     await page.getByRole('button', { name: `Send S$${amount}.00` }).click();
     await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
+    // A small payment shows what the code is for: amount, payee and account, and why it is asked.
+    const rows = page.locator('dl.jrows');
+    await expect(rows).toContainText(`S$${amount}.00`);
+    await expect(rows).toContainText('Lim Mei Ling');
+    await expect(rows).toContainText('6789');
+    await expect(page.getByText('First payment to this person.')).toBeVisible();
     await page.getByLabel('Code').fill(code);
     await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
