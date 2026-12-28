@@ -56,7 +56,7 @@ public class RestCoreHolds implements CoreHolds {
                     .retrieve().toBodilessEntity();
         } catch (RestClientResponseException e) {
             int status = e.getStatusCode().value();
-            if (status == 404 || status == 409) {
+            if (status == 404 || (status == 409 && !AclClients.inFlight(e))) {
                 // Gone or consumed: nothing left to release. A consumed hold means the money moved; the order is not failed by this.
                 LOG.warn("hold {} of order {} not released: core-acl answered {}", holdId, paymentId, status);
                 return;

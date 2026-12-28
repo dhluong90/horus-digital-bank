@@ -367,7 +367,6 @@ class M4ApiTest {
         mvc.perform(get("/api/v1/payment-recalls/queue").param("status", "REJECTED").with(bffFor("C-1001"))).andExpect(status().isForbidden());
     }
 
-    /** #325: the queue's required {@code status} left out is the caller's mistake (400), never an internal error. */
     /** One alert whoever refused, without the reason or the operator's note; none for an approval. */
     @Test
     void aRefusedRequestForMoneyBackIsToldOnceWithoutTheReason() throws Exception {
@@ -393,7 +392,7 @@ class M4ApiTest {
         assertThat(jdbc.sql(told).query(String.class).list()).hasSize(1);
         String answer = """
                 {"specversion":"1.0","id":"evt-no","type":"payment-hub.recall.answered.v1","tenantid":"bank-a","correlationid":"corr-9",
-                 "data":{"paymentId":"%s","recallId":"HRC-1","answer":"REFUSED","reasonCode":"CUST","answeredAt":"%s"}}""".formatted(P1, Instant.now());
+                 "data":{"paymentId":"%s","recallId":"HRC-1","answer":"REJECTED","reasonCode":"CUST","answeredAt":"%s"}}""".formatted(P1, Instant.now());
         HubEventConsumer consumer = new HubEventConsumer(orders, advices, json);
         assertThat(consumer.handle(answer)).isTrue();
         assertThat(consumer.handle(answer)).isFalse();
@@ -410,6 +409,7 @@ class M4ApiTest {
                 .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].topic").value("RECALL_REFUSED"));
     }
 
+    /** #325: the queue's required {@code status} left out is the caller's mistake (400), never an internal error. */
     @Test
     void theOperatorQueueWithoutItsRequiredStatusIsABadRequestNotAServerError() throws Exception {
         mvc.perform(get("/api/v1/payment-recalls/queue").with(operator("op-mai"))).andExpect(status().isBadRequest())

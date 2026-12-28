@@ -213,6 +213,13 @@ public class AlertService implements AlertUseCase {
                 correlationId);
     }
 
+    /** A plan ended because nobody confirmed its first payment. Once per plan; call inside a transaction. */
+    boolean planNotSetUp(StandingInstruction plan, PaymentOrderV2 first, String payeeMasked, Instant at, String correlationId) {
+        return notice(plan.tenantId(), plan.partyId(), Kind.PLAN_NOT_SET_UP, plan.instructionId(), first.paymentId(), plan.debtorAccountId(),
+                props.planNotConfirmedTitle(), fill(props.planNotConfirmedText(), Map.of("payment", payment(first.amount(), payeeMasked))), at,
+                correlationId);
+    }
+
     private String payment(Money amount, String payeeMasked) {
         return shown(amount) + (payeeMasked == null ? "" : " to " + payeeMasked);
     }

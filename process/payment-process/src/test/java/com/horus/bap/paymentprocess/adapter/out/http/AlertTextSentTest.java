@@ -143,6 +143,7 @@ class AlertTextSentTest {
         assertThat(props.kinds().values()).filteredOn(AlertNotifyProperties.Route::enabled).hasSize(16)
                 .allSatisfy(r -> assertThat(r.text()).isNotBlank().doesNotContainPattern("[0-9$*{]"));
         assertThat(props.kinds().get("PLAN_PAYMENT_FAILED").enabled()).isFalse(); // the payment's own process has told it
+        assertThat(props.kinds().get("PLAN_NOT_SET_UP").enabled()).isFalse(); // the same
     }
 
     /** The message about the result of a payment, also from an instance that started before the amount and the payee were taken out. */

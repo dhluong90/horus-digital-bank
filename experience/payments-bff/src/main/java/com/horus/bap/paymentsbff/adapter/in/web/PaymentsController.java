@@ -263,6 +263,18 @@ class PaymentsController {
         return Dtos.HeldPaymentList.of(payments.held(caller.tenantId(), caller.requireCustomer()));
     }
 
+    /**
+     * What became of the request key the app sent to start a payment, for an app that lost the answer. Always 200 and never cached;
+     * the customer and the tenant are the token's, so another customer's key is NONE. An error means "not known yet".
+     */
+    @GetMapping("/requests/{requestKey}")
+    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    ResponseEntity<Dtos.RequestState> requestState(@PathVariable String requestKey) {
+        Caller caller = Caller.current();
+        PaymentProcess.RequestKeyRead r = payments.requestKey(caller.tenantId(), caller.requireCustomer(), requestKey);
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(new Dtos.RequestState(r.state().name(), r.paymentId()));
+    }
+
     @GetMapping("/{paymentId}")
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
     ResponseEntity<Status> get(@PathVariable String paymentId) {

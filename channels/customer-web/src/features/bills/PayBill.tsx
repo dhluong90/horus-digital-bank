@@ -194,7 +194,7 @@ export function PayBill({ accounts, again, onExit, onUpcoming, onOpenMoneyLock, 
           amount={amount}
           name={biller.billerName}
           biller
-          copy={{ sending: t('bill.sending', { amount: formatMoney(amount) }), sent: t('bill.paid') }}
+          copy={{ sending: t('bill.sending', { amount: formatMoney(amount) }), sent: t('bill.paid'), note: biller.kind === 'OWN_CARD' ? t('bill.paid.card') : undefined }}
           rows={[
             [t('bill.row.account'), masked],
             [t('acct.rowFrom'), `${from.name} ••• ${from.maskedNumber}`],

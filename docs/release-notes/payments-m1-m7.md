@@ -123,12 +123,17 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - A bank can change the channel and the words of these alerts, not switch them off: `payment-process` does not start with `enabled: false` for `PLAN_STOPPED`, `PLAN_PAYMENT_SKIPPED` or `SCHEDULED_PAYMENT_CANCELLED`.
 - A bank with its own notification adapter gets these three names as new templates. Teach it the names before the update.
 
+## Upgrade note: a repeating payment that was not set up (#774)
+
+- A plan whose first payment nobody confirmed raises `PLAN_NOT_SET_UP` in the alerts list. The phone gets nothing extra. Only plans that end after the upgrade raise it.
+- An older app shows the title and text of the alert. After a rollback of `payments` the alerts list leaves it out.
+
 ## Upgrade note: payments that were not sent stay in Activity (#752)
 
 - The customer finds the payment at its place by time, as "Not sent", with its amount and no minus.
 - Install all `payments` replicas, then `payments-bff`, then the app. With #741 in the same update, keep the order given there; the app comes last.
 - Replace all copies of `payments` without a long pause. An older copy does not know the new page cursor, so "Show earlier" can fail during the update and after a rollback. Opening Activity again helps. Payments are not affected.
-- Payments that the customer cancelled or declined are left out. `payments.activity.not-confirmed-reasons` sets which reasons count as that. [Settings](../../services/payments/README.md).
+- Payments that the customer cancelled or declined are left out. `payments.activity.not-confirmed-reasons` sets which reasons count as that. A repeat warning that nobody answered in time (`DUPLICATE_NOT_CONFIRMED`) is shown as "Not sent". [Settings](../../services/payments/README.md).
 
 ## Daily match with the hub (#734)
 

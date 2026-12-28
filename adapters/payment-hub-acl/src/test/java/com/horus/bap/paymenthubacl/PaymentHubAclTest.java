@@ -797,4 +797,36 @@ class PaymentHubAclTest {
                         .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591234567\"}"))
                 .andExpect(status().isNotFound());
     }
+
+    private com.horus.bap.paymenthubacl.application.port.out.MessageLog logWith(com.horus.bap.paymenthubacl.domain.model.SubmissionState state) {
+        // The services build their own log over the same tables; the test does the same, as no bean of this type is published.
+        var messageLog = new com.horus.bap.paymenthubacl.adapter.out.persistence.JdbcMessageLog(jdbc);
+        messageLog.insert(new com.horus.bap.paymenthubacl.domain.model.Submission(tenant, paymentId, e2e,
+                "7c9e6679-7425-40de-944b-e07fc1f90ae7", com.horus.bap.paymenthubacl.domain.model.ServiceLevel.INSTANT, validUntil,
+                "hash", state, null, null, null, "corr-late"));
+        return messageLog;
+    }
+
+    /** A late acknowledgement never sets back a closed state: a rejected submission stays rejected and is not polled. */
+    @Test
+    void aLateAcknowledgementDoesNotSetBackARejectedSubmission() {
+        var messageLog = logWith(com.horus.bap.paymenthubacl.domain.model.SubmissionState.REJECTED);
+
+        messageLog.updateState(tenant, paymentId, com.horus.bap.paymenthubacl.domain.model.SubmissionState.ACKNOWLEDGED, "HB-1", Instant.now());
+
+        assertThat(column("state")).isEqualTo("REJECTED");
+        assertThat(column("next_poll_at")).isNull();
+    }
+
+    /** The hub's first status was already final: the submission still becomes acknowledged, and is not polled again. */
+    @Test
+    void aSubmissionWhoseFirstStatusIsFinalStillBecomesAcknowledged() {
+        var messageLog = logWith(com.horus.bap.paymenthubacl.domain.model.SubmissionState.SUBMITTING);
+        messageLog.recordLastStatus(tenant, paymentId, com.horus.bap.paymenthubacl.domain.model.HubStatus.ACSC);
+
+        messageLog.updateState(tenant, paymentId, com.horus.bap.paymenthubacl.domain.model.SubmissionState.ACKNOWLEDGED, "HB-1", Instant.now());
+
+        assertThat(column("state")).isEqualTo("ACKNOWLEDGED");
+        assertThat(column("next_poll_at")).isNull();
+    }
 }

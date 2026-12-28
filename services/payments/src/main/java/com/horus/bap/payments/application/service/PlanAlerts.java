@@ -63,16 +63,36 @@ public class PlanAlerts {
 
     /** An order changed its state. Call inside the transaction of the change. */
     void orderChanged(PaymentOrderV2 order, OrderStateV2 previous, String correlationId) {
-        if (!NOT_SENT.contains(order.status()) || previous == OrderStateV2.SCHEDULED
-                || order.reasonCode() != null && ENDED_BY_CUSTOMER.contains(order.reasonCode()) || endedBeforeItsDay(order)) {
+        if (!mayTell(order, previous)) {
             return;
         }
         plans.linkOf(order.tenantId(), order.paymentId())
-                // The first payment of a plan that starts today is on the customer's screen as it is made.
-                .filter(link -> link.occurrence() > 1 || madeForALaterDay(order))
                 .ifPresent(link -> plans.find(order.tenantId(), link.standingInstructionId())
-                        .filter(plan -> previous != OrderStateV2.PENDING_AUTH || !givenUpUnconfirmed(plan, link.occurrence()))
+                        .filter(plan -> tellsFailure(order, previous, plan, link.occurrence()))
                         .ifPresent(plan -> tell(plan, link.occurrence(), order, correlationId)));
+    }
+
+    /**
+     * The system ends the plan because nobody confirmed its first payment. Told once: not when the alert of that payment has said so. Call
+     * after {@link #orderChanged}, inside the same transaction and with the plan as it was before it ended.
+     */
+    void notSetUp(StandingInstruction plan, PaymentOrderV2 first, OrderStateV2 previous, String correlationId) {
+        if (!tellsFailure(first, previous, plan, 1)) {
+            alerts.planNotSetUp(plan, first, payeeOf(plan), clock.instant(), correlationId);
+        }
+    }
+
+    private boolean mayTell(PaymentOrderV2 order, OrderStateV2 previous) {
+        return NOT_SENT.contains(order.status()) && previous != OrderStateV2.SCHEDULED
+                && (order.reasonCode() == null || !ENDED_BY_CUSTOMER.contains(order.reasonCode())) && !endedBeforeItsDay(order);
+    }
+
+    /** Whether the end of this order raises the alert of a payment that was not sent. */
+    private boolean tellsFailure(PaymentOrderV2 order, OrderStateV2 previous, StandingInstruction plan, int occurrence) {
+        return mayTell(order, previous)
+                // The first payment of a plan that starts today is on the customer's screen as it is made.
+                && (occurrence > 1 || madeForALaterDay(order))
+                && (previous != OrderStateV2.PENDING_AUTH || !givenUpUnconfirmed(plan, occurrence));
     }
 
     /** On its own day the first payment still waits for the customer's code, and the customer stopped the plan or asked to skip it (#740). */
