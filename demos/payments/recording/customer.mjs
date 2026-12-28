@@ -712,7 +712,7 @@ export async function tryAgain(s) {
   await a.press('Move S$20.00', { after: 250 });
   if (s.mock) { await a.see(done(a)); return; }
   await a.see(text(a, /Too many tries/, false));
-  await a.look(2600);
+  await a.look(600);
   const again = a.button(/^Try again/);
   await s.offCamera(async () => { for (let i = 0; i < 90 && !(await again.isEnabled()); i++) await sleep(500); });
   await s.say('When the wait is over he tries again, and it goes through once.');
