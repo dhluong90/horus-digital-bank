@@ -2,6 +2,7 @@ package com.horus.bap.payments.application.port.in;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.out.OrderReferences.Brief;
+import com.horus.bap.payments.application.port.out.OrderReferences.NotSent;
 import com.horus.bap.payments.domain.model.Recall;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -15,7 +16,8 @@ public interface ActivityUseCase {
                 String counterpartyNameMasked, String description, Brief payment) {
     }
 
-    record Page(List<Item> data, List<Brief> inProgress, String nextCursor, boolean hasNext, LocalDate earliestAvailableDate) {
+    /** @param notSent payments that were not sent and that stand between the entries of this page, newest first */
+    record Page(List<Item> data, List<Brief> inProgress, List<NotSent> notSent, String nextCursor, boolean hasNext, LocalDate earliestAvailableDate) {
     }
 
     /** One entry with the payer's note, for its owner's detail screen only (D-115). */

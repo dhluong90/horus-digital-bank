@@ -90,10 +90,11 @@ class ProxyPaymentApiTest {
     @Autowired com.horus.bap.payments.application.port.out.OrderV2Store store;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
+    @MockitoBean com.horus.bap.payments.application.port.out.CustomerStepUp stepUp;
 
     @BeforeEach
     void clean() {
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_proxy_lookup, pay_proxy_lookup_budget").update();
+        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_proxy_lookup, pay_proxy_lookup_budget, pay_step_up_use").update();
     }
 
     static RequestPostProcessor service(String... extra) {
@@ -149,6 +150,11 @@ class ProxyPaymentApiTest {
 
     private void validatedAndAuthorised() throws Exception {
         call(":validate", "v1", "{\"creditorDisplayName\":\"TAN W** M***\"}").andExpect(status().isOk());
+        // the PayNow payee is not a saved one: he confirms, then the order is authorised (D-122)
+        call(":request-authorisation", "ra1", "{}").andExpect(status().isOk());
+        org.mockito.Mockito.when(stepUp.consume(anyString(), anyString(), anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyMap()))
+                .thenReturn(new com.horus.bap.payments.application.port.out.CustomerStepUp.Consumed("sup_" + P1, "PASSKEY", Instant.now()));
+        call(":sign", "sg1", "{\"stepUpToken\":\"sut_newpayeenewpayeenewpayeenewpayeenew00000\"}").andExpect(status().isOk());
         call(":authorise", "a1", "{\"limitReservationId\":\"" + LIM + "\"}").andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("AUTHORISED"));
     }

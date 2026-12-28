@@ -14,7 +14,7 @@ public interface ScheduledPaymentsUseCase {
 
     List<StandingInstruction> list(String tenantId, String customerId);
 
-    StandingInstruction skip(String tenantId, String customerId, String idempotencyKey, String instructionId);
+    StandingInstruction skip(String tenantId, String customerId, String idempotencyKey, String instructionId, Integer occurrence);
 
     StandingInstruction stop(String tenantId, String customerId, String idempotencyKey, String instructionId);
 

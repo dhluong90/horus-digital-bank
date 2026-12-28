@@ -101,13 +101,14 @@ class OverseasApiTest {
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
     @MockitoBean CoreAccounts core;
+    @MockitoBean com.horus.bap.payments.application.port.out.CustomerStepUp stepUp;
 
     final AtomicInteger quoteSeq = new AtomicInteger();
 
     @BeforeEach
     void clean() {
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_proxy_lookup, pay_proxy_lookup_budget, "
-                + "pay_fx_quote, pay_order_tracking").update();
+                + "pay_fx_quote, pay_order_tracking, pay_step_up_use").update();
         when(core.facts("bank-a", ACC)).thenReturn(Optional.of(new AccountFacts(ACC, "C-1001", "EVERYDAY", "SGD", "ACTIVE", List.of())));
     }
 
@@ -227,6 +228,11 @@ class OverseasApiTest {
 
     private void authorise(int n, String display) throws Exception {
         call(n, ":validate", "v" + n, "{\"creditorDisplayName\":\"" + display + "\"}").andExpect(status().isOk());
+        // a payee abroad is new each time: he confirms, then the order is authorised (D-122)
+        call(n, ":request-authorisation", "ra" + n, "{}").andExpect(status().isOk());
+        org.mockito.Mockito.when(stepUp.consume(anyString(), anyString(), anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyMap()))
+                .thenReturn(new com.horus.bap.payments.application.port.out.CustomerStepUp.Consumed("sup_" + pid(n), "PASSKEY", Instant.now()));
+        call(n, ":sign", "sg" + n, "{\"stepUpToken\":\"sut_newpayeenewpayeenewpayeenewpayeenew00000\"}").andExpect(status().isOk());
         call(n, ":authorise", "a" + n, "{\"limitReservationId\":\"" + LIM + "\"}").andExpect(status().isOk());
     }
 
@@ -529,6 +535,42 @@ class OverseasApiTest {
         assertThat(sent.getValue().proxyLookupId()).isEqualTo("HUB-PXL-IN");
         assertThat(sent.getValue().amount()).isEqualTo(Money.ofMinor("INR", 2_000_000));
         assertThat(sent.getValue().overseas().chargeBearer()).isEqualTo("SHAR");
+    }
+
+    /** The rate is fresh, the name check cannot be used: the order ends and gives its limit back, it does not wait for ever. */
+    private void endsUnsent(int n) throws Exception {
+        call(n, ":submit-to-hub", "s" + n, null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.reasonCode").value("PROXY_LOOKUP_EXPIRED"));
+        call(n, ":submit-to-hub", "s" + n + "-again", null).andExpect(status().is4xxClientError());
+        verify(hub, never()).submit(anyString(), any());
+    }
+
+    private String indianOrder(int n) throws Exception {
+        String lookup = resolveIndianMobile();
+        hubQuotes("XB_PAYNOW", "INR", 2_000_000, 32_199, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_XB_PAYNOW", "IN", "INR", 2_000_000).andExpect(status().isOk()));
+        createOrder(n, "SG_XB_PAYNOW", 32_249, paynowCreditor(q, lookup)).andExpect(status().isCreated());
+        return lookup;
+    }
+
+    private void confirmName(String lookup) throws Exception {
+        mvc.perform(post("/api/v1/proxy-lookups/" + lookup + ":confirm").with(service()).header("Idempotency-Key", "k1")).andExpect(status().isOk());
+    }
+
+    @Test
+    void aPayNowOrderAbroadWhoseNameCheckWasNeverConfirmedEndsUnsent() throws Exception {
+        indianOrder(1);
+        authorise(1, "R**** K*****");
+        endsUnsent(1);
+    }
+
+    @Test
+    void aPayNowOrderAbroadWhosePayeeChangedEndsUnsent() throws Exception {
+        confirmName(indianOrder(1));
+        authorise(1, "R**** K*****");
+        when(hub.lookupProxy("bank-a", "FOREIGN_MOBILE", INDIA_MOBILE)).thenReturn(new ProxyFound("HUB-PXL-2", "A**** S*****", "HDFCINBB",
+                Instant.now().plus(10, ChronoUnit.MINUTES)));
+        endsUnsent(1);
     }
 
     @Test

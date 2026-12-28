@@ -4,9 +4,9 @@ One card before each capability. Title of 6 words or fewer, a 2-line outcome, th
 
 | # | Title | Outcome (2 lines) | Covers |
 |---|---|---|---|
-| 1 | Pay yourself and other banks | Satish moves S$100.00 between his accounts and pays S$120.00 to another bank.<br>Both settle through the hub and the receipt shows its reference. | AT-01, AT-02 |
-| 2 | Pay by PayNow and QR | The customer sees the masked registered name before he confirms.<br>A shop QR fixes the amount and an unknown mobile is refused in words. | AT-03, AT-04 |
-| 3 | Payees ask once | The first payment to a new payee asks "Confirm it's you".<br>The second payment to the same payee does not. | AT-05 |
+| 1 | Pay yourself and other banks | Satish moves S$100.00 between his accounts and pays S$120.00 to another bank with a code.<br>Both settle through the hub and the receipt shows its reference. | AT-01, AT-02 |
+| 2 | Pay by PayNow and QR | The customer sees the masked registered name, then confirms with a code.<br>A shop QR fixes the amount and an unknown mobile is refused in words. | AT-03, AT-04 |
+| 3 | Payees ask once | The first payment to a saved payee asks "Confirm it's you".<br>The second payment to the same payee does not. | AT-05 |
 | 4 | Receive money with PayNow | Satish links his mobile and another customer sees his masked name.<br>He removes the link and the name is gone. | AT-06 |
 | 5 | Limits that need two people | One operator lowers a bank cap and a second approves it.<br>The next payment above it is refused, and self-approval is not allowed. | AT-07 |
 | 6 | Your own lower limit | The customer lowers his limit and is refused above it at once.<br>Raising it waits 24 hours and the old limit holds. | AT-08 |
@@ -15,7 +15,7 @@ One card before each capability. Title of 6 words or fewer, a 2-line outcome, th
 | 9 | Stop a type or a customer | Two operators switch a payment type off and it is refused.<br>They can pause one customer too. | AT-11 |
 | 10 | Money Lock | Locked funds cannot be sent.<br>Unlocking needs a check and a 48-hour wait. | AT-12 |
 | 11 | Pay bills | A utility bill and the bank's own card are paid.<br>A wrong reference is refused before anything is sent. | AT-13 |
-| 12 | Pay later and repeat | A scheduled payment re-checks every limit on its day and is refused after a cap change.<br>A monthly plan makes orders, and one can be skipped. | AT-14 |
+| 12 | Pay later and repeat | A scheduled payment re-checks every limit on its day and is refused after a cap change.<br>In the app, a monthly payment to a saved payee is set up, skipped once and stopped. | AT-14 |
 | 13 | Direct debit with eDDA | The customer approves a direct debit with a limit and is alerted to each debit.<br>After cancel the next debit is refused. | AT-15 |
 | 14 | Always know where money is | A payment the hub holds reads "Pending", then "Sent".<br>The bank asks the hub for the outcome and never sends twice. | AT-16 |
 | 15 | Ask for money back | The customer recalls a payment and an operator approves.<br>The hub returns it, the order is RETURNED and he is alerted. | AT-17 |

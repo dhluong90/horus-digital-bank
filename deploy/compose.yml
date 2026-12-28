@@ -283,6 +283,8 @@ services:
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
       # Payment Order v2 (#274): the hub and the core through their ACLs, with the payments-svc client of the realm.
+      # ownBankCodes of the bank profile (#744): payments and payment-process must have the same value, so both take this one variable.
+      PAYMENTS_ON_US_BANK_CODES: ${PAYMENTS_ON_US_BANK_CODES:-HORUSSGSG}
       PAYMENT_HUB_ACL_URL: http://payment-hub-acl:8092
       CORE_ACL_URL: http://core-acl:8091
       # A bill reference can be a card number: sealed under this key. A laptop default here; a bank sets it from its vault.
@@ -342,6 +344,8 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/payment_process
       DB_USER: payment_process
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
+      # ownBankCodes of the bank profile (#744): payments and payment-process must have the same value, so both take this one variable.
+      PAYMENTS_ON_US_BANK_CODES: ${PAYMENTS_ON_US_BANK_CODES:-HORUSSGSG}
       PAYMENTS_URL: https://payments:8443
       CUSTOMER_URL: http://customer:8086
       # A bill reference can be a card number: sealed under this key. A laptop default here; a bank sets it from its vault.
@@ -351,6 +355,9 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       # How long the customer has to confirm with step-up before the order expires (#409); shorten it to demo the expiry.
       STEP_UP_TIMEOUT: ${STEP_UP_TIMEOUT:-PT5M}
+      # How long when the bank let a held payment go on, and how long one not confirmed in time stays listed (#716, D-155).
+      STEP_UP_AFTER_RELEASE_TIMEOUT: ${STEP_UP_AFTER_RELEASE_TIMEOUT:-PT2H}
+      STEP_UP_NOT_CONFIRMED_LISTED_FOR: ${STEP_UP_NOT_CONFIRMED_LISTED_FOR:-PT24H}
       # The laptop demo is plain http; the cockpit session cookie must not be Secure there.
       SESSION_COOKIE_SECURE: "false"
       HORUS_DEMO_PASSWORD: ${HORUS_DEMO_PASSWORD:-ops-demo-1}

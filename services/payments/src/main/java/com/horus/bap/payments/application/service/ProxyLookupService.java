@@ -1,5 +1,6 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.payments.application.port.in.OwnBankNameUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.PaymentHub.ProxyAnswer;
@@ -48,6 +49,11 @@ public class ProxyLookupService implements ProxyLookupUseCase {
         this.hub = hub;
         this.clock = clock;
         this.ids = ids;
+    }
+
+    @Override
+    public boolean ownBank(Object bankCode) {
+        return bankCode instanceof String code && policy.onUsBankCodes().stream().anyMatch(own -> own.equalsIgnoreCase(code.trim()));
     }
 
     @Override
@@ -119,6 +125,16 @@ public class ProxyLookupService implements ProxyLookupUseCase {
             throw new ProxyLookupRateLimited(policy.secondsToWindowEnd(now));
         }
         if (budget.recordAttempt(tenantId, ProxyLookupPolicy.TENANT_COUNTER, policy.windowStart(now)) > policy.tenantMaxLookups()) {
+            throw new ProxyLookupRateLimited(policy.secondsToWindowEnd(now));
+        }
+    }
+
+    @Override
+    public void spendKnownPayeeRead(String tenantId, OwnBankNameUseCase.KnownAs knownAs) {
+        Instant now = clock.instant();
+        boolean plan = knownAs == OwnBankNameUseCase.KnownAs.PLAN;
+        int used = budget.recordAttempt(tenantId, plan ? ProxyLookupPolicy.PLAN_COUNTER : ProxyLookupPolicy.SAVED_PAYEE_COUNTER, policy.windowStart(now));
+        if (used > (plan ? policy.tenantMaxPlanReads() : policy.tenantMaxSavedPayeeReads())) {
             throw new ProxyLookupRateLimited(policy.secondsToWindowEnd(now));
         }
     }

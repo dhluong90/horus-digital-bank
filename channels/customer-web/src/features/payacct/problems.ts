@@ -60,6 +60,10 @@ export function noticeFor(e: unknown, doing: Doing, { unsure = false, waited = f
     const lead = doing === 'save' ? [] : [t('err.tooMany.lead')];
     return { title: t('err.tooMany.title'), body: [...lead, waited ? t('err.tooMany.over') : waitWords(retryAfterOf(e)), ...(look ? [t(look)] : [])].join(' '), tone: 'wait' };
   }
+  // The key was used with other details: the first try may have gone through, so the customer is sent to look, never told it failed.
+  if (doing !== 'check' && e instanceof ApiError && e.code === 'IDEMPOTENCY_KEY_REUSE_MISMATCH') {
+    return make('err.checking.title', doing === 'schedule' ? 'err.checking.schedule' : 'err.checking.payment', 'wait');
+  }
   if (doing !== 'check' && (isUnknown(e) || (unsure && e instanceof NotSentError))) {
     return make(e instanceof NotSentError ? 'err.offline.title' : 'err.unknown.title', UNKNOWN_BODY[doing], 'wait');
   }
@@ -68,7 +72,7 @@ export function noticeFor(e: unknown, doing: Doing, { unsure = false, waited = f
   switch (e.code) {
     case 'NAME_CHECK_TIMEOUT':
     case 'NAME_CHECK_UNAVAILABLE':
-      return make('err.nameFailed.title', 'err.nameFailed.body', 'wait');
+      return make('err.nameFailed.title', doing === 'check' || unsure ? 'err.nameFailed.body' : 'err.nameFailed.notSent', 'wait');
     case 'ACCOUNT_NAME_UNAVAILABLE':
       return make('err.noAccount.title', 'err.noAccount.body', 'error');
     case 'PROXY_NOT_FOUND':
@@ -80,6 +84,8 @@ export function noticeFor(e: unknown, doing: Doing, { unsure = false, waited = f
       return make('err.qrType.title', 'err.qrType.body', 'error');
     case 'QR_EXPIRED':
       return make('err.qrExpired.title', 'err.qrExpired.body', 'error');
+    case 'NAME_CHECK_REQUIRED':
+    case 'PROXY_LOOKUP_MISMATCH':
     case 'PROXY_LOOKUP_NOT_FOUND':
     case 'PROXY_LOOKUP_ALREADY_CONFIRMED':
     case 'PROXY_LOOKUP_EXPIRED':

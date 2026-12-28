@@ -1,6 +1,5 @@
 package com.horus.bap.paymentprocess.application.port.out;
 
-import com.horus.bap.commons.money.Money;
 import java.util.Optional;
 
 /** Customer service port: party payment facts, account relationships, payees, and alerts. */
@@ -16,13 +15,20 @@ public interface CustomerGateway {
                                       String relationshipType, String mandateType, boolean canDebit) {
     }
 
-    /** What the customer record says about one saved payee; {@code newPayee} stays true until a payment to it was signed with step-up. */
-    record PayeeFacts(String payeeId, String partyId, boolean newPayee) {
+    /**
+     * What the customer record says about one saved payee: where it is paid (an account with its bank, or a PayNow value) and whether it is
+     * new; {@code newPayee} stays true until a payment confirmed with step-up was sent to it. The text never prints the destination.
+     */
+    record PayeeFacts(String payeeId, String partyId, boolean newPayee, String accountId, String bankCode, String proxyValue) {
+        @Override
+        public String toString() {
+            return "PayeeFacts[payeeId=" + payeeId + ", newPayee=" + newPayee + "]";
+        }
     }
 
-    /** Command payload sent to {@code POST /api/v1/alerts}. */
+    /** What leaves the bank for a customer: a general text. It has no field for an amount or a payee, so no sender can pass one on (D-162). */
     record AlertCommand(String partyId, String channel, String event, String template, String message,
-                        Money amount, String payeeNameMasked, String reference) {
+                        String reference) {
     }
 
     /** Outcome of an alert dispatch returned by customer alerts. */

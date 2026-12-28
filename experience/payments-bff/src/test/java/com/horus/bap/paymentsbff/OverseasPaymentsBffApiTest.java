@@ -209,4 +209,29 @@ class OverseasPaymentsBffApiTest {
                 .andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.creditor.nameMasked").value("A*** K***"))
                 .andExpect(jsonPath("$.creditor.creditAmount.currency").value("USD")).andExpect(jsonPath("$.creditor.creditAmount.amountMinor").value(100000));
     }
+
+    /** #744: the two bodies the app really sends, both valid against the contract and passed on: a PayNow link without a name, and a masked one. */
+    @Test
+    void theAppsBodiesWithoutAFullNameFitTheContractAndReachTheProcess() throws Exception {
+        String money = "\"fromAccountId\":\"" + FROM + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":10250},";
+        String link = "{\"type\":\"SG_XB_PAYNOW\"," + money + "\"creditorAccount\":{\"kind\":\"OVERSEAS\",\"country\":\"IN\","
+                + "\"beneficiary\":{\"proxy\":{\"method\":\"XB_PROXY\",\"value\":\"+919876543210\"}},\"quoteId\":\"fxq_1\","
+                + "\"creditAmount\":{\"currency\":\"INR\",\"amountMinor\":637200},\"chargeBearer\":\"SHA\",\"proxyLookupId\":\"pxl_1\"}}";
+        String ownBank = "{\"type\":\"SG_FAST_ACCOUNT\"," + money
+                + "\"creditorAccount\":{\"accountNumber\":\"100-300001-5\",\"bankCode\":\"HORUSSGSG\",\"name\":\"Rohan N***\"}}";
+        when(process.start(any(), any(), any(), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        for (String body : new String[] {link, ownBank}) {
+            mvc.perform(post("/v1/payments").with(StepUpBffApiTest.satish()).header("Idempotency-Key", "k-" + body.hashCode())
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC));
+        }
+    }
+
+    @Test
+    void aNameThatCouldNotBeReadSaysNothingWasSent() throws Exception {
+        when(process.start(any(), any(), any(), any())).thenThrow(new com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused(503,
+                "NAME_CHECK_UNAVAILABLE", "internal"));
+        mvc.perform(post("/v1/payments").with(StepUpBffApiTest.satish()).header("Idempotency-Key", "k-503").contentType(MediaType.APPLICATION_JSON).content(SWIFT))
+                .andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("NAME_CHECK_UNAVAILABLE"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("Nothing was sent")));
+    }
 }

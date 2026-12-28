@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { bffWording, useCancelUnlock, useLockFunds, useMoneyLockAvailability, useMoneyLockById, useMoneyLocks, useRequestUnlock, useUnlockWaitHours } from '../../api/moneyLockApi';
@@ -302,7 +303,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
     );
   }
 
-  if (locks.isError) {
+  if (locks.isLoadingError) {
     return (
       <div className="view">
         <AppBar title={t('ml.title')} onBack={onExit} />
@@ -347,6 +348,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
     <div className="view">
       <AppBar title={t('ml.title')} onBack={onExit} />
       <div className="content">
+        <StaleNote of={[locks]} />
         <Head title={t('ml.on.head')} sub={t('ml.on.sub', { amount: formatMoney(active.amount) })} />
         <Rows rows={lockRows(active, accountOf(accounts, active.accountId))} />
         <p className="hint mlwait">

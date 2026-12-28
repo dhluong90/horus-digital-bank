@@ -1,6 +1,6 @@
 # Controls: limits and scam protection
 
-Limits, confirmations and holds that stop a bad payment before money leaves. When a scheduled payment falls due, the limits and the scam and screening checks run again; the kill switch and the operator block do not. API: [payments openapi](../../../services/payments/api/openapi.yaml).
+Limits, confirmations and holds that stop a bad payment before money leaves. When a scheduled payment falls due, the limits and the scam and screening checks run again. The kill switch and the operator block are asked again only for one the customer confirmed when it was made. API: [payments openapi](../../../services/payments/api/openapi.yaml).
 
 ## What it does
 
@@ -8,9 +8,9 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Whe
 |---|---|---|
 | Bank cap per payment type and channel | Two operators (maker-checker) | Lowers the limit the rule set gives; the stricter of the channel cap and the `ALL` cap wins |
 | Customer's own lower limit | Customer | A lower value applies at once. A raise needs step-up and waits 24 hours; the old limit holds meanwhile |
-| Step-up or signing | Rule set `pay-step-up` | "Confirm it's you" for a new payee or a large amount; the order is signed with the single-use token |
+| Step-up or signing | Rule set `pay-step-up` | "Confirm it's you" for every payment to a new payee, whatever the amount, and for a large amount. A payee is known when it is saved and has already had a confirmed payment; the order is signed with the single-use token |
 | New-device cooling-off | Profile switch | A new device gets a lower new-payee cap and step-up for a period |
-| Repeat-payment warning | Rule set `pay-duplicate-check` | Same payee, amount and type from the same account inside the window: the customer confirms or declines |
+| Repeat-payment warning | Rule set `pay-duplicate-check` | Same payee, amount and type from the same account inside the window: the customer confirms or declines. Not asked on the day of a payment approved ahead (D-122) |
 | Scam score and call-back hold | Rule set, then an operator | The payment is held; an operator releases it or it is cancelled at expiry. The customer is never told why |
 | Kill switch and operator block | Two operators | A payment type, or one customer, is refused with a plain message |
 | Screening | Rule set | A true hit blocks; a possible hit waits for review |
@@ -61,18 +61,18 @@ What a refused customer sees: the limit that refused, and the most they can send
 
 An operator block (`POST /api/v1/payment-blocks`) does the same for one customer, for one type or for all types. It answers `422 PAYMENT_BLOCKED`. It works at once and ends after 24 hours unless a checker approves it; a bank may set up to 72 (`operatorBlocks.lapseHours`). An approved block runs until it is lifted. A block always names one customer; to stop everyone, use the switch. To block one customer, a maker checks the number with `GET /api/v1/payment-blocks/customers/{partyId}` and then posts to the same path with `:block`. Only a checker approves or lifts a block, and a lift needs a reason. The checker who asked may lift it until it is approved; after that another checker must. Nobody approves or lifts a block on their own account, so the operator's token must carry `linked_customer_id` (`NONE` for a person who is no customer).
 
-**In an incident, know what a stop does not reach.** The switch and the block are asked when an order is made, and not again:
+**In an incident, know what a stop does not reach.** The switch and the block are asked when an order is made. They are asked again, just before sending, only for a payment that was confirmed, held or called back:
 
 | Payment | After a switch or a block |
 |---|---|
 | New payment | Refused |
 | Recurring, second payment onwards | Refused: each one is a new order |
-| Recurring, first payment of a plan made before the stop | **Still sent.** It is made together with the plan |
-| Scheduled for a later day before the stop | **Still sent** on its day |
-| Waiting for the customer's signature, a call-back or a review | **Still sent** once signed or released |
+| Scheduled for a later day before the stop, or the first payment of a plan, confirmed with a code when it was made | Not sent on its day. The customer is told, without the reason |
+| The same, but it needed no code | **Still sent** on its day |
+| Waiting for the customer's signature, a call-back or a review | Not sent, also when it is signed or released |
 | Direct debit collected by a biller | **Not stopped.** It makes no order here |
 
-**Operators cannot stop a scheduled payment yet.** Only the customer can, by cancelling it in the app before its day; the back office has no screen for it. A payment held for a call-back or a review is sent only when it is released, so do not release it. Whether a stop should also hold scheduled payments is an open question ([#653](https://github.com/dhluong90/horus-digital-bank/issues/653)).
+**Operators cannot cancel a scheduled payment yet.** Only the customer can, by cancelling it in the app before its day; the back office has no screen for it. A payment held for a call-back or a review is sent only when it is released, so do not release it. Whether a stop should also hold the scheduled payments that needed no code is an open question ([#653](https://github.com/dhluong90/horus-digital-bank/issues/653)).
 
 **Before you update to the release with #669.** From then on only a checker approves or refuses a bank cap or a payment type switch:
 
@@ -114,5 +114,5 @@ exit 1
 - Where no bank cap exists for a type, a first customer limit is accepted as a lowering. The lowest-of rule keeps it harmless.
 - Money Lock: one active lock per account. The branch and call-centre unlock is not built (#466).
 - If the control tables cannot be read, payments fails closed with `503 PAYMENT_CONTROLS_UNAVAILABLE`.
-- Below the signature floor, step-up for a new payee or a scam signal is decided only by the rule set in `payment-process`. A caller with `svc:payments.write` that skips that decision can authorise such an order unsigned.
+- `payment-process` and `payments` both ask for the signature on a payment to a new payee. Below the signature floor of a known payee, step-up for a scam signal is decided by the rule set in `payment-process`.
 - A raise of a customer limit during the new-device cooling-off is not blocked yet.

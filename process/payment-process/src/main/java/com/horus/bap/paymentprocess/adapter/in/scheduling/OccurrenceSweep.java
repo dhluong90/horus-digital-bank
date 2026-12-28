@@ -16,9 +16,11 @@ public class OccurrenceSweep {
 
     private final OccurrenceStarter starter;
     private final Duration interval;
+    private final UnstartedOccurrencesGauge gauge;
     private ScheduledExecutorService executor;
 
-    public OccurrenceSweep(OccurrenceStarter starter, Duration interval) {
+    public OccurrenceSweep(OccurrenceStarter starter, Duration interval, UnstartedOccurrencesGauge gauge) {
+        this.gauge = gauge;
         this.starter = starter;
         this.interval = interval;
     }
@@ -40,10 +42,18 @@ public class OccurrenceSweep {
 
     void run() {
         try {
-            int n = starter.recover(BATCH);
+            int n = 0;
+            int started;
+            // Batch after batch while payments start, so a morning of missed plans is made up in minutes. When none starts, the bank is
+            // probably still out: wait for the next run. A plan that failed is claimed again and does not come back before its lease ends.
+            do {
+                started = starter.recover(BATCH);
+                n += started;
+            } while (started > 0 && !Thread.currentThread().isInterrupted());
             if (n > 0) {
                 LOG.info("recovered {} occurrence(s) whose start had died", n);
             }
+            gauge.refresh();
         } catch (RuntimeException e) {
             LOG.warn("occurrence sweep failed, it will run again: {}", e.toString());
         }

@@ -2,6 +2,7 @@
 # Run the checks of .github/workflows/ci.yml and contracts.yml on this machine.
 # Usage: tools/ci-local.sh [base-ref]      (default base-ref: origin/main)
 # Jobs, in order, fail fast: java, mock-core, compose, contracts.
+# Not run here: the `web` job of ci.yml (type check, unit and browser tests of the web apps); it needs a browser and runs on GitHub.
 # A tool that is not installed gives "SKIPPED: <tool> not installed", never a silent pass.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"

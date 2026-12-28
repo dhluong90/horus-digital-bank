@@ -51,7 +51,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   timeZone: 'Asia/Singapore',
   currency: 'SGD',
   paymentTypes: ['SG_P2P', 'SG_FAST', 'SG_BILL', 'SG_INTERNAL_THIRD_PARTY'],
-  evidenceReasons: ['Customer question', 'Audit request', 'Dispute', 'Regulator request'],
+  evidenceReasons: ['Customer question', 'Audit request', 'Payment dispute', 'Regulator request'],
   // Highest authority first: the first match is the name shown under the person's name.
   roles: [
     { id: 'payments-ops-checker', label: 'Checker' },

@@ -64,6 +64,9 @@ test('pay a mobile number from Family allowance, and track it to the end', async
   const sent = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/payments');
   await page.getByRole('button', { name: 'Send S$400.00' }).click();
   expect((await sent).postDataJSON()).toMatchObject({ type: 'FAMILY_ALLOWANCE', amount: { currency: 'SGD', amountMinor: 40000 } });
+  // The number is not a saved payee, so it is a new one: the code is asked for, whatever the amount.
+  await page.getByLabel('Code').fill(process.env['E2E_STEP_UP_CODE'] ?? '246810');
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('NUR A** S**').first()).toBeVisible();
   await expect(page.getByText('Family allowance', { exact: true })).toBeVisible();

@@ -6,6 +6,8 @@ import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentsbff.application.port.out.TokenExchange;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.domain.model.HeldPayment;
+import com.horus.bap.paymentsbff.domain.model.PaymentToConfirm;
+import com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer;
 import com.horus.bap.paymentsbff.domain.model.OverseasView;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentTypes;
@@ -256,6 +258,35 @@ public class RestPaymentProcess implements PaymentProcess {
         throw new TokenExchange.Refused("no_customer_token");
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record RequestKeyDto(String state, String paymentId) {
+    }
+
+    @Override
+    public RequestKeyRead readRequestKey(String tenantId, String customerId, String requestKey) {
+        try {
+            RequestKeyDto r = client.get().uri("/process/v1/payments/requests/{key}", requestKey)
+                    .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(RequestKeyDto.class);
+            if (r == null || r.state() == null) {
+                throw new Unavailable("payment-process answered a request key without a state", null);
+            }
+            RequestKeyState state;
+            try {
+                state = RequestKeyState.valueOf(r.state());
+            } catch (IllegalArgumentException unknown) {
+                throw new Unavailable("payment-process answered an unknown request key state", null);
+            }
+            if (state == RequestKeyState.STARTED && (r.paymentId() == null || r.paymentId().isBlank())) {
+                throw new Unavailable("payment-process answered STARTED without a payment id", null);
+            }
+            return new RequestKeyRead(state, state == RequestKeyState.STARTED ? r.paymentId() : null);
+        } catch (RestClientResponseException e) {
+            throw refused(e);
+        } catch (ResourceAccessException e) {
+            throw new Unavailable("payment-process unreachable", e);
+        }
+    }
+
     @Override
     public Optional<PaymentStatus> find(String tenantId, String customerId, String paymentId) {
         try {
@@ -331,25 +362,47 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record HeldList(java.util.List<Case> data) {
+    record HeldList(java.util.List<Case> data, java.util.List<ToConfirm> toConfirm) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ToConfirm(String paymentId, String paymentType, Boolean scannedQr, MoneyDto instructedAmount, String debtorAccountId,
+                     String creditorAccountId, CreditorDto creditorAccount, String payeeNameMasked, String payeeId, Instant createdAt,
+                     Instant confirmBy, String state) {
+    }
+
+    private java.util.List<HeldPayment> heldOf(java.util.List<Case> cases) {
+        // A row without both times or an amount is dropped: the screen would have nothing true to say about it.
+        return cases.stream()
+                .filter(c -> c.hold() != null && c.hold().callBackBy() != null && c.hold().holdExpiresAt() != null && c.instructedAmount() != null)
+                .map(c -> new HeldPayment(c.paymentId(), typeOf(c), c.creditorAccountId(),
+                        Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()), c.createdAt(),
+                        new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt()), configuredChannelTypeOf(c)))
+                .toList();
+    }
+
+    /** A row without its time or amount is dropped, for the same reason. */
+    private java.util.List<PaymentToConfirm> toConfirmOf(java.util.List<ToConfirm> rows) {
+        return rows.stream().filter(c -> c.confirmBy() != null && c.instructedAmount() != null)
+                .map(c -> new PaymentToConfirm(c.paymentId(),
+                        types.channelType(c.paymentType(), Boolean.TRUE.equals(c.scannedQr()), c.creditorAccount() == null),
+                        types.configuredType(c.paymentType()), c.debtorAccountId(), c.creditorAccountId(), c.payeeNameMasked(), c.payeeId(),
+                        Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()), c.createdAt(), c.confirmBy(),
+                        c.state()))
+                .toList();
     }
 
     @Override
-    public java.util.List<HeldPayment> listHeld(String tenantId, String customerId) {
+    public PaymentsForCustomer listHeld(String tenantId, String customerId) {
         // The customer and tenant are read from the exchanged token by payment-process; no on-behalf header and no service token (ADR-0011).
         String exchanged = exchangedToken(heldReadScope);
         try {
             HeldList list = client.get().uri("/process/v1/payments/held").headers(h -> h.setBearerAuth(exchanged)).retrieve().body(HeldList.class);
-            if (list == null || list.data() == null) {
-                return java.util.List.of();
+            if (list == null) {
+                return PaymentsForCustomer.NONE;
             }
-            // A row without both times or an amount is dropped: the screen would have nothing true to say about it.
-            return list.data().stream()
-                    .filter(c -> c.hold() != null && c.hold().callBackBy() != null && c.hold().holdExpiresAt() != null && c.instructedAmount() != null)
-                    .map(c -> new HeldPayment(c.paymentId(), typeOf(c), c.creditorAccountId(),
-                            Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()), c.createdAt(),
-                            new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt()), configuredChannelTypeOf(c)))
-                    .toList();
+            return new PaymentsForCustomer(list.data() == null ? java.util.List.of() : heldOf(list.data()),
+                    list.toConfirm() == null ? java.util.List.of() : toConfirmOf(list.toConfirm()));
         } catch (RestClientResponseException e) {
             throw refused(e);
         } catch (ResourceAccessException e) {
@@ -372,9 +425,14 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @Override
-    public void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken) {
+    public void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken, String deviceId) {
         try {
-            client.post().uri("/process/v1/payments/{id}/step-up", paymentId).headers(h -> tokens.apply(h, tenantId, customerId))
+            client.post().uri("/process/v1/payments/{id}/step-up", paymentId).headers(h -> {
+                        tokens.apply(h, tenantId, customerId);
+                        if (deviceId != null) {
+                            h.set("X-Device-Id", deviceId); // named like the customer: from the verified token, never from the app
+                        }
+                    })
                     .header("Idempotency-Key", idempotencyKey).body(new StepUpBody(stepUpToken)).retrieve().toBodilessEntity();
         } catch (RestClientResponseException e) {
             // 503 STEP_UP_UNAVAILABLE keeps its code (nothing was handed over, the same key may be repeated); other 5xx is plain unavailable.
@@ -408,22 +466,30 @@ public class RestPaymentProcess implements PaymentProcess {
 
     private RuntimeException refused(RestClientResponseException e) {
         HttpStatusCode status = e.getStatusCode();
+        String code = codeOf(e);
         if (status.is5xxServerError()) {
-            return new Unavailable("payment-process answered " + status.value(), e);
-        }
-        String code = "SERVICE_UNAVAILABLE";
-        try {
-            Map<?, ?> problem = json.readValue(e.getResponseBodyAsByteArray(), Map.class);
-            if (problem.get("code") != null) {
-                code = String.valueOf(problem.get("code"));
-            }
-        } catch (RuntimeException ignored) {
-            // keep the defaults
+            // The one outage the process tells apart: it could not read the payee's name, so it surely started nothing (#744).
+            return NAME_CHECK_UNAVAILABLE.equals(code) ? new Refused(status.value(), code, "The name could not be checked.")
+                    : new Unavailable("payment-process answered " + status.value(), e);
         }
         if ("PAYMENT_TYPE_INACTIVE".equals(code)) {
             code = "PAYMENT_TYPE_UNSUPPORTED";
         }
         // The upstream detail is dropped: only the code goes on, and the BFF words it.
         return new Refused(status.value(), code, "The payment was refused.");
+    }
+
+    private static final String NAME_CHECK_UNAVAILABLE = "NAME_CHECK_UNAVAILABLE";
+
+    private String codeOf(RestClientResponseException e) {
+        try {
+            Map<?, ?> problem = json.readValue(e.getResponseBodyAsByteArray(), Map.class);
+            if (problem.get("code") != null) {
+                return String.valueOf(problem.get("code"));
+            }
+        } catch (RuntimeException ignored) {
+            // keep the default
+        }
+        return "SERVICE_UNAVAILABLE";
     }
 }

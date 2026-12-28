@@ -37,6 +37,8 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -60,7 +62,8 @@ import tools.jackson.databind.ObjectMapper;
  * entries and the core accounts replaced at their ports. Tan Wei Ming (C-1001) pays SGD 250.00 to account 0123456789.
  */
 @SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
-        "payments.recall.allowed-kinds.OWN_TRANSFER=ACCOUNT", "payments.recall.allowed-kinds.SG_FAST_ACCOUNT=ACCOUNT", "payments.recall.send-retry.enabled=false",
+        "payments.recall.allowed-kinds.OWN_TRANSFER=ACCOUNT", "payments.recall.allowed-kinds.SG_FAST_ACCOUNT=ACCOUNT",
+        "payments.recall.allowed-kinds.SG_P2P=PROXY", "payments.recall.send-retry.enabled=false",
         "payments.recall.send-retry.grace=PT0S"})
 @AutoConfigureMockMvc
 class M4ApiTest {
@@ -364,6 +367,48 @@ class M4ApiTest {
         mvc.perform(get("/api/v1/payment-recalls/queue").param("status", "REJECTED").with(bffFor("C-1001"))).andExpect(status().isForbidden());
     }
 
+    /** One alert whoever refused, without the reason or the operator's note; none for an approval. */
+    @Test
+    void aRefusedRequestForMoneyBackIsToldOnceWithoutTheReason() throws Exception {
+        String told = "SELECT kind || '|' || title || '|' || coalesce(payment_id, '-') || '|' || coalesce(reason_code, '-') || '|' || coalesce(amount_minor::text, '-')"
+                + " FROM pay_alert WHERE kind = 'RECALL_REFUSED'";
+        String expected = "RECALL_REFUSED|We could not get this payment back|" + P1 + "|-|-";
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        decide("reject", "d1", "op-mai", "{\"reason\":\"secret note\"}").andExpect(status().isOk());
+        decide("reject", "d1b", "op-mai", "{\"reason\":\"secret note\"}").andExpect(status().isOk());
+        assertThat(jdbc.sql(told).query(String.class).list()).containsExactly(expected);
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].topic").value("RECALL_REFUSED")).andExpect(jsonPath("$.data[0].paymentId").value(P1));
+        assertThat(jdbc.sql("SELECT string_agg(payload::text, '') FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'")
+                .query(String.class).single()).doesNotContain("secret note");
+
+        // Approved this time: no alert until the receiving bank says no.
+        when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Sent("HRC-1"));
+        requestRecall("r2", "C-1001").andExpect(status().isCreated());
+        String second = jdbc.sql("SELECT recall_id FROM pay_recall WHERE status = 'REQUESTED'").query(String.class).single();
+        mvc.perform(post("/api/v1/payment-recalls/" + second + ":approve").with(operator("op-mai")).header("Idempotency-Key", "d2")
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SENT"));
+        assertThat(jdbc.sql(told).query(String.class).list()).hasSize(1);
+        String answer = """
+                {"specversion":"1.0","id":"evt-no","type":"payment-hub.recall.answered.v1","tenantid":"bank-a","correlationid":"corr-9",
+                 "data":{"paymentId":"%s","recallId":"HRC-1","answer":"REJECTED","reasonCode":"CUST","answeredAt":"%s"}}""".formatted(P1, Instant.now());
+        HubEventConsumer consumer = new HubEventConsumer(orders, advices, json);
+        assertThat(consumer.handle(answer)).isTrue();
+        assertThat(consumer.handle(answer)).isFalse();
+        assertThat(jdbc.sql(told).query(String.class).list()).containsExactly(expected, expected);
+    }
+
+    @Test
+    void anAlertOfANewerVersionIsLeftOutAndTheListStillReads() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        decide("reject", "d1", "op-mai", "{\"reason\":\"no\"}").andExpect(status().isOk());
+        jdbc.sql("UPDATE pay_alert SET kind = 'SOMETHING_NEWER' WHERE kind = 'RECALL_REQUESTED'").update();
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].topic").value("RECALL_REFUSED"));
+    }
+
     /** #325: the queue's required {@code status} left out is the caller's mistake (400), never an internal error. */
     @Test
     void theOperatorQueueWithoutItsRequiredStatusIsABadRequestNotAServerError() throws Exception {
@@ -426,6 +471,8 @@ class M4ApiTest {
         assertPayee("BEN L***");
         creditor("{\"kind\":\"PROXY\",\"method\":\"SGQR\",\"proxyLookupId\":\"pxl_m4_qr\"}");
         assertPayee("Kopi H*** P***");
+        creditor("{\"kind\":\"BILLER\",\"billerCode\":\"SPSERV\",\"billReference\":\"8912345678\",\"name\":\"SP Services\"}");
+        assertPayee("SP Services");
         creditor("{\"kind\":\"OVERSEAS\",\"country\":\"US\",\"beneficiary\":{\"name\":\"J*** R**\"}}");
         assertPayee("J*** R***");
         for (String none : List.of("{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\"}", "{\"kind\":\"ACCOUNT\",\"name\":\" \"}",
@@ -682,6 +729,91 @@ class M4ApiTest {
                 .andExpect(jsonPath("$.payment.payeeName").value("Siti R***"));
     }
 
+    /** One payment as each kind keeps its payee, and how that payee reads; {@code never} is what no alert, event or audit may hold. */
+    private enum PayeeKind {
+        ACCOUNT("SG_FAST_ACCOUNT", "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"name\":\"Lim Mei Ling\"}", "Lim M*** L***", "Lim M*** L***", "Mei Ling"),
+        PAYNOW("SG_P2P", "{\"kind\":\"PROXY\",\"method\":\"PAYNOW_MOBILE\",\"proxyLookupId\":\"pxl_m4_paynow\"}", "BEN L***", "BEN L***", "L*M"),
+        QR("SG_P2P", "{\"kind\":\"PROXY\",\"method\":\"SGQR\",\"proxyLookupId\":\"pxl_m4_qr\"}", "Kopi House Pte", "Kopi H*** P***", "Kopi House"),
+        BILL("SG_BILL", "{\"kind\":\"BILLER\",\"billerCode\":\"SPSERV\",\"billReference\":\"8912345678\",\"name\":\"SP Services\"}", "SP Services", "SP Services", "Typed Name"),
+        NO_NAME("SG_FAST_ACCOUNT", "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\"}", null, null, "Mei Ling");
+
+        final String type;
+        final String creditor;
+        /** On the customer's own receipt and lists, as they confirmed it. */
+        final String confirmed;
+        /** For staff, alerts and events. */
+        final String masked;
+        final String never;
+
+        PayeeKind(String type, String creditor, String confirmed, String masked, String never) {
+            this.type = type;
+            this.creditor = creditor;
+            this.confirmed = confirmed;
+            this.masked = masked;
+            this.never = never;
+        }
+    }
+
+    private void paid(PayeeKind kind) throws Exception {
+        settled();
+        jdbc.sql("DELETE FROM pay_proxy_lookup WHERE lookup_id LIKE 'pxl_m4_%'").update();
+        lookup(TENANT, "pxl_m4_paynow", "BEN L*M", null);
+        lookup(TENANT, "pxl_m4_qr", null, "Kopi House Pte");
+        creditor(kind.creditor);
+        jdbc.sql("UPDATE pay_order SET payment_type = ?").param(kind.type).update();
+        if (kind == PayeeKind.BILL) { // a name sent with the validation never stands for the biller of the bank's list
+            jdbc.sql("UPDATE pay_order SET creditor_display_name = 'Typed Name'").update();
+        }
+    }
+
+    private static org.springframework.test.web.servlet.ResultMatcher named(String path, String masked) {
+        return masked == null ? jsonPath(path).doesNotExist() : jsonPath(path).value(masked);
+    }
+
+    /** #723: no kind of payment stores a checked name, so the receipt, the list and the entry read the payee where its kind keeps it. */
+    @ParameterizedTest
+    @EnumSource(PayeeKind.class)
+    void theReceiptTheListAndTheEntryNameThePayeeOfEveryKindOfPayment(PayeeKind kind) throws Exception {
+        paid(kind);
+        CoreEntries.Entry debit = new CoreEntries.Entry("ENT-000001", "100-200001-1", "DEBIT", Money.ofMinor("SGD", 25000), "PAYMENT",
+                LocalDate.now(), LocalDate.now(), Instant.now(), "HUB-77", E2E, null, null, null);
+        when(entries.list(eq(TENANT), eq("C-1001"), eq("100-200001-1"), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(Optional.of(new CoreEntries.Page(List.of(debit), null, false, null)));
+        mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(named("$.payment.payeeName", kind.confirmed));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(named("$.data[0].payment.payeeName", kind.confirmed));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity/entry").param("reference", "HUB-77").with(bffFor("C-1001")))
+                .andExpect(status().isOk()).andExpect(named("$.entry.payment.payeeName", kind.confirmed));
+        jdbc.sql("UPDATE pay_order SET status = 'ROUTED', settled_at = NULL").update();
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(named("$.inProgress[0].payeeName", kind.confirmed));
+    }
+
+    /** #723: the alerts for money asked back and money returned name the payee, masked; the full name is in no event and no audit row. */
+    @ParameterizedTest
+    @EnumSource(PayeeKind.class)
+    void theAlertsNameThePayeeOfEveryKindOfPaymentAndTheFullNameIsInNoEventOrAudit(PayeeKind kind) throws Exception {
+        paid(kind);
+        jdbc.sql("TRUNCATE pay_outbox").update();
+        boolean canAskBack = kind != PayeeKind.BILL; // a bill cannot be asked back, it can only come back
+        recall(P1, "k1", "C-1001", null).andExpect(canAskBack ? status().isCreated() : status().isUnprocessableEntity());
+        HubEventConsumer consumer = new HubEventConsumer(orders, advices, json);
+        assertThat(consumer.handle(hubEvent("evt-4", "RETURNED", 4, ",\"returnReference\":\"RTN-HUB-77\",\"reasonCode\":\"CREDITOR_ACCOUNT_CLOSED\"")))
+                .isTrue();
+        for (String alert : canAskBack ? List.of("RECALL_REQUESTED", "PAYMENT_RETURNED") : List.of("PAYMENT_RETURNED")) {
+            assertThat(jdbc.sql("SELECT coalesce(counterparty, '-') FROM pay_alert WHERE kind = ?").param(alert).query(String.class).single())
+                    .isEqualTo(kind.masked == null ? "-" : kind.masked);
+        }
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(named("$.data[0].counterpartyNameMasked", kind.masked));
+        assertThat(jdbc.sql("SELECT payload->'data'->>'counterpartyNameMasked' FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'")
+                .query((rs, n) -> String.valueOf(rs.getString(1))).list()).hasSize(canAskBack ? 2 : 1).containsOnly(String.valueOf(kind.masked));
+        assertThat(jdbc.sql("SELECT string_agg(payload::text, '') FROM pay_outbox WHERE event_type LIKE 'payments.alert.%' OR event_type LIKE 'payments.recall.%'")
+                .query(String.class).single()).doesNotContain(kind.never);
+        assertThat(jdbc.sql("SELECT coalesce(string_agg(to_jsonb(a)::text, ''), '') FROM pay_recall_audit a").query(String.class).single()).doesNotContain(kind.never);
+    }
+
     /** An own transfer has no payee name; the entry names no account either. The order names both accounts, for the app to read as the customer's own. */
     @Test
     void anOwnTransferCarriesBothAccountsAndAnotherPaymentCarriesNoCreditorAccount() throws Exception {
@@ -711,6 +843,101 @@ class M4ApiTest {
                 .andExpect(jsonPath("$.bookingDate").value("2026-12-16")).andExpect(jsonPath("$.hubReference").value("HUB-77"));
         mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1002"))).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
+    }
+
+    /** An order made some minutes ago that ended as given. */
+    private String ended(int n, String status, String reason, int minutesAgo) {
+        String id = another(n);
+        jdbc.sql("UPDATE pay_order SET status = ?, reason_code = ?, settled_at = NULL, created_at = now() - make_interval(mins => ?) WHERE payment_id = ?")
+                .param(status).param(reason).param(minutesAgo).param(id).update();
+        return id;
+    }
+
+    private void noEntries() {
+        when(entries.list(eq(TENANT), anyString(), eq("100-200001-1"), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(Optional.of(new CoreEntries.Page(List.of(), null, false, null)));
+    }
+
+    /** #752: what the customer confirmed and was not sent stays in the list; what the customer cancelled or declined does not. */
+    @Test
+    void paymentsThatWereNotSentStayInTheActivityOfTheirOwnCustomerAndAccount() throws Exception {
+        settled();
+        noEntries();
+        ended(1, "REJECTED", "PAYMENT_BLOCKED", 10);
+        ended(2, "BLOCKED", "SCREENING_HIT", 20);
+        ended(3, "FAILED", null, 30);
+        ended(11, "REJECTED", "DUPLICATE_NOT_CONFIRMED", 35);
+        ended(4, "REJECTED", "CANCELLED_BY_CUSTOMER", 40);
+        ended(5, "REJECTED", "DUPLICATE_DECLINED", 50);
+        ended(6, "EXPIRED", "STEP_UP_EXPIRED", 60);
+        ended(7, "RETURNED", null, 70);
+        jdbc.sql("UPDATE pay_order SET party_id = 'C-1002' WHERE payment_id = ?").param(ended(8, "REJECTED", "PAYMENT_BLOCKED", 80)).update();
+        jdbc.sql("UPDATE pay_order SET debtor_account_id = '100-200002-9' WHERE payment_id = ?").param(ended(9, "REJECTED", "PAYMENT_BLOCKED", 90)).update();
+        jdbc.sql("UPDATE pay_order SET tenant_id = 'bank-b' WHERE payment_id = ?").param(ended(10, "REJECTED", "PAYMENT_BLOCKED", 100)).update();
+        String answer = mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent[*].payment.paymentId").value(org.hamcrest.Matchers.contains(pid(1), pid(2), pid(3), pid(11))))
+                .andExpect(jsonPath("$.hasNext").value(false)).andReturn().getResponse().getContentAsString();
+        assertThat(answer).doesNotContain("PAYMENT_BLOCKED").doesNotContain("SCREENING").doesNotContain("reason");
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1002"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.notSent[*].payment.paymentId").value(org.hamcrest.Matchers.contains(pid(8))));
+    }
+
+    private void endsWithoutARow(String waitingAs, String step, String body, String endsAs) throws Exception {
+        settled();
+        noEntries();
+        // A scheduled payment always has its day; the alert for a cancel names it.
+        jdbc.sql("UPDATE pay_order SET status = ?, settled_at = NULL, hub_reference = NULL, "
+                + "requested_execution_date = COALESCE(requested_execution_date, (now() AT TIME ZONE 'Asia/Singapore')::date + 3) WHERE payment_id = ?")
+                .param(waitingAs).param(P1).update();
+        call(step, "end-1", body).andExpect(status().isOk()).andExpect(jsonPath("$.status").value(endsAs));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent").isEmpty()).andExpect(jsonPath("$.inProgress").isEmpty());
+    }
+
+    /** #752: the bank did not refuse it, so it must not read "Not sent". A skipped or stopped payment of a plan ends the same way. */
+    @Test
+    void aScheduledPaymentThatTheCustomerCancelledIsNotInTheActivity() throws Exception {
+        endsWithoutARow("SCHEDULED", ":cancel", "{\"partyId\":\"C-1001\"}", "REJECTED");
+    }
+
+    /** #752: left at the code step until its time ran out. The app shows it with the payments to confirm, not a second time here. */
+    @Test
+    void aPaymentNotConfirmedInTimeIsNotInTheActivity() throws Exception {
+        endsWithoutARow("PENDING_AUTH", ":expire", null, "EXPIRED");
+    }
+
+    @Test
+    void paymentsThatWereNotSentPageOnceEachAlsoAtTheSameInstant() throws Exception {
+        settled();
+        noEntries();
+        for (int n = 1; n <= 5; n++) {
+            ended(n, "REJECTED", null, 10);
+        }
+        jdbc.sql("UPDATE pay_order SET created_at = '2026-12-01T02:03:04.123456Z' WHERE status = 'REJECTED'").update();
+        List<String> seen = new java.util.ArrayList<>();
+        String cursor = null;
+        do {
+            var request = get("/api/v1/accounts/100-200001-1/activity").param("limit", "2").with(bffFor("C-1001"));
+            var page = json.readTree(mvc.perform(cursor == null ? request : request.param("cursor", cursor)).andExpect(status().isOk())
+                    .andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString());
+            page.path("notSent").forEach(x -> seen.add(x.path("payment").path("paymentId").asString()));
+            cursor = page.path("hasNext").asBoolean() ? page.path("nextCursor").asString() : null;
+        } while (cursor != null && seen.size() < 10);
+        assertThat(seen).containsExactly(pid(5), pid(4), pid(3), pid(2), pid(1));
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").param("cursor", "n1.broken").with(bffFor("C-1001")))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void aPaymentForALaterDateThatWasNotSentStandsOnThatDate() throws Exception {
+        settled();
+        noEntries();
+        ended(1, "REJECTED", "LIMIT_EXCEEDED", 0);
+        jdbc.sql("UPDATE pay_order SET created_at = now() - interval '9 days', requested_execution_date = (now() AT TIME ZONE 'Asia/Singapore')::date - 2, "
+                + "updated_at = now() - interval '1 day' WHERE payment_id = ?").param(pid(1)).update();
+        String at = LocalDate.now(java.time.ZoneId.of("Asia/Singapore")).minusDays(2).atStartOfDay(java.time.ZoneId.of("Asia/Singapore")).toInstant().toString();
+        mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent[0].at").value(at));
     }
 
     // ---- D-139: who may ask for a payment back, how often, and with what proof ----------------------------------------------

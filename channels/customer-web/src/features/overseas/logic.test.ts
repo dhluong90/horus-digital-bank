@@ -119,7 +119,7 @@ describe('where a payment abroad is (#658)', () => {
   for (const route of routes) {
     for (const [what, over] of whatever) {
       it.each(['REJECTED', 'FAILED', 'BLOCKED', 'EXPIRED'])(`${route} with ${what}: %s is not sent`, (status) => {
-        expect(whereItIs({ route, tracking: track(status, over), gets: null })).toEqual({ state: 'NOT_SENT', title: 'It was not sent', line: 'Nothing was sent. Your money did not move.' });
+        expect(whereItIs({ route, tracking: track(status, over), gets: null })).toEqual({ state: 'NOT_SENT', title: 'It was not sent', line: 'The payment was not sent and no money moved.' });
       });
       it(`${route} with ${what}: RETURNED came back`, () => {
         expect(whereItIs({ route, tracking: track('RETURNED', over), gets: null })).toEqual({ state: 'RETURNED', title: 'It came back', line: 'The money is back in your account.' });

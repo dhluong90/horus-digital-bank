@@ -1,33 +1,61 @@
+import type { Again } from '../confirm/again';
 import { useRef, useState } from 'react';
-import { ApiError } from '../../api/client';
+import { ApiError, isUnknown } from '../../api/client';
 import { requestFxQuote, useCorridors, type Corridor, type CorridorRoute, type FxQuote } from '../../api/overseasApi';
 import { createLookup } from '../../api/proxyApi';
 import { useCreatePayment } from '../../api/queries';
 import type { Account, Money, ProxyLookup } from '../../api/types';
 import { NoticeView } from '../../components/NoticeView';
 import { t } from '../../i18n';
-import { formatMoney, parseAmountInput } from '../../money';
+import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
 import { useAttempt } from '../payacct/useAttempt';
 import { useSource } from '../payacct/useSource';
 import { Amount, Countries, NameFound, Purposes, Routes, WhoBank, WhoProxy } from './Entry';
-import { Order } from './Order';
+import { CheckingView, GivenUpView } from '../checking/Checking';
+import { forget, keep, openOrder, ownerOf, type OpenOrder } from '../checking/openOrder';
+import { useOpenOrder } from '../checking/useOpenOrder';
+import { useWhatBecame, type SentOrder } from '../checking/useWhatBecame';
+import { NotSent, Order } from './Order';
 import { QuoteView } from './Quote';
 import { Tracking } from './Tracking';
 import { creditorOf, fieldsOf, PAYMENT_TYPE, totalFor, type RouteKind, type Typed } from './logic';
 import './overseas.css';
 
-type Step = 'country' | 'route' | 'who' | 'name' | 'purpose' | 'amount' | 'quote' | 'cap' | 'refused' | 'order' | 'track';
+type Step = 'country' | 'route' | 'who' | 'name' | 'purpose' | 'amount' | 'quote' | 'cap' | 'refused' | 'checking' | 'notSent' | 'gaveUp' | 'order' | 'track';
 type Bearer = 'OUR' | 'SHA' | 'BEN';
 
 /** The bank's own words for a refusal, as given. */
 const wordsOf = (e: unknown) => (e instanceof ApiError ? e.problem.detail : null);
 
+/** Allowed for between the bank's own clocks, before a rate counts as over. */
+const MARGIN_MS = 10_000;
+/** The services refuse to start with a longer hold of a rate than 180 seconds (D-133). */
+const LONGEST_MS = 180_000 + MARGIN_MS;
+
+function Checking({ order, onExit, ...rest }: Omit<Parameters<typeof useWhatBecame>[0], 'longestMs'> & { onExit: () => void }) {
+  return <CheckingView {...useWhatBecame({ order, ...rest, longestMs: LONGEST_MS })} startedAt={order.startedAt} onExit={onExit} />;
+}
+
+interface Props {
+  accounts: ReadonlyArray<Account>;
+  again?: Again | null;
+  onExit: () => void;
+  onActivity: () => void;
+}
+
 /** Pay abroad: country, who, purpose, amount, a firm quote, the masked beneficiary, sign, track. */
-export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account>; onExit: () => void }) {
+export function Overseas(props: Props) {
+  const open = useOpenOrder('overseas', props.accounts);
+  return open === undefined ? <div className="view" aria-busy="true" /> : <Journey {...props} found={open} />;
+}
+
+function Journey({ accounts, again, found: earlierOne, onExit, onActivity }: Props & { found: OpenOrder | null }) {
   const corridors = useCorridors();
   const create = useCreatePayment();
-  const [from] = useSource(accounts);
-  const [step, setStep] = useState<Step>('country');
+  const [from] = useSource(accounts, again?.fromAccountId);
+  const [step, setStep] = useState<Step>(earlierOne ? 'checking' : 'country');
+  const [open, setOpen] = useState(earlierOne);
+  const [sent, setSent] = useState<SentOrder | null>(null);
   const [corridor, setCorridor] = useState<Corridor | null>(null);
   const [route, setRoute] = useState<CorridorRoute | null>(null);
   const [typed, setTyped] = useState<Typed>({});
@@ -38,6 +66,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
   const [purpose, setPurpose] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [quote, setQuote] = useState<FxQuote | null>(null);
+  const quoteGotAt = useRef(0);
   const [bearer, setBearer] = useState<Bearer>('SHA');
   const [moved, setMoved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,8 +74,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
   const check = useAttempt('check');
   const order = useAttempt('order');
   const failed = order.notice ? order : check;
-  const [paymentId, setPaymentId] = useState<string | null>(null);
-  const [debit, setDebit] = useState<Money | null>(null);
+  const [placed, setPlaced] = useState<{ paymentId: string; route: RouteKind; debit: Money; afterCheck: boolean } | null>(null);
   const [trackFor, setTrackFor] = useState<{ who: string; gets: Money | null } | null>(null);
   const lookupKey = useRef<string | null>(null);
   const orderKeys = useRef(new Map<string, string>());
@@ -60,6 +88,8 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
     setCorridor(c);
     setRoute(r);
     setProxyMethod(r.identifierMethods[0] ?? '');
+    // The amount of the payment that was not sent is in one country's currency: it is only filled in for that one.
+    if (again?.amount) setText(again.amount.currency === c.currency ? toAmountInput(again.amount) : '');
     setStep('who');
   };
 
@@ -93,6 +123,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
         setBusy(false);
         const b: Bearer = q.feeOptions.some((o) => o.chargeBearer === bearer) ? bearer : ((q.feeOptions[0]?.chargeBearer as Bearer | undefined) ?? 'SHA');
         setBearer(b);
+        quoteGotAt.current = performance.now();
         setQuote(q);
         setMoved(previous ? movedText(totalFor(previous, b), totalFor(q, b)) : null);
         setStep('quote');
@@ -107,47 +138,93 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
 
   const minor = corridor ? parseAmountInput(text, corridor.currency) : null;
 
-  const place = () => {
+  const place = async () => {
     if (!quote || !corridor || !route) return;
     const total = totalFor(quote, bearer);
     if (!total) return;
+    setBusy(true);
+    // Another window of the app may have sent an order that is still open: that one is settled first.
     const ik = `${quote.quoteId}:${bearer}`;
     const key = orderKeys.current.get(ik) ?? crypto.randomUUID();
+    let earlier: OpenOrder | null;
+    let owner: string;
+    try {
+      earlier = await openOrder('overseas', accounts);
+      owner = await ownerOf(key, from.accountId);
+    } catch {
+      // Without a note an answer that is lost could not be looked for later, so nothing goes out.
+      setBusy(false);
+      setStep('notSent');
+      return;
+    }
+    if (earlier) {
+      setBusy(false);
+      setSent(null);
+      setOpen(earlier);
+      setStep('checking');
+      return;
+    }
     orderKeys.current.set(ik, key);
-    setBusy(true);
-    create.mutate(
-      {
-        idempotencyKey: key,
-        body: {
-          type: PAYMENT_TYPE[route.route],
-          fromAccountId: from.accountId,
-          amount: total,
-          creditorAccount: creditorOf({
-            route: route.route,
-            country: corridor.country,
-            quote,
-            chargeBearer: bearer,
-            purposeCode: route.purposeRequired ? (purpose ?? undefined) : undefined,
-            fields,
-            typed,
-            proxy: route.route === 'PAYNOW_XB' && lookup ? { method: proxyMethod, value: proxyValue.trim(), lookupId: lookup.lookupId } : undefined,
-          }),
-        },
+    const request: SentOrder = {
+      idempotencyKey: key,
+      body: {
+        type: PAYMENT_TYPE[route.route],
+        fromAccountId: from.accountId,
+        amount: total,
+        creditorAccount: creditorOf({
+          route: route.route,
+          country: corridor.country,
+          quote,
+          chargeBearer: bearer,
+          purposeCode: route.purposeRequired ? (purpose ?? undefined) : undefined,
+          fields,
+          typed,
+          proxy: route.route === 'PAYNOW_XB' && lookup ? { method: proxyMethod, value: proxyValue.trim(), lookupId: lookup.lookupId } : undefined,
+        }),
       },
-      {
-        onSuccess: (a) => {
-          setBusy(false);
-          setDebit(total);
-          setPaymentId(a.paymentId);
-          setStep('order');
-        },
-        onError: (e) => {
-          setBusy(false);
-          order.fail(e, wordsOf(e));
-          setStep('refused');
-        },
+    };
+    // Kept before it goes: the app may be closed before the answer comes.
+    const mine: OpenOrder = {
+      requestKey: key,
+      form: 'overseas',
+      owner,
+      route: route.route,
+      startedAt: new Date(Date.parse(quote.quotedAt) + performance.now() - quoteGotAt.current).toISOString(),
+      overAt: new Date(Date.parse(quote.expiresAt) + MARGIN_MS).toISOString(),
+    };
+    keep(mine);
+    create.mutateAsync(request).then(
+      (a) => {
+        setBusy(false);
+        found(a.paymentId, mine, total, false);
+      },
+      (e: unknown) => {
+        setBusy(false);
+        if (isUnknown(e)) {
+          setSent(request);
+          setOpen(mine);
+          setStep('checking');
+          return;
+        }
+        forget(mine.requestKey);
+        order.fail(e, wordsOf(e));
+        setStep('refused');
       },
     );
+  };
+
+  /** The bank holds the order: from here it is followed by its own id. */
+  const found = (paymentId: string, of: OpenOrder, debit: Money, afterCheck: boolean) => {
+    forget(of.requestKey);
+    setPlaced({ paymentId, route: of.route === 'PAYNOW_XB' ? 'PAYNOW_XB' : 'SWIFT', debit, afterCheck });
+    setStep('order');
+  };
+
+  /** Only once it is certain that the order before it sends nothing. */
+  const newRate = () => {
+    setPlaced(null);
+    if (quote) getQuote(quote.creditAmount.amountMinor, quote);
+    else setStep('country');
   };
 
   switch (step) {
@@ -156,7 +233,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
         <Countries
           corridors={corridors.data ?? []}
           loading={corridors.isPending}
-          failed={corridors.isError}
+          failed={corridors.isLoadingError}
           onBack={onExit}
           onPick={(c) => {
             setCorridor(c);
@@ -220,9 +297,9 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
             setBearer(b);
             setMoved(null);
           }}
-          onContinue={place}
+          onContinue={() => void place()}
           onNewRate={() => getQuote(quote.creditAmount.amountMinor, quote)}
-          onBack={() => setStep('amount')}
+          onBack={() => !busy && setStep('amount')}
         />
       ) : null;
     case 'cap': {
@@ -255,17 +332,35 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
           secondary={{ label: t('reject.close'), onClick: onExit }}
         />
       );
-    case 'order':
-      return paymentId && debit && route ? (
-        <Order
-          paymentId={paymentId}
-          route={route.route as RouteKind}
-          debit={debit}
-          onNewRate={() => {
-            setPaymentId(null);
-            if (quote) getQuote(quote.creditAmount.amountMinor, quote);
-            else setStep('amount');
+    case 'checking':
+      return open ? (
+        <Checking
+          order={open}
+          sent={sent}
+          onStarted={(p) => found(p.paymentId, open, p.amount, true)}
+          onNone={() => {
+            forget(open.requestKey);
+            setStep('notSent');
           }}
+          onGivenUp={() => setStep('gaveUp')}
+          onExit={onExit}
+        />
+      ) : null;
+    case 'notSent':
+      return <NotSent line={t('os.rejected.default')} canRequote={quote !== null} onNewRate={newRate} onExit={onExit} />;
+    case 'gaveUp': {
+      const seen = (then: () => void) => () => {
+        if (open) forget(open.requestKey);
+        then();
+      };
+      return <GivenUpView startedAt={open?.startedAt} onActivity={seen(onActivity)} onExit={seen(onExit)} />;
+    }
+    case 'order':
+      return placed ? (
+        <Order
+          {...placed}
+          canRequote={quote !== null}
+          onNewRate={newRate}
           onTrack={(w, gets) => {
             setTrackFor({ who: w, gets });
             setStep('track');
@@ -274,7 +369,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
         />
       ) : null;
     case 'track':
-      return paymentId && route ? <Tracking paymentId={paymentId} who={trackFor?.who ?? who} route={route.route} gets={trackFor?.gets ?? null} debit={debit} onBack={() => setStep('order')} onDone={onExit} /> : null;
+      return placed ? <Tracking paymentId={placed.paymentId} who={trackFor?.who ?? who} route={placed.route} gets={trackFor?.gets ?? null} debit={placed.debit} onBack={() => setStep('order')} onDone={onExit} /> : null;
   }
 }
 

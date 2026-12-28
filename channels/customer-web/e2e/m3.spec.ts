@@ -112,6 +112,7 @@ test('pay your own card from the statement balance, with step-up', async ({ page
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
   await confirm(page);
   await expect(page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('It will show on your card soon.')).toBeVisible();
 });
 
 test('schedule a bill for a later day, see it upcoming, then cancel it', async ({ page }) => {
@@ -152,22 +153,22 @@ test('repeat a payment every month, then skip one and stop the plan', async ({ p
   await page.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('button', { name: 'Review' }).click();
-  await expect(page.getByText(/Every month, after 6 payments/)).toBeVisible();
+  await expect(page.getByText(/Every month, 6 payments/)).toBeVisible();
   await page.getByRole('button', { name: 'Schedule S$30.00' }).click();
   await expect(page.getByRole('heading', { name: /^Goes on/ })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'See upcoming payments' }).click();
-  // The plan the server holds for the seeded customer: S$500 every month, after 6 payments.
-  await page.getByRole('button', { name: /••••6789/ }).click();
-  await expect(page.getByText('Every month, after 6 payments').first()).toBeVisible();
+  // The plan the server holds for the seeded customer: S$500 every month, 6 payments.
+  await page.getByRole('button', { name: /••• 6789/ }).click();
+  await expect(page.getByText('Every month, 6 payments').first()).toBeVisible();
   await snap(page, 's-08-plan');
   await page.getByRole('button', { name: /^Skip / }).click();
   await snap(page, 's-09-skip');
   await page.getByRole('button', { name: 'Skip this payment' }).click();
   await expect(page.getByRole('status')).toContainText('Skipped. Next payment');
   await expect(page.getByRole('status')).toContainText('18 Jan');
-  await page.getByRole('button', { name: 'Stop all payments' }).click();
+  await page.getByRole('button', { name: 'Stop this plan' }).click();
   await snap(page, 's-10-stop');
-  await page.getByRole('button', { name: 'Stop all payments' }).last().click();
+  await page.getByRole('button', { name: 'Stop payments' }).click();
   await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible();
   await snap(page, 's-11-stopped');
   await phone(page, 'repeat-payment-stopped');
@@ -192,15 +193,19 @@ test('a scheduled payment refused on the day says nothing was sent', async ({ pa
   await phone(page, 'scheduled-payment-not-sent');
 });
 
-test('an empty Upcoming says so and offers to pay a bill', async ({ page }) => {
+test('an empty Upcoming says so and offers both payments that can wait', async ({ page }) => {
   await signIn(page);
   await openPay(page, /^Upcoming payments/);
-  // The seeded plan is there after a reset; stopping it leaves the list empty.
-  await page.getByRole('button', { name: /••••6789/ }).click();
-  await page.getByRole('button', { name: 'Stop all payments' }).click();
-  await page.getByRole('button', { name: 'Stop all payments' }).last().click();
-  await page.getByRole('button', { name: 'See upcoming payments' }).click();
+  // The two seeded plans, one with a name and one without, are there after a reset; stopping both leaves the list empty.
+  for (const plan of [/••• 6789/, /Ben L\*\*\*/]) {
+    await page.getByRole('button', { name: plan }).click();
+    await page.getByRole('button', { name: 'Stop this plan' }).click();
+    await page.getByRole('button', { name: 'Stop payments' }).click();
+    await page.getByRole('button', { name: 'See upcoming payments' }).click();
+  }
   await expect(page.getByRole('heading', { name: 'Nothing scheduled' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pay an account number' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pay a bill' })).toBeVisible();
   await snap(page, 's-13-empty');
 });
 
@@ -269,6 +274,8 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await snap(page, 'g-05-approved');
   await phone(page, 'direct-debit-approved');
   await page.getByRole('button', { name: 'See my direct debits' }).click();
+  // The region a screen reader listens to is on the page before anything is said in it.
+  await expect(page.locator('.sr-only[role="status"]')).toHaveText('');
   await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
   await expect(page.getByText('S$92.15').first()).toBeVisible();
   await snap(page, 'g-06-detail');
@@ -278,6 +285,9 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
   await expect(page.getByText('S$250.00').first()).toBeVisible();
+  // The change says so, calmly, and a screen reader hears it.
+  await expect(page.getByRole('status').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
+  await expect(page.locator('.sline').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
   // Raising it again asks for step-up.
   await page.getByRole('button', { name: 'Change the most each time' }).click();
   await retype(page, '300');
@@ -285,6 +295,7 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible();
   await confirm(page);
   await expect(page.getByText('S$300.00').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel direct debit' }).click();
   await snap(page, 'g-07-cancel');
   await page.getByRole('button', { name: 'Cancel with Face ID' }).click();

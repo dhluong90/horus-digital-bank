@@ -37,11 +37,14 @@ public class CoolingOffService implements CoolingOffSteps {
 
     @Override
     public Facts facts(String tenantId, String paymentId, String customerId, String deviceId, String paymentType, boolean newPayee,
-                       Money amount) {
+                       Money amount, boolean approvedAhead) {
         Money zero = Money.zero(maxTotal.currency().getCurrencyCode());
         boolean own = types.ownAccountTypes().contains(paymentType);
         if (!enabled) {
             return new Facts(false, OLD_ENOUGH_HOURS, coolingOffHours, own, newPayee, zero, maxTotal, null, null);
+        }
+        if (approvedAhead) {
+            return new Facts(true, OLD_ENOUGH_HOURS, coolingOffHours, own, newPayee, zero, maxTotal, null, null);
         }
         Instant now = clock.instant();
         Instant activatedAt = activatedAt(tenantId, customerId, deviceId, now);
@@ -57,6 +60,15 @@ public class CoolingOffService implements CoolingOffSteps {
             total = before.plus(amount);
         }
         return new Facts(true, ageHours, coolingOffHours, own, newPayee, total, maxTotal, activatedAt, opensAt);
+    }
+
+    @Override
+    public boolean settled(String tenantId, String customerId, String deviceId) {
+        if (!enabled) {
+            return true;
+        }
+        Instant now = clock.instant();
+        return !activatedAt(tenantId, customerId, deviceId, now).plus(Duration.ofHours(coolingOffHours)).isAfter(now);
     }
 
     private Instant activatedAt(String tenantId, String customerId, String deviceId, Instant now) {

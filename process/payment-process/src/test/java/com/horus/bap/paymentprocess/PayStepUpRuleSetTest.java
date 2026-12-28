@@ -21,6 +21,7 @@ class PayStepUpRuleSetTest {
         map.put("payeeNew", payeeNew);
         map.put("payeeAgeHours", payeeAgeHours);
         map.put("scheduleOccurrence", "");
+        map.put("ahead", "");
         map.put("scamHint", scamHint);
         return map;
     }
@@ -29,6 +30,7 @@ class PayStepUpRuleSetTest {
     void allRuleRowsAreDeclared(RuleSetUnderTest rules) {
         assertThat(rules.ruleIds()).containsExactly(
                 "SU-PLAN-OCCURRENCE-NO-PROMPT",
+                "SU-DECIDED-WHEN-MADE",
                 "SU-OWN-TRANSFER-SKIP",
                 "SU-SIGN-FAST-P2P-BILL",
                 "SU-SIGN-UNLISTED",
@@ -53,6 +55,30 @@ class PayStepUpRuleSetTest {
         assertThat(r.output("outcome", String.class)).isEqualTo("NOT_REQUIRED");
 
         in.put("scheduleOccurrence", "1");
+        assertThat(rules.evaluate(in).output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
+    }
+
+    @Test
+    void aPaymentForALaterDateIsDecidedWhenItIsMadeAndNotAgainOnItsDay(RuleSetUnderTest rules) {
+        // S$1,000.00 to a payee never paid before: asked when it is made, not on its day (D-122).
+        var in = inputs("SG_FAST_ACCOUNT", 100_000, true, 1, "NONE");
+        assertThat(rules.evaluate(in).output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
+
+        in.put("ahead", "APPROVED");
+        DecisionResult onTheDay = rules.evaluate(in);
+        assertThat(onTheDay.matchedRuleIds()).containsExactly("SU-DECIDED-WHEN-MADE");
+        assertThat(onTheDay.output("outcome", String.class)).isEqualTo("NOT_REQUIRED");
+
+        // its day came before the customer could be asked: asked then, like a payment made now
+        in.put("ahead", "ASK_ON_THE_DAY");
+        assertThat(rules.evaluate(in).output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
+    }
+
+    @Test
+    void aPaymentStartedBeforeThisRuleSetWasDeployedIsStillAsked(RuleSetUnderTest rules) {
+        // The running case keeps its process version, which does not send the new input.
+        var in = inputs("SG_FAST_ACCOUNT", 100_000, true, 1, "NONE");
+        in.remove("ahead");
         assertThat(rules.evaluate(in).output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
     }
 
@@ -117,6 +143,16 @@ class PayStepUpRuleSetTest {
         assertThat(r.output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
         assertThat(r.output("authMethod", String.class)).isEqualTo("PASSKEY");
         assertThat(r.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
+    }
+
+    /** One cent to a new payee asks for the code, whatever the way to pay; the same cent to a known payee does not. */
+    @Test
+    void aNewPayeeAsksFromTheFirstCent(RuleSetUnderTest rules) {
+        for (String type : java.util.List.of("INTERNAL_TRANSFER", "SG_P2P", "SG_FAMILY_ALLOWANCE", "SG_FAST", "SG_FAST_ACCOUNT")) {
+            assertThat(rules.evaluate(inputs(type, 1, true, 100_000, "NONE")).matchedRuleIds()).as(type).containsExactly("SU-NEW-PAYEE-FLAG");
+            assertThat(rules.evaluate(inputs(type, 1, false, 100_000, "NONE")).matchedRuleIds()).as(type)
+                    .containsExactly("SU-DEFAULT-NOT-REQUIRED");
+        }
     }
 
     @Test

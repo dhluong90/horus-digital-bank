@@ -7,13 +7,16 @@ import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.commons.web.TokenValidators;
+import com.horus.bap.paymentprocess.application.service.PayeeNames;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy;
 import com.horus.bap.paymentprocess.config.NewDeviceProperties;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Facts;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Verified;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.Accepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CaseDto;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorAccount;
@@ -43,6 +46,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/process/v1/payments")
 class PaymentController {
 
+    private final com.horus.bap.paymentprocess.application.port.in.RequestKeyReads requestKeys;
     private final PaymentUseCase payments;
     private final IdempotentExecutor idempotent;
     private final StepUpTokens stepUps;
@@ -51,11 +55,14 @@ class PaymentController {
     private final NewDeviceProperties newDevice;
     private final com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds;
     private final com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher;
+    private final PayeeNames names;
 
-    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
+    PaymentController(com.horus.bap.paymentprocess.application.port.in.RequestKeyReads requestKeys, PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
                       NewDeviceProperties newDevice, DuplicateAnswers duplicates,
                       com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds,
-                      com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher) {
+                      com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher, PayeeNames names) {
+        this.names = names;
+        this.requestKeys = requestKeys;
         this.holds = holds;
         this.cipher = cipher;
         this.duplicates = duplicates;
@@ -70,6 +77,7 @@ class PaymentController {
     @PostMapping("/{paymentId}/step-up")
     @PreAuthorize("hasAuthority('SCOPE_svc:payment.step-up')")
     ResponseEntity<StepUpAccepted> stepUp(@RequestHeader("Idempotency-Key") String key, @PathVariable String paymentId,
+                                          @RequestHeader(value = "X-Device-Id", required = false) String namedDevice,
                                           @RequestBody StepUpCommand b) {
         if (b == null || b.stepUpToken() == null || b.stepUpToken().isBlank()) {
             throw ProblemException.validation("stepUpToken", "is required");
@@ -79,7 +87,7 @@ class PaymentController {
         Result<StepUpAccepted> r = idempotent.execute(caller.tenantId(), "stepUp:" + customer + ":" + paymentId, key,
                 // The token is part of the request, so another token under the same key is a mismatch; it is stored hashed only.
                 sha256(b.stepUpToken()), 202, StepUpAccepted.class, () -> {
-                    stepUps.submit(caller.tenantId(), customer, paymentId, b.stepUpToken(), "step-up:" + paymentId + ":" + key);
+                    stepUps.submit(caller.tenantId(), customer, paymentId, b.stepUpToken(), deviceOf(namedDevice), "step-up:" + paymentId + ":" + key);
                     return new StepUpAccepted(paymentId);
                 });
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
@@ -88,6 +96,19 @@ class PaymentController {
             builder.header("Idempotency-Replayed", "true");
         }
         return builder.body(r.body());
+    }
+
+    /**
+     * The device of the customer's own token. A service that acts for the customer names it, as it names the customer: only a token that may
+     * name a customer is believed.
+     */
+    private String deviceOf(String named) {
+        if (!(SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken auth)) {
+            return null;
+        }
+        String claimed = auth.getToken().getClaimAsString(newDevice.deviceClaim());
+        boolean onBehalf = auth.getAuthorities().stream().anyMatch(a -> Caller.ON_BEHALF_AUTHORITY.equals(a.getAuthority()));
+        return claimed != null ? claimed : onBehalf ? named : null;
     }
 
     /**
@@ -145,13 +166,13 @@ class PaymentController {
         boolean overseas = b.creditorAccount() != null && b.creditorAccount().overseas();
         ExternalCreditor creditorAccount = overseas ? null : creditor(b.creditorAccount());
         OverseasCreditor overseasCreditor = overseas ? overseas(b) : null;
-        Result<Accepted> r = idempotent.execute(who.tenantId(), "startPayment:" + customer, key,
+        Result<Accepted> r = idempotent.execute(who.tenantId(), com.horus.bap.paymentprocess.application.port.in.RequestKeyReads.START_OPERATION + customer, key,
                 fingerprint(b, remittance, creditorAccount) + overseasFingerprint(who.tenantId(), overseasCreditor)
                         + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
-                () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
+                () -> payments.prepare(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
                         Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel, who.deviceId(), b.billerCode(), b.billReference(), schedule(b),
-                        overseasCreditor))));
+                        overseasCreditor)), prepared -> Accepted.of(payments.start(prepared)));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {
@@ -251,7 +272,7 @@ class PaymentController {
     }
 
     /** The typed account at another bank, trimmed and bounded; a value outside the limits answers 422 VALIDATION_FAILED. */
-    private static ExternalCreditor creditor(CreditorAccount to) {
+    private ExternalCreditor creditor(CreditorAccount to) {
         if (to == null) {
             return null;
         }
@@ -259,6 +280,9 @@ class PaymentController {
             throw ProblemException.validation("creditorAccount.kind", "must be ACCOUNT or OVERSEAS");
         }
         try {
+            if (names.ownBank(to.bankCode())) {
+                return ExternalCreditor.unnamed(to.accountNumber(), to.bankCode()); // the bank reads the holder's name itself (#744)
+            }
             return ExternalCreditor.of(to.accountNumber(), to.bankCode(), to.name());
         } catch (ExternalCreditor.Invalid e) {
             throw ProblemException.validation("creditorAccount." + e.field(), e.getMessage());
@@ -300,6 +324,10 @@ class PaymentController {
         }
         if (r != null && (r.frequency() == null || r.frequency().isBlank())) {
             throw ProblemException.validation("schedule.recurrence.frequency", "is required");
+        }
+        if (r != null && r.endDate() != null && b.requestedExecutionDate() != null && r.endDate().isBefore(b.requestedExecutionDate())) {
+            // Said now, while the customer is here (#740): the order is made later, and payments would refuse it then.
+            throw ProblemException.validation("schedule.recurrence.endDate", "must not be before the first payment");
         }
         return new com.horus.bap.paymentprocess.domain.model.ScheduleSpec(b.requestedExecutionDate(), r == null ? null : r.frequency(),
                 r == null ? null : r.interval(), r == null ? null : r.count(), r == null ? null : r.endDate(),
@@ -345,8 +373,8 @@ class PaymentController {
     private static final int MAX_HELD = 20;
 
     /**
-     * The customer's own payments that are held for a call-back (#304, D-105), newest first, for the Home banner and the Activity row. The
-     * customer and tenant come from the token. Each carries the two times and nothing about why.
+     * The customer's own payments that are held for a call-back (#304, D-105), newest first, for the Home banner and the Activity row, and
+     * those that wait for the customer to confirm, or were not confirmed in time (#716, D-155). The customer and tenant come from the token. Each carries the two times and nothing about why.
      */
     @GetMapping("/held")
     @PreAuthorize("hasAuthority('SCOPE_svc:payment.read')")
@@ -355,7 +383,20 @@ class PaymentController {
         String customer = caller.requireCustomer();
         return new Dtos.HeldPaymentList(holds.findHeld(caller.tenantId(), customer, MAX_HELD).stream()
                 .map(h -> Dtos.HeldPaymentDto.of(payments.get(caller.tenantId(), customer, h.paymentId()), Dtos.HoldDto.of(h.hold())))
-                .toList());
+                .toList(), stepUps.toConfirm(caller.tenantId(), customer, MAX_HELD).stream()
+                .map(w -> Dtos.PaymentToConfirmDto.of(payments.get(caller.tenantId(), customer, w.paymentId()), w)).toList());
+    }
+
+    /**
+     * What became of a request key the app sent to start a payment, for an app that lost the answer. Always 200; the customer and the
+     * tenant come from the token only, so another customer's key is NONE. It changes nothing and never frees or takes a key.
+     */
+    @GetMapping("/requests/{requestKey}")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.read')")
+    ResponseEntity<Dtos.RequestState> requestState(@PathVariable String requestKey) {
+        Caller caller = Caller.current();
+        var answer = requestKeys.read(caller.tenantId(), caller.requireCustomer(), requestKey);
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(new Dtos.RequestState(answer.state().name(), answer.paymentId()));
     }
 
     @GetMapping("/{paymentId}")
@@ -371,6 +412,9 @@ class PaymentController {
                 ? duplicates.waiting(caller.tenantId(), paymentId).map(Dtos.DuplicateDto::of).orElse(null) : null;
         var hold = found.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
                 ? holds.find(caller.tenantId(), paymentId).filter(h -> "HELD".equals(h.status())).map(Dtos.HoldDto::of).orElse(null) : null;
-        return CaseDto.of(found, awaiting, requirement, duplicate, hold);
+        CaseDto view = CaseDto.of(found, awaiting, requirement, duplicate, hold);
+        boolean undecided = "PENDING".equals(view.status()) && view.scheduledFor() != null && found.schedule().occurrence() == null
+                && stepUps.stillToDecide(caller.tenantId(), paymentId, found.createdAt());
+        return undecided ? view.withoutScheduledFor() : view;
     }
 }

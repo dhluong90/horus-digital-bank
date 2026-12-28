@@ -1,3 +1,4 @@
+import type { Again } from '../confirm/again';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { createLookup, PROXY_METHODS, QR_METHOD, type ConfiguredType, type ProxyMethod } from '../../api/proxyApi';
@@ -23,6 +24,8 @@ type Step = 'to' | 'name' | 'amount' | 'source' | 'review' | 'sending' | 'reject
 export type Mode = 'proxy' | 'qr';
 
 interface Props {
+  /** What a payment that was not sent already said: the amount and the account to pay from. */
+  again?: Again | null | undefined;
   mode: Mode;
   /** A type the bank added by configuration that is paid like PayNow: its name titles the screens, its type is sent and only its
    *  kinds of proxy are offered (#682). */
@@ -41,11 +44,11 @@ const METHOD_OF_TYPE: Record<string, ProxyMethod> = { MOBILE: 'PAYNOW_MOBILE', N
 const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED', 'PROXY_LOOKUP_EXPIRED'];
 
 /** Pay a PayNow proxy or a scanned QR: check the name, then amount, review and pay; the server confirms the lookup. */
-export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
+export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, again, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const configured = mode === 'proxy' ? (paymentType ?? null) : null;
   const title = configured?.name ?? t(mode === 'qr' ? 'qr.title' : 'pn.title');
   const methods = configured?.proxyMethods ?? PROXY_METHODS;
-  const [from, setFrom] = useSource(accounts);
+  const [from, setFrom] = useSource(accounts, again?.fromAccountId);
   const currency = from?.balance.currency ?? 'SGD';
   /** The saved payee being paid, until the customer chooses another one. */
   const [payee, setPayee] = useState(savedPayee);
@@ -56,7 +59,7 @@ export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExi
   const [checking, setChecking] = useState(false);
   const attempt = useAttempt('check');
   const { notice } = attempt;
-  const [text, setText] = useState('');
+  const [text, setText] = useState(again?.amount ? toAmountInput(again.amount) : '');
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const lookupKey = useRef<string | null>(null);
@@ -241,6 +244,7 @@ export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExi
           amount={amount}
           reference={qr?.reference}
           lookup={lookup}
+          payee={mode === 'qr' ? null : (payee ?? null)}
           qrPayload={qrText.trim()}
           intentKey={intentKey}
           onBack={() => setStep(fixed ? 'name' : 'amount')}
@@ -267,6 +271,7 @@ export function PayProxy({ mode, paymentType, accounts, payee: savedPayee, onExi
           paymentId={paymentId}
           amount={amount}
           name={shownName}
+          firstPayment={!payee || payee.newPayee === true}
           rows={[
             ...(configured ? [[t('pn.rowType'), configured.name] as const] : []),
             [t(mode === 'qr' ? 'qr.rowFor' : 'pn.rowTo'), lookup?.proxyValueMasked ?? ''],
@@ -315,6 +320,8 @@ function Review(props: {
   amount: { currency: string; amountMinor: number };
   reference: string | undefined;
   lookup: ProxyLookup;
+  /** The saved payee being paid. A scanned code never names one, so it is a new payee each time. */
+  payee: Payee | null;
   qrPayload: string;
   intentKey: { current: string | null };
   onBack: () => void;
@@ -322,7 +329,7 @@ function Review(props: {
   onGone: (e: ApiError) => void;
   onAccepted: (paymentId: string) => void;
 }) {
-  const { from, amount, lookup } = props;
+  const { from, amount, lookup, payee } = props;
   const create = useCreatePayment();
   const [busy, setBusy] = useState(false);
   const attempt = useAttempt('payment');
@@ -343,6 +350,7 @@ function Review(props: {
           fromAccountId: from.accountId,
           lookupId: lookup.lookupId,
           amount,
+          ...(payee ? { payeeId: payee.payeeId } : {}),
           ...(props.mode === 'qr' ? { qrPayload: props.qrPayload } : {}),
           ...(props.reference ? { reference: props.reference } : {}),
         },
@@ -383,6 +391,7 @@ function Review(props: {
           <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
           <Row k={t('acct.arrives')} v={t('acct.instantly')} />
         </dl>
+        {!payee || payee.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
         <FailureLine notice={attempt.notice} />
     </JourneyView>
   );

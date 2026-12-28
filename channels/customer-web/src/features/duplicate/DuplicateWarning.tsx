@@ -37,13 +37,14 @@ function PaymentRow({ name, amount, when }: { name: string; amount: Money; when:
 }
 
 /**
- * "This looks like a payment you just made" (screens 20 and 21). Shows only the masked payee, the amount and the time of each
+ * "This looks like a payment you just made" (screens 20 and 21). Shows only the payee (a biller in full, others masked), the amount and the time of each
  * payment. The safe action comes first. The customer answers once; the payment's own status says what happens next.
  * `onAnswered` is called when the server took the answer, or says the payment is no longer waiting (409 or 404).
  */
-export function DuplicateWarning(props: { paymentId: string; earlier: EarlierPayment; amount: Money; name: string; onAnswered: () => void }) {
+export function DuplicateWarning(props: { paymentId: string; earlier: EarlierPayment; amount: Money; name: string; biller?: boolean | undefined; onAnswered: () => void }) {
   const { paymentId, earlier, amount } = props;
-  const name = maskedName(props.name);
+  // A biller is a company of the bank's list, so it reads in full, as the earlier payment does. Everyone else is masked.
+  const name = props.biller ? props.name : maskedName(props.name);
   const answer = useAnswerDuplicate();
   const [confirming, setConfirming] = useState(false);
   const attempt = useAttempt('answer');

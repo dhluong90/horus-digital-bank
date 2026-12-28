@@ -25,11 +25,11 @@ public class RestStandingInstructions implements StandingInstructions {
     }
 
     record InstructionReply(String instructionId, String partyId, String paymentType, String status, DebtorReply debtorAccount,
-                            HttpSupport.MoneyDto amount, Map<String, Object> creditor, String remittance) {
+                            HttpSupport.MoneyDto amount, Map<String, Object> creditor, String remittance, LastDue lastDue) {
         Instruction toInstruction() {
             Money money = amount == null ? null : amount.toMoney();
             return new Instruction(instructionId, partyId, paymentType, status, debtorAccount == null ? null : debtorAccount.accountId(),
-                    money, creditor == null ? Map.of() : creditor, remittance);
+                    money, creditor == null ? Map.of() : creditor, remittance, lastDue);
         }
     }
 
@@ -63,9 +63,10 @@ public class RestStandingInstructions implements StandingInstructions {
     }
 
     @Override
-    public Optional<Instruction> find(String tenantId, String instructionId, String partyId) {
+    public Optional<Instruction> find(String tenantId, String instructionId, String partyId, int occurrence) {
         try {
-            InstructionReply r = HttpSupport.call("payments", () -> client.get().uri(BASE + "/{id}?partyId={p}", instructionId, partyId)
+            InstructionReply r = HttpSupport.call("payments", () -> client.get()
+                    .uri(BASE + "/{id}?partyId={p}&occurrence={o}", instructionId, partyId, occurrence)
                     .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(InstructionReply.class));
             return Optional.ofNullable(r).map(InstructionReply::toInstruction);
         } catch (RestClientResponseException e) {

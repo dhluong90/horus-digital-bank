@@ -7,7 +7,9 @@ import com.horus.bap.paymentprocess.adapter.out.process.EngineProcessLauncher;
 import com.horus.bap.paymentprocess.adapter.out.process.StageToggleProperties;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.domain.model.CaseStatus;
+import com.horus.bap.paymentprocess.domain.model.CreditorKind;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
+import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import io.github.dhluong90.bpm.process.api.StartRequest;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
@@ -235,7 +237,8 @@ class StageToggleTest {
                 Money.ofMinor("SGD", amountMinor), "Stage toggle test", null,
                 UUID.randomUUID().toString(), Instant.now());
         cases.insert(c);
-        String instanceId = new EngineProcessLauncher(engine, toggles).start(c);
+        String instanceId = new EngineProcessLauncher(engine, toggles, new PaymentTypeCatalog(java.util.Map.of("INTERNAL_TRANSFER",
+                new PaymentTypeCatalog.Settings("ON_US_ACCOUNT", CreditorKind.OWN_ACCOUNT)))).start(c, null, false);
         cases.setInstanceId("bank-a", paymentId, instanceId);
 
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();

@@ -252,7 +252,8 @@ class ScamHoldFlowTest {
         assertThat(Instant.parse(held.at("/hold/callBackBy").asString())).isAfter(Instant.now());
         assertThat(Instant.parse(held.at("/hold/holdExpiresAt").asString())).isAfter(Instant.parse(held.at("/hold/callBackBy").asString()));
         // Mule listed (100) plus a risk score of 95 (40) is far over the cut-off; the case gives no number, signal or reason.
-        assertThat(held.toString().toLowerCase()).doesNotContain("score", "signal", "scam", "fraud", "mule", "risk");
+        // The payment id is a random ULID; it may spell one of the words by chance, so it is left out of the scan.
+        assertThat(held.toString().replace(id, "<id>").toLowerCase()).doesNotContain("score", "signal", "scam", "fraud", "mule", "risk");
         assertThat(holds.scores.get(id)).isEqualTo(100);
         // The limit was reserved before the hold and is neither released nor sent while it lasts.
         assertThat(downstream.calls).contains("reserveLimit").doesNotContain("releaseLimit", "authorise", "submitToHub");
@@ -260,6 +261,67 @@ class ScamHoldFlowTest {
         holds.decide(id, "RELEASED");
         assertThat(finished(id).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.calls).contains("authorise", "submitToHub");
+    }
+
+    /** #716, D-155: after the call the customer has two hours, not five minutes, and is told once that a payment waits. */
+    @Test
+    void aPaymentLetGoOnAfterTheCallWaitsTwoHoursForItsCustomer() throws Exception {
+        fraud.risk = new FraudGateway.Risk(95, true, List.of("MULE_LISTED"));
+        String id = start("k-after-call", 100_000);
+        awaitHeld(id);
+        assertThat(downstream.alerts).isEmpty();
+        Instant released = Instant.now();
+        holds.decide(id, "RELEASED");
+        awaitAsked(id);
+
+        JsonNode row = json.readTree(mvc.perform(get("/process/v1/payments/held").with(meiLing())).andExpect(openApi().isValid(SPEC))
+                .andReturn().getResponse().getContentAsString()).at("/toConfirm/0");
+        assertThat(row.get("paymentId").asString()).isEqualTo(id);
+        assertThat(row.get("payeeId").asString()).isEqualTo(PAYEE);
+        assertThat(Instant.parse(row.get("confirmBy").asString())).isBetween(released.plusSeconds(7_190), Instant.now().plusSeconds(7_201));
+        assertThat(row.toString().toLowerCase()).doesNotContain("hold", "call", "score", "scam", "fraud", "release");
+        assertThat(downstream.alerts).singleElement().satisfies(a -> assertThat(a.message())
+                .isEqualTo("Your payment is waiting. Open the app to confirm it's you."));
+        assertThat(downstream.pinned).containsKey(id);
+
+        confirm(id);
+        assertThat(finished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.hubSubmissions).containsEntry(id, 1);
+    }
+
+    /** The payment waits for its customer: before that there may be no order yet to confirm. */
+    private void awaitAsked(String id) throws Exception {
+        long until = System.currentTimeMillis() + 20_000;
+        while (!"PENDING_AUTH".equals(downstream.statusOf(id, "none")) && System.currentTimeMillis() < until) {
+            Thread.sleep(50);
+        }
+        assertThat(downstream.statusOf(id, "none")).isEqualTo("PENDING_AUTH");
+    }
+
+    /** The app hands over the customer's proof; until the process waits for it the answer is 409, and the app asks again. */
+    private void confirm(String id) throws Exception {
+        long until = System.currentTimeMillis() + 20_000;
+        int status;
+        do {
+            Thread.sleep(50);
+            status = mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(meiLing()).header("Idempotency-Key", "t-" + id)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_faceid\"}")).andReturn().getResponse().getStatus();
+        } while (status == 409 && System.currentTimeMillis() < until);
+        assertThat(status).isEqualTo(202);
+    }
+
+    /** A record closed while the payment waited for its customer stops it after the call as well. */
+    @Test
+    void aCustomerSuspendedWhileThePaymentWaitsAfterTheCallIsNotSent() throws Exception {
+        fraud.risk = new FraudGateway.Risk(95, true, List.of("MULE_LISTED"));
+        String id = start("k-after-call-suspended", 100_000);
+        awaitHeld(id);
+        holds.decide(id, "RELEASED");
+        awaitAsked(id);
+        downstream.forcePartySuspended = true;
+        confirm(id);
+        assertThat(finished(id).get("status").asString()).isEqualTo("REJECTED");
+        assertThat(downstream.calls).contains("releaseLimit").doesNotContain("authorise", "submitToHub");
     }
 
     @Test
@@ -295,7 +357,7 @@ class ScamHoldFlowTest {
     }
 
     private static String toProxy(String extra) {
-        return "{\"paymentType\":\"SG_P2P\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
+        return "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYNOW_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
                 + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\"" + extra
                 + ",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":2500}}";
     }
@@ -330,7 +392,10 @@ class ScamHoldFlowTest {
     void SCAM_717_aScannedQrPaymentGoesOnScoredByItsPayee() throws Exception {
         downstream.proxyScheme = "UEN";
         downstream.proxyValue = "201912345K";
-        JsonNode done = finished(startBody("k-qr", toProxy(",\"qrPayload\":\"00020101021226370009SG.PAYNOW010120210201912345K6304ABCD\"")));
+        String id = startBody("k-qr", toProxy(",\"qrPayload\":\"00020101021226370009SG.PAYNOW010120210201912345K6304ABCD\""));
+        awaitAsked(id); // a scanned QR is a new payee each time
+        confirm(id);
+        JsonNode done = finished(id);
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(fraud.payees).containsExactly("UEN|201912345K");
     }
@@ -342,16 +407,8 @@ class ScamHoldFlowTest {
                 + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":4500}}";
         String id = startBody("k-bill", body);
         // A bill is not in the step-up rules, so it asks the customer to confirm once scoring has let it through.
-        long until = System.currentTimeMillis() + 30_000;
-        int status = 0;
-        while (status != 202 && System.currentTimeMillis() < until) {
-            status = mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(meiLing()).header("Idempotency-Key", "t-" + id)
-                    .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_faceid\"}")).andReturn().getResponse().getStatus();
-            if (status != 202) {
-                Thread.sleep(200);
-            }
-        }
-        assertThat(status).isEqualTo(202);
+        awaitAsked(id);
+        confirm(id);
         JsonNode done = finished(id);
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(fraud.payees).containsExactly("BILLER|SP-SERVICES");

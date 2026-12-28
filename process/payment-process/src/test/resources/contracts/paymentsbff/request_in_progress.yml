@@ -1,0 +1,16 @@
+name: request_in_progress
+description: "The first request with the key is still running"
+request:
+  method: GET
+  url: /process/v1/payments/requests/k-contract-running
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+    Cache-Control: no-store
+  body:
+    state: IN_PROGRESS
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

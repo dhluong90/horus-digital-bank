@@ -102,7 +102,7 @@ public class LimitService implements LimitUseCase, OrderLimits {
             c.limit(),
             ReservationStatus.RESERVED,
             c.expiresAt(),
-            now,
+            clock.instant(), // under the lock of the counter: the reservations of a day are counted in this order
             null,
             null
         );
@@ -157,6 +157,25 @@ public class LimitService implements LimitUseCase, OrderLimits {
     @Override
     public AppliedLimits getAppliedLimits(String tenantId, String partyId, String type, String channel, String currency) {
         return appliedLimits(tenantId, partyId, types.canonical(type), channel == null || channel.isBlank() ? null : channels.requireKnown(channel), currency);
+    }
+
+    @Override
+    public SendLimits checkBeforeSending(String tenantId, String paymentId, String partyId, String reservationId, String channel) {
+        LimitReservation own = requireOwn(tenantId, reservationId, paymentId, partyId);
+        if (!own.isCounted()) {
+            throw new LimitReservationLapsed(reservationId, own.status().name());
+        }
+        AppliedLimits now = getAppliedLimits(tenantId, partyId, own.limitType(), channel, own.amount().currency().getCurrencyCode());
+        Money counted = store.countedUpTo(own);
+        Money daily = now.daily(counted); // lower than what is counted only when a cap or the customer's limit is
+        Refusal refusal = now.bankPerPayment() != null && own.amount().compareTo(now.bankPerPayment()) > 0 ? Refusal.PER_PAYMENT_LIMIT_EXCEEDED
+            : daily.compareTo(counted) < 0 ? Refusal.LIMIT_EXCEEDED : null;
+        return new SendLimits(refusal, counted);
+    }
+
+    private LimitReservation requireOwn(String tenantId, String reservationId, String paymentId, String partyId) {
+        return store.findReservation(tenantId, reservationId).filter(r -> r.belongsTo(paymentId, partyId))
+            .orElseThrow(() -> new LimitReservationLapsed(reservationId, "not one of this payment"));
     }
 
     /**
@@ -249,6 +268,12 @@ public class LimitService implements LimitUseCase, OrderLimits {
     // ---- the order's outcome ends the reservation (B1 of #282), in the transaction of the order's state change ---------
 
     @Override
+    public void pinWhileWaiting(String tenantId, String reservationId, String paymentId, String partyId) {
+        requireOwn(tenantId, reservationId, paymentId, partyId);
+        pinForSubmission(tenantId, reservationId, paymentId);
+    }
+
+    @Override
     public void pinForSubmission(String tenantId, String reservationId, String paymentId) {
         Instant now = clock.instant();
         Optional<Locked> locked = lockForOrder(tenantId, reservationId, paymentId, now);
@@ -256,6 +281,9 @@ public class LimitService implements LimitUseCase, OrderLimits {
             return;
         }
         LimitReservation res = locked.get().reservation();
+        if (res.namesAnother(paymentId)) {
+            throw new LimitReservationLapsed(reservationId, "not one of this payment");
+        }
         if (res.status() != ReservationStatus.RESERVED) {
             throw new LimitReservationLapsed(reservationId, res.status().name());
         }
@@ -272,7 +300,7 @@ public class LimitService implements LimitUseCase, OrderLimits {
             return;
         }
         LimitReservation res = locked.get().reservation();
-        if (res.status() == ReservationStatus.CONSUMED) {
+        if (isOfAnother(res, paymentId) || res.status() == ReservationStatus.CONSUMED) {
             return;
         }
         if (!res.isCounted()) {
@@ -287,10 +315,19 @@ public class LimitService implements LimitUseCase, OrderLimits {
     public void releaseOnFailure(String tenantId, String reservationId, String paymentId, String correlationId) {
         Instant now = clock.instant();
         lockForOrder(tenantId, reservationId, paymentId, now).ifPresent(l -> {
-            if (l.reservation().status() == ReservationStatus.RESERVED) {
+            if (!isOfAnother(l.reservation(), paymentId) && l.reservation().status() == ReservationStatus.RESERVED) {
                 releaseLockedReservation(l.reservation(), now, correlationId);
             }
         });
+    }
+
+    /** The end of an order must not stop on this, but it never touches what was reserved for another payment. */
+    private static boolean isOfAnother(LimitReservation reservation, String paymentId) {
+        boolean another = reservation.namesAnother(paymentId);
+        if (another) {
+            LOG.warn("order {} names limit reservation {}, which belongs to another payment; it is left alone", paymentId, reservation.reservationId());
+        }
+        return another;
     }
 
     private record Locked(LimitReservation reservation, LimitCounter counter) {

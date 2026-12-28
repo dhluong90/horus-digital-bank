@@ -30,6 +30,11 @@ public class PaymentsService implements PaymentsUseCase {
     }
 
     @Override
+    public PaymentProcess.RequestKeyRead requestKey(String tenantId, String customerId, String requestKey) {
+        return process.readRequestKey(tenantId, customerId, requestKey);
+    }
+
+    @Override
     public Optional<PaymentStatus> status(String tenantId, String customerId, String paymentId) {
         Optional<PaymentStatus> found = process.find(tenantId, customerId, paymentId);
         // Who calls and on which number only matters while the payment is held (screen 25). The number is the customer's own, read for the
@@ -42,17 +47,17 @@ public class PaymentsService implements PaymentsUseCase {
     }
 
     @Override
-    public java.util.List<com.horus.bap.paymentsbff.domain.model.HeldPayment> held(String tenantId, String customerId) {
+    public com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer held(String tenantId, String customerId) {
         return process.listHeld(tenantId, customerId);
     }
 
     @Override
-    public void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken) {
+    public void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken, String deviceId) {
         long wait = stepUpLimit.retryAfterSeconds(tenantId, customerId);
         if (wait > 0) {
             throw new PaymentProcess.Refused(429, "STEP_UP_RATE_LIMITED", "Too many confirmations. Wait a moment and try again.", (int) wait);
         }
-        process.sendStepUpToken(tenantId, customerId, idempotencyKey, paymentId, stepUpToken);
+        process.sendStepUpToken(tenantId, customerId, idempotencyKey, paymentId, stepUpToken, deviceId);
         stepUpLimit.record(tenantId, customerId);
     }
 

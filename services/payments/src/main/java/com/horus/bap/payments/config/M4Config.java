@@ -30,6 +30,7 @@ import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.application.service.ActivityService;
 import com.horus.bap.payments.application.service.AlertService;
 import com.horus.bap.payments.application.service.HubAdviceService;
+import com.horus.bap.payments.application.service.MaskedPayees;
 import com.horus.bap.payments.application.service.RecallSendSweeper;
 import com.horus.bap.payments.application.service.OrderV2Policy;
 import com.horus.bap.payments.application.service.RecallService;
@@ -68,8 +69,8 @@ class M4Config {
     }
 
     @Bean
-    OrderReferences orderReferences(JdbcClient jdbc) {
-        return new JdbcOrderReferences(jdbc);
+    OrderReferences orderReferences(JdbcClient jdbc, PaymentsProperties props) {
+        return new JdbcOrderReferences(jdbc, ZoneId.of(props.businessZone()));
     }
 
     @Bean
@@ -90,8 +91,13 @@ class M4Config {
     }
 
     @Bean
-    AlertService alertService(AlertStore store, M4Events events, M4Properties.Alerts props) {
-        return new AlertService(store, events, props);
+    MaskedPayees maskedPayees(OrderV2Store orders) {
+        return new MaskedPayees(orders);
+    }
+
+    @Bean
+    AlertService alertService(AlertStore store, M4Events events, M4Properties.Alerts props, MaskedPayees payees) {
+        return new AlertService(store, events, props, payees);
     }
 
     @Bean
@@ -107,12 +113,12 @@ class M4Config {
     }
 
     @Bean
-    RecallUseCase recallUseCase(RecallStore store, OrderV2Store orders, HubRecalls hub, M4Events events, Transactions tx, Clock clock,
-                                M4Properties.Recall props, M4Properties.RecallSend retry, AlertService alerts, StepUpRule rule,
+    RecallUseCase recallUseCase(RecallStore store, OrderV2Store orders, MaskedPayees payees, HubRecalls hub, M4Events events, Transactions tx,
+                                Clock clock, M4Properties.Recall props, M4Properties.RecallSend retry, AlertService alerts, StepUpRule rule,
                                 CustomerStepUp stepUp, PaymentsProperties payments, io.micrometer.core.instrument.MeterRegistry meters) {
         io.micrometer.core.instrument.Counter burned = meters.counter("recall.stepup.burned_on_cap_race");
-        return new RecallService(store, orders, hub, events, tx, clock, props, retry, alerts, rule, stepUp, ZoneId.of(payments.businessZone()),
-                burned::increment);
+        return new RecallService(store, orders, payees, hub, events, tx, clock, props, retry, alerts, rule, stepUp,
+                ZoneId.of(payments.businessZone()), burned::increment);
     }
 
     @Bean
@@ -144,8 +150,9 @@ class M4Config {
     }
 
     @Bean
-    ActivityUseCase activityUseCase(CoreEntries core, OrderReferences references, OrderV2Store orders, RecallStore recalls, RecallUseCase recallUseCase,
-                                    Clock clock, PaymentsProperties props, M4Properties.Activity activity) {
-        return new ActivityService(core, references, orders, recalls, recallUseCase, clock, ZoneId.of(props.businessZone()), activity);
+    ActivityUseCase activityUseCase(CoreEntries core, OrderReferences references, OrderV2Store orders, MaskedPayees payees,
+                                    RecallStore recalls, RecallUseCase recallUseCase, Clock clock, PaymentsProperties props,
+                                    M4Properties.Activity activity) {
+        return new ActivityService(core, references, orders, payees, recalls, recallUseCase, clock, ZoneId.of(props.businessZone()), activity);
     }
 }

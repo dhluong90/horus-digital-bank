@@ -165,7 +165,7 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
-        public java.util.Map<String, String> payeeNames(String tenantId, List<String> paymentIds) {
+        public java.util.Map<String, PayeeName> payeeNames(String tenantId, List<String> paymentIds) {
             throw new UnsupportedOperationException();
         }
 
@@ -194,6 +194,11 @@ class OrderV2SubmitCrashTest {
         @Override
         public Optional<PaymentOrderV2> findForUpdate(String tenantId, String paymentId) {
             return find(tenantId, paymentId);
+        }
+
+        @Override
+        public void updateAmount(PaymentOrderV2 order) {
+            update(order);
         }
 
         @Override
