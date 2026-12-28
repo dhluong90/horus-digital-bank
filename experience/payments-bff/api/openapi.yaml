@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.28.0
+  version: 0.29.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -3247,8 +3247,10 @@ components:
           type: string
           maxLength: 64
           description: >-
-            Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, with `creditorAccount` as saved. Passed on so the
-            first payment to a new payee asks for the customer's step-up. Only for `SG_FAST_ACCOUNT`.
+            Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, for an account with `creditorAccount` as
+            saved, for a PayNow payment with the `lookupId`. A payee is known when it is saved and already has a confirmed payment; every
+            other payment to someone else asks for the customer's step-up, whatever the amount. Not for `SGQR`: a scanned code is a new
+            payee each time.
         lookupId:
           type: string
           maxLength: 64

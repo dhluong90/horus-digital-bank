@@ -68,6 +68,8 @@ const LIMIT_MAX = { SG_P2P: 500000, SG_FAMILY_ALLOWANCE: 200000, SG_FAST: 500000
 let customerLimits = [];
 /** At or above this a payment is signed (the amount and payee shown); below it, and for a new payee, it is a plain step-up. */
 const SIGNING_FROM = 300000;
+/** The step-up rule set asks for the code from here, also for a known payee. */
+const CODE_FROM = 100000;
 const COOLING_ACCOUNT = '7777777777';
 // Call-back hold (#304): this payee holds the payment for a call (it stays PENDING and carries `hold`); the next one ends it HOLD_CANCELLED.
 const HOLD_ACCOUNT = '6666666666';
@@ -76,6 +78,10 @@ const CHECK_ACCOUNT = '3333333333';
 const HOLD_CANCELLED_ACCOUNT = '5555555555';
 // Repeat warning (#303): this payee's payments wait for the answer, with the customer's own earlier payment (masked payee, amount, time). A bill with this reference does the same, with the biller in full.
 const DUPLICATE_ACCOUNT = '4444444444';
+/** As in the services, these outcomes come before the code: the customer is asked for it once, after them. */
+const BEFORE_CODE = new Set([COOLING_ACCOUNT, HOLD_ACCOUNT, CHECK_ACCOUNT, HOLD_CANCELLED_ACCOUNT, DUPLICATE_ACCOUNT]);
+/** The kind of code a payment still needs once such an outcome is over. */
+const codeDue = new WeakMap();
 // Bills, pay later, repeats (#310 to #312) and direct debits (#313, #314, contract of #509).
 const BILLERS = [
   { billerCode: 'OWN-CARD', billerName: 'Harbour Platinum Card', kind: 'OWN_CARD', referenceRegex: '^[0-9]{16}$', referenceCheck: 'LUHN' },
@@ -317,9 +323,10 @@ createServer(async (req, res) => {
       usedByType.set(p.paymentType, used + amount);
     }
     if (fast) {
-      // The payee's first payment (or a large one) waits for "Confirm it's you"; the mock stands in for the step-up rule set.
-      const payee = payees.find((x) => x.payeeId === b.payeeId);
-      const needs = payee ? payee.newPayee || b.amount.amountMinor >= SIGNING_FROM : b.amount.amountMinor >= 100000;
+      // A payment to a new payee (or a large one) waits for "Confirm it's you"; the mock stands in for the step-up rule set. A payee is
+      // known when it is saved and has already had a confirmed payment; a scanned code never is. Bills follow their own rule.
+      const payee = b.type === 'SGQR' ? undefined : payees.find((x) => x.payeeId === b.payeeId);
+      const needs = (b.type !== 'BILL' && (!payee || payee.newPayee)) || b.amount.amountMinor >= CODE_FROM;
       p.creditor = b.creditorAccount;
       p.billReference = b.billReference;
       p.lookup = lk;
@@ -327,7 +334,9 @@ createServer(async (req, res) => {
       if (lk) { p.alreadyConfirmed = lk.confirmed === true; lk.confirmed = true; lk.status = 'CONFIRMED'; }
       p.payeeId = b.payeeId;
       setTimeout(() => {
-        if (needs) { askForCode(p, b.amount.amountMinor >= SIGNING_FROM ? 'SIGNING' : 'STEP_UP'); return; }
+        const kind = b.amount.amountMinor >= SIGNING_FROM ? 'SIGNING' : 'STEP_UP';
+        if (needs && (BEFORE_CODE.has(b.creditorAccount?.accountNumber) || BEFORE_CODE.has(b.billReference))) codeDue.set(p, kind);
+        else if (needs) { askForCode(p, kind); return; }
         if (p.scheduledFor) markScheduled(p);
         else finishFast(p);
       }, 400);
@@ -570,7 +579,7 @@ createServer(async (req, res) => {
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
     if (p.status !== 'PENDING' || !p.duplicate) return problem(res, 409, 'PAYMENT_NOT_WAITING', 'Not waiting');
     delete p.duplicate;
-    if (b.confirmed) { p.duplicateAnswered = true; setTimeout(() => finishFast(p), 300); }
+    if (b.confirmed) { p.duplicateAnswered = true; setTimeout(() => (codeDue.has(p) ? askForCode(p, codeDue.get(p)) : finishFast(p)), 300); }
     else { Object.assign(p, { status: 'REJECTED', reasonCode: 'DUPLICATE_DECLINED', reasonMessage: 'You chose not to send it again.' }); push(p); }
     return json(res, 202, { paymentId: p.paymentId, status: p.status }, { Location: `/v1/payments/${p.paymentId}` });
   }

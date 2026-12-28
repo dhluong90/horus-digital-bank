@@ -507,7 +507,7 @@ function ReviewStep(props: {
         <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
         <Row k={t('acct.arrives')} v={t('acct.instantly')} />
       </dl>
-      {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
+      {!payee || payee.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
       <FailureLine notice={attempt.notice} />
     </JourneyView>
   );

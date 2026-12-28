@@ -28,6 +28,7 @@ import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -111,6 +112,22 @@ class ProxyQrPaymentApiTest {
         assertThat(sent.getValue().qrPayload()).isNull();
         assertThat(sent.getValue().creditor()).isNull();
         assertThat(sent.getValue().toAccountId()).isNull();
+    }
+
+    /** #762: the saved payee tells the services whether the customer already confirmed a payment to it. A scanned code never names one. */
+    @Test
+    void aSavedPayNowPayeeReachesTheProcessAndAQrMayNotNameOne() throws Exception {
+        when(process.start(any(), any(), any(), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        String saved = "\"payeeId\":\"pye_01JD0000000000000000000009\",\"amount\"";
+        for (String type : List.of("PAYNOW_PROXY", "FAMILY_ALLOWANCE")) {
+            send("k-saved-" + type, proxyBody().replace("PAYNOW_PROXY", type).replace("\"amount\"", saved)).andExpect(status().isAccepted())
+                    .andExpect(openApi().isValid(SPEC));
+        }
+        ArgumentCaptor<PaymentProcess.Start> sent = ArgumentCaptor.forClass(PaymentProcess.Start.class);
+        verify(process, org.mockito.Mockito.times(2)).start(any(), any(), any(), sent.capture());
+        assertThat(sent.getAllValues()).extracting(PaymentProcess.Start::payeeId).containsOnly("pye_01JD0000000000000000000009");
+        send("k-qr-saved", qrBody(1250, "INV-7").replace("\"amount\"", saved)).andExpect(status().isUnprocessableEntity());
+        org.mockito.Mockito.verifyNoMoreInteractions(process);
     }
 
     /** #340: FAMILY_ALLOWANCE is a line of configuration (channel-types and proxy-types), not code; it is paid like a PayNow proxy. */
