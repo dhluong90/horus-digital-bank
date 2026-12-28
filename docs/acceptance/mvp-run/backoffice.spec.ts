@@ -257,11 +257,14 @@ test.describe('R1', () => {
     const masked = await exported(viewer, false);
     expect(masked).toContain('note recorded');
     expect(masked).not.toContain(note);
+    expect(masked).toContain('Satish K***');
+    expect(masked).not.toContain('Satish Kumar');
     expect(masked).not.toContain('Lim Mei Ling');
     await expect(viewer.getByRole('checkbox')).toHaveCount(0);
     const full = await exported(checker, true);
     expect(full).toContain(note);
-    expect(full).toContain('Lim Mei Ling');
+    expect(full).toContain('Satish Kumar');
+    expect(full).not.toContain('Lim Mei Ling');
     expect(full).not.toContain('note recorded');
   });
 });
