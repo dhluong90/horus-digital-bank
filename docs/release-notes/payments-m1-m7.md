@@ -96,7 +96,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 
 ## Upgrade note: alerts about plans, limits and Money Lock (#741)
 
-- Install `payment-process` before `payments`. An older `payment-process` reads only `kind`, so it does not send these alerts, and it does not come back to them later. They are still in the alerts list.
+- If #716, #701 or #717 is not installed yet, keep their order: all `payments` replicas, `payments-bff`, then `payment-process`. Keep the time between them short: an alert of the new kinds raised in between is in the alerts list, but no message is sent for it. If they are already installed, install `payment-process` before `payments`.
 - Replace all copies of `payments` without a long pause. An older copy cannot read the new alerts, so the alerts list fails for a customer who has one, during the update and after a rollback. Payments are not affected.
 - Only changes after the upgrade raise an alert.
 - Alerts write Singapore dollars as `S$`. Alerts stored before the upgrade keep `SGD`.
