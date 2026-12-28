@@ -3,19 +3,25 @@ package com.horus.bap.paymentprocess.adapter.out.http;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.paymentprocess.adapter.in.process.SubprocessProcessSteps;
 import com.horus.bap.paymentprocess.application.port.out.AlertDeadLetters;
 import com.horus.bap.paymentprocess.application.port.out.AlertNotices;
 import com.horus.bap.paymentprocess.application.service.AlertNotifier;
+import com.horus.bap.paymentprocess.application.service.NotifyService;
 import com.horus.bap.paymentprocess.config.AlertNotifyProperties;
 import com.sun.net.httpserver.HttpServer;
+import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,7 +31,9 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.web.client.RestClient;
+import org.w3c.dom.Element;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -41,6 +49,7 @@ class AlertTextSentTest {
     HttpServer customer;
     AlertNotifyProperties props;
     AlertNotifier notifier;
+    RestCustomerGateway gateway;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -59,7 +68,7 @@ class AlertTextSentTest {
         props = Binder.get(env).bind("payment-process.alert-notify", AlertNotifyProperties.class).get();
         Map<String, AlertNotifier.Route> routes = new HashMap<>();
         props.kinds().forEach((k, r) -> routes.put(k, new AlertNotifier.Route(r.enabled(), r.channel(), r.template(), r.text())));
-        var gateway = new RestCustomerGateway(RestClient.builder(), new DownstreamProperties("http://unused",
+        gateway = new RestCustomerGateway(RestClient.builder(), new DownstreamProperties("http://unused",
                 "http://127.0.0.1:" + customer.getAddress().getPort(), null, "services", null, Duration.ofSeconds(2), Duration.ofSeconds(5)),
                 new ServiceTokenProvider(null, "services", null, RestClient.builder(), Clock.systemUTC()));
         notifier = new AlertNotifier(gateway, new AlertNotices() {
@@ -128,5 +137,46 @@ class AlertTextSentTest {
         assertThat(props.kinds().values()).filteredOn(AlertNotifyProperties.Route::enabled).hasSize(13)
                 .allSatisfy(r -> assertThat(r.text()).isNotBlank().doesNotContainPattern("[0-9$*{]"));
         assertThat(props.kinds().get("PLAN_PAYMENT_FAILED").enabled()).isFalse(); // the payment's own process has told it
+    }
+
+    /** The message about the result of a payment, also from an instance that started before the amount and the payee were taken out. */
+    @Test
+    void theMessageAboutTheResultOfAPaymentCarriesNoAmountAndNoName() {
+        var step = SubprocessProcessSteps.sendAlert(new NotifyService(gateway, null));
+        step.execute(new AdapterCall("bank-a", "inst-1", "send-alert", "pmt_1", "job-1", "att-1", "tok-1", 1, Instant.now(),
+                Map.of("paymentId", "pmt_1", "occurrence", 1, "partyId", "C-1001", "channel", "PUSH", "event", "COMPLETED", "template", "PAYMENT_COMPLETED",
+                        "message", "Your payment has been sent.", "currency", "SGD", "amountMinor", 50000L, "payeeNameMasked", "Tan W*** M***")));
+        assertThat(bodies).hasSize(1);
+        assertThat(JSON.readTree(bodies.get(0))).isEqualTo(JSON.readTree("""
+                {"partyId":"C-1001","channel":"PUSH","event":"COMPLETED","template":"PAYMENT_COMPLETED","message":"Your payment has been sent.",
+                 "reference":"pmt_1"}"""));
+    }
+
+    /** Every step of every process that sends a message, and every text of its rule set. */
+    @Test
+    void noProcessGivesAMessageAnAmountOrAName() throws Exception {
+        int senders = 0;
+        for (var file : new PathMatchingResourcePatternResolver().getResources("classpath:processes/*.bpmn")) {
+            var doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file.getInputStream());
+            var tasks = doc.getElementsByTagName("bpmn:serviceTask");
+            for (int i = 0; i < tasks.getLength(); i++) {
+                var task = (Element) tasks.item(i);
+                if (!"customer.sendAlert".equals(task.getAttribute("horus:handler"))) {
+                    continue;
+                }
+                senders++;
+                List<String> names = new ArrayList<>();
+                var inputs = task.getElementsByTagName("horus:input");
+                for (int k = 0; k < inputs.getLength(); k++) {
+                    names.add(((Element) inputs.item(k)).getAttribute("name"));
+                }
+                assertThat(names).as(file.getFilename())
+                        .containsExactlyInAnyOrder("paymentId", "occurrence", "partyId", "channel", "event", "template", "message");
+            }
+        }
+        assertThat(senders).isEqualTo(1);
+        String rules = new ClassPathResource("rules/pay-notification.yaml").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(rules.lines().filter(l -> l.strip().startsWith("message:"))).hasSize(6)
+                .allSatisfy(l -> assertThat(l).matches(" *message: \"'[A-Za-z ,.-]+'\""));
     }
 }

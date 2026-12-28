@@ -18,12 +18,12 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * Tells the customer about an alert payments raised ({@code payments.alert.raised.v1}, #313, #314): a recall requested, a repair resolved,
  * a direct debit taken or refused, a direct debit ended, a repeating payment missed, a raised limit started, a Money Lock ended.
- * The tenant is the event's, never a request's. The message is the alert's own title and body (masked names, no more); the channel and
- * template of each kind come from configuration. The send carries the alert id as its idempotency key, so a redelivery that raced the
+ * The tenant is the event's, never a request's. The message is the general text of the kind; it, the channel and
+ * the template come from configuration (D-162). The send carries the alert id as its idempotency key, so a redelivery that raced the
  * marker still sends once.
  *
  * <p>Failures are told apart. A transient one (the customer or notify service down, a 5xx, a timeout) is retried with the configured backoff and,
- * if the retries run out, parked in the dead letter as RETRIES_EXHAUSTED. A permanent one (malformed event, bad tenant, bad currency, a 4xx
+ * if the retries run out, parked in the dead letter as RETRIES_EXHAUSTED. A permanent one (malformed event, bad tenant, a missing field, a 4xx
  * refusal) is parked at once. Nothing is dropped silently, and no log line carries any payload text.
  */
 public class AlertNotifier {
@@ -120,7 +120,7 @@ public class AlertNotifier {
             return Result.DUPLICATE;
         }
         String template = route.template() == null || route.template().isBlank() ? kind : route.template();
-        var command = new AlertCommand(party, route.channel(), kind, template, route.text(), null, null, alertId);
+        var command = new AlertCommand(party, route.channel(), kind, template, route.text(), alertId);
         for (int attempt = 0;; attempt++) {
             try {
                 customers.sendAlert(tenant, "alert-" + alertId, command);

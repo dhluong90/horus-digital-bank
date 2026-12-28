@@ -140,6 +140,8 @@ class PayNotifySubprocessTest {
                 "pmt_ntf_2:pay-notify-v1:alert:1");
         assertThat(CAPTURED_BODIES.get(0)).contains("PAYMENT_COMPLETED").contains("Your payment has been sent");
         assertThat(CAPTURED_BODIES.get(1)).contains("PAYMENT_NOT_COMPLETED").contains("no funds were deducted");
+        // the process knows the amount and the payee; the message does not (D-162)
+        assertThat(CAPTURED_BODIES).allSatisfy(b -> assertThat(b).doesNotContain("20000").doesNotContain("SGD").doesNotContain("R***"));
     }
 
     @Test

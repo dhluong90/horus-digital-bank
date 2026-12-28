@@ -144,8 +144,6 @@ class AlertNotifierTest {
         assertThat(s.command().template()).isEqualTo(template);
         assertThat(s.command().event()).isEqualTo(kind);
         assertThat(s.command().message()).isEqualTo("Open the app.");
-        assertThat(s.command().amount()).isNull();
-        assertThat(s.command().payeeNameMasked()).isNull();
         assertThat(s.command().reference()).isEqualTo("al_e1");
     }
 
