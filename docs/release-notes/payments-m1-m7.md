@@ -96,10 +96,10 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 
 ## Upgrade note: later payments of a repeating plan (#732, #740)
 
-- Later payments of repeating plans did not start before this version. Now they do. Install `payments` 0.47.0 first, then `payment-process`, then `payments-bff`.
+- Later payments of repeating plans did not start before this version. Now they do. Install in this order: all `payments` replicas (0.47.0), `payments-bff`, then `payment-process`. It also holds when #716, #701 and #717 are already installed, and goes before the order in the note on alerts (#741) if you install both together; that note says what happens to an alert raised in between.
 - **The first sweep, about a minute after `payment-process` starts, takes up the starts that failed before.** It pays the ones due in the last 3 days (`PAYMENTS_SCHEDULING_CATCH_UP_DAYS`) and tells the customer about each older one, one message for each payment.
 - Look at the list before you install, in the database of `payment-process`: `SELECT tenant_id, party_id, instruction_id, occurrence, claimed_at FROM prc_occurrence_start WHERE payment_id IS NULL AND party_id IS NOT NULL ORDER BY claimed_at;` Warn your service desk if it is long.
-- A payment made for a later date asks for the customer's code at once, not on its day. Payments that already wait keep the old way.
+- A payment made for a later date asks for the customer's code at once, not on its day. A switch, freeze or block set before its day then stops it, and the customer is told; one that needed no code is still sent (#653). Payments that already wait keep the old way.
 - Until the first payment of a plan starts, the plan shows it as the next payment. Skip, stop and a new amount now hold for it too. A first payment that already waits when you install is sent with the new amount, but its limit is counted for the amount it was made with.
 
 ## Upgrade note: alerts about plans, limits and Money Lock (#741)
