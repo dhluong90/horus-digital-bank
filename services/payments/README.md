@@ -46,6 +46,8 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_PROXY_LOOKUP_VALIDITY` | PT15M | how long a proxy or QR lookup stays usable; refused at start-up above PT24H |
 | `PAYMENTS_PROXY_LOOKUP_TENANT_MAX` | 1000 | lookups all parties of one tenant may make together in one window; a client that rotates party ids meets it and gets the same `429` (#390) |
 | `PAYMENTS_PROXY_RECHECK_MAX` | 3 | how many times one order may re-check its proxy payee at the hub on `:submit-to-hub` (#384); the next submit answers `409 PROXY_LOOKUP_MISMATCH` without calling the hub. Counted per order in `pay_proxy_lookup_budget` under the reserved party id `~recheck:<paymentId>`, one row per order |
+| `PAYMENTS_NAME_CHECK_RENEWAL_WINDOW` | PT6S | when a held payment was let go, its payee is checked again at the hub before it is sent (#701); no new question starts after this time (above zero, at most PT10S). Together with the connect and read timeout of the hub it may be at most 18 s, or the service does not start; `HUB_STATUS_TIMEOUT` of `payment-process` must stay above that sum |
+| `PAYMENTS_NAME_CHECK_RENEWAL_PAUSE` | PT2S | time between two questions when the hub did not answer; at least PT0.1S and below the window. Each question counts against `PAYMENTS_PROXY_RECHECK_MAX` |
 | `PAYMENTS_PROXY_LOOKUP_MAX`, `PAYMENTS_PROXY_LOOKUP_WINDOW` | 10, PT1M | lookup budget of one party per tenant; the next lookup in the window answers `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After` |
 | `PAYMENTS_OWN_BANK_NAME_PAYABLE_STATUSES`, `PAYMENTS_OWN_BANK_NAME_BLOCKING_RESTRICTIONS` | ACTIVE, CREDIT_BLOCKED | `GET /api/v1/accounts/{accountId}/holder-name` (#370) shows the holder's name only for an account in a payable status with no blocking restriction; any other account, and an unknown one, gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`. It spends the same lookup budget as a proxy lookup. A hub that is slow answers `504 HUB_TIMEOUT` and one that is down `503 HUB_UNAVAILABLE` on `createProxyLookup` (#371); neither stores a lookup, creates a payment or holds money. |
 | `PAYMENTS_ON_US_BANK_CODES` | HORUSSGSG | this bank's codes at the hub, comma-separated; a proxy the hub resolves to one of them is on-us |
@@ -71,7 +73,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY`, `_APPLY_INTERVAL`, `_APPLY_BATCH` | PT30S, PT1M, 50 | when the apply job first runs, how often, and how many raises one run applies |
 | `PAYMENTS_LIMITS_EXPIRY_SWEEP_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the sweep that gives the daily limit back for reservations past their expiry that never reached the hub (pinned, in-flight ones are never touched) |
 
-A v2 order's daily limit reservation is pinned when the order is handed to the hub, so the 30-minute reservation TTL
+A v2 order's daily limit reservation is pinned when the order starts to wait for its customer (`limitReservationId` on `:request-authorisation`, #716) or, without that, when the order is handed to the hub, so the 30-minute reservation TTL
 never gives back the amount of a payment in flight. It becomes `CONSUMED` when the order settles (and stays consumed on a
 return) and is released when the order fails, is rejected or expires, in the same transaction as the order's state change.
 
@@ -196,6 +198,12 @@ curl -s -X POST localhost:8082/api/v1/proxy-lookups -H "Authorization: Bearer $T
 ```
 
 
+**A held payment that was let go (#701, D-156).** Its name check may have ended while it was held, so `:submit-to-hub` checks the payee again, once, instead of the check above. `payments` decides from its own tables that the payment was let go: a call-back hold `RELEASED`, or a decision `RELEASE` that is `APPROVED`. The hub must give the same registered name (only case and repeated spaces may differ), the same bank and the same masked name. The transaction that claims the order then stores the hub's new reference and end, and the hub receives exactly that reference. After "nothing was sent" a repeat uses the same reference while it is valid; there is no second renewal. The same transaction reads the kill switch, the freeze and the operator blocks again, so a stop set while the hub was asked keeps the payment from being sent. In every other case the order becomes `FAILED` with `PROXY_LOOKUP_EXPIRED`, the limit is given back and nothing is sent. A scanned QR, an overseas payment and a payment that was never held keep the rule above.
+
+- `pay_name_check_renewal` keeps one row per renewal or refusal: the payment, the lookup, the submit key, the hub references, the ends and the reason, never a name. Rows cannot be changed or removed.
+- Counter `name_check.renewals` with the tags `outcome` (`RENEWED`, `REFUSED`) and `reason`. The alert rule is in the [operations guide](../../docs/guides/payments/operations.md).
+- `GET /api/v1/proxy-lookups/{lookupId}` tells the bank's own services with `renewable` whether the check will be renewed (`true`), cannot be (`false`), or keeps its end (absent). A customer token never receives it.
+
 ## PayNow registration (#295)
 
 `POST /api/v1/proxy-registrations` links the customer's own mobile number or NRIC to one of their own active accounts through
@@ -231,7 +239,7 @@ Two people decide an order in `PENDING_REVIEW`. There is no screen yet; operator
 | `POST /api/v1/held-payment-decisions` | maker | Proposes `RELEASE` or `REFUSE` with a reason. One proposal waits per payment (`409` for a second) |
 | `POST /api/v1/held-payment-decisions/{decisionId}:approve` | checker, not the proposer | `RELEASE` moves the order to `VALIDATED`, `REFUSE` to `BLOCKED`, in the same transaction |
 | `POST /api/v1/held-payment-decisions/{decisionId}:reject` | checker, not the proposer | Turns the proposal down with a reason. The payment stays held and can be proposed again |
-| `GET /api/v1/held-payment-decisions`, `GET .../{decisionId}` | maker or checker | Reads decisions, with `holdEndsAt`, the seconds left and `nameCheckEnded` (`true`: a release would be refused at submission, because the name check has ended) |
+| `GET /api/v1/held-payment-decisions`, `GET .../{decisionId}` | maker or checker | Reads decisions, with `holdEndsAt`, the seconds left and `nameCheckEnded` (`true`: a release would be refused at submission, because the name check has ended and cannot be renewed) |
 
 - **Access.** Scope `svc:payments.held-decisions` and the maker or checker role, both checked by the API. The person who pays cannot decide their own payment (`linked_customer_id`). A command needs an `Idempotency-Key`, a decision also `If-Match`.
 - **Time.** The end is the stored one of the section above. A waiting proposal does not stop the clock. After the end nothing can be proposed or decided. A proposal still waiting when the order leaves the hold becomes `LAPSED`.

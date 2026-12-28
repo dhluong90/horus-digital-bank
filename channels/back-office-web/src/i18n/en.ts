@@ -66,7 +66,16 @@ export const en = {
   'signin.sub': 'Use your {tenant} staff account.',
   'signin.button': 'Sign in with staff account',
   'signin.note': 'One sign-in. Every action is kept in one audit trail.',
-  'signin.expired': 'Your session ended. Sign in again.',
+  'signin.expired': 'Your session has ended. Sign in again.',
+  'signin.expiredTyped': 'Your session has ended. Text you had not sent is lost. Sign in again.',
+  'signin.pending': 'Your session ended while a request was being sent. Sign in and check whether it arrived before you send it again.',
+  'signin.out': 'You signed out in another tab. Sign in again.',
+  'signin.outTyped': 'You signed out in another tab. Text you had not sent is lost. Sign in again.',
+  'signin.in': 'Someone else signed in on this browser, so this tab was signed out. Sign in again.',
+  'signin.inTyped': 'Someone else signed in on this browser, so this tab was signed out. Text you had not sent is lost. Sign in again.',
+  'signin.restartHint': 'If the password page shows another name, choose Restart login.',
+  'signin.failed': 'We could not sign you in. Try again. If it happens again, contact IT support.',
+  'signin.signoutFailed': 'We could not finish signing you out. Close all browser windows before you leave this computer.',
 
   // four eyes
   'fe.title': 'Two people are needed',

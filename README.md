@@ -111,7 +111,7 @@ Only the edge (`http://localhost:8080`, PWA and API on one origin) and Keycloak 
 | Path | Holds |
 |---|---|
 | `libs/horus-commons` | BOM, `common-money`, `common-archrules` (one version, D-034) |
-| `platform/edge-gateway` | Spring Cloud Gateway: path routing, rate limit, correlation id (not hexagonal, D-019) |
+| `platform/edge-gateway` | Spring Cloud Gateway: path routing, rate limit, correlation id (not hexagonal, D-019). A minute allows each device or address 10 commands (`EDGE_COMMANDS_PER_MINUTE`), 60 reads (`EDGE_QUERIES_PER_MINUTE`) and, counted apart, 60 log-outs (`EDGE_LOG_OUTS_PER_MINUTE`) |
 | `experience/customer-bff`, `experience/payments-bff`, `process/payment-process`, `services/payments`, `services/ledger` | Hexagonal services (ADR-0002), each with a health endpoint. The three database services have their own schema and an empty Flyway baseline; the two BFFs keep session and step state in the same Redis and never call each other |
 | `libs/adapter-sdk/mock-servers/core` | Mock bank core, Node 22, no dependencies, seeded with the demo accounts; becomes the `simulated` backend of `core-acl` (D-079) |
 | `deploy/` | `compose.yml`, `Dockerfile.service`, database init script |

@@ -99,7 +99,7 @@ export function createM6({ push: pushAll, pushTracking, tokens, challenges, ulid
         Object.assign(p, { status: 'REJECTED', reasonCode: 'PAYMENT_DECLINED', reasonMessage: 'This payment cannot be made right now. Nothing was sent. Contact us if you need help.' });
       } else {
         q.used = true;
-        Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' } });
+        Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' }, confirmBy: new Date(Date.now() + 5 * 60_000).toISOString() });
       }
       push(p);
     }, 400);

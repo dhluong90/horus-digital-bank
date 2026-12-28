@@ -59,6 +59,16 @@ public interface PaymentsGateway {
      */
     Optional<ProxyRegisteredName> proxyRegisteredName(String tenantId, String lookupId);
 
+    /** How long the name check behind a lookup counts, read by the service token. Empty when the lookup is unknown. */
+    Optional<NameCheck> nameCheck(String tenantId, String lookupId);
+
+    /**
+     * @param renewable true when payments checks the payee of this released payment again before it sends, so {@code expiresAt} does not end
+     *                  the payment; false when it cannot and would refuse; null when {@code expiresAt} applies (#701)
+     */
+    record NameCheck(java.time.Instant expiresAt, Boolean renewable) {
+    }
+
     /**
      * What payments says about a lookup for screening: whose it is, its tenant, state and life, and the registered name. Screening
      * checks the binding before it uses the name. The text never prints the name.

@@ -1,10 +1,13 @@
 package com.horus.bap.paymentprocess.adapter.out.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Exceeded;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.SendCheck;
 import com.horus.bap.paymentprocess.domain.model.LimitPosition;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 /** #628: how the limits behind a refusal are read from payments, and that a payments that cannot say never means "no limit". */
 class RestLimitPositionTest {
@@ -73,6 +77,22 @@ class RestLimitPositionTest {
         assertThat(gateway.limitPosition("bank-a", "C-1001", "SG_FAST", "SGD", null)).isEmpty();
         status = 403;
         assertThat(gateway.limitPosition("bank-a", "C-1001", "SG_FAST", "SGD", null)).isEmpty();
+    }
+
+    /** #716: the check before sending never reads a missing answer as "it fits". */
+    @Test
+    void theCheckBeforeSendingIsStrict() {
+        reply = "{\"paymentId\":\"pmt_1\",\"fitsLimits\":true,\"countedToday\":{\"currency\":\"SGD\",\"amountMinor\":100000}}";
+        assertThat(gateway.checkBeforeSending("bank-a", "pmt_1", "lim_1", "MOBILE")).contains(new SendCheck(true, null, Money.ofMinor("SGD", 100_000), null));
+        assertThat(query.get()).isEqualTo("/api/v2/payment-orders/pmt_1/send-check?limitReservationId=lim_1&channel=MOBILE");
+        for (String incomplete : new String[] {"{}", "{\"fitsLimits\":true}", "{\"countedToday\":{\"currency\":\"SGD\",\"amountMinor\":1}}"}) {
+            reply = incomplete;
+            assertThatThrownBy(() -> gateway.checkBeforeSending("bank-a", "pmt_1", "lim_1", null)).isInstanceOf(DownstreamUnavailableException.class);
+        }
+        status = 503;
+        assertThatThrownBy(() -> gateway.checkBeforeSending("bank-a", "pmt_1", "lim_1", null)).isInstanceOf(DownstreamUnavailableException.class);
+        status = 409;
+        assertThatThrownBy(() -> gateway.checkBeforeSending("bank-a", "pmt_1", "lim_1", null)).isInstanceOf(RestClientResponseException.class);
     }
 
     @Test

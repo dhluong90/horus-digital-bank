@@ -27,9 +27,9 @@ import org.junit.jupiter.api.Test;
 class ProxyLookupServiceTest {
 
     /** The defaults of {@code payments.proxy-lookup}: 15 minutes validity, 10 lookups a minute. */
-    private static final ProxyLookupPolicy POLICY = new ProxyLookupPolicy(Duration.ofMinutes(15), 10, Duration.ofMinutes(1));
+    static final ProxyLookupPolicy POLICY = new ProxyLookupPolicy(Duration.ofMinutes(15), 10, Duration.ofMinutes(1));
 
-    private static final class InMemoryBudget implements ProxyLookupBudget {
+    static final class InMemoryBudget implements ProxyLookupBudget {
         private final Map<String, Instant> windows = new HashMap<>();
         private final Map<String, Integer> used = new HashMap<>();
 
@@ -44,7 +44,7 @@ class ProxyLookupServiceTest {
         }
     }
 
-    private static final class MutableClock extends Clock {
+    static final class MutableClock extends Clock {
         private Instant now;
 
         MutableClock(Instant initial) {
@@ -71,7 +71,7 @@ class ProxyLookupServiceTest {
         }
     }
 
-    private static final class InMemoryProxyLookupStore implements ProxyLookupStore {
+    static final class InMemoryProxyLookupStore implements ProxyLookupStore {
         private final Map<String, ProxyLookup> rows = new HashMap<>();
 
         @Override
@@ -92,6 +92,14 @@ class ProxyLookupServiceTest {
         @Override
         public void update(ProxyLookup lookup) {
             rows.put(lookup.tenantId() + ":" + lookup.lookupId(), lookup);
+        }
+
+        @Override
+        public void renew(String tenantId, String lookupId, String hubLookupId, Instant expiresAt) {
+            ProxyLookup l = find(tenantId, lookupId).orElseThrow();
+            update(new ProxyLookup(l.tenantId(), l.lookupId(), l.partyId(), l.method(), l.proxyType(), l.proxyValue(), l.bankCode(),
+                l.accountNumber(), l.payeeNameMasked(), l.onUs(), l.status(), expiresAt, l.createdAt(), l.confirmedAt(), hubLookupId, l.qr(),
+                l.payeeNameRegistered()));
         }
     }
 

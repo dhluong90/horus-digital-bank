@@ -309,6 +309,7 @@ class StepUpWaitFlowTest {
         String id = startPayment("k-999", 99_900);
 
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.sendChecks).as("a payment that never waited is not checked twice").isEmpty();
         assertThat(downstream.calls).doesNotContain("requestAuthorisation", "sign", "expire");
     }
 
@@ -393,7 +394,7 @@ class StepUpWaitFlowTest {
         String id = startPayment("k-1000-deadline", 100_000);
 
         JsonNode done = awaitFinished(id);
-        assertThat(done.get("reasonCode").asString()).isEqualTo("STEP_UP_EXPIRED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("FX_QUOTE_EXPIRED"); // the order's own end is the end of its rate
         assertThat(Duration.between(downstream.requestedAt, downstream.expiredAt)).isLessThan(Duration.ofSeconds(8));
     }
 
@@ -470,7 +471,8 @@ class StepUpWaitFlowTest {
         jdbc.sql("INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at) VALUES ('t-ret', 'old', 'SIGNING', 'CONFIRMATION_REQUIRED', :c)")
                 .param("c", old).update();
         jdbc.sql("INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at) VALUES ('t-ret', 'recent', 'STEP_UP', 'CONFIRMATION_REQUIRED', now())").update();
-        requirements.record("t-ret", "new", new com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement("SIGNING", "CONFIRMATION_REQUIRED"));
+        requirements.open("t-ret", "new", new com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement("SIGNING", "CONFIRMATION_REQUIRED"),
+                java.time.Instant.now().plusSeconds(300));
         assertThat(requirements.find("t-ret", "old")).isEmpty();
         assertThat(requirements.find("t-ret", "recent")).isPresent();
         assertThat(requirements.find("t-ret", "new")).isPresent();

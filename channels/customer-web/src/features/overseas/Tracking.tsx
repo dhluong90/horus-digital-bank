@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { AppBar, Dock } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
@@ -62,7 +63,8 @@ export function Tracking({
             {t('os.track.loading')}
           </p>
         ) : null}
-        {q.isError && !refused ? (
+        <StaleNote of={[q, order, receipt]} />
+        {q.isLoadingError && !refused ? (
           <>
             <p className="banner" role="alert">
               <Icon name="info" />
