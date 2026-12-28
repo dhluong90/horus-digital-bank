@@ -2210,7 +2210,7 @@ components:
           description: >-
             What the alert is about when `kind` has no value for it (PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED,
             LIMIT_RAISE_REQUESTED, MONEY_LOCK_UNLOCK_REQUESTED, RECALL_REFUSED, MANDATE_REQUESTED,
-            PLAN_STOPPED, PLAN_PAYMENT_SKIPPED, SCHEDULED_PAYMENT_CANCELLED);
+            PLAN_STOPPED, PLAN_PAYMENT_SKIPPED, SCHEDULED_PAYMENT_CANCELLED, PLAN_NOT_SET_UP);
             absent otherwise. When present it is used instead of `kind` (D-144). More values may come.
         paymentId:
           type: string

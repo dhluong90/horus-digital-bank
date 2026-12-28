@@ -61,6 +61,7 @@ export function createM4({ abroad = () => [], made = () => undefined } = {}) {
       { alertId: 'alt_11', kind: 'PAYMENT_RETURNED', topic: 'PLAN_STOPPED', title: 'A repeating payment was stopped', body: 'S$500.00 to Tan W*** M*** will not be sent any more. If this was not you, contact us.', accountId: '100-200001-1', createdAt: at(6, 7) },
       { alertId: 'alt_12', kind: 'PAYMENT_RETURNED', topic: 'PLAN_PAYMENT_SKIPPED', title: 'A repeating payment was skipped', body: 'S$80.00 to Ben L***, due on 18 Dec 2026, will not be sent. No more payments are left in this plan. If this was not you, contact us.', accountId: '100-200001-1', createdAt: at(6, 6) },
       { alertId: 'alt_13', kind: 'PAYMENT_RETURNED', topic: 'SCHEDULED_PAYMENT_CANCELLED', title: 'A scheduled payment was cancelled', body: 'S$120.00 to Siti R***, due on 21 Dec 2026, will not be sent. If this was not you, contact us.', accountId: '100-200001-1', createdAt: at(6, 5) },
+      { alertId: 'alt_14', kind: 'PAYMENT_RETURNED', topic: 'PLAN_NOT_SET_UP', title: 'A repeating payment was not set up', body: 'S$500.00 to Tan W*** M*** was not confirmed. Nothing was sent. No later payments will be sent. If you still want this plan, set it up again.', accountId: '100-200001-1', createdAt: at(6, 4) },
     ];
     recalls = new Map([[pid(6), { recallId: 'rcl_0', status: 'REFUSED', caseReference: 'RC-1000', requestedAt: at(5, 12), answeredAt: at(4, 7), reason: 'MISTAKE' }]]);
     nextCaseId = 1;

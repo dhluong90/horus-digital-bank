@@ -184,4 +184,56 @@ class PlanAlertsTest {
         alerts.orderChanged(order(OrderStateV2.EXPIRED, null, 2, later), OrderStateV2.PENDING_AUTH, "c");
         assertThat(told).hasSize(2).allSatisfy(a -> assertThat(a.body()).doesNotContain("not set up"));
     }
+
+    /** #774: the payment ended before its day, or started today, or only a skip was asked: no other alert says that the plan is gone. */
+    @Test
+    void aPlanThatEndsUnconfirmedIsToldOnceWhenNoOtherAlertSaysIt() {
+        LocalDate today = LocalDate.of(2027, 3, 1);
+        PaymentOrderV2 before = order(OrderStateV2.EXPIRED, null, 1, LocalDate.of(2027, 3, 12));
+        PaymentOrderV2 sameDay = order(OrderStateV2.EXPIRED, null, 1, today);
+        PaymentOrderV2 tooNew = order(OrderStateV2.REJECTED, "COOLING_OFF_ACTIVE", 1, today);
+        for (PaymentOrderV2 o : List.of(before, sameDay, tooNew)) {
+            told.clear();
+            ends(o);
+            ends(o);
+            assertNotSetUp();
+        }
+    }
+
+    @Test
+    void aFirstPaymentThatRunsOutAfterASkipWasAskedSaysThatThePlanWasNotSetUp() {
+        PaymentOrderV2 onItsDay = order(OrderStateV2.EXPIRED, null, 1, LocalDate.of(2027, 3, 1));
+        when(onItsDay.createdAt()).thenReturn(Instant.parse("2027-02-20T02:00:00Z"));
+        when(plans.audited(T, "si_1", StandingInstructionService.SKIP_ASKED_AFTER_START, "occurrence 1")).thenReturn(true);
+        ends(onItsDay);
+        assertNotSetUp();
+    }
+
+    @Test
+    void thePaymentsOwnAlertThatSaysItIsNotFollowedByASecondOne() {
+        PaymentOrderV2 onItsDay = order(OrderStateV2.EXPIRED, null, 1, LocalDate.of(2027, 3, 1));
+        when(onItsDay.createdAt()).thenReturn(Instant.parse("2027-02-20T02:00:00Z"));
+        ends(onItsDay);
+        assertThat(told).singleElement().satisfies(a -> {
+            assertThat(a.kind()).isEqualTo(PaymentAlert.Kind.PLAN_PAYMENT_FAILED);
+            assertThat(a.body()).contains("This repeating payment was not set up.");
+        });
+    }
+
+    /** What the order service does when the first payment of an active plan ends unconfirmed. */
+    private void ends(PaymentOrderV2 first) {
+        alerts.orderChanged(first, OrderStateV2.PENDING_AUTH, "c");
+        alerts.notSetUp(plan(Status.ACTIVE, 2), first, OrderStateV2.PENDING_AUTH, "c");
+    }
+
+    private void assertNotSetUp() {
+        assertThat(told).singleElement().satisfies(a -> {
+            assertThat(a.kind().topic()).isEqualTo("PLAN_NOT_SET_UP");
+            assertThat(a.kind().contractKind()).isEqualTo("PAYMENT_RETURNED");
+            assertThat(a.amount()).isNull();
+            assertThat(a.title()).isEqualTo("A repeating payment was not set up");
+            assertThat(a.body()).isEqualTo("S$100.00 to Tan W*** M*** was not confirmed. Nothing was sent. No later payments will be sent. "
+                    + "If you still want this plan, set it up again.");
+        });
+    }
 }
