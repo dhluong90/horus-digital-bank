@@ -194,7 +194,7 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-007 | A completed payment shows one balanced sub-ledger journal with the core journal id stored; Rohan's `40000` against `30000` available is rejected with no hold and no posting (PAY-R-026) |
 | DBK-F-008 | One command starts the stack and loads the seed; the demo script runs from a fresh clone with the documented output |
 | DBK-F-009 | PayNow `50000` to +65 9123 4567 shows the masked name BEN L**, completes with fee `0` and a push alert; +65 9000 0000 is rejected `PROXY_NOT_FOUND` with no hold (PAY-R-001, 011, 025) |
-| DBK-F-010 | A payment to a new payee, whatever the amount (a payee not saved is new each time, D-159), or an amount at or above `100000`, requires a passkey step-up bound to amount and payee; no answer in 300 s ends `EXPIRED` with nothing reserved (PAY-R-007, 029) |
+| DBK-F-010 | A payment to a new payee, whatever the amount (a payee not saved is new each time, D-165), or an amount at or above `100000`, requires a passkey step-up bound to amount and payee; no answer in 300 s ends `EXPIRED` with nothing reserved (PAY-R-007, 029) |
 | DBK-F-011 | A payment goes through the FAST simulator and waits for the acceptance message; no answer in 20 s triggers a status enquiry and never a resend (PAY-R-020) |
 | DBK-F-012 | When the simulator rejects `50000`, the hold is released, the order ends `FAILED`, no posting exists and the customer is told "your money was not moved" (PAY-R-028) |
 | DBK-F-013 | A bill of `8540` to Sunrise Utilities completes through FAST to the collection account; reference `12345` is rejected `BILL_REF_INVALID` (PAY-R-023, 024) |

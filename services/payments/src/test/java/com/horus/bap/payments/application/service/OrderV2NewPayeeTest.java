@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -17,6 +18,7 @@ import com.horus.bap.payments.application.port.out.BillerDirectory;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.PayeeRegistry;
 import com.horus.bap.payments.application.port.out.PayeeRegistry.PayeeRecord;
+import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.StandingInstructionStore;
 import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.domain.model.AccountFacts;
@@ -61,6 +63,7 @@ class OrderV2NewPayeeTest {
     final PayeeRegistry payees = mock(PayeeRegistry.class);
     final ProxyLookupUseCase lookups = mock(ProxyLookupUseCase.class);
     final CoreAccounts core = mock(CoreAccounts.class);
+    final PaymentHub hub = mock(PaymentHub.class);
     final StandingInstructionStore plans = mock(StandingInstructionStore.class);
     final Transactions tx = new Transactions() {
         @Override
@@ -68,9 +71,9 @@ class OrderV2NewPayeeTest {
             return work.get();
         }
     };
-    final OrderV2Service service = new OrderV2Service(store, new OrderV2SubmitCrashTest.NoEvents(), new OrderV2SubmitCrashTest.ScriptedHub(),
+    final OrderV2Service service = new OrderV2Service(store, new OrderV2SubmitCrashTest.NoEvents(), hub,
             new OrderV2SubmitCrashTest.NoHolds(), new OrderV2SubmitCrashTest.RecordingLimits(), tx,
-            new OrderV2Policy(Map.of(), Set.of(), Map.of(), Duration.ofMinutes(15), Duration.ofSeconds(60), false, Duration.ofHours(2),
+            new OrderV2Policy(Map.of("SG_FAST_ACCOUNT", "INSTANT"), Set.of(), Map.of(), Duration.ofMinutes(15), Duration.ofSeconds(60), false, Duration.ofHours(2),
                     Duration.ofMinutes(1)),
             Clock.fixed(T0, ZoneOffset.UTC), ZoneId.of("Asia/Singapore"), (t, c, k, token, a, b) -> {
                 throw new AssertionError("nothing is signed here");
@@ -158,6 +161,33 @@ class OrderV2NewPayeeTest {
         authorised("p-2");
         validated("p-3", "SG_P2P", PAYEE, TO_QR);
         refused("p-3"); // a QR code is new each time, whoever it names
+    }
+
+    /** A payment the bank refuses in its own checks is never handed to the hub, so it leaves the payee new. */
+    @Test
+    void aPayeeIsRememberedOnlyWhenTheConfirmedPaymentIsSent() {
+        saved(new PayeeRecord(PAYEE, "C-1001", "0123456789", "DBSSSGSG", null, null, true));
+        sign(validated("p-1", "SG_FAST_ACCOUNT", PAYEE, TO_DBS));
+        authorised("p-1");
+        when(hub.submit(anyString(), any())).thenReturn(new PaymentHub.Unavailable("hub down"));
+        assertThatThrownBy(() -> service.submitToHub(TENANT, "p-1", "s-1", "corr-1")).isInstanceOf(ProblemException.class);
+        verify(payees, never()).recordFirstPayment(anyString(), anyString(), anyString(), anyString());
+
+        when(hub.submit(anyString(), any())).thenReturn(new PaymentHub.Unconfirmed("read timed out"));
+        service.submitToHub(TENANT, "p-1", "s-1", "corr-1");
+        service.submitToHub(TENANT, "p-1", "s-1", "corr-1");
+        verify(payees).recordFirstPayment(TENANT, "C-1001", PAYEE, "first-payment:p-1");
+    }
+
+    @Test
+    void aSentPaymentStaysSentWhenThePayeeCannotBeRemembered() {
+        saved(new PayeeRecord(PAYEE, "C-1001", "0123456789", "DBSSSGSG", null, null, true));
+        doThrow(new PayeeRegistry.Unavailable("customer down", null)).when(payees).recordFirstPayment(anyString(), anyString(), anyString(), anyString());
+        sign(validated("p-1", "SG_FAST_ACCOUNT", PAYEE, TO_DBS));
+        authorised("p-1");
+        when(hub.submit(anyString(), any())).thenReturn(new PaymentHub.Unconfirmed("read timed out"));
+        service.submitToHub(TENANT, "p-1", "s-1", "corr-1");
+        assertThat(store.find(TENANT, "p-1").orElseThrow().submission()).isNotNull();
     }
 
     @Test

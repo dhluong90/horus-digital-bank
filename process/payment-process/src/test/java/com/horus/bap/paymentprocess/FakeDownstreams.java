@@ -121,6 +121,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         limitExceeded = false;
         newPayees.clear();
         payeeOwners.clear();
+        payeeAccounts.clear();
+        savedProxyValue = null;
         v2.clear();
         signedWith.clear();
         iamDown = false;
@@ -169,6 +171,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     /** A payee the customer saved and already confirmed a payment to: only such a payee is not asked for the code (D-122). */
     static final String SAVED_PAYEE = "pye_01JD0000000000000000000009";
+    /** The same for a PayNow payee; it is saved under the value the lookup names unless a test sets {@link #savedProxyValue}. */
+    static final String SAVED_PAYNOW_PAYEE = "pye_01JD0000000000000000000008";
+    volatile String savedProxyValue;
+    /** The account number and bank code a payee is saved with; any other account payee is saved as 0123456789 at DBS. */
+    final Map<String, List<String>> payeeAccounts = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Saved payees the customer record still shows as new (never paid with step-up); any other payee is established. */
     final java.util.Set<String> newPayees = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -179,7 +186,13 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized Optional<PayeeFacts> payeeFacts(String tenantId, String partyId, String payeeId) {
         calls.add("payeeFacts");
-        return Optional.of(new PayeeFacts(payeeId, payeeOwners.getOrDefault(payeeId, partyId), newPayees.contains(payeeId)));
+        String owner = payeeOwners.getOrDefault(payeeId, partyId);
+        if (SAVED_PAYNOW_PAYEE.equals(payeeId)) {
+            return Optional.of(new PayeeFacts(payeeId, owner, newPayees.contains(payeeId), null, null,
+                    savedProxyValue == null ? proxyValue : savedProxyValue));
+        }
+        List<String> account = payeeAccounts.getOrDefault(payeeId, List.of("0123456789", "DBSSSGSG"));
+        return Optional.of(new PayeeFacts(payeeId, owner, newPayees.contains(payeeId), account.get(0), account.get(1), null));
     }
 
     @Override

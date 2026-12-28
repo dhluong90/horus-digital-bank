@@ -18,7 +18,7 @@ The customer service owns the saved payees. A customer changes them only with a 
 - Every call needs an `Idempotency-Key`; a replay answers the first result (`Idempotency-Replayed: true`) and iam spends the token once.
 - `POST .../payees/{payeeId}/first-payment` is called by `payments-svc` only and needs `svc:customer.payee.first-payment` (plus `svc:on-behalf`); the BFF holds `svc:customer.write` and gets 403 there.
 - Every change writes an append-only `cus_payee_audit` row (who, what, which step-up reference and method; no token, no account number) and an outbox event `customer.payee.added.v1`, `.renamed.v1`, `.deleted.v1` keyed by the payee id.
-- `newPayee` is true until the first payment to the payee was signed with step-up. It is keyed by the payee, not the account number. Paying the same account without its `payeeId` neither reads nor clears it.
+- `newPayee` is true until a payment to the payee that the customer confirmed with step-up was sent. It is keyed by the payee, not the account number. Paying the same account without its `payeeId` neither reads nor clears it.
 
 ## Ongoing re-screening, slice 1 (ADR-0012, #309)
 

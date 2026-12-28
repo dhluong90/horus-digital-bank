@@ -1,14 +1,22 @@
 package com.horus.bap.paymentprocess.adapter.out.process;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
+import com.horus.bap.paymentprocess.application.port.out.CustomerGateway.PayeeFacts;
+import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.domain.model.CreditorKind;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import com.horus.bap.paymentprocess.domain.model.ScheduleSpec;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /** Who counts as a new payee when a payment starts (D-122): everyone but a payee the customer saved and already confirmed a payment to. */
@@ -24,7 +32,7 @@ class NewPayeeFactTest {
             "SG_FAST_ACCOUNT", new PaymentTypeCatalog.Settings("OTHER_BANK_ACCOUNT", CreditorKind.OTHER_BANK_ACCOUNT),
             "SG_P2P", new PaymentTypeCatalog.Settings("PROXY", CreditorKind.PROXY),
             "SG_BILL", new PaymentTypeCatalog.Settings("BILLER", CreditorKind.BILLER))),
-            (tenant, customer, payee) -> !CONFIRMED.equals(payee));
+            c -> !CONFIRMED.equals(c.payeeId()));
 
     private Object payeeNew(PaymentCase c) {
         return launcher.variables(c, null).get("payeeNew");
@@ -70,5 +78,52 @@ class NewPayeeFactTest {
     void aPaymentTypeTheCatalogueDoesNotKnowIsNew() {
         assertThat(payeeNew(PaymentCase.open("bank-a", "pmt_1", "C-1001", "SOMETHING_ELSE", "100-200001-1", "100-300001-1", ONE_CENT, null,
                 null, "uetr-1", NOW))).isEqualTo(true);
+    }
+
+    private static boolean readAsNew(PayeeFacts saved, PaymentCase payment) {
+        CustomerGateway customers = mock(CustomerGateway.class);
+        PaymentsGateway payments = mock(PaymentsGateway.class);
+        when(customers.payeeFacts("bank-a", "C-1001", CONFIRMED)).thenReturn(Optional.of(saved));
+        when(payments.proxyPayee("bank-a", "pxl_1")).thenReturn(Optional.of(
+                new PaymentsGateway.ProxyPayee("pxl_1", "bank-a", "C-1001", "CONFIRMED", "MOBILE", "+6591234567", null)));
+        when(payments.proxyPayee("bank-a", "pxl_other")).thenReturn(Optional.of(
+                new PaymentsGateway.ProxyPayee("pxl_other", "bank-a", "C-1002", "CONFIRMED", "MOBILE", "+6591234567", null)));
+        when(payments.proxyPayee("bank-a", "pxl_down")).thenThrow(new DownstreamUnavailableException("payments is down", null));
+        return EngineProcessLauncher.payeeNewness(customers, payments).isNew(payment);
+    }
+
+    private static PayeeFacts savedAccount(String account, String bank) {
+        return new PayeeFacts(CONFIRMED, "C-1001", false, account, bank, null);
+    }
+
+    private static PayeeFacts savedNumber(String value) {
+        return new PayeeFacts(CONFIRMED, "C-1001", false, null, null, value);
+    }
+
+    /** The payment of {@link #account} goes to 0123456789 at DBS. */
+    @Test
+    void aConfirmedPayeeIsKnownOnlyForItsOwnAccount() {
+        assertThat(readAsNew(savedAccount("0123456789", "DBSSSGSG"), account(CONFIRMED))).isFalse();
+        assertThat(readAsNew(savedAccount("0123456789", "dbsssgsg"), account(CONFIRMED))).isFalse();
+        assertThat(readAsNew(savedAccount("9876543210", "DBSSSGSG"), account(CONFIRMED))).isTrue();
+        assertThat(readAsNew(savedAccount("0123456789", "OCBCSGSG"), account(CONFIRMED))).isTrue();
+        assertThat(readAsNew(savedAccount("0123456789", null), account(CONFIRMED))).isTrue();
+        assertThat(readAsNew(savedAccount(null, null), account(CONFIRMED))).isTrue();
+        assertThat(readAsNew(savedNumber("0123456789"), account(CONFIRMED))).isTrue();
+        assertThat(readAsNew(new PayeeFacts(CONFIRMED, "C-1002", false, "0123456789", "DBSSSGSG", null), account(CONFIRMED))).isTrue();
+        assertThat(readAsNew(new PayeeFacts(CONFIRMED, "C-1001", true, "0123456789", "DBSSSGSG", null), account(CONFIRMED))).isTrue();
+    }
+
+    /** The name check {@code pxl_1} was made for +65 9123 4567. */
+    @Test
+    void aConfirmedPayNowPayeeIsKnownOnlyForTheNumberTheNameCheckWasMadeFor() {
+        assertThat(readAsNew(savedNumber("+6591234567"), payNow(null, CONFIRMED))).isFalse();
+        assertThat(readAsNew(savedNumber("+6598765432"), payNow(null, CONFIRMED))).isTrue();
+        assertThat(readAsNew(savedAccount("0123456789", "DBSSSGSG"), payNow(null, CONFIRMED))).isTrue();
+        assertThat(readAsNew(savedNumber("+6591234567"), payNow("qr_1", CONFIRMED))).isTrue();
+        for (String lookup : List.of("pxl_other", "pxl_down", "pxl_unknown")) {
+            assertThat(readAsNew(savedNumber("+6591234567"), PaymentCase.openProxy("bank-a", "pmt_1", "C-1001", "SG_P2P", "100-200001-1",
+                    lookup, null, CONFIRMED, ONE_CENT, null, null, "uetr-1", NOW))).as(lookup).isTrue();
+        }
     }
 }

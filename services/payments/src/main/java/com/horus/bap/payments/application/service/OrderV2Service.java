@@ -722,15 +722,12 @@ public class OrderV2Service implements OrderV2UseCase {
                 throw stepUpInvalid();
             }
         };
-        View signed;
         try {
-            signed = signLocked(tenantId, paymentId, used, correlationId);
+            return signLocked(tenantId, paymentId, used, correlationId);
         } catch (RuntimeException e) {
             auditSpentUnsigned(order, used, e);
             throw e;
         }
-        rememberFirstPayment(order);
-        return signed;
     }
 
     /** The step-up is spent at iam; leave a trace, outside the failed transaction, that the order was not signed (#381 N1). */
@@ -764,19 +761,22 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     /**
-     * After the signature is committed, tells customer that a payment to this payee was signed with step-up, so the next payment to
-     * the same payee needs none. Outside any transaction; if customer cannot be reached the payee stays new and the next payment asks
-     * for step-up again, which is the safe side.
+     * Once a payment signed with step-up was handed to the hub, tells customer, so the next payment to the same payee needs no step-up. A
+     * payment the bank refuses in its own checks never gets here and leaves the payee new. Outside any transaction, and it never fails the
+     * payment, which is already sent: if customer cannot be reached the payee stays new and the next payment asks for step-up again.
      */
     private void rememberFirstPayment(PaymentOrderV2 order) {
-        if (blank(order.payeeId()) || payeeCheck(order) != PayeeCheck.FIRST_PAYMENT) {
+        if (order.authorisationRef() == null || blank(order.payeeId())) {
             return;
         }
         try {
+            if (payeeCheck(order) != PayeeCheck.FIRST_PAYMENT) {
+                return;
+            }
             payees.recordFirstPayment(order.tenantId(), order.partyId(), order.payeeId(), "first-payment:" + order.paymentId());
-        } catch (PayeeRegistry.Unavailable e) {
+        } catch (RuntimeException e) {
             LOG.warn("order {}: payee {} stays new, customer did not record the first payment ({})", order.paymentId(),
-                    order.payeeId(), e.getMessage());
+                    order.payeeId(), e.getClass().getSimpleName());
         }
     }
 
@@ -1016,6 +1016,7 @@ public class OrderV2Service implements OrderV2UseCase {
         if (result == null) {
             throw ProblemException.unavailable("HUB_UNAVAILABLE", "The payment hub is unavailable; nothing was sent. Repeat the call.");
         }
+        rememberFirstPayment(claim.order());
         return result;
     }
 

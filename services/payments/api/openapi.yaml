@@ -1195,7 +1195,7 @@ paths:
         For step-up, `payments` does not rely on the caller alone: from the payment type's `signature-required-from` amount (bank profile,
         mirroring the `pay-step-up` amount thresholds) an order with no `authorisationRef` answers `409 CONTROL_OUTCOME_MISSING` with
         the violation field `STEP_UP`, even when `:request-authorisation` was never called (#381).
-        A payment to a new payee needs the `authorisationRef` whatever the amount (D-159). A payee is known when the order names a saved
+        A payment to a new payee needs the `authorisationRef` whatever the amount (D-165). A payee is known when the order names a saved
         `payeeId` that the customer has already confirmed a payment to; a scanned QR never names one. The customer's own accounts, billers
         and the later payments of a plan whose first payment was signed are not new payees. Whether an account at this bank is the customer's
         own is read from the core; `503 CORE_UNAVAILABLE` when it cannot answer, and nothing changes.

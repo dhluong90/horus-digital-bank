@@ -261,7 +261,7 @@ class OtherBankPaymentFlowTest {
     }
 
     private static String toProxy(long minor, String qrPayload) {
-        return "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\","
+        return "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYNOW_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\","
                 + (qrPayload == null ? "" : "\"qrPayload\":\"" + qrPayload + "\",")
                 + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":" + minor + "},\"remittanceInformation\":{\"unstructured\":\"Lunch\"}}";
     }
@@ -277,7 +277,7 @@ class OtherBankPaymentFlowTest {
         OrdersV2Gateway.NewOrder proxyOrder = downstream.created.get(proxyId);
         assertThat(proxyOrder.proxyLookupId()).isEqualTo("pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB");
         assertThat(proxyOrder.qrPayload()).isNull();
-        assertThat(proxyOrder.payeeId()).isEqualTo(FakeDownstreams.SAVED_PAYEE);
+        assertThat(proxyOrder.payeeId()).isEqualTo(FakeDownstreams.SAVED_PAYNOW_PAYEE);
         assertThat(proxyOrder.creditorAccountNumber()).isNull();
 
         String qrId = paymentId(start("k-qr", toProxy(1_250, qr)));
@@ -413,6 +413,7 @@ class OtherBankPaymentFlowTest {
     /** #450: the number the own-bank name check accepted (100-300001-5) is accepted on pay and completes. */
     @Test
     void satishPaysAnOwnBankAccountNumberTheNameCheckAccepted() throws Exception {
+        downstream.payeeAccounts.put(FakeDownstreams.SAVED_PAYEE, java.util.List.of("100-300001-5", "HORUSSGSG"));
         String id = paymentId(start("k-own-bank-450", toDbs(5_000, "HORUSSGSG", "100-300001-5")));
 
         JsonNode done = awaitFinished(id);

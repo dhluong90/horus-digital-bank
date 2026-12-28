@@ -1,6 +1,7 @@
 package com.horus.bap.payments;
 
 import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -141,7 +142,11 @@ class FirstPaymentToPayeeApiTest {
         call(P1, ":request-authorisation", "r-" + P1, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
         when(iam.consume(anyString(), eq("C-1001"), anyString(), eq(TOKEN), anyString(), anyMap())).thenReturn(CONSUMED);
         call(P1, ":sign", "s-" + P1, "{\"stepUpToken\":\"" + TOKEN + "\"}").andExpect(status().isOk());
-        // Once signed, customer is told the payee has been paid, with a key that is stable for this order.
+        authorise(P1).andExpect(status().isOk());
+        verify(payees, never()).recordFirstPayment(anyString(), anyString(), anyString(), anyString());
+        // Once it is sent, customer is told the payee has been paid, with a key that is stable for this order.
+        when(hub.submit(eq("bank-a"), any())).thenReturn(new PaymentHub.Unconfirmed("read timed out"));
+        call(P1, ":submit-to-hub", "h-" + P1, null).andExpect(status().isOk());
         verify(payees).recordFirstPayment("bank-a", "C-1001", PAYEE, "first-payment:" + P1);
 
         // Customer now says the payee is established: the second payment goes through without a step-up.

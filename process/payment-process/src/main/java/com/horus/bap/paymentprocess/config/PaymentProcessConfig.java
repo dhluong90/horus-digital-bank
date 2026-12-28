@@ -210,9 +210,10 @@ class PaymentProcessConfig {
 
     @Bean
     ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages, PaymentTypeProperties types,
-                                    CustomerGateway customers,
+                                    CustomerGateway customers, PaymentsGateway payments,
                                     com.horus.bap.paymentprocess.adapter.out.process.OverseasLimitProperties overseasLimits) {
-        return new EngineProcessLauncher(engine, stages, types.catalog(), EngineProcessLauncher.payeeNewness(customers), overseasLimits);
+        return new EngineProcessLauncher(engine, stages, types.catalog(), EngineProcessLauncher.payeeNewness(customers, payments),
+                overseasLimits);
     }
 
     @Bean

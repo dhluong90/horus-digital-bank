@@ -354,7 +354,7 @@ class ScamHoldFlowTest {
     }
 
     private static String toProxy(String extra) {
-        return "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
+        return "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYNOW_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
                 + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\"" + extra
                 + ",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":2500}}";
     }
@@ -385,11 +385,27 @@ class ScamHoldFlowTest {
         assertThat(holds.holds).isEmpty();
     }
 
+    /** The customer enters the code once the payment asks for it. */
+    private void confirm(String id) throws Exception {
+        long until = System.currentTimeMillis() + 30_000;
+        int status = 0;
+        while (status != 202 && System.currentTimeMillis() < until) {
+            status = mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(meiLing()).header("Idempotency-Key", "t-" + id)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_faceid\"}")).andReturn().getResponse().getStatus();
+            if (status != 202) {
+                Thread.sleep(200);
+            }
+        }
+        assertThat(status).isEqualTo(202);
+    }
+
     @Test
     void SCAM_717_aScannedQrPaymentGoesOnScoredByItsPayee() throws Exception {
         downstream.proxyScheme = "UEN";
         downstream.proxyValue = "201912345K";
-        JsonNode done = finished(startBody("k-qr", toProxy(",\"qrPayload\":\"00020101021226370009SG.PAYNOW010120210201912345K6304ABCD\"")));
+        String id = startBody("k-qr", toProxy(",\"qrPayload\":\"00020101021226370009SG.PAYNOW010120210201912345K6304ABCD\""));
+        confirm(id); // a scanned QR is a new payee each time
+        JsonNode done = finished(id);
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(fraud.payees).containsExactly("UEN|201912345K");
     }
@@ -401,16 +417,7 @@ class ScamHoldFlowTest {
                 + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":4500}}";
         String id = startBody("k-bill", body);
         // A bill is not in the step-up rules, so it asks the customer to confirm once scoring has let it through.
-        long until = System.currentTimeMillis() + 30_000;
-        int status = 0;
-        while (status != 202 && System.currentTimeMillis() < until) {
-            status = mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(meiLing()).header("Idempotency-Key", "t-" + id)
-                    .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_faceid\"}")).andReturn().getResponse().getStatus();
-            if (status != 202) {
-                Thread.sleep(200);
-            }
-        }
-        assertThat(status).isEqualTo(202);
+        confirm(id);
         JsonNode done = finished(id);
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(fraud.payees).containsExactly("BILLER|SP-SERVICES");

@@ -444,7 +444,7 @@ class HeldPaymentFlowTest {
 
     @Test
     void aPayNowNameCheckThatExpiredDuringTheHoldRefusesThePayment() throws Exception {
-        String id = held("k-lookup", "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
+        String id = held("k-lookup", "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYNOW_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
                 + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":2500}}");
         downstream.proxyLookupExpiresAt = Instant.now().minusSeconds(1);
         letGo(id);
