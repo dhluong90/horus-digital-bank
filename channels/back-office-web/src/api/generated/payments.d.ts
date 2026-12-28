@@ -163,7 +163,7 @@ export interface paths {
          *     A new order is refused with `422 PAYMENT_TYPE_SUSPENDED` while an operator has the payment type switched off, `422 DIGITAL_PAYMENTS_FROZEN`
          *     while the customer froze payments, and `422 PAYMENT_BLOCKED` while an operator block applies (#305). The refusal fails closed: when the
          *     controls cannot be read the answer is `503 PAYMENT_CONTROLS_UNAVAILABLE` and no order exists. An order that already exists is never
-         *     changed by a switch or a block.
+         *     changed by a switch or a block, except a PayNow order that was let go after it was held: it is checked again just before it is sent.
          */
         post: operations["createPaymentOrderV2"];
         delete?: never;
@@ -300,6 +300,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/payment-orders/{paymentId}/send-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ask whether a payment that waited may still be sent
+         * @description For the process, right before a payment that waited is sent (#716). The payment is compared with the bank's caps of its channel and the customer's own limit as they are now. `countedToday` is what counts on the day of its reservation up to and including this payment, over all channels; what was reserved after it is not counted, so a payment that fitted when it was made still fits unless a limit was lowered. A reservation that is not known, has ended, or belongs to another payment or party answers `409 PAYMENT_STATE_CONFLICT`. Reading changes nothing.
+         */
+        get: operations["checkBeforeSendingV2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/payment-orders/{paymentId}:activate": {
         parameters: {
             query?: never;
@@ -412,7 +432,7 @@ export interface paths {
         put?: never;
         /**
          * Ask the customer to sign with step-up
-         * @description VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
+         * @description VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`. Added by #716 (D-155): with `limitReservationId` the order keeps the reservation, which then lasts as long as the wait; every end of the order gives it back. A reservation that already ended answers `409 PAYMENT_STATE_CONFLICT` and nothing changes.
          */
         post: operations["requestPaymentOrderAuthorisationV2"];
         delete?: never;
@@ -693,7 +713,7 @@ export interface paths {
         put?: never;
         /**
          * Hand the order to the bank's payment hub
-         * @description Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. For a `PROXY` order of a payment type with `nameCheck: REQUIRED`, the service first asks the hub for the proxy again (outside any transaction, not counted in the party's lookup budget); when the masked name differs from the one the customer confirmed, or the proxy no longer resolves, it answers `409 PROXY_LOOKUP_MISMATCH` with one fixed detail that names neither name, and sends nothing (#384). Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
+         * @description Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. For a `PROXY` order of a payment type with `nameCheck: REQUIRED`, the service first asks the hub for the proxy again (outside any transaction, not counted in the party's lookup budget); when the masked name differs from the one the customer confirmed, or the proxy no longer resolves, it answers `409 PROXY_LOOKUP_MISMATCH` with one fixed detail that names neither name, and sends nothing (#384). For a payment that was let go after it was held, the name check is renewed here instead (#701): the hub must give the same registered name, bank and masked name, and the order is then sent to exactly that lookup. When it does not, or gives no answer, the order becomes FAILED with `PROXY_LOOKUP_EXPIRED` and nothing is sent. Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not allow answers `409 PAYMENT_STATE_CONFLICT`.
          */
         post: operations["submitPaymentOrderToHubV2"];
         delete?: never;
@@ -1063,7 +1083,7 @@ export interface paths {
         };
         /**
          * List call-back holds (operator)
-         * @description For the operator who makes the call: who, how much, what scored, the two times, oldest first. Needs `payments:callback-ops`, held by no BFF client (D-101). Never returned to a customer channel.
+         * @description For the operator who makes the call: who, how much, what scored, the two times, oldest first. Needs the maker or the checker role (D-158) and `payments:callback-ops`, held by no BFF client (D-101). Never returned to a customer channel.
          */
         get: operations["listCallBackHolds"];
         put?: never;
@@ -1087,7 +1107,7 @@ export interface paths {
         };
         /**
          * Read one call-back hold (operator)
-         * @description The hold of one payment with its audit-relevant facts. Needs `payments:callback-ops`.
+         * @description The hold of one payment with its audit-relevant facts. Needs the maker or the checker role (D-158) and `payments:callback-ops`.
          */
         get: operations["getCallBackHold"];
         put?: never;
@@ -1251,7 +1271,7 @@ export interface paths {
         };
         /**
          * List proposed kill switch changes
-         * @description Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session only.
+         * @description Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session with the maker or the checker role only (D-158).
          */
         get: operations["listKillSwitchChanges"];
         put?: never;
@@ -1275,7 +1295,7 @@ export interface paths {
         };
         /**
          * Read a proposed kill switch change
-         * @description Returns one change with who proposed and who decided it. Operator session only.
+         * @description Returns one change with who proposed and who decided it. Operator session with the maker or the checker role only (D-158).
          */
         get: operations["getKillSwitchChange"];
         put?: never;
@@ -1335,7 +1355,7 @@ export interface paths {
         };
         /**
          * List the kill switches in force
-         * @description Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now. A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session only.
+         * @description Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now. A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session with the maker or the checker role only (D-158).
          */
         get: operations["listKillSwitches"];
         put?: never;
@@ -1355,7 +1375,7 @@ export interface paths {
         };
         /**
          * Read immutable audit entries for kill switch and operator block changes
-         * @description Returns control audit entries ordered newest-first for the caller's tenant.
+         * @description Returns control audit entries ordered newest-first for the caller's tenant. Needs an operator session with the maker or the checker role (D-158).
          */
         get: operations["listControlAudits"];
         put?: never;
@@ -2262,7 +2282,7 @@ export interface paths {
         };
         /**
          * List my alerts
-         * @description The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked, except a biller.
+         * @description The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference), once per return, once per payment of a repeating plan that was not made, once per raised limit that starts and once per Money Lock that ends. The wording comes from the bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked, except a biller.
          */
         get: operations["listPaymentAlerts"];
         put?: never;
@@ -2397,7 +2417,7 @@ export interface paths {
         };
         /**
          * List repair cases
-         * @description The four-eyes queue, oldest first, in pages. Needs a payments operations role (viewer, maker or checker) and the scope `svc:payments.ops.read`. Tenant comes from the token.
+         * @description The four-eyes queue, oldest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158). Tenant comes from the token.
          */
         get: operations["listRepairCases"];
         put?: never;
@@ -2423,7 +2443,7 @@ export interface paths {
         };
         /**
          * Read a repair case
-         * @description The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised.
+         * @description The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
          */
         get: operations["getRepairCase"];
         put?: never;
@@ -2597,7 +2617,7 @@ export interface paths {
         };
         /**
          * See every step of a payment
-         * @description One list in time order: the process steps, the rule decisions with the rule set and version that decided, the hub calls and answers, and the audit events. Names are masked. Opening a trace is audited with the person and the role (D-128).
+         * @description One list in time order: the process steps, the rule decisions with the rule set and version that decided, the hub calls and answers, and the audit events. Names are masked. Where a colleague wrote a note, `detail` holds the text for a maker or a checker and `note recorded` for a viewer (D-158). Rule steps show stage, rule set and version. Opening a trace is audited with the person and the role (D-128).
          */
         get: operations["getPaymentTrace"];
         put?: never;
@@ -2621,7 +2641,7 @@ export interface paths {
         put?: never;
         /**
          * Export the evidence of a payment
-         * @description Names are masked and a reason is required (D-128). `unmasked: true` needs a checker and the check scope (`403 UNMASKED_EXPORT_FORBIDDEN`); its body is not kept for replay, so a repeat of the key builds the evidence again and is audited again. Audited with the person, the role, the reason and a SHA-256 fingerprint of the content.
+         * @description The file is internal to the bank and says so in `notice`. Names are masked, notes read `note recorded`, and a reason is required (D-128, D-158). `unmasked: true` gives the names and the notes (a money-back request still reads `note recorded`, and a decision on a held payment has no reason) and needs a checker and the check scope (`403 UNMASKED_EXPORT_FORBIDDEN`); its body is not kept for replay, so a repeat of the key builds the evidence again and is audited again. Audited with the person, the role, the reason and a SHA-256 fingerprint of the content.
          */
         post: operations["exportPaymentEvidence"];
         delete?: never;
@@ -2670,6 +2690,26 @@ export interface paths {
          * @description A maker or a checker. Reads the hub's whole order report for the business date outside any transaction, then compares by end-to-end id; the hub's status is the evidence of record (D-126). Changes no order and opens no case. The same report returns the run already stored; a later change at the hub (a return after close) gives a new revision. A partial report ends the call (`503 HUB_REPORT_INCOMPLETE`): nothing is concluded from it. `422 CAPABILITY_NOT_SUPPORTED` when the hub gives no report. Emits `payments.match.completed.v1`.
          */
         post: operations["runMatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/match-days/missed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Days the daily match did not run
+         * @description The daily timer matches the day before at a time the bank sets and tries again while the hub's report is missing or not complete. A day it gave up on, with no run since (an operator may still match it by hand), is listed here, newest first, at most 10. The operations page shows each as "The match for 27 Dec did not run". Reads only.
+         */
+        get: operations["listMissedMatchDays"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2773,7 +2813,7 @@ export interface paths {
         };
         /**
          * List money cases
-         * @description Newest first, in pages.
+         * @description Newest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
          */
         get: operations["listMoneyCases"];
         put?: never;
@@ -2984,6 +3024,11 @@ export interface components {
         };
         PaymentEvidence: {
             fileName: string;
+            /**
+             * @description The line at the head of every evidence file, set by the bank. It says the file is internal.
+             * @example Internal to the bank. Do not give to the customer.
+             */
+            notice?: string;
             paymentId: string;
             /** Format: date-time */
             exportedAt: string;
@@ -3252,8 +3297,13 @@ export interface components {
         /** @description One alert. */
         Alert: {
             alertId: string;
-            /** @enum {string} */
+            /**
+             * @description What the alert is about, for a client that does not read `topic`. An alert with a `topic` has the kind `PAYMENT_RETURNED`: the money is with the customer. Its `title` and `body` say what happened, so showing those is enough.
+             * @enum {string}
+             */
             kind: "CREDIT_RECEIVED" | "PAYMENT_RETURNED";
+            /** @description What the alert is about when `kind` has no value for it; absent otherwise. When present it is used instead of `kind` (D-144). More values may come, so a client shows the title and body of one it does not know. `PLAN_PAYMENT_MISSED`: a payment of a repeating plan was never made, so there is no payment to open. `PLAN_PAYMENT_FAILED`: a payment of a repeating plan did not go through on its day; `paymentId` names it. `LIMIT_RAISED`: a higher daily limit has started. `MONEY_LOCK_RELEASED`: locked money is free again. */
+            topic?: string;
             title: string;
             body: string;
             paymentId?: string;
@@ -3769,7 +3819,7 @@ export interface components {
              * @description Whole seconds until `holdEndsAt`, by the server's clock. Present while the proposal waits; 0 after the end.
              */
             secondsLeft?: number;
-            /** @description True when the payment's name check has already ended: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. False while the name check is still valid at the time of the answer. Present while the proposal waits, and absent for a payment that needs no name check. */
+            /** @description True when the payment's name check has already ended: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. False while the name check is still valid at the time of the answer, or when it is renewed before the payment is sent. Present while the proposal waits, and absent for a payment that needs no name check. */
             nameCheckEnded?: boolean;
             /** Format: int64 */
             version: number;
@@ -3922,6 +3972,22 @@ export interface components {
             updatedAt: string;
             limits?: components["schemas"]["AppliedLimits"];
         };
+        SendCheck: {
+            paymentId: string;
+            /** @description True when the payment still fits every limit that applies now. */
+            fitsLimits: boolean;
+            /**
+             * @description Which limit it is over; absent when it fits.
+             * @enum {string}
+             */
+            reasonCode?: "PER_PAYMENT_LIMIT_EXCEEDED" | "LIMIT_EXCEEDED";
+            countedToday: components["schemas"]["Money"];
+            /**
+             * Format: date-time
+             * @description The end of the accepted rate; absent for a payment without one.
+             */
+            validUntil?: string;
+        };
         /** @description The limits kept here that apply on top of the rule set's own: a caller's daily and per-payment limit can only be lowered by them. A field is absent when nothing is set. */
         AppliedLimits: {
             /** @description The strictest approved bank cap for a day */
@@ -4019,6 +4085,8 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             confirmedAt?: string;
+            /** @description For the bank's own services only (contract scope `payments:read`); a customer token never receives it. Present when the payment that uses this lookup was let go after it was held. True: `:submit-to-hub` checks the payee again before it sends, so `expiresAt` does not end the payment. False: the check cannot be renewed and the payment would be refused. Absent: `expiresAt` applies. */
+            renewable?: boolean;
         };
         /**
          * @description What `payments` decoded from an SGQR payload, shown to the customer before they confirm. Present only for a lookup made from a
@@ -4683,6 +4751,11 @@ export interface components {
              * @description When the hold for a check ends, fixed by payments when the order was held (#674, D-146). Only on the order read, only while the order is PENDING_REVIEW, and only for a caller with `svc:payments.read`; no other caller gets it. After it, a step with `onlyIfHeld` may end the hold, and `:clear-review` answers `409 PAYMENT_STATE_CONFLICT`.
              */
             holdEndsAt?: string;
+            /**
+             * Format: date-time
+             * @description When the rate of an overseas order ends (#716). Only on the order read, only for an order with a rate, and only for a caller with `svc:payments.read`.
+             */
+            validUntil?: string;
         };
         PaymentOrderPageV2: {
             data: components["schemas"]["PaymentOrderV2"][];
@@ -4968,6 +5041,10 @@ export interface components {
              * @description When the customer verified the step-up.
              */
             signedAt?: string;
+        };
+        RequestAuthorisationV2: {
+            /** @description The limit counter reservation made for this order; it is kept until the order ends (#716). */
+            limitReservationId?: string;
         };
         AuthoriseOrderV2: {
             /** @description The limit counter reservation made for this order. */
@@ -5671,6 +5748,43 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    checkBeforeSendingV2: {
+        parameters: {
+            query: {
+                /** @description The reservation made for this payment. */
+                limitReservationId: string;
+                /** @description The channel the limit was reserved under; without one every cap of the type applies. */
+                channel?: string;
+            };
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Payment id, type-prefixed ULID. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer as of now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendCheck"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     activatePaymentOrderV2: {
         parameters: {
             query?: never;
@@ -5832,7 +5946,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RequestAuthorisationV2"];
+            };
+        };
         responses: {
             200: components["responses"]["OrderV2"];
             401: components["responses"]["Problem401"];
@@ -9898,6 +10016,45 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listMissedMatchDays: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The days that did not run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: date */
+                            businessDate: string;
+                            /** Format: date-time */
+                            dueAt: string;
+                            /** Format: int32 */
+                            attempts: number;
+                            /** @description A short code or fixed text, such as `HUB_REPORT_INCOMPLETE`; never a customer's data. */
+                            reason: string;
+                            /** Format: date-time */
+                            gaveUpAt: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
             503: components["responses"]["Problem503"];
         };
     };

@@ -5,7 +5,7 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { createM4 } from './mock-m4.mjs';
+import { createM4, progress } from './mock-m4.mjs';
 import { createM6, XB_PROXIES } from './mock-m6.mjs';
 import { paymentTypeNames, shippedMethodList } from './shipped-methods.mjs';
 
@@ -71,6 +71,8 @@ const SIGNING_FROM = 300000;
 const COOLING_ACCOUNT = '7777777777';
 // Call-back hold (#304): this payee holds the payment for a call (it stays PENDING and carries `hold`); the next one ends it HOLD_CANCELLED.
 const HOLD_ACCOUNT = '6666666666';
+// Held for a check by the bank's staff (#674): it stays PENDING and carries nothing that says so.
+const CHECK_ACCOUNT = '3333333333';
 const HOLD_CANCELLED_ACCOUNT = '5555555555';
 // Repeat warning (#303): this payee's payments wait for the answer, with the customer's own earlier payment (masked payee, amount, time). A bill with this reference does the same, with the biller in full.
 const DUPLICATE_ACCOUNT = '4444444444';
@@ -100,10 +102,32 @@ function markScheduled(p) {
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
+let phoneNew = null;
 const m6 = createM6({ push: (p) => push(p), pushTracking: (paymentId) => send('payment.tracking', { paymentId }), tokens, challenges, ulid });
-const m4 = createM4({ abroad: () => m6.asOrders(payments) });
+const m4 = createM4({ abroad: () => m6.asOrders(payments), made: (id) => madeHere(payments.get(id)) });
 const sessions = new Set();
+const maskName = (n) => n?.split(/\s+/).map((w, i) => (i ? `${w[0]}***` : w)).join(' ');
+const payeeOf = (p) => p.creditor?.name ?? p.lookup?.payeeNameMasked ?? payees.find((x) => x.payeeId === p.payeeId)?.name;
+/** A payment made in the app at home, as payments tells it in its receipt: its own states, the payee masked. */
+function madeHere(p) {
+  if (!p) return undefined;
+  const status = p.expired ? 'EXPIRED' : { PENDING: 'AUTHORISED', COMPLETED: 'SETTLED' }[p.status] ?? p.status;
+  const name = maskName(payeeOf(p));
+  return { paymentId: p.paymentId, paymentType: p.paymentType ?? { OWN_TRANSFER: 'INTERNAL_TRANSFER', PAYNOW_PROXY: 'SG_P2P', SGQR: 'SG_P2P' }[p.type] ?? p.type, status, pending: false, fromAccountId: p.fromAccountId, ...(p.toAccountId ? { toAccountId: p.toAccountId } : {}), ...(name ? { payeeName: name } : {}), amount: p.amount, createdAt: p.createdAt, ...(p.completedAt ? { settledAt: p.completedAt } : {}), progress: progress(status) };
+}
+/** How long the customer has for the code (D-155): the normal time, and the longer one after the bank let the payment go on. */
+const CONFIRM_MS = 5 * 60_000;
+const CONFIRM_AFTER_RELEASE_MS = 2 * 3_600_000;
+const askForCode = (p, kind, ms = CONFIRM_MS) => { Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind }, confirmBy: new Date(Date.now() + ms).toISOString() }); push(p); };
+/** The payments that wait for the code or ran out of time for it (#716): waiting first, the soonest on top, then the ended, newest first. */
+function toConfirm() {
+  const item = (state) => (p) => { const name = maskName(payeeOf(p)); return { paymentId: p.paymentId, type: p.type, fromAccountId: p.fromAccountId, ...(p.payeeId ? { payeeId: p.payeeId } : {}), ...(p.channelType ? { channelType: p.channelType } : {}), ...(p.toAccountId ? { toAccountId: p.toAccountId } : {}), ...(name ? { payeeNameMasked: name } : {}), amount: p.amount, createdAt: p.createdAt, confirmBy: p.confirmBy, state }; };
+  const all = [...payments.values()].filter((p) => p.confirmBy);
+  const by = (a, b) => Date.parse(a.confirmBy) - Date.parse(b.confirmBy);
+  return [...all.filter((p) => p.status === 'PENDING_AUTH').sort(by).map(item('WAITING')), ...all.filter((p) => p.expired).sort((a, b) => by(b, a)).map(item('NOT_CONFIRMED'))];
+}
 function reset() {
+  phoneNew = null;
   accounts = [
     { accountId: '100-200001-1', name: 'Everyday', maskedNumber: '0001', balance: { currency: 'SGD', amountMinor: 500000 }, availableBalance: { currency: 'SGD', amountMinor: 500000 } },
     { accountId: '100-200002-9', name: 'Savings', maskedNumber: '0002', balance: { currency: 'SGD', amountMinor: 1000000 }, availableBalance: { currency: 'SGD', amountMinor: 1000000 } },
@@ -149,9 +173,9 @@ function reset() {
 reset();
 
 // `detail` is the BFF's own sentence for a refusal (RefusalWording); the app shows it as given.
-const problem = (res, status, code, title, extra = {}, detail) => {
+const problem = (res, status, code, title, extra = {}, detail, more = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/problem+json', ...extra });
-  res.end(JSON.stringify({ type: 'about:blank', title, status, code, ...(detail ? { detail } : {}), correlationId: ulid() }));
+  res.end(JSON.stringify({ type: 'about:blank', title, status, code, ...(detail ? { detail } : {}), correlationId: ulid(), ...more }));
 };
 const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
@@ -163,7 +187,7 @@ const authed = (req) => /(^|;\s*)hb_session=([^;]+)/.test(req.headers.cookie ?? 
 
 function push(p) {
   // As on the real stream: status and reason only. The limit position is on GET /v1/payments/{id}.
-  const { limit: _limit, opensAt: _opensAt, ...pushed } = p;
+  const { limit: _limit, opensAt: _opensAt, released: _released, expired: _expired, confirmBy: _confirmBy, ...pushed } = p;
   send('payment.status', pushed);
 }
 
@@ -181,7 +205,8 @@ function finishFast(p) {
   else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
   else if (p.creditor?.accountNumber === DUPLICATE_ACCOUNT && !p.duplicateAnswered) Object.assign(p, { duplicate: { earlier: { payeeNameMasked: 'Rohan N***', amount: p.amount, createdAt: new Date(Date.now() - 4 * 60_000).toISOString() } } });
   else if (p.billReference === DUPLICATE_ACCOUNT && !p.duplicateAnswered) Object.assign(p, { duplicate: { earlier: { payeeNameMasked: BILLERS.find((x) => x.billerCode === p.billerCode).billerName, amount: p.amount, createdAt: new Date(Date.now() - 4 * 60_000).toISOString() } } });
-  else if (p.creditor?.accountNumber === HOLD_ACCOUNT) Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), contact: { phoneMasked: '+65 •••• 0001', bankName: 'Harbour Bank' } } });
+  else if (p.creditor?.accountNumber === HOLD_ACCOUNT && !p.released) Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), contact: { phoneMasked: '+65 •••• 0001', bankName: 'Harbour Bank' } } });
+  else if (p.creditor?.accountNumber === CHECK_ACCOUNT && !p.released) { p.inCheck = true; return; }
   else if (p.creditor?.accountNumber === HOLD_CANCELLED_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'HOLD_CANCELLED', reasonMessage: 'The bank could not reach you in time.' });
   else if (p.creditor?.accountNumber === COOLING_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'COOLING_OFF_ACTIVE', reasonMessage: 'A new device was bound recently.', opensAt: new Date(Date.now() + 12 * 3_600_000).toISOString() });
   else if (from && p.amount.amountMinor > from.balance.amountMinor) Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Not enough.' });
@@ -203,6 +228,28 @@ createServer(async (req, res) => {
     for (const l of moneyLocks.filter((x) => x.status === 'UNLOCKING')) accounts.find((a) => a.accountId === l.accountId).availableBalance.amountMinor += l.amount.amountMinor;
     releasedLocks.push(...moneyLocks.filter((x) => x.status === 'UNLOCKING').map((x) => ({ ...x, status: 'RELEASED' })));
     moneyLocks = moneyLocks.filter((x) => x.status !== 'UNLOCKING');
+    return json(res, 204, {});
+  }
+  // Test hooks: the bank reached the customer and let the held payments go, so each waits for the code; and the time for the code ran out.
+  // This phone was set up too recently to confirm a payment that another one started; `minutes` until it can, or no time at all.
+  if (req.method === 'POST' && path === '/__phone-new') {
+    const minutes = Number(url.searchParams.get('minutes'));
+    phoneNew = minutes ? { opensAt: new Date(Date.now() + minutes * 60_000).toISOString() } : {};
+    return json(res, 204, {});
+  }
+  if (req.method === 'POST' && path === '/__release-hold') {
+    for (const p of payments.values()) if (p.hold || p.inCheck) { delete p.hold; delete p.inCheck; p.released = true; if (p.amount.amountMinor === Number(new URL(req.url, EDGE).searchParams.get('savings')) * 100) p.fromAccountId = accounts[1].accountId; askForCode(p, 'STEP_UP', CONFIRM_AFTER_RELEASE_MS); }
+    return json(res, 204, {});
+  }
+  // Test hook: the exchange rate of a payment that waits for the code has ended, so the bank ends the payment.
+  if (req.method === 'POST' && path === '/__end-rate') {
+    for (const p of payments.values()) if (p.status === 'PENDING_AUTH') { delete p.authentication; delete p.confirmBy; Object.assign(p, { status: 'REJECTED', reasonCode: 'FX_QUOTE_EXPIRED', reasonMessage: 'The rate has run out. Nothing was sent. Get a new rate and confirm again.' }); push(p); }
+    return json(res, 204, {});
+  }
+  if (req.method === 'POST' && path === '/__expire-code') {
+    // `?codes=1`: ended by too many wrong codes. The receipt reads the same; only the payment has the reason, and it is not listed.
+    const codes = new URL(req.url, EDGE).searchParams.has('codes');
+    for (const p of payments.values()) if (p.status === 'PENDING_AUTH') { delete p.authentication; Object.assign(p, { expired: true, confirmBy: new Date().toISOString(), status: 'REJECTED', ...(codes ? { confirmBy: undefined, reasonCode: 'STEP_UP_ATTEMPTS_EXCEEDED', reasonMessage: 'Too many wrong confirmations. No money moved. Start the payment again.' } : { reasonCode: 'STEP_UP_EXPIRED', reasonMessage: 'The time to confirm has passed. No money moved. Start the payment again.' }) }); push(p); }
     return json(res, 204, {});
   }
   if (req.method === 'POST' && path === '/v1/sessions') {
@@ -280,7 +327,7 @@ createServer(async (req, res) => {
       if (lk) { p.alreadyConfirmed = lk.confirmed === true; lk.confirmed = true; lk.status = 'CONFIRMED'; }
       p.payeeId = b.payeeId;
       setTimeout(() => {
-        if (needs) { p.status = 'PENDING_AUTH'; p.authentication = { kind: b.amount.amountMinor >= SIGNING_FROM ? 'SIGNING' : 'STEP_UP' }; push(p); return; }
+        if (needs) { askForCode(p, b.amount.amountMinor >= SIGNING_FROM ? 'SIGNING' : 'STEP_UP'); return; }
         if (p.scheduledFor) markScheduled(p);
         else finishFast(p);
       }, 400);
@@ -309,12 +356,13 @@ createServer(async (req, res) => {
   if (m && req.method === 'GET') {
     const p = payments.get(m[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
-    return json(res, 200, p, p.status === 'PENDING' ? { 'Retry-After': '1' } : {});
+    const { inCheck: _inCheck, released: _released, expired: _expired, confirmBy: _confirmBy, ...read } = p;
+    return json(res, 200, read, p.status === 'PENDING' ? { 'Retry-After': '1' } : {});
   }
   // Held for a call-back (#304): newest first, with the words the BFF fixes. The payee is not named.
   if (path === '/v1/payments/held' && req.method === 'GET') {
     const data = [...payments.values()].filter((p) => p.status === 'PENDING' && p.hold).reverse().map((p) => ({ paymentId: p.paymentId, status: p.status, type: p.type, amount: p.amount, createdAt: p.createdAt ?? new Date().toISOString(), hold: p.hold, title: 'A payment is on hold', notice: 'If we cannot reach you by {holdExpiresAt}, we will cancel it' }));
-    return json(res, 200, { data });
+    return json(res, 200, { data, toConfirm: toConfirm() });
   }
   if (path === '/v1/payments/methods' && req.method === 'GET') return json(res, 200, METHODS, { 'Cache-Control': 'no-store' });
   if (path === '/v1/payments/fast-participants') return json(res, 200, { data: BANKS });
@@ -507,9 +555,11 @@ createServer(async (req, res) => {
     const p = payments.get(sm[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
     if (p.status !== 'PENDING_AUTH') return problem(res, 409, 'PAYMENT_NOT_PENDING', 'Not pending');
+    if (phoneNew) return problem(res, 409, 'DEVICE_NOT_ALLOWED_YET', 'Conflict', {}, undefined, phoneNew.opensAt ? { opensAt: phoneNew.opensAt } : {});
     if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
     tokens.delete(b.stepUpToken);
     p.status = 'PENDING';
+    delete p.confirmBy;
     setTimeout(() => (p.scheduledFor ? markScheduled(p) : finishFast(p)), 300);
     return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` });
   }

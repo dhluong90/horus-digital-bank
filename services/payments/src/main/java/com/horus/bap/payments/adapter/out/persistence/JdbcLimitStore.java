@@ -178,6 +178,21 @@ public class JdbcLimitStore implements LimitStore {
     }
 
     @Override
+    public Money countedUpTo(LimitReservation r) {
+        String currency = r.amount().currency().getCurrencyCode();
+        long minor = jdbc.sql("""
+            SELECT coalesce(sum(amount_minor), 0) FROM pay_limit_reservation
+             WHERE tenant_id = ? AND party_id = ? AND limit_type = ? AND business_date = ? AND currency = ?
+               AND status IN ('RESERVED', 'CONSUMED') AND (created_at, reservation_id) <= (?, ?)
+            """)
+            .params(r.tenantId(), r.partyId(), r.limitType(), Date.valueOf(r.businessDate()), currency, Timestamp.from(r.createdAt()),
+                r.reservationId())
+            .query(Long.class)
+            .single();
+        return Money.ofMinor(currency, minor);
+    }
+
+    @Override
     public List<LimitReservation> findDueForSweep(int limit) {
         return jdbc.sql("""
             SELECT * FROM pay_limit_reservation

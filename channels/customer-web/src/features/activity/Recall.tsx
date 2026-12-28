@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { useReceipt, useRecallCase, useRequestRecall, type RecallCase } from '../../api/activityApi';
@@ -57,11 +58,12 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
   return (
     <div className="view">
       <AppBar title={t('ask.title')} onBack={onBack} />
+      <StaleNote of={[receipt]} />
       {receipt.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />
         </div>
-      ) : receipt.isError || !p ? (
+      ) : !p ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void receipt.refetch()} />
       ) : (
         <>
@@ -190,6 +192,7 @@ export function RecallCaseView({ paymentId, known, onBack, onPayment, onDone }: 
   return (
     <div className="view">
       <AppBar title={t('case.title')} onBack={onBack} />
+      <StaleNote of={[q, receipt]} />
       {!c && q.isPending ? (
         <div className="content" role="status" aria-label={t('common.loading')}>
           <div className="skelrow" />

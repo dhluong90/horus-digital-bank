@@ -50,9 +50,10 @@ class MoneyLockConfig {
 
     @Bean
     MoneyLockUseCase moneyLockUseCase(MoneyLockStore store, CoreLiens liens, CoreAccounts accounts, CustomerStepUp stepUp,
-                                      MoneyLockEvents events, Transactions tx, Clock clock, MoneyLockProperties p) {
+                                      MoneyLockEvents events, Transactions tx, Clock clock, MoneyLockProperties p,
+                                      com.horus.bap.payments.application.service.AlertService alerts) {
         return new MoneyLockService(store, liens, accounts, stepUp, events, tx, clock,
-                new MoneyLockPolicy(p.enabled(), p.unlockWait(), p.unlockAction(), p.releaseLease(), p.placingStaleAfter()));
+                new MoneyLockPolicy(p.enabled(), p.unlockWait(), p.unlockAction(), p.releaseLease(), p.placingStaleAfter()), alerts);
     }
 
     @Configuration

@@ -1,3 +1,4 @@
+import { FRESH_MS } from './queries';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { ApiError, paymentsApi, toApiError } from './client';
 import type { Money } from './types';
@@ -72,6 +73,7 @@ export interface Receipt {
 
 export interface Alert {
   alertId: string;
+  /** The contract's `topic` when there is one, else its `kind` (D-144). */
   kind: string;
   title: string;
   body: string;
@@ -194,7 +196,7 @@ export function parseAlerts(raw: unknown): AlertPage {
     if (!a || !alertId || !createdAt || Number.isNaN(Date.parse(createdAt))) return undefined;
     return only<Alert>({
       alertId,
-      kind: str(a['kind']) ?? '',
+      kind: str(a['topic']) ?? str(a['kind']) ?? '',
       title: str(a['title']) ?? '',
       body: str(a['body']) ?? '',
       paymentId: str(a['paymentId']),
@@ -251,6 +253,8 @@ export function useAlerts() {
 export function useReceipt(paymentId: string) {
   return useQuery<Receipt, ApiError>({
     queryKey: receiptKey(paymentId),
+    staleTime: FRESH_MS,
+    refetchOnWindowFocus: 'always',
     retry: false,
     queryFn: async () => {
       const { data, error, response } = await paymentsApi.GET('/v1/payments/{paymentId}/receipt', { params: { path: { paymentId } } });

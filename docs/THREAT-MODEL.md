@@ -83,18 +83,18 @@ Proxy and QR lookups, and own-bank name checks, are capped per party and now per
 | Closes with | Not closed. Reduced by screening and the scam controls. |
 | Decision | Luong to accept in writing before the M6 demo (An's review of #338). |
 
-## R-05: Registered payee name stored in plaintext (#548, V50)
+## R-05: Keeping time and encryption of the registered payee name (#548, #718, V50)
 
 | | |
 |---|---|
 | Asset | The registered account name of a payee, held in `pay_proxy_lookup.payee_name_registered` (V50). It is personal data. |
-| Why it is kept | Screening needs the full name; the customer only ever sees the masked one. Nothing else reads it. |
+| Why it is kept | Two uses need the full name; the customer only ever sees the masked one. Screening reads it through the service route. `payments` itself compares it with a fresh answer of the hub before it sends a payment that was let go after it was held (#701, D-156). |
 | Exploit scenario | A database dump, a backup, a read replica, an export or a log line shows the full names of payees that customers looked up. |
 | Control in place | The name never leaves payments except on `GET /api/v1/proxy-lookups/{lookupId}/registered-name`, which needs a service scope (`svc:payments.read` or `svc:payments.write`), takes the tenant from the token and answers 404 for another tenant's lookup. The response is `Cache-Control: no-store`. Every read is audited in the append-only table `pay_registered_name_read_audit` (tenant, lookup id, calling service, found or not, time; never the name), including a probe for an unknown lookup. The record types that carry the name (`ProxyLookup`, `ProxyFound`, `Resolution`, `RegisteredNameDto`, the hub reply `ProxyReply`, the ACL `ProxyLookupDto`, the screening gateway records) override `toString()` so the name is not printed. The customer responses carry the masked name only, and tests assert it. |
-| Retention rule (decided) | The name is kept only while a screening can still need it: until the lookup has expired, plus a grace of 24 hours for a payment already in flight. After that the column is set to null; the masked name and the other lookup fields stay. A lookup with a null name fails closed in screening (`NAME_UNAVAILABLE`), so a purged lookup cannot clear a payment. |
+| Retention rule (decided) | The name is kept while a payment can still need it: until the order that uses the lookup is final, plus 24 hours; for a lookup no order uses, until its end plus 24 hours. It is never erased while an order is open. Then the column is set to null; the masked name and the other lookup fields stay. A lookup with a null name fails closed in screening (`NAME_UNAVAILABLE`) and cannot be renewed, so a purged lookup sends no payment. |
 | Encryption plan (decided) | Encrypt the column with AES-256-GCM, the way the bill reference is protected (`AesGcmBillReferenceProtector`): key from the environment or the key service, never from config files, key id stored with the value so the key can rotate, tenant id and lookup id as associated data. The name is never an index or a search key. Backups and exports are treated as personal data. |
-| Residual risk | Until the retention sweep and the column encryption are built, the name sits in plaintext for the lifetime of the row. It is bounded by the database access controls and the encrypted-at-rest volume of the platform. |
-| Closes with | A scheduled sweep that nulls `payee_name_registered` per the rule above (tested with a fixed clock), and a forward-only migration or write path that stores the name encrypted. Tracked in a follow-up issue.  |
+| Residual risk | Open until #718 is done. Until then use demo data only; access is limited by the database access controls and the encrypted-at-rest volume of the platform. |
+| Closes with | To be in place before real customer data (#718): a scheduled job that sets `payee_name_registered` to null per the rule above (tested with a fixed clock), and a forward-only migration or write path that stores the name encrypted. |
 | Decision | Proposed. The retention rule and the encryption plan are the engineering recommendation; Luong to accept before 1.x. |
 
 ## R-06: Demo Keycloak realm and admin password (#130, #132)
@@ -123,3 +123,17 @@ Status: **Proposed.** Raised in the security review of #130 and #132. Not accept
 | Residual risk (to accept in writing) | (1) The plain port of each service stays open to its operator path (the back-office console, the laptop's published ports in the demo, probes): it carries user and operator traffic. In Kubernetes the application lets in the CIDRs of `mtls.plainAllowedSources` (the node network for the probes, and the pod network where `back-office` runs); pods in those CIDRs are held back only by the network policy, so the cluster's network plugin must enforce policies (a precondition in the how-to). (2) There is no revocation list: a leaked service key is revoked by replacing the CA (runbook 2.4). (3) The dev certificates of `tools/gen-dev-mtls-certs.sh` carry `OU=DEV-ONLY`, and a service outside a `dev`, `demo` or `simulator` profile refuses to start when its key or trust store holds one (production secret guard, #575). A bank CA whose subject mimics the marker is refused too; a dev certificate re-signed without the marker is not detected. (4) A restart is needed to load a new certificate. (5) The network policies were applied to a kind cluster (#570) with stand-in pods that speak plain HTTP, not the real service images: the run proves the policies, not TLS between real pods, which is proved in compose only. (6) The allowed-callers name list and the pod labels of the network policy are two lists that must agree; the chart derives both from `networkPolicy.allowedCallers`. |
 | Closes with | A cluster run of the policies in CI. The dev-certificate guard is in place (#575). |
 | Decision | Luong to accept the residual risk in writing before a bank pilot. |
+
+## R-08: What a renewed name check compares (#701, D-156)
+
+Status: **for Luong's acceptance.** To be settled before real customer data.
+
+| | |
+|---|---|
+| Asset | The payee the customer confirmed, for a PayNow payment that was let go after it was held. |
+| What is compared | The hub's fresh answer must give the same full registered name (only case and repeated spaces may differ), the same bank and the same masked name. The payment is then sent to exactly the lookup that was compared, and hub contract 1.5.0 fixes the account behind it. Any other answer sends nothing. |
+| Control in place | `NameCheckRenewal` runs only for a payment that the tables of `payments` show as let go. One renewal per payment, at most three questions, an append-only record without names (`pay_name_check_renewal`), a counter and an alert rule. |
+| Residual risk (to accept in writing) | The hub gives no stable identifier of the account, so two accounts with the same full name at the same bank compare as equal. |
+| Before real customer data | Ask the bank's hub for a stable account token and compare it too, and confirm with that hub that a `lookupId` pays the account it was resolved to. |
+| Verification | `NameCheckRenewalTest`, `NameCheckRenewalApiTest`, `SharedBalanceTest.aLookupPaysTheAccountItWasResolvedToAlsoAfterTheNumberMoved`. |
+| Decision | Product owner to accept in writing. |

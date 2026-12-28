@@ -36,6 +36,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
     private final BillReferenceProtector references;
     private final CustomerStepUp stepUp;
     private final String raiseAction;
+    private final PlanAlerts alerts;
 
     /** What a customer must be told about, whatever their alert settings (D-122): carried on the event for the notification service. */
     static final String MANDATORY_ALERT = "MANDATORY";
@@ -48,7 +49,8 @@ public class StandingInstructionService implements StandingInstructionUseCase {
      */
     public StandingInstructionService(StandingInstructionStore store, EventPublisher events, Transactions tx, BusinessCalendar calendar,
                                       Clock clock, ZoneId businessZone, int catchUpDays, Duration referenceRetention,
-                                      BillReferenceProtector references, CustomerStepUp stepUp, String raiseAction) {
+                                      BillReferenceProtector references, CustomerStepUp stepUp, String raiseAction, PlanAlerts alerts) {
+        this.alerts = alerts;
         this.stepUp = stepUp;
         this.raiseAction = raiseAction;
         this.catchUpDays = catchUpDays;
@@ -258,6 +260,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
         events.standingInstructionChanged(MISSED, s.tenantId(), s.instructionId(), null,
                 StandingInstructionEvents.data(next, Map.of("occurrence", occurrence, "executionDate", executionDate, "reason", reason,
                         "customerAlert", MANDATORY_ALERT)));
+        alerts.missed(next, occurrence, null);
         if (!next.active()) {
             store.purgeReference(s.tenantId(), s.instructionId());
         }
@@ -285,6 +288,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             store.audit(tenantId, instructionId, "OCCURRENCE_MISSED_REPORTED", "system:payment-process", detail, now);
             events.standingInstructionChanged(MISSED, tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(s, Map.of("occurrence", occurrence, "reason", reason, "customerAlert", MANDATORY_ALERT)));
+            alerts.missed(s, occurrence, correlationId);
             return s;
         });
     }

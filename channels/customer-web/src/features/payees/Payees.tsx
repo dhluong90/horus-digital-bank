@@ -1,3 +1,4 @@
+import { StaleNote } from '../../components/StaleNote';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { useAddPayee, useBanks, useDeletePayee, usePayees, useRenamePayee, type Guarded } from '../../api/payeesApi';
@@ -102,13 +103,14 @@ export function Payees({ onPay, onSubview }: Props) {
     <>
       <AppBar root title={t('payees.title')} />
       <div className="content listpad">
+        <StaleNote of={[payees]} />
         {payees.isPending ? (
           <div role="status" aria-label={t('common.loading')}>
             <div className="skeleton skelrow" />
             <div className="skeleton skelrow" />
             <div className="skeleton skelrow" />
           </div>
-        ) : payees.isError ? (
+        ) : !payees.data ? (
           <>
             <ErrorBanner>{t('payees.loadError')}</ErrorBanner>
             <button type="button" className="btn quiet" onClick={() => void payees.refetch()}>

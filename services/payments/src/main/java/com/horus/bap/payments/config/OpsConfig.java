@@ -39,7 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Payments operations (#328 to #330): the repair queue, search and trace, reconciliation. */
 @Configuration
-@EnableConfigurationProperties(OpsProperties.class)
+@EnableConfigurationProperties({OpsProperties.class, MatchScheduleProperties.class})
 class OpsConfig {
 
     @Bean
@@ -109,6 +109,39 @@ class OpsConfig {
     @Bean
     TraceUseCase traceUseCase(TraceStore store, Transactions tx, OpsProperties props, Clock clock, MaskedPayees payees) {
         return new TraceService(store, tx, props, clock, payees);
+    }
+
+    @Bean
+    com.horus.bap.payments.application.port.out.MatchScheduleStore matchScheduleStore(JdbcClient jdbc) {
+        return new com.horus.bap.payments.adapter.out.persistence.JdbcMatchScheduleStore(jdbc);
+    }
+
+    /** The tenants the daily match runs for: those with orders, unless a bank's own source is a bean of this type. */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(com.horus.bap.payments.application.port.out.MatchScheduleStore.Tenants.class)
+    com.horus.bap.payments.application.port.out.MatchScheduleStore.Tenants matchTenants(JdbcClient jdbc) {
+        return new com.horus.bap.payments.adapter.out.persistence.JdbcMatchTenants(jdbc);
+    }
+
+    @Bean
+    com.horus.bap.payments.application.service.DailyMatchService dailyMatchService(
+            com.horus.bap.payments.application.port.out.MatchScheduleStore store,
+            com.horus.bap.payments.application.port.out.MatchScheduleStore.Tenants tenants, MatchUseCase match,
+            com.horus.bap.payments.config.MatchScheduleProperties props, Clock clock, PaymentsProperties payments) {
+        return new com.horus.bap.payments.application.service.DailyMatchService(store, tenants, match, props, clock,
+                java.time.ZoneId.of(payments.businessZone()));
+    }
+
+    @org.springframework.context.annotation.Configuration
+    static class DailyMatchJobs {
+        @Bean
+        @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(prefix = "payments.ops.match-schedule", name = "enabled",
+                havingValue = "true", matchIfMissing = true)
+        com.horus.bap.payments.adapter.in.scheduler.DailyMatchJob dailyMatchJob(com.horus.bap.payments.application.service.DailyMatchService daily,
+                com.horus.bap.payments.config.MatchScheduleProperties props,
+                @org.springframework.beans.factory.annotation.Value("${payments.ops.match-schedule.initial-delay:PT30S}") java.time.Duration initialDelay) {
+            return new com.horus.bap.payments.adapter.in.scheduler.DailyMatchJob(daily, initialDelay, props.tick());
+        }
     }
 
     @Bean
