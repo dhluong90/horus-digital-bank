@@ -21,7 +21,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 ## Bills and pay later (M3)
 
 - **Pay a biller,** including the bank's own card or loan; a wrong reference is refused before sending. PR #510. [Guide](../guides/payments/bills-and-pay-later.md).
-- **Schedule and repeat.** Limits and scam checks run again on the day; a lowered cap refuses the payment. PRs #512, #520.
+- **Schedule and repeat.** Limits and scam checks run again on the day; a lowered cap refuses the payment. In the app, for bills and payments to an account. PayNow and own-account transfers cannot be scheduled in the app yet. PRs #512, #520.
 - **GIRO with eDDA.** The customer approves, limits or cancels a direct debit. PR #509.
 
 ## Status and after payment (M4)

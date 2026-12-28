@@ -65,6 +65,8 @@ test('pay a PayNow mobile number, with step-up, then save the payee', async ({ p
   await type(page, '1250.5');
   await expect(page.getByRole('status', { name: 'Amount 1250.5' })).toContainText('1,250.50');
   await snap(page, 'pn-03-amount');
+  // This kind of payment cannot wait for a later day.
+  await expect(page.getByText('Sent straight away')).toHaveCount(0);
   await page.getByRole('button', { name: 'Review' }).click();
   await expect(page.getByText('+65 ****4321')).toBeVisible();
   await snap(page, 'pn-04-review');
@@ -171,6 +173,8 @@ test('pay by QR: an open code takes any amount', async ({ page }) => {
   await page.getByRole('button', { name: 'Read the code' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await type(page, '12');
+  // This kind of payment cannot wait for a later day.
+  await expect(page.getByText('Sent straight away')).toHaveCount(0);
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Send S$12.00' }).click();
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });

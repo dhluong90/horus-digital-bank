@@ -66,6 +66,8 @@ test('bank transfer: quote, masked beneficiary, step-up, on its way, tracking', 
   await expect(page.getByRole('radio', { name: /I pay all the fees/ })).toContainText('S$1,376.20');
   await expect(page.getByText('1 US$ = S$1.3412')).toBeVisible();
   await snap(page, '18-sw-quote');
+  // This kind of payment cannot wait for a later day.
+  await expect(page.getByText('Sent straight away')).toHaveCount(0);
   await page.getByRole('radio', { name: /I pay all the fees/ }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
 
