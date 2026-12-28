@@ -133,7 +133,7 @@ class RequestKeyOwnerTest {
         assertThatThrownBy(() -> executor.execute("bank-a", "post", "key-3", "transfer 300", 201, String.class, () -> {
             jdbc.sql("INSERT INTO owner_deferred (v) VALUES (1), (1)").update(); // fails only when the transaction commits
             return "x";
-        })).isInstanceOf(org.springframework.dao.DataAccessException.class);
+        })).isInstanceOf(org.springframework.transaction.TransactionSystemException.class);
         assertThat(jdbc.sql("SELECT count(*) FROM owner_idempotency WHERE idem_key = 'key-3'").query(Integer.class).single()).isZero();
         var retry = executor.execute("bank-a", "post", "key-3", "transfer 300", 201, String.class, () -> effect("retry"));
         assertThat(retry.body()).isEqualTo("retry");
