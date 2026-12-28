@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.53.0
+  version: 0.54.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -743,7 +743,7 @@ paths:
       description: >-
         Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same
         customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than
-        the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the
+        the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, held for a review, authorised or sent. An order held for a review counts like any other; the answer and `earlier` never say why it waits. An order that was rejected, expired, blocked, never authorised or is the
         order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name
         masked as D-099 says (a biller in full), the amount and the time. No account number, proxy value or reference.
       security:

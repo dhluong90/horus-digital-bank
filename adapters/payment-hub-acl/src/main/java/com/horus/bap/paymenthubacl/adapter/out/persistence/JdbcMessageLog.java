@@ -23,6 +23,8 @@ public final class JdbcMessageLog implements MessageLog {
     private static final String COLUMNS = "tenant_id, payment_id, end_to_end_id, uetr, service_level, valid_until, request_hash, "
             + "state, hub_reference, hold_reference, last_status, correlation_id";
     private static final String FINAL = "('ACSC', 'RJCT', 'RETURNED')";
+    /** States a submission does not leave because a late acknowledgement or "unconfirmed" arrives. */
+    private static final String CLOSED = "('REJECTED', 'REFUSED_VALID_UNTIL', 'NOT_RECEIVED')";
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -92,11 +94,14 @@ public final class JdbcMessageLog implements MessageLog {
     @Override
     public void updateState(String tenantId, String paymentId, SubmissionState state, String hubReference, Instant firstPollAt) {
         boolean open = state == SubmissionState.ACKNOWLEDGED || state == SubmissionState.UNCONFIRMED;
-        jdbc.sql("UPDATE pha_submission SET state = ?, hub_reference = coalesce(?, hub_reference), updated_at = now(), "
-                        + "next_poll_at = CASE WHEN ? AND (last_status IS NULL OR last_status NOT IN " + FINAL + ") "
+        // A late acknowledgement or "unconfirmed" never sets back a closed state (rejected, refused, not received); a submission
+        // still SUBMITTING or UNCONFIRMED does become acknowledged, even when its first hub status was already final.
+        jdbc.sql("UPDATE pha_submission SET state = CASE WHEN ? AND state IN " + CLOSED + " THEN state ELSE ? END, "
+                        + "hub_reference = coalesce(?, hub_reference), updated_at = now(), "
+                        + "next_poll_at = CASE WHEN ? AND state NOT IN " + CLOSED + " AND (last_status IS NULL OR last_status NOT IN " + FINAL + ") "
                         + "THEN coalesce(next_poll_at, ?) END "
                         + "WHERE tenant_id = ? AND payment_id = ?")
-                .params(state.name(), hubReference, open, firstPollAt == null ? null : Timestamp.from(firstPollAt), tenantId, paymentId)
+                .params(open, state.name(), hubReference, open, firstPollAt == null ? null : Timestamp.from(firstPollAt), tenantId, paymentId)
                 .update();
     }
 

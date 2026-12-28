@@ -30,6 +30,11 @@ public class PaymentsService implements PaymentsUseCase {
     }
 
     @Override
+    public PaymentProcess.RequestKeyRead requestKey(String tenantId, String customerId, String requestKey) {
+        return process.readRequestKey(tenantId, customerId, requestKey);
+    }
+
+    @Override
     public Optional<PaymentStatus> status(String tenantId, String customerId, String paymentId) {
         Optional<PaymentStatus> found = process.find(tenantId, customerId, paymentId);
         // Who calls and on which number only matters while the payment is held (screen 25). The number is the customer's own, read for the
