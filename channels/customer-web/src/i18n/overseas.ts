@@ -84,6 +84,7 @@ export const overseasEn = {
   'os.confirm.button': 'Confirm and pay',
   'os.confirm.cancel': 'This is not right',
   'os.confirm.loading': 'Getting your payment ready',
+  'os.confirm.noread': 'We could not get your payment details. Nothing was sent.',
   'os.dup.payee': 'this beneficiary',
   'os.sent.title': 'It should arrive in 1 to 3 working days',
   'os.sent.found': 'Your payment was sent',

@@ -73,6 +73,10 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
     if (again) void read.refetch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [again]);
+  // The sheet belongs to the question it was opened for: once the payment is anything but "waiting for the code", it is gone.
+  useEffect(() => {
+    if (state && state !== 'PENDING_AUTH') setSigning(null);
+  }, [state]);
   useEffect(() => {
     if (!readNew) return;
     setConfirmed(false);
@@ -93,10 +97,14 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
   if (state === 'REJECTED') return <NotSent line={status?.reasonMessage ?? t('os.rejected.default')} canRequote={canRequote} onNewRate={onNewRate} onExit={onExit} />;
 
   if (state === 'PENDING_AUTH' && (!confirmed || again)) {
+    if (read.isError && !read.isFetching) {
+      return <NoRead onRetry={() => void read.refetch()} onExit={onExit} />;
+    }
     if (!view || read.isFetching || (again && !readNew)) {
       return <Getting />;
     }
-    if (signing) {
+    // After a code the old sheet is never shown again, not even for the one render before it is dropped: it would start a step-up.
+    if (signing && !confirmed) {
       return (
         <ConfirmItsYou
           action="PAYMENT_ORDER_SIGN"
@@ -152,6 +160,10 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
 
   return <SendingView onExit={onExit} />;
 }
+
+const NoRead = ({ onRetry, onExit }: { onRetry: () => void; onExit: () => void }) => (
+  <NoticeView title={t('os.error.title')} body={t('os.confirm.noread')} tone="wait" icon="info" primary={{ label: t('common.retry'), onClick: onRetry }} secondary={{ label: t('reject.close'), onClick: onExit }} />
+);
 
 const Getting = () => (
   <div className="view">
