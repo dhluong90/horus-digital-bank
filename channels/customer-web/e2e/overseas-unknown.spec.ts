@@ -81,7 +81,7 @@ async function approve(page: Page) {
 test('the order went through and its answer is lost: the app finds it under the same key, and it is paid once', async ({ page }) => {
   await signIn(page);
   await toQuote(page);
-  const keys = await orders(page, loseAnswer, neverArrives);
+  const keys = await orders(page, loseAnswer);
   await page.getByRole('button', { name: 'Continue' }).click();
   await onlyChecking(page);
   await snap(page, '01-checking');
@@ -89,8 +89,8 @@ test('the order went through and its answer is lost: the app finds it under the 
   await approve(page);
   await page.getByRole('button', { name: 'Track this payment' }).click();
   await expect(page.getByRole('heading', { name: 'Sent', exact: true })).toBeVisible();
-  expect(keys.length).toBeGreaterThan(1);
-  expect(new Set(keys).size).toBe(1);
+  // The bank said that it has the order, so it was not sent again.
+  expect(keys).toHaveLength(1);
   expect(await bank(page)).toEqual({ made: 1, sent: 1 });
 });
 
@@ -110,7 +110,7 @@ test('too many tries while it is checking: it waits and asks again under the sam
   await signIn(page);
   await toQuote(page);
   const tooMany = (route: Route) => route.fulfill({ status: 429, contentType: 'application/problem+json', headers: { 'Retry-After': '1' }, body: JSON.stringify({ status: 429, code: 'RATE_LIMITED', title: 'Too many requests' }) });
-  const keys = await orders(page, loseAnswer, tooMany);
+  const keys = await orders(page, neverArrives, tooMany);
   await page.getByRole('button', { name: 'Continue' }).click();
   await onlyChecking(page);
   await expect(page.getByRole('heading', { name: 'Check who gets it' })).toBeVisible({ timeout: 15_000 });
@@ -118,27 +118,105 @@ test('too many tries while it is checking: it waits and asks again under the sam
   expect((await bank(page)).made).toBe(1);
 });
 
-test('closed and opened again after the order went out: the app finds it in the list and shows that it is sent', async ({ page }) => {
-  await signIn(page);
-  await page.request.post(`${edge}/__m6/no-approval`);
-  await toQuote(page);
-  const keys = await orders(page, loseAnswer, neverArrives, neverArrives, neverArrives);
-  // The list cannot be read yet either, so the app is closed while it still does not know.
-  const list = /\/v1\/payments\/accounts\/[^/]+\/activity/;
-  await page.route(list, (route) => route.abort('connectionreset'));
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await onlyChecking(page);
+const READ = /\/v1\/payments\/requests\/[^/]+$/;
+const reopen = async (page: Page) => {
   await page.reload();
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
   await openOverseas(page);
+};
+const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+/** As if the order had been sent that long ago. */
+const age = (page: Page, minutes: number) =>
+  page.evaluate(([startedAt, overAt]) => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('open-order:'))!;
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), startedAt, overAt }));
+  }, [minutesAgo(minutes), minutesAgo(minutes - 2)] as const);
+const answer = (status: number, body: object) => (route: Route) => route.fulfill({ status, contentType: 'application/json', headers: { Date: new Date().toUTCString() }, body: JSON.stringify(body) });
+
+test('closed and opened again: an order that waits for the customer is found, and says that nothing was sent yet', async ({ page }) => {
+  await signIn(page);
+  await toQuote(page);
+  await orders(page, loseAnswer);
+  await page.route(READ, (route) => route.abort('connectionreset'));
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText('We cannot reach the bank right now, so we do not know yet if it was sent. We keep trying while this is open.')).toBeVisible({ timeout: 10_000 });
   await onlyChecking(page);
-  await page.unroute(list);
-  await expect(page.getByText('It should arrive in 1 to 3 working days')).toBeVisible({ timeout: 15_000 });
-  await snap(page, '02-found-after-reopening');
-  await page.getByRole('button', { name: 'Track this payment' }).click();
-  await expect(page.getByRole('heading', { name: 'Sent', exact: true })).toBeVisible();
-  expect(new Set(keys).size).toBe(1);
+  await snap(page, '02-unreached');
+  // What is kept on the device names neither the payee nor the amount.
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  expect(stored).toContain('open-order:');
+  expect(stored).not.toMatch(/Maria|Miami|7890|BOFA|amountMinor/);
+  await page.reload();
+  await page.getByRole('navigation', { name: 'Main' }).waitFor();
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Overseas/ })).toContainText(CHECKING);
+  await snap(page, '03-pay-row');
+  await page.unroute(READ);
+  await page.getByRole('button', { name: /Overseas/ }).click();
+  await expect(page.getByText('We found your payment. Nothing has been sent yet. Check who gets it, then confirm to send it once.')).toBeVisible({ timeout: 10_000 });
+  await snap(page, '04-found-waiting');
+  await approve(page);
   expect(await bank(page)).toEqual({ made: 1, sent: 1 });
+});
+
+test('closed and opened again: an order that was sent is found without the list of payments', async ({ page }) => {
+  await signIn(page);
+  await page.request.post(`${edge}/__m6/no-approval`);
+  await toQuote(page);
+  await orders(page, loseAnswer);
+  await page.route(READ, (route) => route.abort('connectionreset'));
+  await page.route(/\/activity/, answer(200, { data: [], page: { hasMore: false } }));
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await onlyChecking(page);
+  await page.unroute(READ);
+  await reopen(page);
+  await expect(page.getByText('It should arrive in 1 to 3 working days')).toBeVisible({ timeout: 15_000 });
+  await snap(page, '05-found-sent');
+  expect(await bank(page)).toEqual({ made: 1, sent: 1 });
+});
+
+for (const [what, status, body] of [
+  ['still being taken in', 200, { state: 'IN_PROGRESS' }],
+  ['not readable (503)', 503, { status: 503, code: 'SERVICE_UNAVAILABLE' }],
+  ['not allowed (403)', 403, { status: 403, code: 'FORBIDDEN' }],
+] as const) {
+  test(`long after the rate ran out, an order that is ${what} is never called not sent`, async ({ page }) => {
+    await signIn(page);
+    await toQuote(page);
+    await orders(page, neverArrives);
+    await page.route(READ, answer(status, body));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await onlyChecking(page);
+    await age(page, 10);
+    await reopen(page);
+    await expect(page.getByText('Started', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await onlyChecking(page);
+    if (status === 200) {
+      await expect(page.getByText('We still do not know if it was sent.', { exact: false })).toBeVisible();
+      await snap(page, '06-long');
+    }
+  });
+}
+
+test('still not known after seven days: the app says so once, and Overseas opens as usual after that', async ({ page }) => {
+  await signIn(page);
+  await toQuote(page);
+  await orders(page, neverArrives);
+  await page.route(READ, answer(200, { state: 'IN_PROGRESS' }));
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await onlyChecking(page);
+  await age(page, 7 * 24 * 60 + 1);
+  await reopen(page);
+  const title = page.getByRole('heading', { name: 'We could not find out what happened' });
+  await expect(title).toBeVisible({ timeout: 10_000 });
+  await snap(page, '07-gave-up');
+  // Closing the app does not skip it.
+  await reopen(page);
+  await expect(title).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('button', { name: 'Open Activity' }).click();
+  await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
+  await openOverseas(page);
+  await expect(page.getByRole('heading', { name: 'Where is it going?' })).toBeVisible();
 });
 
 test('closed and opened again after an order that never arrived: a new rate only once the old one has run out', async ({ page }) => {
@@ -154,7 +232,7 @@ test('closed and opened again after an order that never arrived: a new rate only
   await openOverseas(page);
   await onlyChecking(page);
   await expect(page.getByRole('heading', { name: 'It was not sent' })).toBeVisible({ timeout: 45_000 });
-  await snap(page, '03-certain-not-sent');
+  await snap(page, '08-not-sent');
   expect(await bank(page)).toEqual({ made: 0, sent: 0 });
   await page.getByRole('button', { name: 'Get a new rate' }).click();
   await expect(page.getByRole('heading', { name: 'Where is it going?' })).toBeVisible();

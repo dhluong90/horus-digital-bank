@@ -218,15 +218,6 @@ export const activityKey = (accountId: string) => ['activity', accountId] as con
 export const alertsKey = ['payment-alerts'] as const;
 export const receiptKey = (paymentId: string) => ['receipt', paymentId] as const;
 
-/** One page of an account's activity; no cursor is the newest. */
-export async function fetchActivity(accountId: string, cursor: string | null): Promise<ActPage> {
-  const { data, error, response } = await paymentsApi.GET('/v1/payments/accounts/{accountId}/activity', {
-    params: { path: { accountId }, ...(cursor ? { query: { cursor } } : {}) },
-  });
-  if (!data) throw toApiError(error, response.status);
-  return parseActivity(data);
-}
-
 /** One account's entries, 20 a page, 12 months back (the server sets both, D-116). The cursor is the server's. */
 export function useAccountActivity(accountId: string) {
   return useInfiniteQuery<ActPage, ApiError, { pages: ActPage[] }, ReturnType<typeof activityKey>, string | null>({
@@ -234,7 +225,13 @@ export function useAccountActivity(accountId: string) {
     retry: false,
     initialPageParam: null,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
-    queryFn: ({ pageParam }) => fetchActivity(accountId, pageParam),
+    queryFn: async ({ pageParam }) => {
+      const { data, error, response } = await paymentsApi.GET('/v1/payments/accounts/{accountId}/activity', {
+        params: { path: { accountId }, ...(pageParam ? { query: { cursor: pageParam } } : {}) },
+      });
+      if (!data) throw toApiError(error, response.status);
+      return parseActivity(data);
+    },
   });
 }
 

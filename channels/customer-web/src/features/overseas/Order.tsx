@@ -20,6 +20,8 @@ interface Props {
   paymentId: string;
   route: RouteKind;
   debit: Money;
+  /** Found by the check of an order whose answer was lost. */
+  afterCheck?: boolean;
   onNewRate: () => void;
   onTrack: (masked: string, gets: Money | null) => void;
   onExit: () => void;
@@ -28,7 +30,7 @@ interface Props {
 }
 
 /** One order after it was placed: show the masked beneficiary, sign what was shown, then say where the money is. */
-export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit, onPhoneTooNew }: Props) {
+export function Order({ paymentId, route, debit, afterCheck = false, onNewRate, onTrack, onExit, onPhoneTooNew }: Props) {
   const { status } = usePaymentOutcome(paymentId, false);
   const refresh = useRefreshBalances();
   const state = status?.status;
@@ -93,6 +95,7 @@ export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit, onP
         view={view}
         debit={debit}
         changed={changed}
+        afterCheck={afterCheck}
         onConfirm={() => {
           setMaskedName(view.nameMasked ?? '');
           setGets(view.creditAmount ?? null);

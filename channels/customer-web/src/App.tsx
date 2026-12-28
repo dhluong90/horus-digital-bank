@@ -19,6 +19,7 @@ import { PayBill } from './features/bills/PayBill';
 import { Upcoming } from './features/schedule/Upcoming';
 import { DirectDebits } from './features/giro/DirectDebits';
 import { useDirectDebits } from './api/giroApi';
+import { openOrder } from './features/checking/openOrder';
 import { Overseas } from './features/overseas/Overseas';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
@@ -171,7 +172,7 @@ function Signed() {
     return <DirectDebits accounts={accounts} onExit={close} />;
   }
   if (overlay === 'overseas' && accounts.length >= 1) {
-    return <Overseas again={again} accounts={accounts} onExit={close} />;
+    return <Overseas again={again} accounts={accounts} onExit={close} onActivity={() => { close(); setTab('activity'); }} />;
   }
   if (overlay === 'limits') {
     return <Limits onExit={close} />;
@@ -200,7 +201,7 @@ function Signed() {
     <div className="view">
       {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} onAlerts={() => setOverlay('alerts')} held={held.data?.held ?? []} toConfirm={held.data?.toConfirm ?? []} waitingStale={waitingStale} onOpenPayment={openPayment} onOpenHeld={() => setTab('activity')} /> : null}
       {tab === 'pay' ? (
-        <PayHub onAction={onHub} methods={methods.data?.methods ?? null} loading={methods.isPending && !unread} unread={unread ? { reading: methods.isFetching, again: () => void readMethods() } : undefined} directDebits={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
+        <PayHub checking={openOrder('overseas', accounts) !== null} onAction={onHub} methods={methods.data?.methods ?? null} loading={methods.isPending && !unread} unread={unread ? { reading: methods.isFetching, again: () => void readMethods() } : undefined} directDebits={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
       ) : null}
       {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data?.held ?? []} heldLoading={held.isPending} toConfirm={held.data?.toConfirm ?? []} waitingStale={waitingStale} startAt={opened} onAgain={(a) => void startAgain(a)} onSubview={setSubview} /> : null}
       {tab === 'payees' ? (
