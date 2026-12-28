@@ -60,4 +60,11 @@ class RestCoreHoldsTest {
         assertThatThrownBy(() -> holds(409, "{\"code\":\"IDEMPOTENCY_IN_FLIGHT\",\"status\":409}").release("bank-a", "hold-1", "pmt-1"))
                 .isInstanceOf(RestClientResponseException.class);
     }
+
+    /** Only the code field counts: a 409 that merely mentions the words in its text is still "consumed". */
+    @Test
+    void aConsumedHoldWhoseTextMentionsTheKeyIsStillNothingToRelease() throws IOException {
+        assertThatCode(() -> holds(409, "{\"code\":\"CORE_HOLD_CONSUMED\",\"detail\":\"not IDEMPOTENCY_IN_FLIGHT\"}")
+                .release("bank-a", "hold-1", "pmt-1")).doesNotThrowAnyException();
+    }
 }

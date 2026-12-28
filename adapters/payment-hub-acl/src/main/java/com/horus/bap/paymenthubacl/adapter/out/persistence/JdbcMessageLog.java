@@ -92,11 +92,13 @@ public final class JdbcMessageLog implements MessageLog {
     @Override
     public void updateState(String tenantId, String paymentId, SubmissionState state, String hubReference, Instant firstPollAt) {
         boolean open = state == SubmissionState.ACKNOWLEDGED || state == SubmissionState.UNCONFIRMED;
-        jdbc.sql("UPDATE pha_submission SET state = ?, hub_reference = coalesce(?, hub_reference), updated_at = now(), "
+        // A late acknowledgement or "unconfirmed" never sets back a submission whose hub status is already final.
+        jdbc.sql("UPDATE pha_submission SET state = CASE WHEN ? AND last_status IN " + FINAL + " THEN state ELSE ? END, "
+                        + "hub_reference = coalesce(?, hub_reference), updated_at = now(), "
                         + "next_poll_at = CASE WHEN ? AND (last_status IS NULL OR last_status NOT IN " + FINAL + ") "
                         + "THEN coalesce(next_poll_at, ?) END "
                         + "WHERE tenant_id = ? AND payment_id = ?")
-                .params(state.name(), hubReference, open, firstPollAt == null ? null : Timestamp.from(firstPollAt), tenantId, paymentId)
+                .params(open, state.name(), hubReference, open, firstPollAt == null ? null : Timestamp.from(firstPollAt), tenantId, paymentId)
                 .update();
     }
 

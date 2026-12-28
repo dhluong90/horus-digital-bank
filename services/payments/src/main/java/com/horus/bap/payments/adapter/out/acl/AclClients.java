@@ -25,7 +25,18 @@ final class AclClients {
      * key over. It says nothing about the order or the registration, so it means "try again", never "nothing to do" or "refused".
      */
     static boolean inFlight(RestClientResponseException e) {
-        return e.getStatusCode().value() == 409 && e.getResponseBodyAsString().contains("IDEMPOTENCY_IN_FLIGHT");
+        return e.getStatusCode().value() == 409 && "IDEMPOTENCY_IN_FLIGHT".equals(code(e));
+    }
+
+    private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
+
+    private static String code(RestClientResponseException e) {
+        try {
+            tools.jackson.databind.JsonNode p = JSON.readTree(e.getResponseBodyAsByteArray());
+            return p != null && p.hasNonNull("code") ? p.get("code").asString() : null;
+        } catch (RuntimeException parse) {
+            return null;
+        }
     }
 
     static void headers(HttpHeaders h, ServiceTokenProvider tokens, String tenantId, String idempotencyKey) {

@@ -201,21 +201,23 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
                 String canonical = ReasonCodes.canonical(r.isoReasonCode());
                 SubmitAnswer answer = refused(new HubRefusal("HUB_REJECTED", "The hub refused the payment",
                         "The hub refused the payment: " + canonical + ".", canonical, r.isoReasonCode(), r.hubReference()));
+                // The hub's final refusal is kept first; then the answer to the key.
                 tx.executeWithoutResult(s -> {
                     log.updateState(tenantId, in.paymentId(), SubmissionState.REJECTED, r.hubReference(), null);
                     log.append(tenantId, in.paymentId(), in.uetr(), "REJECTED", r.isoReasonCode());
-                    answers.complete(tenantId, SUBMIT, key, 422, answer);
                 });
+                tx.executeWithoutResult(s -> answers.complete(tenantId, SUBMIT, key, 422, answer));
                 yield answer;
             }
             case FxQuoteRefused f -> {
                 // The hub refused the firm quote the submission names (#352): a final 422 with a HORUS code and no ISO code.
                 SubmitAnswer answer = refused(new HubRefusal(f.code(), "FX quote refused", fxQuoteDetail(f.code()), null, null, null));
+                // The hub's final refusal is kept first; then the answer to the key.
                 tx.executeWithoutResult(s -> {
                     log.updateState(tenantId, in.paymentId(), SubmissionState.REJECTED, null, null);
                     log.append(tenantId, in.paymentId(), in.uetr(), "REJECTED", f.code());
-                    answers.complete(tenantId, SUBMIT, key, 422, answer);
                 });
+                tx.executeWithoutResult(s -> answers.complete(tenantId, SUBMIT, key, 422, answer));
                 yield answer;
             }
             case Unavailable u -> {

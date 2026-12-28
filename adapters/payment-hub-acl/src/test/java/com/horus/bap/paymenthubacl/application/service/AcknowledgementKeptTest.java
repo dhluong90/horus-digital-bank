@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -34,6 +35,21 @@ class AcknowledgementKeptTest {
 
     @Test
     void theAcknowledgementIsStoredFirstAndALostKeyLeavesItInPlace() {
+        lostKey(new PaymentHubBackend.Acknowledged("HB-1215-0011-0042", HubStatus.ACCP, Instant.parse("2026-12-09T09:00:01Z")),
+                202, SubmissionState.ACKNOWLEDGED, "HB-1215-0011-0042");
+    }
+
+    @Test
+    void theHubsRefusalIsStoredFirstAndALostKeyLeavesItInPlace() {
+        lostKey(new PaymentHubBackend.Rejected("AC04", "HB-1215-0011-0043"), 422, SubmissionState.REJECTED, "HB-1215-0011-0043");
+    }
+
+    @Test
+    void aRefusedFxQuoteIsStoredFirstAndALostKeyLeavesItInPlace() {
+        lostKey(new PaymentHubBackend.FxQuoteRefused("FX_QUOTE_EXPIRED"), 422, SubmissionState.REJECTED, null);
+    }
+
+    private void lostKey(PaymentHubBackend.SubmitOutcome outcome, int status, SubmissionState state, String hubReference) {
         PaymentHubBackend backend = mock(PaymentHubBackend.class);
         MessageLog log = mock(MessageLog.class);
         AnswerStore answers = mock(AnswerStore.class);
@@ -41,10 +57,9 @@ class AcknowledgementKeptTest {
         when(log.insert(any())).thenReturn(true);
         when(answers.claim(any(), any(), any(), any(), any())).thenReturn(Optional.empty());
         when(backend.capabilities(any())).thenReturn(new HubCapabilities(false, true, true, false));
-        when(backend.submit(any(), any())).thenReturn(new PaymentHubBackend.Acknowledged("HB-1215-0011-0042", HubStatus.ACCP,
-                Instant.parse("2026-12-09T09:00:01Z")));
+        when(backend.submit(any(), any())).thenReturn(outcome);
         doThrow(new ProblemException(409, "IDEMPOTENCY_IN_FLIGHT", "Request in progress", "taken over"))
-                .when(answers).complete(any(), eq(PaymentHubService.SUBMIT), any(), eq(202), any());
+                .when(answers).complete(any(), eq(PaymentHubService.SUBMIT), any(), eq(status), any());
         PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
         PaymentHubService service = new PaymentHubService(backend, log, mock(HubEvents.class), answers, new TransactionTemplate(tm), clock, () -> "rcl_1",
                 new PollSchedule(Duration.ofSeconds(2), Duration.ofMinutes(5), Duration.ofMinutes(10), 100), Duration.ofSeconds(60));
@@ -60,8 +75,8 @@ class AcknowledgementKeptTest {
         assertThat(lost.code()).isEqualTo("IDEMPOTENCY_IN_FLIGHT");
         // The acknowledgement is committed before the answer to the key is stored, so a lost key cannot roll it back.
         var inOrder = org.mockito.Mockito.inOrder(log, tm, answers);
-        inOrder.verify(log).updateState(eq("bank-a"), eq(order.paymentId()), eq(SubmissionState.ACKNOWLEDGED), eq("HB-1215-0011-0042"), any());
+        inOrder.verify(log).updateState(eq("bank-a"), eq(order.paymentId()), eq(state), hubReference == null ? isNull() : eq(hubReference), any());
         inOrder.verify(tm).commit(any());
-        inOrder.verify(answers).complete(any(), eq(PaymentHubService.SUBMIT), any(), eq(202), any());
+        inOrder.verify(answers).complete(any(), eq(PaymentHubService.SUBMIT), any(), eq(status), any());
     }
 }

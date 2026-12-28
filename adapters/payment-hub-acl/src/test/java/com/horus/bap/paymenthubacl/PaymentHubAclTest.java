@@ -96,6 +96,7 @@ class PaymentHubAclTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired com.horus.bap.paymenthubacl.application.port.out.MessageLog messageLog;
 
     String tenant;
     String paymentId;
@@ -796,5 +797,19 @@ class PaymentHubAclTest {
         mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant + "-other")).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591234567\"}"))
                 .andExpect(status().isNotFound());
+    }
+
+    /** A late acknowledgement does not set back a submission that the hub has already settled. */
+    @Test
+    void aLateAcknowledgementDoesNotSetBackASettledSubmission() {
+        messageLog.insert(new com.horus.bap.paymenthubacl.domain.model.Submission(tenant, paymentId, e2e,
+                "7c9e6679-7425-40de-944b-e07fc1f90ae7", com.horus.bap.paymenthubacl.domain.model.ServiceLevel.INSTANT, validUntil,
+                "hash", com.horus.bap.paymenthubacl.domain.model.SubmissionState.SUBMITTING, null, null, null, "corr-late"));
+        messageLog.recordLastStatus(tenant, paymentId, com.horus.bap.paymenthubacl.domain.model.HubStatus.ACSC);
+
+        messageLog.updateState(tenant, paymentId, com.horus.bap.paymenthubacl.domain.model.SubmissionState.ACKNOWLEDGED, "HB-1", Instant.now());
+
+        assertThat(column("state")).isEqualTo("SUBMITTING");
+        assertThat(column("next_poll_at")).isNull();
     }
 }
