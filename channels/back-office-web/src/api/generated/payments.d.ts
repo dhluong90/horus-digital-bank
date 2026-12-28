@@ -2696,6 +2696,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ops/match-days/missed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Days the daily match did not run
+         * @description The daily timer matches the day before at a time the bank sets and tries again while the hub's report is missing or not complete. A day it gave up on, with no run since (an operator may still match it by hand), is listed here, newest first, at most 10. The operations page shows each as "The match for 27 Dec did not run". Reads only.
+         */
+        get: operations["listMissedMatchDays"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ops/match-runs/{runId}": {
         parameters: {
             query?: never;
@@ -9978,6 +9998,45 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listMissedMatchDays: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The days that did not run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: date */
+                            businessDate: string;
+                            /** Format: date-time */
+                            dueAt: string;
+                            /** Format: int32 */
+                            attempts: number;
+                            /** @description A short code or fixed text, such as `HUB_REPORT_INCOMPLETE`; never a customer's data. */
+                            reason: string;
+                            /** Format: date-time */
+                            gaveUpAt: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
             503: components["responses"]["Problem503"];
         };
     };

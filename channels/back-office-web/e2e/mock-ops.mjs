@@ -35,6 +35,7 @@ function seed() {
   const now = Date.now();
   S = {
     seq: 100,
+    missed: [],
     audit: [],
     cases: [
       { caseId: 'rc_0042', paymentId: 'pay_01JH0042', kind: 'PAYMENT_UNKNOWN', reasonCode: 'HUB_NO_ANSWER', reasonText: 'We sent this payment once at 11:02 pm. The hub did not answer within 30 seconds.', status: 'OPEN', amount: sgd(25000), openedAt: iso(now - 10.5 * HOUR), rejectCount: 0, flaggedForSupervisor: false, hubChecks: [], audit: [{ action: 'OPENED', actor: 'system', actorName: 'System', actorRole: 'SYSTEM', at: iso(now - 10.5 * HOUR) }] },
@@ -257,6 +258,11 @@ async function api(req, res, url) {
   }
 
   // ---- match
+  if (path === '/api/v1/ops/match-days/missed' && method === 'GET') {
+    if (!need(res, u, READ)) return;
+    if (S.missedFails) return problem(res, 500, 'INTERNAL', 'Something went wrong', 'The days that did not run could not be read.');
+    return json(res, 200, { data: S.missed });
+  }
   if (path === '/api/v1/ops/match-runs' && method === 'GET') {
     if (!need(res, u, READ)) return;
     return json(res, 200, { data: S.runs });
@@ -264,6 +270,7 @@ async function api(req, res, url) {
   if (path === '/api/v1/ops/match-runs' && method === 'POST') {
     if (!need(res, u, MAKE, CHECK)) return;
     const body = await readBody(req);
+    S.missed = S.missed.filter((d) => d.businessDate !== body.businessDate);
     let run = S.runs.find((r) => r.businessDate === body.businessDate);
     if (!run) {
       run = { runId: nextId('mr'), businessDate: body.businessDate, revision: 1, dayStatus: 'OPEN', generatedAt: iso(Date.now()), ourCount: 10, hubCount: 10, matched: 10, mismatched: 0, hubOnly: 0, oursOnlyExceptions: 0, oursOnlyPending: 0, changedAfterClose: 0, totalsAgree: true, differenceExplained: true, settledAgrees: true, allAgree: true, hubTotals: [], ourTotals: [], totalsDifference: [], createdAt: iso(Date.now()) };
@@ -458,6 +465,8 @@ function traceOf(p, notes, assessment) {
 createServer(async (req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
   try {
+    if (url.pathname === '/__missed-day') { S.missed.push({ businessDate: url.searchParams.get('date'), dueAt: '2026-12-28T06:00:00+08:00', attempts: 9, reason: 'HUB_REPORT_INCOMPLETE', gaveUpAt: '2026-12-28T08:00:00+08:00' }); res.writeHead(204); return res.end(); }
+    if (url.pathname === '/__missed-fail') { S.missedFails = true; res.writeHead(204); return res.end(); }
     if (url.pathname === '/__reset') { seed(); sessions.clear(); replies.clear(); res.writeHead(204); return res.end(); }
     // Test hooks: another person answers a request or a block before the one under test does.
     if (url.pathname === '/__answer-recall') { const r = S.recalls.find((x) => x.recallId === url.searchParams.get('id')); Object.assign(r, { status: 'REJECTED', checkerId: 'usr_x', decidedAt: iso(Date.now()), decisionReason: url.searchParams.get('reason') ?? '' }); res.writeHead(204); return res.end(); }

@@ -105,6 +105,7 @@ class OpsReadRolesTest {
         signIn("mei", "payments-ops-viewer", "svc:payments.ops.read");
         caseReads().forEach(read -> assertThatThrownBy(read).isInstanceOf(AccessDeniedException.class));
         assertThatThrownBy(() -> match.runs(null, null, 25)).isInstanceOf(Reached.class);
+        assertThatThrownBy(() -> match.missed()).isInstanceOf(Reached.class);
     }
 
     @ParameterizedTest
