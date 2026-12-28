@@ -824,6 +824,7 @@ class M4ApiTest {
         ended(1, "REJECTED", "PAYMENT_BLOCKED", 10);
         ended(2, "BLOCKED", "SCREENING_HIT", 20);
         ended(3, "FAILED", null, 30);
+        ended(11, "REJECTED", "DUPLICATE_NOT_CONFIRMED", 35);
         ended(4, "REJECTED", "CANCELLED_BY_CUSTOMER", 40);
         ended(5, "REJECTED", "DUPLICATE_DECLINED", 50);
         ended(6, "EXPIRED", "STEP_UP_EXPIRED", 60);
@@ -832,7 +833,7 @@ class M4ApiTest {
         jdbc.sql("UPDATE pay_order SET debtor_account_id = '100-200002-9' WHERE payment_id = ?").param(ended(9, "REJECTED", "PAYMENT_BLOCKED", 90)).update();
         jdbc.sql("UPDATE pay_order SET tenant_id = 'bank-b' WHERE payment_id = ?").param(ended(10, "REJECTED", "PAYMENT_BLOCKED", 100)).update();
         String answer = mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1001"))).andExpect(status().isOk())
-                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent[*].payment.paymentId").value(org.hamcrest.Matchers.contains(pid(1), pid(2), pid(3))))
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.notSent[*].payment.paymentId").value(org.hamcrest.Matchers.contains(pid(1), pid(2), pid(3), pid(11))))
                 .andExpect(jsonPath("$.hasNext").value(false)).andReturn().getResponse().getContentAsString();
         assertThat(answer).doesNotContain("PAYMENT_BLOCKED").doesNotContain("SCREENING").doesNotContain("reason");
         mvc.perform(get("/api/v1/accounts/100-200001-1/activity").with(bffFor("C-1002"))).andExpect(status().isOk())
