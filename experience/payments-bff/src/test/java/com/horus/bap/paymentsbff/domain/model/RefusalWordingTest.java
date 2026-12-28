@@ -16,6 +16,21 @@ class RefusalWordingTest {
         assertThat(RefusalWording.forCustomer("PROXY_KIND_NOT_ALLOWED")).contains("Nothing was sent").doesNotContain("NRIC", "UEN");
     }
 
+    /** #701: a payment that ends unsent because its name check could not be renewed is told as a name check, whatever the reason was. */
+    @Test
+    void anEndedNameCheckKeepsItsCodeAndSaysThatNothingWasSent() {
+        assertThat(RefusalWording.publicCode("PROXY_LOOKUP_EXPIRED")).isEqualTo("PROXY_LOOKUP_EXPIRED");
+        assertThat(RefusalWording.forCustomer("PROXY_LOOKUP_EXPIRED"))
+                .isEqualTo("The name check timed out. Nothing was sent. Check the name again.");
+    }
+
+    /** #716: a payment not confirmed in time is told in the words of the list of payments to confirm. */
+    @Test
+    void aPaymentNotConfirmedInTimeSaysThatTheTimeHasPassed() {
+        assertThat(RefusalWording.forCustomer("STEP_UP_EXPIRED"))
+                .isEqualTo("The time to confirm has passed. No money moved. Start the payment again.");
+    }
+
     @Test
     void anUnknownCodeGetsTheGenericText() {
         assertThat(RefusalWording.forCustomer("SOMETHING_NEW")).isEqualTo(RefusalWording.GENERIC);

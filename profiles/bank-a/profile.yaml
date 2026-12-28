@@ -107,6 +107,9 @@ scamHold:        # D-105 (#304): when the bank calls, and when an unanswered hol
   timezone: Asia/Singapore
 heldPayment:     # D-146 (#674): how long a payment held for a check waits for a decision, 1 to 720 hours. Our choice, not regulated.
   expiryHours: 24        # hours after the hold at which a payment nobody decided on ends as refused; payments reads this
+releasedPayment: # D-155 (#716): a payment the bank let go on waits for its customer. Our choice, not regulated; payment-process reads both.
+  confirmMinutes: 120           # minutes the customer has to confirm it, 5 to 1440; any other payment keeps 5 minutes
+  notConfirmedListedHours: 24   # hours a payment not confirmed in time stays in the customer's list, 1 to 168
 moneyLock: { unlockWaitHours: 48 }   # D-102, D-103: unlock needs a step-up, then this wait; cancelling the unlock needs none
 giro: { eddaRequestMaxDays: 7 }   # D-121, #313: an unanswered direct-debit request lapses at the lesser of the organisation's expiry and this
 operatorBlocks: { lapseHours: 24 }   # D-151, #666: a block on one customer ends after this unless a second person approves it; at most 72

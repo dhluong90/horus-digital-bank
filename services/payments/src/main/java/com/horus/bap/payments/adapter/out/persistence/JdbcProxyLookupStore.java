@@ -8,6 +8,7 @@ import com.horus.bap.payments.domain.model.ProxyLookupStatus;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -86,7 +87,14 @@ public class JdbcProxyLookupStore implements ProxyLookupStore {
             .update();
     }
 
-    private static ProxyLookup map(ResultSet rs, int n) throws SQLException {
+    @Override
+    public void renew(String tenantId, String lookupId, String hubLookupId, Instant expiresAt) {
+        jdbc.sql("UPDATE pay_proxy_lookup SET hub_lookup_id = ?, expires_at = ? WHERE tenant_id = ? AND lookup_id = ?")
+            .params(hubLookupId, Timestamp.from(expiresAt), tenantId, lookupId)
+            .update();
+    }
+
+    static ProxyLookup map(ResultSet rs, int n) throws SQLException {
         Timestamp confirmed = rs.getTimestamp("confirmed_at");
         return new ProxyLookup(
             rs.getString("tenant_id"),

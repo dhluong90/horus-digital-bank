@@ -188,6 +188,20 @@ class PaymentFlowTest {
         return com.horus.bap.commons.money.Money.ofMinor("SGD", minor);
     }
 
+    /** #716: only a payment that waited is checked again; one that was never held and needs no code goes straight to the authorisation. */
+    @Test
+    void aPaymentThatWasNeverHeldAndNeedsNoCodeIsSentWithoutALastCheck() throws Exception {
+        String id = json.readTree(start("k-direct", body(20_000, FakeDownstreams.SAVINGS)).getResponse().getContentAsString())
+                .get("paymentId").asString();
+
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+
+        assertThat(downstream.sendChecks).isEmpty();
+        assertThat(downstream.calls).containsSubsequence("reserveLimit", "authorise", "submitToHub");
+        assertThat(downstream.calls.subList(downstream.calls.indexOf("reserveLimit"), downstream.calls.indexOf("submitToHub")))
+                .containsExactly("reserveLimit", "authorise");
+    }
+
     /** #628: the bank caps one transfer at S$200; the rule set would allow S$3,000. */
     @Test
     void aBankCapForOnePaymentIsNamedAsSuchWithWhatCanReallyBeSent() throws Exception {
@@ -356,7 +370,7 @@ class PaymentFlowTest {
 
     @Test
     void aPendingOrderIsNotQueriedAndCompletesWhenTheHubAccepts() throws Exception {
-        downstream.hub = FakeDownstreams.Hub.PENDING_THEN_ACCEPT;
+        downstream.hub = FakeDownstreams.Hub.PENDING_UNTIL_ACCEPTED;
         MvcResult accepted = start("k-pdng", body(10_000, FakeDownstreams.SAVINGS));
         String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
 
@@ -370,6 +384,7 @@ class PaymentFlowTest {
                 {"specversion":"1.0","id":"evt_%s","source":"/horus/dbk/payments","type":"payments.order.settled.v2",
                 "subject":"%s","tenantid":"bank-a","data":{"paymentId":"%s","status":"SETTLED"}}
                 """.formatted(id, id, id);
+        downstream.hubAccepts(id);
         assertThat(orderEvents.handleMessage(settled)).isEqualTo(OrderEventCorrelator.Result.CORRELATED);
 
         JsonNode done = awaitFinished(id);

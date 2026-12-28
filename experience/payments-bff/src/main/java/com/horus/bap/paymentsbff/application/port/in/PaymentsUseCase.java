@@ -11,12 +11,13 @@ public interface PaymentsUseCase {
     /** Empty when the payment does not exist or belongs to someone else. */
     java.util.Optional<PaymentStatus> status(String tenantId, String customerId, String paymentId);
 
-    /** The customer's step-up token for a payment waiting in PENDING_AUTH; the server decided that step-up is needed. */
-    void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken);
+    /** The customer's step-up token for a payment waiting in PENDING_AUTH; the server decided that step-up is needed. The device is
+     * the one of the verified session, null when it names none. */
+    void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken, String deviceId);
 
     /** The customer's answer to the repeat-payment warning of one of their own payments. */
     void answerDuplicate(String tenantId, String customerId, String idempotencyKey, String paymentId, boolean confirmed);
 
     /** The customer's own payments held for a call-back, newest first, for the Home banner and the Activity row. */
-    java.util.List<com.horus.bap.paymentsbff.domain.model.HeldPayment> held(String tenantId, String customerId);
+    com.horus.bap.paymentsbff.domain.model.PaymentsForCustomer held(String tenantId, String customerId);
 }

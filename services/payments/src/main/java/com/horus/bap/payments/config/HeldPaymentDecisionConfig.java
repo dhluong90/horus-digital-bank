@@ -37,7 +37,8 @@ class HeldPaymentDecisionConfig {
 
     @Bean
     HeldPaymentService heldPaymentService(HeldPaymentDecisionStore store, HeldPaymentStore holds, HeldPaymentTimes times,
-                                          HeldPaymentSteps steps, OrderV2Store orders, OrderV2UseCase transitions) {
-        return new HeldPaymentService(store, holds, times, steps, orders, transitions);
+                                          HeldPaymentSteps steps, OrderV2Store orders, OrderV2UseCase transitions,
+                                          com.horus.bap.payments.application.service.OrderV2Policy policy) {
+        return new HeldPaymentService(store, holds, times, steps, orders, transitions, policy);
     }
 }
