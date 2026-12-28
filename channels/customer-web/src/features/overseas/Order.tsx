@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchPayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
-import { holdOf } from '../../api/types';
+import { duplicateOf, holdOf } from '../../api/types';
+import { DuplicateWarning } from '../duplicate/DuplicateWarning';
 import { HoldView } from '../hold/HoldView';
 import { useReceipt } from '../../api/activityApi';
 import { useOverseasPayment, useTracking, type OverseasCreditorView } from '../../api/overseasApi';
@@ -49,7 +50,11 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
   const view: OverseasCreditorView | undefined = isOverseas(read.data) ? read.data?.creditor : undefined;
   const [signing, setSigning] = useState<{ caseVersion: string } | null>(null);
   const [changed, setChanged] = useState(false);
+  // The customer gave a code. `leftAt`: when the payment was seen to be anything but "waiting for the code" afterwards. Only then can a
+  // new "waiting" be a new question; before it, it is the old status that is still being read.
   const [confirmed, setConfirmed] = useState(false);
+  const [leftAt, setLeftAt] = useState<number | null>(null);
+  const [dupAnswered, setDupAnswered] = useState(false);
   const [maskedName, setMaskedName] = useState('');
   const [gets, setGets] = useState<Money | null>(null);
 
@@ -58,17 +63,38 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
+  useEffect(() => {
+    if (confirmed && leftAt === null && state && state !== 'PENDING_AUTH') setLeftAt(Date.now());
+  }, [confirmed, leftAt, state]);
+  // The bank asks again after a code: what it asks about is read again first, and the old answer is dropped once that is in.
+  const again = confirmed && leftAt !== null && state === 'PENDING_AUTH';
+  const readNew = again && read.dataUpdatedAt > leftAt && !read.isFetching;
+  useEffect(() => {
+    if (again) void read.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [again]);
+  useEffect(() => {
+    if (!readNew) return;
+    setConfirmed(false);
+    setLeftAt(null);
+    setSigning(null);
+    setChanged(false);
+  }, [readNew]);
+
+  // A repeat of the customer's own earlier payment: the payment waits for one answer, before any code. The name is on the read.
+  const earlier = state === 'PENDING' && !dupAnswered ? duplicateOf(status) : null;
+  const who = useQuery({
+    queryKey: ['overseas', 'order-repeat', paymentId],
+    enabled: earlier !== null,
+    gcTime: 0,
+    queryFn: async () => (await fetchPayment(paymentId)).payment,
+  });
+
   if (state === 'REJECTED') return <NotSent line={status?.reasonMessage ?? t('os.rejected.default')} canRequote={canRequote} onNewRate={onNewRate} onExit={onExit} />;
 
-  if (state === 'PENDING_AUTH' && !confirmed) {
-    if (!view || read.isFetching) {
-      return (
-        <div className="view">
-          <div className="proc" role="status" aria-live="polite">
-            <h2>{t('os.confirm.loading')}</h2>
-          </div>
-        </div>
-      );
+  if (state === 'PENDING_AUTH' && (!confirmed || again)) {
+    if (!view || read.isFetching || (again && !readNew)) {
+      return <Getting />;
     }
     if (signing) {
       return (
@@ -116,10 +142,24 @@ export function Order({ paymentId, route, debit, afterCheck = false, canRequote 
   const hold = state === 'PENDING' ? holdOf(status) : null;
   if (hold) return <HoldView hold={hold} onDone={onExit} />;
 
+  if (earlier) {
+    const name = (isOverseas(status) ? status?.creditor?.nameMasked : undefined) ?? who.data?.creditor?.nameMasked;
+    if (!name && who.isPending) return <Getting />;
+    return <DuplicateWarning paymentId={paymentId} earlier={earlier} amount={debit} name={name ?? t('os.dup.payee')} onAnswered={() => setDupAnswered(true)} />;
+  }
+
   if (state === 'COMPLETED') return <Result paymentId={paymentId} route={route} debit={debit} name={maskedName} gets={gets} foundSent={afterCheck && !confirmed} canRequote={canRequote} onNewRate={onNewRate} onTrack={onTrack} onExit={onExit} />;
 
   return <SendingView onExit={onExit} />;
 }
+
+const Getting = () => (
+  <div className="view">
+    <div className="proc" role="status" aria-live="polite">
+      <h2>{t('os.confirm.loading')}</h2>
+    </div>
+  </div>
+);
 
 /** After this long on "Sending" the customer is told it is slow and may leave: the result then waits in Activity. */
 export const SLOW_MS = 10_000;

@@ -88,7 +88,6 @@ test('PayNow abroad held for a check: the held page, then it follows the bank to
   await snap(page, '783-paynow-held-from-activity');
 
   // The bank lets it go: the page, still open, follows.
-  await page.waitForTimeout(500);
   await page.request.post(`${edge}/__m6/call-back-release`);
   await expect(page.getByRole('heading', { name: 'We will call you before sending this' })).toHaveCount(0, { timeout: 15_000 });
   await expect(page.getByText(/Arrived|reached/).first()).toBeVisible({ timeout: 15_000 });
@@ -118,4 +117,68 @@ test('a payment that stays pending for another reason can be left', async ({ pag
   await snap(page, '783-slow');
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+});
+
+test('opened from Activity and let go at once: the page follows within seconds', async ({ page }) => {
+  await signIn(page);
+  await page.request.post(`${edge}/__m6/call-back`);
+  await payNowToIndia(page);
+  await signAndConfirm(page);
+  await expectHeld(page);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Activity' }).click();
+  await page.getByRole('button', { name: /On hold/ }).click();
+  // No wait: the release reaches the bank's stand-in while the page reads the payment for the first time.
+  await page.request.post(`${edge}/__m6/call-back-release`);
+  await expect(page.getByText(/Arrived|reached/).first()).toBeVisible({ timeout: 5000 });
+  await expect(page.getByRole('heading', { name: 'Checking your payment' })).toHaveCount(0);
+});
+
+test('PayNow abroad that repeats an earlier payment: the question, one answer, then the code', async ({ page }) => {
+  await signIn(page);
+  await page.request.post(`${edge}/__m6/repeat`);
+  await payNowToIndia(page);
+  await expect(page.getByRole('heading', { name: 'This looks like a payment you just made' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Sending', exact: true })).toHaveCount(0);
+  await expect(page.getByText(WHY)).toHaveCount(0);
+  await snap(page, '783-paynow-repeat');
+  await page.getByRole('button', { name: 'Send it again', exact: true }).click();
+  await snap(page, '783-paynow-repeat-sure');
+  await page.getByRole('button', { name: 'Yes, send it again' }).click();
+  // Then the same code and the same result as any payment abroad.
+  await page.getByRole('button', { name: 'Confirm and pay' }).click();
+  await page.getByLabel('Code').fill(code);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.getByText(/Arrived|reached/).first()).toBeVisible({ timeout: 15_000 });
+  const seen = await (await page.request.get(`${edge}/__m6/answers`)).json();
+  expect(seen.answers).toEqual([true]);
+  expect(seen.signed).toEqual([1]);
+});
+
+test('bank transfer abroad that repeats an earlier payment: "do not send it again" ends it', async ({ page }) => {
+  await signIn(page);
+  await page.request.post(`${edge}/__m6/repeat`);
+  await transferToUs(page);
+  await expect(page.getByRole('heading', { name: 'This looks like a payment you just made' })).toBeVisible({ timeout: 15_000 });
+  await snap(page, '783-transfer-repeat');
+  await page.getByRole('button', { name: "Don't send it again" }).click();
+  await expect(page.getByRole('heading', { name: 'It was not sent' })).toBeVisible({ timeout: 15_000 });
+  const seen = await (await page.request.get(`${edge}/__m6/answers`)).json();
+  expect(seen.answers).toEqual([false]);
+  expect(seen.signed).toEqual([0]);
+});
+
+test('the bank asks for a code again after one was given: asked again, once more, and signed twice only by the customer', async ({ page }) => {
+  await signIn(page);
+  await page.request.post(`${edge}/__m6/ask-again`);
+  await payNowToIndia(page);
+  await signAndConfirm(page);
+  // The question comes back, as a new one: it is not the old one that was still being read.
+  await expect(page.getByRole('button', { name: 'Confirm and pay' })).toBeVisible({ timeout: 20_000 });
+  await snap(page, '783-paynow-asked-again');
+  expect((await (await page.request.get(`${edge}/__m6/answers`)).json()).signed).toEqual([1]);
+  await signAndConfirm(page);
+  await expect(page.getByText(/Arrived|reached/).first()).toBeVisible({ timeout: 15_000 });
+  expect((await (await page.request.get(`${edge}/__m6/answers`)).json()).signed).toEqual([2]);
+  expect((await (await page.request.get(`${edge}/__m6/orders`)).json()).sent).toBe(1);
 });

@@ -33,7 +33,7 @@ const CORRIDORS = [
 const READ_TYPE = 'SG_FAST_ACCOUNT';
 
 export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challenges, ulid }) {
-  let quotes, orders, issued, holdSeconds, slowNetwork, noApproval, callBack, stall;
+  let quotes, orders, issued, holdSeconds, slowNetwork, noApproval, callBack, stall, repeat, askAgain, answers;
   /**
    * What payments-bff pushes of a payment abroad: that it waits for the customer, completed or was refused, with the type its read has,
    * and `payment.tracking` with only the payment's id when it passed a step (#659). A late payment and a return are not pushed: an open
@@ -49,6 +49,9 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
     noApproval = false;
     callBack = false;
     stall = false;
+    repeat = false;
+    askAgain = false;
+    answers = [];
   }
   reset();
 
@@ -120,6 +123,11 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
         Object.assign(p, { status: 'REJECTED', reasonCode: 'PAYMENT_DECLINED', reasonMessage: 'This payment cannot be made right now. Nothing was sent. Contact us if you need help.' });
       } else {
         q.used = true;
+        // A repeat of the customer's own earlier payment: it waits for one answer, before any code.
+        if (repeat) {
+          Object.assign(p, { duplicate: { earlier: { payeeNameMasked: o.nameMasked, amount: p.amount, createdAt: new Date(Date.now() - 4 * 60_000).toISOString() } } });
+          return push(p);
+        }
         if (noApproval) return submit(o, p, accounts);
         Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' }, confirmBy: new Date(Date.now() + 5 * 60_000).toISOString() });
       }
@@ -188,6 +196,17 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
       const p = payments.get(gm[1]);
       return json(res, 200, readable(p, orders.get(gm[1])), p.status === 'PENDING' ? { 'Retry-After': '1' } : {}), true;
     }
+    const dm = path.match(/^\/v1\/payments\/(pmt_\w+)\/duplicate-answer$/);
+    if (m === 'POST' && dm && orders.has(dm[1])) {
+      const b = await body(req);
+      const p = payments.get(dm[1]);
+      if (p.status !== 'PENDING' || !p.duplicate) return problem(res, 409, 'PAYMENT_NOT_WAITING', 'Not waiting'), true;
+      answers.push(b.confirmed);
+      delete p.duplicate;
+      if (b.confirmed) setTimeout(() => { Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' }, confirmBy: new Date(Date.now() + 5 * 60_000).toISOString() }); push(p); }, 300);
+      else { Object.assign(p, { status: 'REJECTED', reasonCode: 'DUPLICATE_DECLINED', reasonMessage: 'You chose not to send it again.' }); push(p); }
+      return json(res, 202, { paymentId: p.paymentId, status: p.status }, { Location: `/v1/payments/${p.paymentId}` }), true;
+    }
     const tm = path.match(/^\/v1\/payments\/(pmt_\w+)\/tracking$/);
     if (m === 'GET' && tm) {
       const o = orders.get(tm[1]);
@@ -215,6 +234,18 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
       if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid'), true;
       tokens.delete(b.stepUpToken);
       p.status = 'PENDING';
+      o.signed = (o.signed ?? 0) + 1;
+      // The bank asks again for another code, once: the payment waits a moment, then waits for the customer again.
+      if (askAgain) {
+        askAgain = false;
+        setTimeout(() => push(p), 100);
+        setTimeout(() => {
+          o.caseVersion = randomBytes(16).toString('hex');
+          Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' }, confirmBy: new Date(Date.now() + 5 * 60_000).toISOString() });
+          push(p);
+        }, 1500);
+        return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` }), true;
+      }
       // The bank holds the payment for a call before it goes on: it stays PENDING and carries the hold, as at home.
       if (callBack) {
         Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), contact: { phoneMasked: '+65 •••• 0001', bankName: 'Harbour Bank' } } });
@@ -241,6 +272,9 @@ export function createM6({ checkOf, push: pushAll, pushTracking, tokens, challen
     if (m === 'GET' && path === '/__m6/orders') return json(res, 200, { made: orders.size, sent: [...orders.values()].filter((o) => o.network === 'SENT' || payments.get(o.paymentId).status === 'COMPLETED').length }), true;
     // The bank holds the next confirmed payment for a call; then lets it go on, or ends it.
     if (m === 'POST' && path === '/__m6/call-back') { callBack = true; return json(res, 204, {}), true; }
+    if (m === 'POST' && path === '/__m6/repeat') { repeat = true; return json(res, 204, {}), true; }
+    if (m === 'POST' && path === '/__m6/ask-again') { askAgain = true; return json(res, 204, {}), true; }
+    if (m === 'GET' && path === '/__m6/answers') return json(res, 200, { answers, signed: [...orders.values()].map((o) => o.signed ?? 0) }), true;
     if (m === 'POST' && path === '/__m6/stall') { stall = true; return json(res, 204, {}), true; }
     if (m === 'POST' && (path === '/__m6/call-back-release' || path === '/__m6/call-back-cancel')) {
       for (const o of orders.values()) {
