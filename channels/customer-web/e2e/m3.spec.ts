@@ -112,6 +112,7 @@ test('pay your own card from the statement balance, with step-up', async ({ page
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
   await confirm(page);
   await expect(page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('It will show on your card soon.')).toBeVisible();
 });
 
 test('schedule a bill for a later day, see it upcoming, then cancel it', async ({ page }) => {
@@ -271,6 +272,8 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await snap(page, 'g-05-approved');
   await phone(page, 'direct-debit-approved');
   await page.getByRole('button', { name: 'See my direct debits' }).click();
+  // The region a screen reader listens to is on the page before anything is said in it.
+  await expect(page.locator('.sr-only[role="status"]')).toHaveText('');
   await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
   await expect(page.getByText('S$92.15').first()).toBeVisible();
   await snap(page, 'g-06-detail');
@@ -280,6 +283,9 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
   await expect(page.getByText('S$250.00').first()).toBeVisible();
+  // The change says so, calmly, and a screen reader hears it.
+  await expect(page.getByRole('status').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
+  await expect(page.locator('.sline').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
   // Raising it again asks for step-up.
   await page.getByRole('button', { name: 'Change the most each time' }).click();
   await retype(page, '300');
@@ -287,6 +293,7 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible();
   await confirm(page);
   await expect(page.getByText('S$300.00').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Saved. It applies from the next debit.' })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel direct debit' }).click();
   await snap(page, 'g-07-cancel');
   await page.getByRole('button', { name: 'Cancel with Face ID' }).click();

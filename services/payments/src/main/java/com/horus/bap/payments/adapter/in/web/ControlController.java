@@ -249,7 +249,7 @@ class ControlController {
     }
 
     @GetMapping("/payment-control-audits")
-    @PreAuthorize("hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.read') and @operatorSession.allows(authentication)")
+    @PreAuthorize("hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.read')" + OpsAuth.BY_MAKER_OR_CHECKER)
     ControlAuditListDto listAudit(
         @RequestParam(required = false) String partyId,
         @RequestParam(defaultValue = "50") int limit

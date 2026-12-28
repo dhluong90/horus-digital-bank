@@ -20,9 +20,20 @@ public interface OrderV2Steps {
     /** Reads the order as payments holds it now: the process reads it again on the day a scheduled payment runs (#311). */
     Order read(String tenantId, String paymentId);
 
+    /** Reads the order when its case goes on after waiting. The amount of the order counts; the case takes it over (#740). */
+    Order readAgain(String tenantId, String paymentId);
+
     Order validate(String tenantId, String key, String paymentId);
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
+
+    /**
+     * Rejects an order that may have ended meanwhile, for example because the customer cancelled it (#740). An order that already ended stays
+     * as it is.
+     *
+     * @return false when the order had already ended
+     */
+    boolean rejectUnlessEnded(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
     /**
      * Holds the order for a check (#305). {@code waitsForDecision}: the instance that asks waits and sends the payment on when it is let go

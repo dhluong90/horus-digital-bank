@@ -577,7 +577,7 @@ export function Sending(props: {
   rows: Rows;
   savePayee?: SavePayee | undefined;
   /** Words for a payment that is not an account payment, for example a bill. */
-  copy?: { sending: string; sent: string } | undefined;
+  copy?: { sending: string; sent: string; note?: string | undefined } | undefined;
   onReject: (rejection: Rejection) => void;
   onExit: () => void;
 }) {
@@ -634,7 +634,7 @@ export function Sending(props: {
         completedAt={status?.completedAt}
         hubReference={status?.hubReference}
         save={props.savePayee}
-        copy={props.copy ? { sent: props.copy.sent } : undefined}
+        copy={props.copy ? { sent: props.copy.sent, note: props.copy.note } : undefined}
         rows={props.rows}
         onDone={props.onExit}
       />

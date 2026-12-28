@@ -41,6 +41,9 @@ public interface OrderV2Store {
 
     void update(PaymentOrderV2 order);
 
+    /** Writes a new amount, and the approval that goes with it, of an order that has not started. */
+    void updateAmount(PaymentOrderV2 order);
+
     /** The debtor name from KYC that the Process layer gave at creation, for the hub instruction. */
     Optional<String> debtorName(String tenantId, String paymentId);
 

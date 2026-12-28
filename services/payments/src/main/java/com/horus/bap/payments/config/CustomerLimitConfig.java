@@ -40,10 +40,11 @@ class CustomerLimitConfig {
     @Bean
     CustomerLimitUseCase customerLimitUseCase(CustomerLimitStore store, BankLimitStore bankCaps, LimitStore counters, CustomerStepUp stepUp,
                                               CustomerLimitEvents events, Transactions tx, Clock clock, PaymentsProperties props,
-                                              CustomerLimitProperties p, com.horus.bap.payments.application.service.LimitTypes types) {
+                                              CustomerLimitProperties p, com.horus.bap.payments.application.service.LimitTypes types,
+                                              com.horus.bap.payments.application.service.AlertService alerts) {
         return new CustomerLimitService(store, bankCaps, counters, stepUp, events, tx, clock, ZoneId.of(props.businessZone()),
                 new CustomerLimitPolicy(p.enabled(), p.limitTypes().stream().map(types::canonical).collect(java.util.stream.Collectors.toUnmodifiableSet()),
-                        p.currency(), p.raiseWait(), p.raiseAction()), types);
+                        p.currency(), p.raiseWait(), p.raiseAction()), types, alerts);
     }
 
     @Configuration

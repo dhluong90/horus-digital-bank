@@ -119,7 +119,7 @@ export const activityEn = {
   'alerts.title': 'Alerts',
   'alerts.open': 'Alerts',
   'alerts.empty.title': 'No alerts yet',
-  'alerts.empty.body': 'Money received and returns show here.',
+  'alerts.empty.body': 'News about your money, repeating payments and limits shows here.',
   'alerts.more': 'Show earlier',
   'alerts.list': 'Alerts',
   'money.received': 'Money received',

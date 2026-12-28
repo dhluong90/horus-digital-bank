@@ -11,6 +11,8 @@ public interface StepUpRequirements {
     record Requirement(String kind, String reasonCode) {
         public static final String STEP_UP = "STEP_UP";
         public static final String SIGNING = "SIGNING";
+        /** The rule asked nothing when a payment for a later date was made (D-122). */
+        public static final String NONE = "NONE";
     }
 
     /** How a wait ended: the customer confirmed, the time passed with nothing sent, or it ended for another reason. */
@@ -43,6 +45,9 @@ public interface StepUpRequirements {
      * first; at most {@code limit} of each.
      */
     List<ToConfirm> findToConfirm(String tenantId, String customerId, Instant now, Instant notConfirmedSince, int limit);
+
+    /** Notes that the rule asked nothing of a payment for a later date; an answer already kept stays. */
+    void notNeeded(String tenantId, String paymentId);
 
     Optional<Requirement> find(String tenantId, String paymentId);
 }

@@ -46,7 +46,7 @@ interface Props {
   hubReference?: string | undefined;
   save?: SavePayee | undefined;
   /** Words for a payment that is not an account payment, for example a bill. */
-  copy?: { sent: string } | undefined;
+  copy?: { sent: string; note?: string | undefined } | undefined;
   onDone: () => void;
 }
 
@@ -135,6 +135,7 @@ export function Sent({ amount, name, rows, completedAt, hubReference, save, copy
         <div className="sendto">
           {t('acct.sentTo')} <b>{name}</b>
         </div>
+        {copy?.note ? <p className="hint centered">{copy.note}</p> : null}
       </div>
       <dl className="jrows">
         {completedAt ? <Row k={t('receipt.time')} v={t('sent.at', { time: clockTime(completedAt) })} /> : null}

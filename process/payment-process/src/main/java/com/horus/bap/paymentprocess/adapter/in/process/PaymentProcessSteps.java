@@ -93,7 +93,8 @@ public final class PaymentProcessSteps {
             boolean newPayee = text(in, "payeeId") == null || Boolean.TRUE.equals(in.get("payeeNew"));
             CoolingOffSteps.Facts f = steps.facts(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"),
                     text(in, "deviceId"), text(in, "paymentType"), newPayee,
-                    Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
+                    Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()),
+                    "APPROVED".equals(text(in, "ahead")));
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("enabled", f.enabled());
             out.put("deviceAgeHours", f.deviceAgeHours());

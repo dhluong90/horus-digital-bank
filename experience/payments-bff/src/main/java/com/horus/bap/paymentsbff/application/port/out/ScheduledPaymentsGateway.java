@@ -15,10 +15,10 @@ public interface ScheduledPaymentsGateway {
 
     List<StandingInstruction> list(String tenantId, String customerId);
 
-    /** Skips the next payment only. */
-    StandingInstruction skip(String tenantId, String customerId, String idempotencyKey, String instructionId);
+    /** Skips the next payment only. {@code occurrence} is the one the customer saw as next, or null; when it has started, nothing is skipped (#740). */
+    StandingInstruction skip(String tenantId, String customerId, String idempotencyKey, String instructionId, Integer occurrence);
 
-    /** Ends the plan; payments already made stay. */
+    /** Ends the plan, with a first payment that still waits for its day; payments already made or started stay. */
     StandingInstruction stop(String tenantId, String customerId, String idempotencyKey, String instructionId);
 
     /** One page of the customer's one-off scheduled payments, as payments answers it (#311). */
