@@ -104,6 +104,14 @@ function Signed() {
   useHeldPush(overlay === null && !subview && canChange);
   const methods = usePayMethods();
   // Direct debits follow the bank's methods list (#681): no row and no call when the bank does not offer them.
+  // Read again on every visit to Pay, so a list that could not be read does not stay missing until the next sign-in. A read on its way is kept.
+  const readMethods = methods.refetch;
+  // Known from the first try that fails until an answer comes, also while the list is read again: the rows and the message stay where they are.
+  // With an earlier list on the page, that list stays and the message says it may be out of date.
+  const unread = methods.isError || methods.failureCount > 0 || (!methods.data && methods.errorUpdateCount > 0);
+  useEffect(() => {
+    if (tab === 'pay') void readMethods({ cancelRefetch: false });
+  }, [tab, readMethods]);
   const giro = methods.data?.directDebitsOffered === true;
   const directDebits = useDirectDebits(giro);
 
@@ -192,7 +200,7 @@ function Signed() {
     <div className="view">
       {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} onAlerts={() => setOverlay('alerts')} held={held.data?.held ?? []} toConfirm={held.data?.toConfirm ?? []} waitingStale={waitingStale} onOpenPayment={openPayment} onOpenHeld={() => setTab('activity')} /> : null}
       {tab === 'pay' ? (
-        <PayHub onAction={onHub} methods={methods.data?.methods ?? null} loading={methods.isPending} directDebits={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
+        <PayHub onAction={onHub} methods={methods.data?.methods ?? null} loading={methods.isPending && !unread} unread={unread ? { reading: methods.isFetching, again: () => void readMethods() } : undefined} directDebits={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
       ) : null}
       {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data?.held ?? []} heldLoading={held.isPending} toConfirm={held.data?.toConfirm ?? []} waitingStale={waitingStale} startAt={opened} onAgain={(a) => void startAgain(a)} onSubview={setSubview} /> : null}
       {tab === 'payees' ? (
