@@ -2119,7 +2119,7 @@ paths:
         in: query
         schema:
           type: string
-          maxLength: 512
+          maxLength: 600
       - name: limit
         in: query
         schema:
