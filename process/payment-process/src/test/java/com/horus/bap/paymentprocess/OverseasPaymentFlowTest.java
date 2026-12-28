@@ -193,11 +193,11 @@ class OverseasPaymentFlowTest {
         downstream.proxyRegisteredName = "Rohan Kapoor";
         MvcResult accepted = start("k-in-744", paynowLinkIndia());
         String id = paymentId(accepted);
-        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20)).until(() -> !downstream.screened.isEmpty());
+        confirm(id);
+        JsonNode seen = awaitFinished(id);
 
+        assertThat(seen.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.screened).containsOnly("Rohan Kapoor");
-        assertThat(cases.find("bank-a", id)).isPresent();
-        String seen = mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse().getContentAsString();
         assertThat(accepted.getResponse().getContentAsString() + seen).doesNotContain("Rohan Kapoor");
     }
 

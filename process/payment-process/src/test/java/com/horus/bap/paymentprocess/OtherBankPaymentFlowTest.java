@@ -421,7 +421,10 @@ class OtherBankPaymentFlowTest {
         assertThat(downstream.ownBankNameReads).containsExactly("bank-a/C-1001/100-300001-5/null");
         assertThat(accepted.getResponse().getContentAsString() + done).doesNotContain("Rohan Nair");
         // the same request again, even with another text for the name, is the same payment
-        assertThat(paymentId(start("k-own-744", toRohan("Mallory", null)))).isEqualTo(id);
+        MvcResult again = start("k-own-744", toRohan("Mallory", null));
+        assertThat(again.getResponse().getStatus()).isEqualTo(200);
+        assertThat(again.getResponse().getHeader("Idempotency-Replayed")).isEqualTo("true");
+        assertThat(again.getResponse().getContentAsString()).isEqualTo(accepted.getResponse().getContentAsString());
     }
 
     @Test
