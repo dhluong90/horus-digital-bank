@@ -41,7 +41,7 @@ Five runs, in this order. Some cases leave state that later cases cannot share. 
 ```mermaid
 flowchart LR
   R1["R1 reset<br/>customer app by hand,<br/>repair and search screens"]:::client
-  R1b["R1b reset<br/>customer scripts, AT-22, direct debit,<br/>limits and switches by hand"]:::client
+  R1b["R1b reset<br/>customer scripts, AT-22,<br/>direct debit, bank cap by hand"]:::client
   R2["R2 reset<br/>Money Lock,<br/>then a blocked customer"]:::host
   R3["R3 tools/demo-m2.sh<br/>controls, own fresh stack"]:::host
   R4["R4 reset<br/>scenes, m0, acl, m3, m4, m5,<br/>match screen, m6 last"]:::host
@@ -56,7 +56,7 @@ flowchart LR
 | Run | Start with | Cases, in run order | Why it has its own stack |
 |---|---|---|---|
 | R1 | `tools/demo-payments.sh reset` | AT-01 to AT-06, AT-09 in the app; AT-19, AT-20 in the back office | The repair case of the seed data is still open |
-| R1b | `tools/demo-payments.sh reset` | AT-03, AT-04, AT-05, AT-09 as scripts; AT-22; AT-15 in the app; AT-07, AT-08 on bills and AT-11 by hand | After R1, `demo-pay-proxy-qr.sh` stops at the repeat-payment warning and Everyday holds too little for AT-22 |
+| R1b | `tools/demo-payments.sh reset` | AT-03, AT-04, AT-05, AT-09 as scripts; AT-22; AT-15 in the app; AT-07 by hand | After R1, `demo-pay-proxy-qr.sh` stops at the repeat-payment warning and Everyday holds too little for AT-22 |
 | R2 | `tools/demo-payments.sh reset` | AT-12; AT-11 in the app | `demo-money-lock.sh` needs Everyday at S$5,000.00 with no lock. The lock and the block it ends with would refuse later payments |
 | R3 | `tools/demo-m2.sh` | AT-07, AT-08, AT-10, AT-11 as a script | It builds its own fresh stack (`down -v`) and takes 10 to 20 minutes |
 | R4 | `tools/demo-payments.sh reset` | AT-13 to AT-18, AT-20 (match), AT-21, AT-23 to AT-26 | `demo-m6` moves the hub clock for good, so it runs last |
@@ -65,11 +65,11 @@ Leave 60 to 90 seconds between two cases that sign in as Satish, in the app or i
 
 ### Evidence
 
-The [acceptance record](https://github.com/dhluong90/horus-digital-bank/blob/test/payments/mvp-acceptance-record/docs/acceptance/mvp-payments.md) names the commit of every result. The newest run is of 24 Dec 2026, on `main` at `92592b705b6ccfc154eab71d6c3301639372b0b2`.
+The last full run is the [acceptance record](https://github.com/dhluong90/horus-digital-bank/blob/test/payments/mvp-acceptance-record/docs/acceptance/mvp-payments.md) of 24 Dec 2026, on `main` at `9c79c1f559c3377b0a89ad443656800998e346a0`.
 
-- Result: not accepted yet. 21 of 26 cases pass. AT-11 fails on the screens (#650). AT-15, AT-17, AT-21 and AT-22 had no screen to use.
-- Not every case was repeated on that commit. The others passed on `9be41e59` the same day.
-- Scripts: `demo-m2` 55 PASS, `demo-m3` 31 PASS (on `0e9c4a04`); `demo-money-lock` 10 PASS, `demo-m4` 17 PASS, `demo-m5` 25 PASS, `scene all` 26 PASS (on `9be41e59`). None had a FAIL.
+- Result: not accepted yet. 24 of 26 cases pass. AT-02 fails (#619) and AT-13 fails (#622).
+- Scripts: `demo-m2` 55 PASS, 0 FAIL; `demo-money-lock` 10 of 10; `demo-m3` 30 PASS, 1 FAIL (#622); `demo-m4` 17 of 17; `demo-m5` 25 of 25; `scene all` 26 of 26.
+- The fix of #619 (#620) reached `main` after that commit. It has not been run on the stack yet.
 
 The "Expected" texts below say what should happen. They are not results. The final acceptance run updates this section.
 
@@ -149,7 +149,7 @@ Steps:
 1. As satish: Profile, "Receive with PayNow". "Nothing linked yet." Enter `91234567` in "Your mobile number or NRIC" (this is Satish's own number; any other number is refused "This is not your number"). "Link it", then enter `246810`.
 2. See "PayNow is linked". Done. The page shows `Mobile ****4567`.
 3. In a second private window sign in as `rohan` / `Rohan-demo-1`. Pay, PayNow, mobile `91234567`, "Check the name".
-4. As rohan continue, type `5`, Review, send, enter `246810`. The receipt reads "Sent" to the masked name, with the row PayNow `*******4567`. Then as satish Home: Everyday rises by S$5.00. No on-us PayNow number is seeded (issue #611), so this works only after step 2.
+4. As rohan continue, type `5`, Review, send, enter `246810`. The receipt reads "Sent" to the masked name, with the row PayNow `********4567`. Then as satish Home: Everyday rises by S$5.00. No on-us PayNow number is seeded (issue #611), so this works only after step 2.
 5. As satish: "Remove link". The page "Remove this link?" opens; press "Remove link" again. There is no step-up.
 6. As rohan: check the same number again.
 
@@ -200,13 +200,13 @@ Expected: the trace lists the steps in time order, including the repair of AT-19
 
 ---
 
-## R1b. Scripts, AT-22, direct debit, limits and switches (run after a second `tools/demo-payments.sh reset`)
+## R1b. Scripts, AT-22, direct debit, bank cap (run after a second `tools/demo-payments.sh reset`)
 
 Run in this order:
 
 1. `tools/demo-pay-proxy-qr.sh` (AT-03, AT-04). It ends with three `OK:` lines. Wait 90 seconds.
 2. `tools/demo-step-up.sh` (AT-05, AT-09). It ends with two `OK:` lines. The second one waits 330 seconds for the approval to run out. Wait 90 seconds after it.
-3. AT-22, then AT-15 in the app, then AT-07, the limits on bills and AT-11 by hand, as below.
+3. AT-22, then AT-15 in the app, then AT-07 by hand, as below.
 
 To shorten the 330 seconds, start the stack with `STEP_UP_TIMEOUT=PT20S tools/demo-payments.sh reset` and run the script with `STEP_UP_WAIT=60`. Every payment approval on that stack then runs out after 20 seconds.
 
@@ -272,7 +272,7 @@ The type runs through the same process as every other PayNow payment.
 Capability: the customer approves a direct debit with a limit. The debit, the alert and the refusal after cancel are in R4.
 Scene: terminal, then customer UI.
 Steps:
-1. Terminal: `tools/demo-payments.sh scene edda-request`. It leaves one request open. Wait 75 seconds, or the approval can meet the edge limit. The app then reads "Too many tries" and "This try did not go through. Wait 46 seconds, then try again." When the wait is over, "Try again" sends the approval with no second code.
+1. Terminal: `tools/demo-payments.sh scene edda-request`. It leaves one request open. Wait 75 seconds, or the approval can meet the edge limit and answer "That did not go through. Nothing changed."
 2. Customer UI: sign in as `satish`.
 3. Pay, "Direct debits", then the request of Harbour Life Insurance. Read "Most each time" S$300.00.
 4. "Approve". Enter `246810`.
@@ -303,36 +303,6 @@ Steps:
 Expected: step 3 shows "Approved. Two people agreed." Step 5 opens "Nothing was sent" and Everyday does not change. Step 6 ends "Sent". The refusal of step 5 reads "S$250 is above your limit for one payment. You can send up to S$200 in one payment." and offers "Send S$200 now".
 
 Keep the daily limit at `5000`. `demo-step-up.sh` already sent S$1,000.00 today, so a daily limit of S$200.00 would refuse the S$15.00 too.
-
-### AT-08 and AT-07 Limits on bills, by hand
-Capability: a limit on bills holds when a bill is paid, whether the customer or the bank set it. Bills do not use up the limit for transfers between own accounts.
-Scene: customer UI, then back-office UI. Leave 60 to 90 seconds between two sign-ins of the same customer.
-Steps, the customer's own limit:
-1. As `rohan` / `Rohan-demo-1`: Profile, "Limits", "Bills". Type `10`. "Save limit". It reads "Your new limit is set".
-2. Pay, "Pay a bill", "SP Services". Reference `1234567890`. Continue. Type `20`, Review, "Pay S$20.00".
-
-Steps, the bank's limit:
-3. As `op-maker` open "Limits and switches", "Change a limit". Payment type "Bill payment", daily limit `5000`, limit for one payment `10`, reason `Demo: lower the cap`. "Send for approval". As `op-checker` open Approvals and the request. "Approve".
-4. As `satish` pay SP Services a bill of S$20.00, as in step 2.
-5. "Back to home". Pay the same bill with S$9.00.
-6. Profile, "Limits".
-
-Expected: step 2 opens "Nothing was sent" and Rohan's Everyday does not change. Step 4 opens "Nothing was sent", "S$20 is above your limit for one payment" and "You can send up to S$10 in one payment." Step 5 ends "Paid". In step 6 Bills reads "S$9.00 used today".
-
-### AT-11 Switch off a payment type, on the screens
-Capability: two operators stop a payment type; the next payment of that type is refused.
-Scene: back-office UI, then customer UI. Run it last on this stack.
-
-**Needs the fix of #650 on `main`.** Without it the form offers "Pay Anyone", and the customer's payment still goes through. Until then, show the kill switch with `tools/demo-m2.sh` section 6 (R3).
-
-Steps:
-1. As `op-maker` open "Limits and switches", "Stop or resume". Payment type "Pay Anyone to an account", "Stop this payment type", reason `Demo: stop this payment type`. "Ask to stop".
-2. As `op-checker` open Approvals and the request. "Approve".
-3. As `op-maker` open "Limits and switches". "Payment switches" lists "Pay Anyone to an account" as stopped.
-4. As `satish`: Pay, "To an account number", "DBS Bank Ltd", `0123456789`, Continue, `Lim Mei Ling`, Continue. Type `16`, Review, "Send S$16.00".
-5. Repeat steps 1 and 2 with "Resume this payment type" and "Ask to resume". Then repeat step 4.
-
-Expected: step 4 opens "Nothing was sent" and Everyday does not change. In step 5 the same payment is sent, once.
 
 ---
 
@@ -423,7 +393,7 @@ Run these commands one at a time, in this order. Wait 60 seconds between them.
 | 9 | Back office, "Match with the hub" | AT-20 match screen |
 | 10 | `tools/demo-m6.sh` | AT-21. Always last: it moves the hub clock two days ahead for good |
 
-Expected end: `RESULT: PASS` for commands 1, 2, 6, 7 and 8. The scripts `demo-m0`, `demo-acl` and `demo-m6` print `OK:` lines and stop with `FAIL:` at the first problem.
+Expected end: `RESULT: PASS` for commands 1, 2, 6, 7 and 8 (6 needs the fix of #622, see AT-13). The scripts `demo-m0`, `demo-acl` and `demo-m6` print `OK:` lines and stop with `FAIL:` at the first problem.
 
 `tools/demo-payments.sh full` runs the reset, the scenes and `demo-m3` to `demo-m6` in one go. It leaves out `demo-m0` and `demo-acl`, so it does not show the lost answer of AT-16, and there is no stop for the screens.
 
@@ -431,7 +401,7 @@ Expected end: `RESULT: PASS` for commands 1, 2, 6, 7 and 8. The scripts `demo-m0
 Capability: the customer pays a utility bill and the bank's own card; a wrong reference is refused before it is sent.
 Scene: terminal (the customer screen is Pay, "Pay a bill").
 Steps: run `tools/demo-m3.sh`. Read sections "1 and 2" and "3".
-Expected: a SINGTEL bill with reference `SG20261234` is `COMPLETED`. The bank's own card is paid. A wrong reference is refused in plain words and nothing is sent. The script ends `31 checks: 31 PASS, 0 FAIL` and `RESULT: PASS`.
+Expected: a SINGTEL bill with reference `SG20261234` is `COMPLETED`. The bank's own card is paid. A wrong reference is refused in plain words and nothing is sent. Known failure: check 3, "the bank's own card is paid as a biller", fails until the fix of #622 is on `main` (#623), and the script then ends `RESULT: FAIL`.
 
 ### AT-14 Scheduled and recurring
 Capability: a scheduled payment re-checks everything on its day; a monthly plan makes orders and one can be skipped.
