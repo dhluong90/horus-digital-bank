@@ -132,6 +132,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             }
             events.standingInstructionChanged("payments.standing-instruction.skipped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(next, Map.of("skippedOccurrence", skipped, "customerAlert", MANDATORY_ALERT)));
+            alerts.skipped(next, skipped, correlationId);
             store.purgeReferenceWhenDone(tenantId, instructionId); // nothing is left to pay: the sealed reference goes with the plan
             return new Changed(next, skipped);
         });
@@ -163,6 +164,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             store.purgeReference(tenantId, instructionId);
             events.standingInstructionChanged("payments.standing-instruction.stopped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(stopped, Map.of("customerAlert", MANDATORY_ALERT)));
+            alerts.stopped(stopped, correlationId);
             return new Changed(stopped, first.isPresent() ? 1 : null);
         });
     }

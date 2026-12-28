@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.17.0
+  version: 0.19.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -252,7 +252,7 @@ components:
     AlertRaised:
       name: payments.alert.raised.v1
       title: A customer alert was raised
-      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation, a payment of a repeating plan not made, a raised limit started, a Money Lock ended). Consumed by payments-bff, which pushes the title and body to the customer (D-051), and by payment-process, which tells the customer RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED, PLAN_PAYMENT_MISSED, LIMIT_RAISED and MONEY_LOCK_RELEASED (the last three as a general text, without amount or payee) through customer and the notification adapter, once per event id (#313, #314); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
+      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation, a payment of a repeating plan not made, a raised limit asked for or started, an unlock asked for, a Money Lock ended, a request for money back refused, a new direct debit request). Consumed by payment-process, which sends each one except PLAN_PAYMENT_FAILED as a general text, without title, body, amount or payee, through customer and the notification adapter, once per event id (#313, #314); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeAlertRaised'
@@ -2208,7 +2208,9 @@ components:
         topic:
           type: string
           description: >-
-            What the alert is about when `kind` has no value for it (PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED);
+            What the alert is about when `kind` has no value for it (PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED,
+            LIMIT_RAISE_REQUESTED, MONEY_LOCK_UNLOCK_REQUESTED, RECALL_REFUSED, MANDATE_REQUESTED,
+            PLAN_STOPPED, PLAN_PAYMENT_SKIPPED, SCHEDULED_PAYMENT_CANCELLED);
             absent otherwise. When present it is used instead of `kind` (D-144). More values may come.
         paymentId:
           type: string

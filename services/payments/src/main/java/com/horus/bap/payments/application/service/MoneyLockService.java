@@ -231,6 +231,7 @@ public class MoneyLockService implements MoneyLockUseCase {
             store.audit(new MoneyLockAudit(tenantId, lockId, Action.UNLOCK_REQUESTED, customerId, proof.authorisationRef(),
                     proof.authMethod(), "unlockAt " + unlocking.unlockAt(), now));
             events.unlockRequested(unlocking, correlationId);
+            alerts.unlockRequested(unlocking, correlationId);
             return unlocking;
         });
     }

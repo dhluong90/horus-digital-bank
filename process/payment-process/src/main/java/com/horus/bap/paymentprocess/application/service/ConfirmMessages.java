@@ -44,7 +44,7 @@ public class ConfirmMessages {
 
     public void tell(String tenantId, String customerId, String paymentId, Kind kind) {
         Message m = messages.get(kind);
-        var command = new AlertCommand(customerId, m.channel(), "PAYMENT_" + kind, m.template(), m.text(), null, null, null);
+        var command = new AlertCommand(customerId, m.channel(), "PAYMENT_" + kind, m.template(), m.text(), null);
         String key = paymentId + ":confirm-message:" + kind;
         for (int attempt = 0; ; attempt++) {
             try {

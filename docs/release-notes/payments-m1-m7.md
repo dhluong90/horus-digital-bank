@@ -109,6 +109,20 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - Only changes after the upgrade raise an alert.
 - Alerts write Singapore dollars as `S$`. Alerts stored before the upgrade keep `SGD`.
 
+## Upgrade note: more customer alerts (#759)
+
+- Install in the order given for #741. An older `payment-process` does not send the new alerts and does not come back to them.
+- Every message that leaves the app now has a general text. A bank that added an alert kind of its own under `payment-process.alert-notify.kinds` must give it a `text`, or the service does not start.
+- A bank with its own notification adapter: `amount` and `payeeNameMasked` are now empty in every message, also in the one about the result of a payment. The adapter gets these templates for the first time: `PAYMENT_RECEIVED`, `PAYMENT_RETURNED` (as an alert), `PAYMENT_RECALL_REFUSED`, `MANDATE_REQUESTED`, `LIMIT_RAISE_REQUESTED`, `MONEY_LOCK_UNLOCK_REQUESTED`. Teach it these names before the update: an alert that the adapter refuses with a 4xx is not sent, and it is not sent again later.
+- Money received and money returned are now sent to the phone. To keep them in the app only, set `enabled: false` for `CREDIT_RECEIVED` and `PAYMENT_RETURNED`.
+- From this version the alerts list leaves out a kind it does not know. After a rollback to an older version it fails for a customer who has a new alert, as described for #741.
+
+## Upgrade note: alerts on a stop, a skip and a cancel (#771)
+
+- Install in the order given for #741. An older `payment-process` does not send these alerts and does not come back to them.
+- A bank can change the channel and the words of these alerts, not switch them off: `payment-process` does not start with `enabled: false` for `PLAN_STOPPED`, `PLAN_PAYMENT_SKIPPED` or `SCHEDULED_PAYMENT_CANCELLED`.
+- A bank with its own notification adapter gets these three names as new templates. Teach it the names before the update.
+
 ## Daily match with the hub (#734)
 
 - The match of our orders with the hub's report now runs by itself each morning for the day before: `PAYMENTS_OPS_MATCHSCHEDULE_TIME` (default `06:00` in `PAYMENTS_BUSINESS_ZONE`), `_ENABLED` to switch it off. It catches up at most 3 days after downtime, never before the timer first saw the bank, and tries again every 15 minutes for 2 hours when the hub's report is missing or not closed. A day it gave up on shows on the match page as "did not run" until someone matches it. The run is started by the system. Payments contract 0.41.0 (additive), migration V60.

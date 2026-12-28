@@ -647,13 +647,32 @@ class ScheduledPaymentsApiTest {
     }
 
     @Test
-    void whatTheCustomerDidToAPlanThemselvesRaisesNoAlert() throws Exception {
+    void aCancelASkipAndAStopAreEachToldOnceAndNothingElseIsToldAboutThem() throws Exception {
         String first = pmt();
         String sti = planOf(first);
         send("/api/v2/payment-orders/" + first + ":cancel", "a1", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
         send("/api/v1/standing-instructions/" + sti + ":skip", "a2", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
         send("/api/v1/standing-instructions/" + sti + ":stop", "a3", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
-        assertThat(alerts()).isEmpty();
+        send("/api/v2/payment-orders/" + first + ":cancel", "a4", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        send("/api/v1/standing-instructions/" + sti + ":stop", "a5", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        assertThat(alerts()).hasSize(3).anySatisfy(a -> assertThat(a).startsWith("SCHEDULED_PAYMENT_CANCELLED: S$500.00"))
+                .anySatisfy(a -> assertThat(a).startsWith("PLAN_PAYMENT_SKIPPED: S$500.00").contains("1 Feb 2027"))
+                .anySatisfy(a -> assertThat(a).startsWith("PLAN_STOPPED: S$500.00"));
+        mvc.perform(get("/api/v1/payment-alerts").with(bff()).header("X-Customer-Id", "C-1001")).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data.length()").value(3));
+    }
+
+    /** The first payment ends with the plan, or alone when it is skipped (#740); the customer asked for one thing and is told one thing. */
+    @Test
+    void aStopOrASkipThatAlsoEndsTheFirstPaymentIsToldOnce() throws Exception {
+        String stopped = planOf(pmt());
+        act(stopped, "stop", "b1", "").andExpect(status().isOk()).andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_STOPPED: ");
+
+        String skipped = planOf(pmt());
+        act(skipped, "skip", "b2", ",\"occurrence\":1").andExpect(status().isOk()).andExpect(jsonPath("$.cancelledOccurrence").value(1));
+        act(skipped, "skip", "b3", ",\"occurrence\":1").andExpect(status().isOk());
+        assertThat(alerts()).hasSize(2).anySatisfy(a -> assertThat(a).startsWith("PLAN_PAYMENT_SKIPPED: ").contains("30 Dec 2026"));
     }
 
     @Test
@@ -842,12 +861,12 @@ class ScheduledPaymentsApiTest {
 
     /** #740: the customer no longer wanted it, so nothing tells them that it could not be sent. */
     @Test
-    void aFirstPaymentStoppedOnItsDayBeforeItWasConfirmedRaisesNoAlertWhenItRunsOut() throws Exception {
+    void aFirstPaymentStoppedOnItsDayBeforeItWasConfirmedTellsTheStopOnlyWhenItRunsOut() throws Exception {
         String first = pmt();
         String sti = unconfirmedOnItsDay(first);
         act(sti, "stop", "n1", "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("STOPPED"));
         runsOut(first);
-        assertThat(alerts()).isEmpty();
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_STOPPED: ");
     }
 
     @Test
@@ -868,7 +887,19 @@ class ScheduledPaymentsApiTest {
         String first = pmt();
         unconfirmedOnItsDay(first);
         runsOut(first);
-        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: S$500.00").contains("30 Dec 2026");
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: S$500.00").contains("30 Dec 2026")
+                .contains("This repeating payment was not set up. No later payments will be sent.");
+    }
+
+    @Test
+    void aFirstPaymentRefusedOnItsDayForANewDeviceSaysThatThePlanWasNotSetUp() throws Exception {
+        String first = pmt();
+        String sti = planOf(first);
+        startFirst("2026-12-30");
+        order(first, "reject", "{\"reasonCode\":\"COOLING_OFF_ACTIVE\",\"reasonMessage\":\"Not open yet.\"}").andExpect(status().isOk());
+        assertThat(audits(sti, "STOPPED")).isEqualTo(1);
+        assertThat(alerts()).singleElement().asString().startsWith("PLAN_PAYMENT_FAILED: ")
+                .contains("This repeating payment was not set up. No later payments will be sent.");
     }
 
     /** Skipping a first payment that was confirmed and has started changes nothing, so a failure of it is still told. */

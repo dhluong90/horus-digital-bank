@@ -159,9 +159,14 @@ public final class M4Properties {
      *
      * @param planPaymentText   a payment of a repeating plan that was not made; {@code {payment}} is the amount and payee, {@code {date}} its day
      * @param planLastText      added when no payment of the plan is left
+     * @param planNotSetUpText  as {@code planPaymentText}, when it was the first payment, nobody confirmed it and the plan ended with it
      * @param limitRaisedText   {@code {limit}} is a name of {@code limitNames} or {@code limitNameOther}, {@code {amount}} the new daily limit
      * @param limitNames        what the app calls the limit of a payment type
      * @param lockReleasedText  {@code {amount}} is the amount that was locked
+     * @param limitRequestedText   {@code {limit}} and {@code {amount}} as in {@code limitRaisedText}
+     * @param unlockRequestedText  {@code {amount}} is the amount that is locked
+     * @param recallRefusedText    {@code {payment}} is the amount and payee; it gives no reason
+     * @param mandateRequestedText {@code {organisation}} is the biller or {@code mandateOrganisationOther}, {@code {date}} the last day to answer
      * @param currencySigns     how the app writes a currency; one that is not listed shows its code
      */
     @Validated
@@ -189,6 +194,8 @@ public final class M4Properties {
                          @NotBlank @DefaultValue("{payment} was due on {date}. Nothing was sent. "
                                  + "If you still want to pay it, make the payment yourself.") String planPaymentText,
                          @NotBlank @DefaultValue("No more payments are left in this plan.") String planLastText,
+                         @NotBlank @DefaultValue("{payment} was due on {date}. Nothing was sent. This repeating payment was not set up. "
+                                 + "No later payments will be sent. If you still want to pay it, make the payment yourself.") String planNotSetUpText,
                          @NotBlank @DefaultValue("Your higher limit has started") String limitRaisedTitle,
                          @NotBlank @DefaultValue("Your {limit} went up to {amount} a day. "
                                  + "If you did not ask for this, lower it in Limits and contact us.") String limitRaisedText,
@@ -197,7 +204,30 @@ public final class M4Properties {
                          @NotBlank @DefaultValue("Your locked money is available again") String lockReleasedTitle,
                          @NotBlank @DefaultValue("The lock on {amount} has ended. "
                                  + "If you did not ask for this, lock it again in Money Lock and contact us.") String lockReleasedText,
-                         Map<String, String> currencySigns) {
+                         Map<String, String> currencySigns,
+                         @NotBlank @DefaultValue("A higher limit was requested") String limitRequestedTitle,
+                         @NotBlank @DefaultValue("We received a request to raise your {limit} to {amount} a day. It starts after a waiting time. "
+                                 + "If this was not you, choose \"Keep my current limit\" in Limits and contact us.") String limitRequestedText,
+                         @NotBlank @DefaultValue("An unlock of your money was requested") String unlockRequestedTitle,
+                         @NotBlank @DefaultValue("We received a request to unlock {amount}. It unlocks after a waiting time. "
+                                 + "If this was not you, choose \"Keep it locked\" in Money Lock and contact us.") String unlockRequestedText,
+                         @NotBlank @DefaultValue("We could not get this payment back") String recallRefusedTitle,
+                         @NotBlank @DefaultValue("{payment}. Nothing was returned. "
+                                 + "Open the payment to see your request, or contact us if you need help.") String recallRefusedText,
+                         @NotBlank @DefaultValue("New direct debit request") String mandateRequestedTitle,
+                         @NotBlank @DefaultValue("{organisation} asks to take payments from your account. The last day to answer is {date}. "
+                                 + "If you do not know them, decline it.")
+                         String mandateRequestedText,
+                         @NotBlank @DefaultValue("An organisation") String mandateOrganisationOther,
+                         @NotBlank @DefaultValue("A repeating payment was stopped") String planStoppedTitle,
+                         @NotBlank @DefaultValue("{payment} will not be sent any more. If this was not you, contact us.") String planStoppedText,
+                         @NotBlank @DefaultValue("A repeating payment was skipped") String planSkippedTitle,
+                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be sent. If this was not you, contact us.") String planSkippedText,
+                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be sent. No more payments are left in this plan. "
+                                 + "If this was not you, contact us.") String planSkippedLastText,
+                         @NotBlank @DefaultValue("A scheduled payment was cancelled") String scheduledCancelledTitle,
+                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be sent. If this was not you, contact us.")
+                         String scheduledCancelledText) {
 
         public Alerts {
             if (returnWording == null || returnWording.isEmpty()) {
