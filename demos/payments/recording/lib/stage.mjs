@@ -240,7 +240,10 @@ export class Stage {
   /** A scene can go on and pass over an error message, so what is on screen is read at every caption and at the end. */
   async #noTrouble() {
     if (!this.camera.page || this.troubleExpected) return;
-    const line = (await this.camera.page.locator('body').innerText({ timeout: 2000 }).catch(() => '')).split('\n').find((l) => TROUBLE.test(l));
+    const body = await this.camera.page.locator('body').innerText({ timeout: 2000 }).catch(() => '');
+    // The page of a refused payment ("Nothing was sent", then "We could not move it") is what a scene about a refusal shows on purpose.
+    const refusal = /^Nothing was sent$/m.test(body);
+    const line = body.split('\n').find((l) => TROUBLE.test(l) && !(refusal && /^we could not move it$/i.test(l.trim())));
     if (line) throw new Error(`the screen shows "${line.trim()}"`);
   }
   /** Keeps the picture until the last caption has been read. */
