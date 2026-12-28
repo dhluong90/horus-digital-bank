@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        block: ['7', '3b', '8', '9', '12', '2a', '18', '17', '16', '5', '1', '15', '6', '4', '13', '2b', '14', '3a']
+        block: ['7', '3b', '8', '9', '12', '2a', '18', '17', '16', '5', '1', '15', '6', '4', '13', '2b', '14', '3a', '10', '11']
     defaults:
       run:
         shell: bash
@@ -44,7 +44,7 @@ jobs:
         run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
       - name: Run the block
         env:
-          ACCEPT_PAYEES: ${{ contains(fromJSON('["4", "5"]'), matrix.block) && secrets.ACCEPT_PAYEES || '' }}   # only the blocks that need it
+          ACCEPT_PAYEES: ${{ contains(fromJSON('["4", "5", "10", "11"]'), matrix.block) && secrets.ACCEPT_PAYEES || '' }}   # only the blocks that need it
         run: tools/acceptance/block.sh ${{ matrix.block }}
       - name: Upload the result
         if: always()

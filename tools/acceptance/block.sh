@@ -13,6 +13,7 @@ while IFS='=' read -r k v; do
   export "$k=$v"; IFS='|' read -ra parts <<<"$v"; echo "::add-mask::${parts[0]}"; echo "::add-mask::${parts[1]}"
 done <<<"${ACCEPT_PAYEES:-}"; unset ACCEPT_PAYEES
 case "$n" in 4|5|10|11) [[ -n "${HELD_FOR_CALL:-}" && -n "${HELD_FOR_CHECK:-}" && -n "${PAYNOW_CALL:-}" ]] || { echo "the payee settings are missing"; exit 2; } ;; esac
+case "$n" in 10) [[ -n "${PAYNOW_CHECK_SAME:-}" && -n "${PAYNOW_CHECK_BEFORE:-}" && -n "${PAYNOW_CHECK_AFTER:-}" ]] || { echo "the payee settings are missing"; exit 2; } ;; esac
 flagged=(-e 'scam|fraud|mule|sanction|screening|watch-?list|risk|signal|score|velocity|HELD_')
 for v in "${HELD_FOR_CHECK:-}" "${HELD_FOR_CALL:-}"; do [[ -z "$v" ]] || flagged+=(-e "$(sed 's/[^A-Za-z0-9 ]/./g' <<<"${v#*|}")"); done
 ACCEPT_LIB=1 source "$here/final.sh"
