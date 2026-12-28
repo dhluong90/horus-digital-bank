@@ -198,6 +198,7 @@ class OverseasPaymentFlowTest {
 
         assertThat(seen.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.screened).containsOnly("Rohan Kapoor");
+        assertThat(downstream.calls).as("payments sends only on a confirmed name check").containsSubsequence("confirmProxyLookup", "submitToHub");
         assertThat(accepted.getResponse().getContentAsString() + seen).doesNotContain("Rohan Kapoor");
     }
 
