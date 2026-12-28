@@ -587,6 +587,8 @@ export const en = {
   'evidence.viewerHint': 'You can export with a reason. Names stay masked and notes are left out.',
   'evidence.download': 'Download the file',
   'evidence.logged': 'Logged: {name}, {role}, {when}.',
+  'evidence.refused': 'The file was not made',
+  'evidence.refusedReason': 'The reason was too short or too long for the audit record. Pick another reason and try again.',
   'evidence.back': 'Back to the trace',
   'evidence.crumb': 'Evidence',
   'evidence.preview': 'Preview',
