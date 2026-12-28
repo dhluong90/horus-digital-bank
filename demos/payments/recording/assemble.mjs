@@ -40,7 +40,7 @@ const cards = readFileSync(resolve(kit, '../cards.md'), 'utf8').split('\n').map(
 /** Verdict lines, once the product review has given them: { "1": "Accepted", ... } @type {Record<string, string>} */
 const verdicts = existsSync(resolve(kit, 'verdicts.json')) ? JSON.parse(readFileSync(resolve(kit, 'verdicts.json'), 'utf8')) : {};
 
-const browser = await playwright().chromium.launch();
+const browser = await playwright().chromium.launch({ args: ['--font-render-hinting=none'] });
 const printer = new Printer(browser);
 const encode = ['-c:v', 'libx264', '-preset', 'slow', '-crf', String(o.crf), '-tune', 'animation', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-g', String(FPS * 8), '-video_track_timescale', '12800', '-an'];
 

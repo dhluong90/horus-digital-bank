@@ -28,7 +28,7 @@ reset() {
   grep -qx 'NEW_DEVICE_COOLING_OFF_ENABLED=false' <<<"$real" || { echo "The wait after a new phone is on"; exit 1; }
 }
 
-r1() { reset; film --run R1; }
+r1() { reset; if [[ -n "${ONLY:-}" ]]; then film $(for s in $ONLY; do printf -- "--scene %s " "$s"; done); else film --run R1; fi; }
 r2() { reset; film --run R2; }
 r3() { reset; log edda tools/demo-payments.sh scene edda-request; pause 75; film --run R3; }
 r4() {

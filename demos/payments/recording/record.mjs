@@ -36,7 +36,7 @@ if (mock) {
 
 const out = resolve(raw, mock ? 'mock' : 'real');
 mkdirSync(out, { recursive: true });
-const browser = await playwright().chromium.launch({ args: ['--force-color-profile=srgb', '--hide-scrollbars'] });
+const browser = await playwright().chromium.launch({ args: ['--force-color-profile=srgb', '--hide-scrollbars', ...(process.env['CHROME_ARGS'] ?? '--font-render-hinting=none').split(' ').filter(Boolean)] });
 /** @type {Map<string, import('./lib/stage.mjs').Actor>} */
 let actors = new Map();
 let failed = 0;
