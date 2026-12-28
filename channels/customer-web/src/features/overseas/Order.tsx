@@ -165,7 +165,7 @@ function Result({ paymentId, route, debit, name: nameShown, gets: getsShown, onN
 }
 
 /** Refused, by the bank or later by the network. The words are the bank's own, as given. */
-const NotSent = ({ line, onNewRate, onExit }: { line: string; onNewRate: () => void; onExit: () => void }) => (
+export const NotSent = ({ line, onNewRate, onExit }: { line: string; onNewRate: () => void; onExit: () => void }) => (
   <NoticeView
     title={t('os.rejected.title')}
     body={line}

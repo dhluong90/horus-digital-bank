@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ApiError } from '../../api/client';
+import { ApiError, isUnknown } from '../../api/client';
 import { requestFxQuote, useCorridors, type Corridor, type CorridorRoute, type FxQuote } from '../../api/overseasApi';
 import { createLookup } from '../../api/proxyApi';
 import { useCreatePayment } from '../../api/queries';
@@ -10,13 +10,15 @@ import { formatMoney, parseAmountInput } from '../../money';
 import { useAttempt } from '../payacct/useAttempt';
 import { useSource } from '../payacct/useSource';
 import { Amount, Countries, NameFound, Purposes, Routes, WhoBank, WhoProxy } from './Entry';
-import { Order } from './Order';
+import { Checking, type SentOrder } from './Checking';
+import { NotSent, Order } from './Order';
 import { QuoteView } from './Quote';
 import { Tracking } from './Tracking';
 import { creditorOf, fieldsOf, PAYMENT_TYPE, totalFor, type RouteKind, type Typed } from './logic';
+import { forget, keep, kept, unanswered, type Unanswered } from './unanswered';
 import './overseas.css';
 
-type Step = 'country' | 'route' | 'who' | 'name' | 'purpose' | 'amount' | 'quote' | 'cap' | 'refused' | 'order' | 'track';
+type Step = 'country' | 'route' | 'who' | 'name' | 'purpose' | 'amount' | 'quote' | 'cap' | 'refused' | 'checking' | 'notSent' | 'order' | 'track';
 type Bearer = 'OUR' | 'SHA' | 'BEN';
 
 /** The bank's own words for a refusal, as given. */
@@ -27,7 +29,9 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
   const corridors = useCorridors();
   const create = useCreatePayment();
   const [from] = useSource(accounts);
-  const [step, setStep] = useState<Step>('country');
+  const [step, setStep] = useState<Step>(() => (kept(accounts) ? 'checking' : 'country'));
+  const [open, setOpen] = useState(() => kept(accounts));
+  const [sent, setSent] = useState<SentOrder | null>(null);
   const [corridor, setCorridor] = useState<Corridor | null>(null);
   const [route, setRoute] = useState<CorridorRoute | null>(null);
   const [typed, setTyped] = useState<Typed>({});
@@ -38,6 +42,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
   const [purpose, setPurpose] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [quote, setQuote] = useState<FxQuote | null>(null);
+  const quoteGotAt = useRef(0);
   const [bearer, setBearer] = useState<Bearer>('SHA');
   const [moved, setMoved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,8 +50,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
   const check = useAttempt('check');
   const order = useAttempt('order');
   const failed = order.notice ? order : check;
-  const [paymentId, setPaymentId] = useState<string | null>(null);
-  const [debit, setDebit] = useState<Money | null>(null);
+  const [placed, setPlaced] = useState<{ paymentId: string; route: RouteKind; debit: Money } | null>(null);
   const [trackFor, setTrackFor] = useState<{ who: string; gets: Money | null } | null>(null);
   const lookupKey = useRef<string | null>(null);
   const orderKeys = useRef(new Map<string, string>());
@@ -93,6 +97,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
         setBusy(false);
         const b: Bearer = q.feeOptions.some((o) => o.chargeBearer === bearer) ? bearer : ((q.feeOptions[0]?.chargeBearer as Bearer | undefined) ?? 'SHA');
         setBearer(b);
+        quoteGotAt.current = Date.now();
         setQuote(q);
         setMoved(previous ? movedText(totalFor(previous, b), totalFor(q, b)) : null);
         setStep('quote');
@@ -111,43 +116,71 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
     if (!quote || !corridor || !route) return;
     const total = totalFor(quote, bearer);
     if (!total) return;
+    // Another window of the app may have sent an order that is still open: that one is settled first.
+    const earlier = kept(accounts);
+    if (earlier) {
+      setSent(null);
+      setOpen(earlier);
+      setStep('checking');
+      return;
+    }
     const ik = `${quote.quoteId}:${bearer}`;
     const key = orderKeys.current.get(ik) ?? crypto.randomUUID();
     orderKeys.current.set(ik, key);
-    setBusy(true);
-    create.mutate(
-      {
-        idempotencyKey: key,
-        body: {
-          type: PAYMENT_TYPE[route.route],
-          fromAccountId: from.accountId,
-          amount: total,
-          creditorAccount: creditorOf({
-            route: route.route,
-            country: corridor.country,
-            quote,
-            chargeBearer: bearer,
-            purposeCode: route.purposeRequired ? (purpose ?? undefined) : undefined,
-            fields,
-            typed,
-            proxy: route.route === 'PAYNOW_XB' && lookup ? { method: proxyMethod, value: proxyValue.trim(), lookupId: lookup.lookupId } : undefined,
-          }),
-        },
+    const request: SentOrder = {
+      idempotencyKey: key,
+      body: {
+        type: PAYMENT_TYPE[route.route],
+        fromAccountId: from.accountId,
+        amount: total,
+        creditorAccount: creditorOf({
+          route: route.route,
+          country: corridor.country,
+          quote,
+          chargeBearer: bearer,
+          purposeCode: route.purposeRequired ? (purpose ?? undefined) : undefined,
+          fields,
+          typed,
+          proxy: route.route === 'PAYNOW_XB' && lookup ? { method: proxyMethod, value: proxyValue.trim(), lookupId: lookup.lookupId } : undefined,
+        }),
       },
-      {
-        onSuccess: (a) => {
-          setBusy(false);
-          setDebit(total);
-          setPaymentId(a.paymentId);
-          setStep('order');
-        },
-        onError: (e) => {
-          setBusy(false);
-          order.fail(e, wordsOf(e));
-          setStep('refused');
-        },
+    };
+    // Kept before it goes: the app may be closed before the answer comes.
+    const mine = unanswered(quote, quoteGotAt.current, from.accountId, route.route as RouteKind);
+    keep(mine);
+    setBusy(true);
+    create.mutateAsync(request).then(
+      (a) => {
+        setBusy(false);
+        found(a.paymentId, mine, total);
+      },
+      (e: unknown) => {
+        setBusy(false);
+        if (isUnknown(e)) {
+          setSent(request);
+          setOpen(mine);
+          setStep('checking');
+          return;
+        }
+        forget(mine.accountId);
+        order.fail(e, wordsOf(e));
+        setStep('refused');
       },
     );
+  };
+
+  /** The bank holds the order: from here it is followed by its own id. */
+  const found = (paymentId: string, of: Unanswered, debit: Money) => {
+    forget(of.accountId);
+    setPlaced({ paymentId, route: of.route, debit });
+    setStep('order');
+  };
+
+  /** Only once it is certain that the order before it sends nothing. */
+  const newRate = () => {
+    setPlaced(null);
+    if (quote) getQuote(quote.creditAmount.amountMinor, quote);
+    else setStep('country');
   };
 
   switch (step) {
@@ -222,7 +255,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
           }}
           onContinue={place}
           onNewRate={() => getQuote(quote.creditAmount.amountMinor, quote)}
-          onBack={() => setStep('amount')}
+          onBack={() => !busy && setStep('amount')}
         />
       ) : null;
     case 'cap': {
@@ -255,17 +288,26 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
           secondary={{ label: t('reject.close'), onClick: onExit }}
         />
       );
-    case 'order':
-      return paymentId && debit && route ? (
-        <Order
-          paymentId={paymentId}
-          route={route.route as RouteKind}
-          debit={debit}
-          onNewRate={() => {
-            setPaymentId(null);
-            if (quote) getQuote(quote.creditAmount.amountMinor, quote);
-            else setStep('amount');
+    case 'checking':
+      return open ? (
+        <Checking
+          open={open}
+          sent={sent}
+          onFound={(id, debit) => found(id, open, debit)}
+          onNothingSent={() => {
+            forget(open.accountId);
+            setStep('notSent');
           }}
+          onExit={onExit}
+        />
+      ) : null;
+    case 'notSent':
+      return <NotSent line={t('os.rejected.default')} onNewRate={newRate} onExit={onExit} />;
+    case 'order':
+      return placed ? (
+        <Order
+          {...placed}
+          onNewRate={newRate}
           onTrack={(w, gets) => {
             setTrackFor({ who: w, gets });
             setStep('track');
@@ -274,7 +316,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
         />
       ) : null;
     case 'track':
-      return paymentId && route ? <Tracking paymentId={paymentId} who={trackFor?.who ?? who} route={route.route} gets={trackFor?.gets ?? null} debit={debit} onBack={() => setStep('order')} onDone={onExit} /> : null;
+      return placed ? <Tracking paymentId={placed.paymentId} who={trackFor?.who ?? who} route={placed.route} gets={trackFor?.gets ?? null} debit={placed.debit} onBack={() => setStep('order')} onDone={onExit} /> : null;
   }
 }
 

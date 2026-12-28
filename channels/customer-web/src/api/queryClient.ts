@@ -2,6 +2,7 @@ import { MutationCache, QueryClient } from '@tanstack/react-query';
 
 /**
  * Server state lives only in memory: nothing from the API is persisted by the app or its service worker.
+ * The one exception is the note of an overseas order without an answer (features/overseas/unanswered.ts), which names no payee.
  * A command tried while offline fails at once and says so: paused, it would go out later without the customer.
  */
 export function createQueryClient(): QueryClient {
