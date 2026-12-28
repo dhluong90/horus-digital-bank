@@ -10,8 +10,7 @@
 # Then it starts the service again in the bank's zone. No row and no date in the database is changed; the database is only read.
 # The working days are set for the test (today and yesterday are working days), so it runs on any day of the week.
 #
-# EXPECTED TO FAIL on main until the fix is in: the second payment of the plan (2), and the payment to a new payee (3). Both are found by
-# reading the code, not by a run. They stay failures here: nothing is skipped.
+# A payment to a known payee (1, 2) asks for no code. A new payee (3) is confirmed once, when the payment is made (#762).
 #
 # Not between midnight and 03:00 Singapore time. Needs a clean stack from `make demo-up`, curl, jq, docker. Takes about 9 minutes.
 set -uo pipefail

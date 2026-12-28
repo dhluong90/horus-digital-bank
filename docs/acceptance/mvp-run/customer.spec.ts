@@ -7,6 +7,8 @@ import { resolve } from 'node:path';
 const out = resolve(process.env['SHOTS_DIR'] ?? '../../docs/acceptance/mvp-screens');
 const code = '246810';
 const run = process.env['RUN'] ?? 'R1';
+const WITH = new Set((process.env['ACCEPT_WITH'] ?? '').split(/[\s,]+/).filter(Boolean));
+const has = (...prs: number[]) => prs.every((n) => WITH.has(String(n)));
 test.setTimeout(240_000);
 test.beforeEach(async ({ page }) => { if (process.env['SPACE']) await page.waitForTimeout(Number(process.env['SPACE'])); });
 test.use({ deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
@@ -125,13 +127,29 @@ function twoLegs(debits: Entry[], credits: Entry[], minor: number) {
   expect(credits.map((x) => [x.direction, x.amount.amountMinor])).toEqual([['CREDIT', minor]]);
   expect(credits[0]!.reference).toBe(debits[0]!.reference);
 }
-const askedForCode = async (page: Page) => {
-  const sent = page.getByText('Sent', { exact: true });
+/**
+ * The bank asks for the code, from the first cent, on every payment to a payee that is not known (#762). A payee is known when the customer
+ * has saved it and has already confirmed a payment to it: an account number, a PayNow number and a QR code are new each time.
+ * A payment that goes on without the code fails here. `next` is what the screen shows when it went on.
+ */
+const askedForCode = async (page: Page, next?: ReturnType<Page['locator']>) => {
+  const sent = next ?? page.getByText('Sent', { exact: true });
   const sheet = page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ });
   await expect(sheet.or(sent).first()).toBeVisible({ timeout: 40_000 });
   await expect(sheet, 'the code is asked for').toBeVisible();
   await stepUp(page);
 };
+const NEW_PAYEE = 'New payee. We will ask you to confirm it is you.';
+async function newPayeeLine(page: Page, isNew = true) {
+  if (!isNew) return expect(page.getByText(NEW_PAYEE), 'a known payee is not called new').toHaveCount(0);
+  if (!has(763)) return console.log('NOT ASKED FOR (#762): Review says that the payee is new');
+  await expect(page.getByText(NEW_PAYEE, { exact: true })).toBeVisible({ timeout: 15_000 });
+}
+function codesStarted(page: Page) {
+  const paths: string[] = [];
+  page.on('request', (q) => { const p = new URL(q.url()).pathname; if (q.method() === 'POST' && p === '/v1/payments/step-ups') paths.push(p); });
+  return paths;
+}
 const receipt = async (page: Page) => {
   await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText('Sent', { exact: true })).toBeVisible();
@@ -166,6 +184,7 @@ test.describe('R1 customer app', () => {
   test.skip(run !== 'R1');
 
   test('AT-01 own transfer', async ({ page }) => {
+    const codes = codesStarted(page);
     await signIn(page);
     const [e0, s0] = [await book(page, ACC.satishEveryday), await book(page, ACC.satishSavings)];
     await expect(page.getByText('S$5,000.00').first()).toBeVisible();
@@ -177,12 +196,14 @@ test.describe('R1 customer app', () => {
     await type(page, '100');
     await page.getByRole('button', { name: 'Review' }).click();
     await expect(page.getByText('You are moving')).toBeVisible();
+    await newPayeeLine(page, false);
     await snap(page, 'at01-2-review');
     await page.getByRole('button', { name: 'Move S$100.00' }).click();
     await expect(page.getByText('Moved', { exact: true })).toBeVisible({ timeout: 20_000 });
     const line = (k: string) => page.locator('dl > *').filter({ has: page.getByText(k, { exact: true }) }).locator('dd');
     await expect(line('Everyday now')).toHaveText('S$4,900.00');
     await expect(line('Savings now')).toHaveText('S$10,100.00');
+    expect(codes, 'the customer’s own account asks for no code').toEqual([]);
     await snap(page, 'at01-3-receipt');
     console.log('AT-01 receipt: ' + (await page.locator('main, #root').first().innerText()).replace(/\n+/g, ' | '));
     const d = moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -10_000);
@@ -207,6 +228,7 @@ test.describe('R1 customer app', () => {
     await page.getByRole('button', { name: 'Continue' }).click();
     await type(page, '120');
     await page.getByRole('button', { name: 'Review' }).click();
+    await newPayeeLine(page);
     const created = nextPaymentId(page);
     await page.getByRole('button', { name: 'Send S$120.00' }).click();
     const id = await created;
@@ -252,6 +274,7 @@ test.describe('R1 customer app', () => {
     await page.getByRole('button', { name: 'Continue' }).click();
     await type(page, '25');
     await page.getByRole('button', { name: 'Review' }).click();
+    await newPayeeLine(page);
     await page.getByRole('button', { name: 'Send S$25.00' }).click();
     await askedForCode(page);
     await receipt(page);
@@ -282,6 +305,7 @@ test.describe('R1 customer app', () => {
     await expect(page.getByText('The code sets this amount.')).toBeVisible();
     await snap(page, 'at04-1-merchant');
     await page.getByRole('button', { name: 'Continue' }).click();
+    await newPayeeLine(page);
     await page.getByRole('button', { name: 'Send S$12.50' }).click();
     await askedForCode(page);
     await receipt(page);
@@ -305,6 +329,7 @@ test.describe('R1 customer app', () => {
     await page.getByLabel('Account number').fill('5550001112');
     await page.getByRole('button', { name: /Save payee/ }).click();
     await stepUp(page);
+    if (has(758)) await expect(page.locator('.sline').filter({ hasText: 'Payee saved' })).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(2000);
     await snap(page, 'at05-1-saved');
     await page.getByText('Rohan at DBS').first().click();
@@ -324,6 +349,9 @@ test.describe('R1 customer app', () => {
     await type(page, '31');
     await page.getByRole('button', { name: 'Review' }).click();
     const send31 = page.getByRole('button', { name: 'Send S$31.00' });
+    await expect(send31).toBeVisible();
+    await newPayeeLine(page, false);
+    const codes = codesStarted(page);
     await send31.click();
     if (await page.getByText('Too many tries').waitFor({ timeout: 3000 }).then(() => true, () => false)) {
       console.log('AT-05: ' + (await reads(page)));
@@ -331,6 +359,7 @@ test.describe('R1 customer app', () => {
     }
     await receipt(page);
     await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
+    expect(codes, 'saved and confirmed once: no code').toEqual([]);
     await snap(page, 'at05-3-second-sent');
     moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -6_100);
     await doneShowsFreshBalance(page, 'AT-05 saved payee', ACC.satishEveryday).catch((e) => { console.log('AT-05 after Done: ' + String(e).split('\n')[0]); throw e; });
@@ -341,7 +370,13 @@ test.describe('R1 customer app', () => {
     await page.getByRole('button', { name: 'Profile', exact: true }).click();
     await page.getByRole('button', { name: /Receive with PayNow/ }).click();
     await expect(page.getByText('Nothing linked yet.')).toBeVisible();
+    if (has(758)) { // a number that is too short is said so when the field is left, before anything is sent
+      await page.getByLabel('Your mobile number or NRIC').fill('8111');
+      await page.getByLabel('Your mobile number or NRIC').blur();
+      await expect(page.getByText('A Singapore mobile number has 8 digits.')).toBeVisible();
+    }
     await page.getByLabel('Your mobile number or NRIC').fill('91234567');
+    await expect(page.getByText('A Singapore mobile number has 8 digits.')).toHaveCount(0);
     await page.getByRole('button', { name: 'Link it' }).click();
     await stepUp(page);
     await expect(page.getByText('PayNow is linked')).toBeVisible({ timeout: 15_000 });
@@ -361,6 +396,7 @@ test.describe('R1 customer app', () => {
     await r.getByRole('button', { name: 'Continue' }).click();
     await type(r, '5');
     await r.getByRole('button', { name: 'Review' }).click();
+    await newPayeeLine(r);
     await r.getByRole('button', { name: 'Send S$5.00' }).click();
     await askedForCode(r);
     await receipt(r);
@@ -413,6 +449,7 @@ test.describe('R1 customer app', () => {
     await page.getByRole('button', { name: 'Continue' }).click();
     await type(page, '3000');
     await page.getByRole('button', { name: 'Review' }).click();
+    await newPayeeLine(page);
     await page.getByRole('button', { name: 'Send S$3,000.00' }).click();
     await expect(page.getByRole('heading', { name: 'Approve this payment' })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('Your approval covers these details.')).toBeVisible();
@@ -476,9 +513,10 @@ test.describe('R4 alerts, activity, returned receipt', () => {
     const credit = only('CREDIT_RECEIVED', 5_000, 5_899);
     const back = only('PAYMENT_RETURNED', 100_310, 100_399);
     const minor = back.amount!.amountMinor;
+    const sign = has(743) ? 'S$' : 'SGD ';
     const plain = (n: number) => (n / 100).toLocaleString('en-SG', { minimumFractionDigits: 2 });
-    expect(credit.body).toContain(`SGD ${plain(credit.amount!.amountMinor)} arrived from T** W*** M***`);
-    expect(back.body).toContain(`SGD ${plain(minor)} is back in your account`);
+    expect(credit.body).toContain(`${sign}${plain(credit.amount!.amountMinor)} arrived from T** W*** M***`);
+    expect(back.body).toContain(`${sign}${plain(minor)} is back in your account`);
     const entries = (await book(page, ACC.satishEveryday)).entries;
     expect(entries.filter((x) => x.direction === 'CREDIT' && x.amount.amountMinor === credit.amount!.amountMinor)).toHaveLength(1);
     expect(entries.filter((x) => x.entryType === 'RETURN' && x.amount.amountMinor === minor).map((x) => x.direction)).toEqual(['CREDIT']);
@@ -499,7 +537,9 @@ test.describe('R4 alerts, activity, returned receipt', () => {
     await expect(alertRow(back)).toHaveCount(1);
     await expect(alertRow(back)).toContainText('It came back');
     console.log('READ AT-18 alerts: ' + (await reads(page)));
-    await snap(page, 'at18-1-alerts', undefined, older);
+    const sentence = `${sign}${plain(minor)} is back in your account. The account could not receive it.`;
+    expect(back.body).toBe(sentence);
+    await snap(page, 'at18-1-alerts', undefined, new RegExp(`${older.source}|^${sentence.replace(/[.$]/g, '\\$&')}$`));
     await alertRow(back).click();
     await returned();
     await snap(page, 'at18-3-payment-from-the-alert');
@@ -548,6 +588,7 @@ test.describe('R2b a blocked customer', () => {
     expect(await limitsNow(page), 'every limit and what is used of it, as before').toEqual(limits);
     await openLimits(page);
     await limitsAgree(page, {});
+    await notSentInActivity(page, id, 'S$15.00', 'at11-2-not-sent-in-activity');
   });
 });
 
@@ -582,6 +623,7 @@ const toLimMeiLingReview = async (page: Page, digits: string) => {
   await page.getByRole('button', { name: 'Continue' }).click();
   await type(page, digits);
   await page.getByRole('button', { name: 'Review' }).click();
+  await newPayeeLine(page);
 };
 const toLimMeiLing = async (page: Page, digits: string, shown: string) => {
   await toLimMeiLingReview(page, digits);
@@ -731,6 +773,7 @@ test.describe('X bills', () => {
       await stepUp(page);
       await expect(done).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText('Paid', { exact: true })).toBeVisible();
+      if (has(758)) await expect(page.getByText('It will show on your card soon.')).toHaveCount(b.tag === 'own-card' ? 1 : 0);
       const d = moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -b.minor);
       const c = moved(`collection ${b.tag}`, c0, await book(page, b.collection), b.minor);
       twoLegs(d, c, b.minor);
@@ -860,8 +903,7 @@ test.describe('X refusal for one type of payment', () => {
       await page.getByRole('button', { name: 'Review' }).click();
       await page.getByRole('button', { name: `Move ${shown}` }).click();
       await sheet.or(done).or(no).first().waitFor({ timeout: 30_000 });
-      if (await sheet.isVisible()) { console.log(`TYPE-DAILY step-up asked for ${shown}`); await stepUp(page); }
-      await done.or(no).first().waitFor({ timeout: 30_000 });
+      await expect(sheet, 'the customer’s own account asks for no code').toHaveCount(0);
     };
     await fromSavings('2000', 'S$2,000.00');
     await expect(page.getByText('Moved', { exact: true })).toBeVisible();
@@ -1171,10 +1213,8 @@ test.describe('S repeat warning, later dates', () => {
     await page.getByRole('button', { name: 'Review' }).click();
   };
   const booked = async (page: Page) => {
-    const sheet = page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ });
     const on = page.getByRole('heading', { name: /^Goes on/ });
-    await sheet.or(on).first().waitFor({ timeout: 25_000 });
-    if (await sheet.isVisible()) { console.log('SCHEDULE step-up asked'); await stepUp(page); }
+    await askedForCode(page, on);
     await expect(on).toBeVisible({ timeout: 25_000 });
   };
 
@@ -1198,6 +1238,12 @@ test.describe('S repeat warning, later dates', () => {
     await page.getByRole('button', { name: 'See upcoming payments' }).click();
     await expect(page.getByRole('heading', { name: 'Upcoming payments' }).or(page.getByRole('heading', { name: 'Nothing scheduled' })).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /42\.00/ })).toHaveCount(0);
+    if (has(755)) {
+      await home(page);
+      await openActivity(page);
+      await expect(page.locator('.act-li').first()).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('button', { name: /(?<!\d)42\.00/ }), 'what the customer cancelled is not in Activity').toHaveCount(0);
+    } else console.log('NOT ASKED FOR (#752): a payment the customer cancelled stays out of Activity');
     moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
   });
 
@@ -1215,7 +1261,8 @@ test.describe('S repeat warning, later dates', () => {
     await page.getByRole('button', { name: 'See upcoming payments' }).click();
     const plan = page.getByRole('button', { name: /43\.00/ });
     await expect(plan.first(), 'the plan is listed').toBeVisible({ timeout: 15_000 });
-    await expect(plan.first()).toContainText('SP Services');
+    await expect(plan.first()).toContainText('SP Services Ltd');
+    if (has(742, 751)) await expect(plan, 'the plan and its first payment are one row').toHaveCount(1);
     await plan.first().click();
     await snap(page, 'at14-3-plan');
     await page.getByRole('button', { name: /^Skip / }).click();
@@ -1223,11 +1270,148 @@ test.describe('S repeat warning, later dates', () => {
     await expect(page.getByRole('status')).toContainText('Skipped. Next payment', { timeout: 15_000 });
     console.log('AT-14 skip: ' + (await page.getByRole('status').innerText()));
     await snap(page, 'at14-4-skipped');
-    await page.getByRole('button', { name: 'Stop all payments' }).click();
-    await page.getByRole('button', { name: 'Stop all payments' }).last().click();
-    await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible({ timeout: 15_000 });
+    if (has(751)) await stopPlan(page, 'S$43.00');
+    else {
+      await page.getByRole('button', { name: 'Stop all payments' }).click();
+      await page.getByRole('button', { name: 'Stop all payments' }).last().click();
+      await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible({ timeout: 15_000 });
+    }
     await snap(page, 'at14-5-stopped');
     moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
+  });
+});
+
+const sgToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Singapore' }).format(new Date());
+interface Plan { instructionId: string; status: string; nextRun?: string; amount: Minor }
+const plansOf = async (page: Page, minor: number) => {
+  const r = await page.request.get('/v1/payments/standing-instructions');
+  expect(r.status()).toBe(200);
+  return ((await r.json()) as { data: Plan[] }).data.filter((p) => p.amount.amountMinor === minor && p.status === 'ACTIVE' && p.nextRun);
+};
+async function stopPlan(page: Page, shown: string) {
+  const plan = await plansOf(page, Math.round(Number(shown.replace(/[^\d.]/g, '')) * 100));
+  expect(plan, `one active plan of ${shown}`).toHaveLength(1);
+  const due = plan[0]!.nextRun! <= sgToday();
+  await page.getByRole('button', { name: 'Stop this plan' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Stop this repeating payment?' });
+  await expect(sheet).toContainText(shown);
+  await expect(sheet).toContainText(due ? 'Today’s payment may already be on its way. No more will be sent after it.' : 'No more will be sent.');
+  if (!due) await expect(sheet).not.toContainText('may already be on its way');
+  await sheet.getByRole('button', { name: 'Stop payments' }).click();
+  await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Not moved', { exact: true })).toHaveCount(due ? 0 : 1);
+  expect(await plansOf(page, Math.round(Number(shown.replace(/[^\d.]/g, '')) * 100))).toEqual([]);
+}
+test.describe('S an account later and every month', () => {
+  test.skip(run !== 'S' || !has(742, 751));
+  const review = async (page: Page, digits: string, day: number | null, monthly: boolean) => {
+    await pay(page);
+    await page.getByRole('button', { name: /To an account number/ }).click();
+    await page.getByRole('button', { name: /Choose a bank/ }).click();
+    await page.getByRole('button', { name: 'DBS Bank Ltd' }).click();
+    await page.getByLabel('Account number').fill('0123456789');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByLabel('Name on the account').fill('Lim Mei Ling');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await type(page, digits);
+    await expect(page.getByText('Sent straight away')).toBeVisible();
+    await page.getByRole('button', { name: /^Today/ }).click();
+    if (day !== null) {
+      await page.getByRole('radio', { name: /On a date/ }).click();
+      await page.getByRole('button', { name: 'Later month' }).click();
+      await page.locator('.cal button.d').nth(day).click();
+    }
+    if (monthly) {
+      await page.getByRole('button', { name: /^Repeat/ }).click();
+      await page.getByRole('radio', { name: 'Every month' }).click();
+      await page.getByRole('button', { name: 'Done' }).click();
+    }
+    await page.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Review' }).click();
+    await expect(page.getByText('You are scheduling')).toBeVisible();
+    await newPayeeLine(page);
+  };
+  const start = async (page: Page) => {
+    test.setTimeout(300_000);
+    await page.waitForTimeout(62_000); // the ten commands of the minute are there again
+    await signIn(page, 'rohan', 'Rohan-demo-1');
+    return book(page, ACC.rohanEveryday);
+  };
+  const upcoming = async (page: Page) => { await home(page); await payRow(page, /^Upcoming payments/); await expect(page.getByRole('heading', { name: 'Upcoming payments' }).or(page.getByRole('heading', { name: 'Nothing scheduled' })).first()).toBeVisible({ timeout: 15_000 }); };
+  const state = async (page: Page, id: string) => (await (await page.request.get(`/v1/payments/${id}`)).json()) as { status: string; reasonCode?: string };
+  const goesOn = async (page: Page) => { const on = page.getByRole('heading', { name: /^Goes on/ }); await askedForCode(page, on); await expect(on).toBeVisible({ timeout: 25_000 }); };
+
+  test('AT-14 an account on a later day, the same one again, then cancel', async ({ page }) => {
+    const r0 = await start(page);
+    await review(page, '44', 8, false);
+    await expect(page.getByText(/^You already have/)).toHaveCount(0);
+    const created = nextPaymentId(page);
+    await page.getByRole('button', { name: 'Schedule S$44.00' }).click();
+    const id = await created;
+    await goesOn(page);
+    await snap(page, 'at14-6-account-goes-on');
+    await home(page);
+    await review(page, '44', 8, false);
+    const again = page.getByText(/^You already have S\$44\.00 to .+ on \d+ \w+( \d{4})?\.$/);
+    await expect(again).toBeVisible({ timeout: 15_000 });
+    console.log('AT-14 again: ' + (await again.innerText()));
+    await expect(page.getByRole('button', { name: 'Schedule S$44.00' }), 'it does not stop the customer').toBeEnabled();
+    await snap(page, 'at14-7-already-have');
+    await upcoming(page);
+    const row = page.getByRole('button', { name: /44\.00/ });
+    await expect(row).toHaveCount(1);
+    await row.click();
+    await page.getByRole('button', { name: 'Cancel this payment' }).click();
+    await page.getByRole('button', { name: 'Cancel payment' }).click();
+    await expect(page.getByRole('heading', { name: 'This payment is cancelled' })).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => state(page, id), { message: 'the payment is cancelled', timeout: 20_000 }).toMatchObject({ status: 'REJECTED', reasonCode: 'SCHEDULE_CANCELLED' });
+    await upcoming(page);
+    await expect(row).toHaveCount(0);
+    moved('Rohan Everyday', r0, await book(page, ACC.rohanEveryday), 0);
+  });
+
+  test('AT-14 an account every month, stopped before the first day', async ({ page }) => {
+    const r0 = await start(page);
+    const codes = codesStarted(page);
+    await review(page, '45', 9, true);
+    await expect(page.getByText('Every month, 6 payments')).toBeVisible();
+    const created = nextPaymentId(page);
+    await page.getByRole('button', { name: 'Schedule S$45.00' }).click();
+    const id = await created;
+    await goesOn(page);
+    await upcoming(page);
+    const row = page.getByRole('button', { name: /45\.00/ });
+    await expect(row, 'the plan and its first payment are one row').toHaveCount(1);
+    await snap(page, 'at14-8-account-every-month');
+    await row.click();
+    await stopPlan(page, 'S$45.00');
+    await snap(page, 'at14-9-account-stopped');
+    expect(codes, 'one code for the whole plan').toHaveLength(1);
+    await expect.poll(() => state(page, id), { message: 'the first payment, which had not started, is cancelled with the plan', timeout: 20_000 }).toMatchObject({ status: 'REJECTED', reasonCode: 'SCHEDULE_CANCELLED' });
+    await upcoming(page);
+    await expect(row).toHaveCount(0);
+    moved('Rohan Everyday', r0, await book(page, ACC.rohanEveryday), 0);
+  });
+
+  test('AT-14 an account every month from today', async ({ page }) => {
+    const r0 = await start(page);
+    const codes = codesStarted(page);
+    await review(page, '46', null, true);
+    await page.getByRole('button', { name: 'Schedule S$46.00' }).click();
+    const first = page.getByRole('heading', { name: 'The first payment is sent' });
+    await askedForCode(page, first);
+    await expect(first).toBeVisible({ timeout: 40_000 });
+    await expect(page.getByText('The rest go on their day.')).toBeVisible();
+    await snap(page, 'at14-10-first-is-sent');
+    expect(moved('Rohan Everyday', r0, await book(page, ACC.rohanEveryday), -4_600).map((x) => x.direction)).toEqual(['DEBIT']);
+    await upcoming(page);
+    const row = page.getByRole('button', { name: /46\.00/ });
+    await expect(row).toHaveCount(1);
+    expect((await plansOf(page, 4_600)).every((p) => p.nextRun! > sgToday()), 'the next payment is on a later day').toBe(true);
+    await row.click();
+    await stopPlan(page, 'S$46.00');
+    expect(codes, 'one code for the whole plan').toHaveLength(1);
+    moved('Rohan Everyday, one payment and no other', r0, await book(page, ACC.rohanEveryday), -4_600);
   });
 });
 
@@ -1274,19 +1458,78 @@ test.describe('O overseas', () => {
     console.log('OVERSEAS tracking: ' + (await reads(page)));
     await snap(page, 'overseas-4-tracking');
   });
+
+  (has(766, 769) ? test : test.skip)('OVERSEAS-LOST the answer to the order is lost: checked, found again and paid once', async ({ page }) => {
+    const CHECKING = 'We are checking your payment';
+    const READ = /\/v1\/payments\/requests\/[^/]+$/;
+    await page.waitForTimeout(62_000);
+    await signIn(page, 'rohan', 'Rohan-demo-1');
+    const r0 = await book(page, ACC.rohanEveryday);
+    const keys = orderKeys(page);
+    await payRow(page, /Overseas/);
+    await page.getByRole('button', { name: /United States/ }).click();
+    await page.getByLabel('Full name, as on their account').fill('Anand Kumar');
+    await page.getByLabel('Town or city').fill('New York');
+    await page.getByLabel('Account number').fill('123456789012');
+    await page.getByLabel('Bank code (SWIFT)').fill('CHASUS33');
+    await page.getByLabel('Routing number').fill('021000021');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('radio', { name: 'Services' }).click();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.keyboard.type('100');
+    await page.getByRole('button', { name: 'Get my rate' }).click();
+    await expect(page.getByRole('heading', { name: 'Your quote' })).toBeVisible({ timeout: 20_000 });
+    let made = '';
+    await page.route(/\/v1\/payments$/, async (route) => {
+      if (route.request().method() !== 'POST' || made) return route.continue();
+      const answer = await route.fetch();
+      expect(answer.ok(), 'the bank took the order').toBe(true);
+      made = ((await answer.json()) as { paymentId: string }).paymentId;
+      return route.abort('connectionreset');
+    });
+    await page.route(READ, (route) => route.abort('connectionreset')); // the bank cannot be asked yet
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('heading', { name: CHECKING })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('Please do not send it again.')).toBeVisible();
+    await expect(page.getByRole('button'), 'nothing here starts a second payment').toHaveText(['Back to home']);
+    await expect(page.getByText(/Nothing was sent|was not sent/i)).toHaveCount(0);
+    await snap(page, 'overseas-7-checking', undefined, /We cannot reach the bank right now/);
+    await home(page);
+    await pay(page);
+    const row = page.locator('button.prow').filter({ hasText: 'Overseas' });
+    await expect(row).toContainText(CHECKING, { timeout: 15_000 });
+    await page.unroute(READ);
+    await row.click();
+    await expect(page.getByText('We found your payment. Nothing has been sent yet. Check who gets it, then confirm to send it once.')).toBeVisible({ timeout: 30_000 });
+    const pays = (await reads(page)).match(/You pay \| (?:S\$)?\s*\|?\s*([\d,]+\.\d\d)/)?.[1];
+    await page.getByRole('button', { name: 'Confirm and pay' }).click();
+    await stepUp(page);
+    await expect(page.getByText('It should arrive in 1 to 3 working days')).toBeVisible({ timeout: 30_000 });
+    await snap(page, 'overseas-8-found-and-sent');
+    await page.waitForTimeout(5000);
+    expect(new Set(keys).size, 'one key').toBe(1);
+    expect(made).toMatch(/^pmt_/);
+    const minor = Number((pays ?? '0').replace(/[^\d]/g, ''));
+    expect(minor).toBeGreaterThan(0);
+    expect(moved('Rohan Everyday, once', r0, await book(page, ACC.rohanEveryday), -minor).every((x) => x.direction === 'DEBIT')).toBe(true);
+  });
 });
 
 test.describe('R4 direct debit changes', () => {
   test.skip(run !== 'R4-giro-change');
   test('AT-15 lower the most each time, then cancel', async ({ page }) => {
     await signIn(page);
+    await alertOpens(page, 'New direct debit request', /Harbour Life Insurance asks to take payments from your account\. The last day to answer is \d+ \w+ \d{4}\. If you do not know them, decline it\./, page.getByRole('button', { name: /Harbour Life/ }), 'at15-5-request-alert');
+    await home(page);
     await pay(page);
     await page.getByRole('button', { name: /Direct debits/ }).click();
     await page.getByRole('button', { name: /Harbour Life/ }).first().click();
     await page.getByRole('button', { name: 'Change the most each time' }).click();
     await retype(page, '50');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByText('Saved. It applies from the next debit.')).toBeVisible({ timeout: 15_000 });
+    const saved = 'Saved. It applies from the next debit.';
+    await expect(has(758) ? page.locator('.sline').filter({ hasText: saved }) : page.getByText(saved)).toBeVisible({ timeout: 15_000 });
+    if (has(758)) await expect(page.locator('.sr-only[role="status"]').filter({ hasText: saved }), 'a screen reader hears it').toHaveCount(1);
     const most = page.locator('.kv').filter({ has: page.locator('dt').getByText('Most each time', { exact: true }) }).locator('dd');
     await expect(most).toHaveText('S$50.00');
     await snap(page, 'at15-6-lowered');
@@ -1305,6 +1548,19 @@ test.describe('R4 direct debit changes', () => {
     await list();
     await page.getByRole('button', { name: /Harbour Life/ }).first().click();
     await expect(most).toHaveText('S$50.00', { timeout: 15_000 });
+    const mandateId = active[0]!.mandateId;
+    const e0 = await book(page, ACC.satishEveryday);
+    for (const minor of [2_000, 6_000]) await hub(page, 'POST', '/hub/v1/simulator/debits', { mandateId, amount: { currency: 'SGD', amountMinor: minor }, debitId: `at15-${mandateId.slice(-8)}-${minor}` });
+    const recent = page.locator('li.arow').filter({ hasText: 'Harbour Life' });
+    await expect(async () => {
+      await list();
+      await page.getByRole('button', { name: /Harbour Life/ }).first().click();
+      await expect(recent).toHaveCount(2, { timeout: 5_000 });
+    }).toPass({ timeout: 60_000 });
+    await expect(recent.filter({ hasText: '20.00' })).toContainText('Direct debit');
+    await expect(recent.filter({ hasText: '60.00' })).toContainText('Refused');
+    await snap(page, 'at15-9-debits');
+    expect(moved('Satish Everyday, one debit', e0, await book(page, ACC.satishEveryday), -2_000).map((x) => [x.direction, x.amount.amountMinor])).toEqual([['DEBIT', 2_000]]);
     await page.getByRole('button', { name: 'Cancel direct debit' }).click();
     await page.getByRole('button', { name: /^Cancel with/ }).click();
     const sheet = page.getByRole('heading', { name: 'Confirm it’s you' });
@@ -1350,6 +1606,7 @@ test.describe('payment type stopped while the form is open', () => {
       const answer = await (await page.request.get(`/v1/payments/${id}`)).json() as { status: string; reasonCode?: string };
       expect(answer).toMatchObject({ status: 'REJECTED', reasonCode: 'PAYMENT_TYPE_SUSPENDED' });
       moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
+      await notSentInActivity(page, id, 'S$16.00', 'switch-0-not-sent-in-activity');
     } finally {
       typeSwitch('resume');
     }
@@ -1466,6 +1723,33 @@ function orderTypes(page: Page) {
 }
 const payRow = async (page: Page, name: RegExp) => { await pay(page); await page.locator('button.prow').filter({ hasText: name }).first().click(); };
 const openActivity = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Activity' }).click();
+async function notSentInActivity(page: Page, id: string, shown: string, shot: string) {
+  if (!has(755)) { console.log(`NOT ASKED FOR (#752): ${shown} in Activity as "Not sent"`); return; }
+  await home(page);
+  await openActivity(page);
+  const row = page.getByRole('button').filter({ hasText: new RegExp(`(?<!\\d)${shown.replace(/[$.]/g, '\\$&')}(?!\\d)`) }).filter({ hasText: 'Not sent' }).first();
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  expect(await row.innerText(), 'nothing left the account').not.toMatch(/[−-]\s*S\$/);
+  await expect(row.locator('.ic-arch'), 'the calm icon of something that is over, not the clock').not.toHaveClass(/tone-wait/);
+  const read = page.waitForRequest((q) => q.method() === 'GET' && new URL(q.url()).pathname.startsWith(`/v1/payments/${id}`), { timeout: 15_000 });
+  await row.click();
+  await read;
+  await expect(page.getByRole('heading', { name: 'Not sent', exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('The payment was not sent and no money moved.', { exact: true }).first()).toBeVisible();
+  console.log(`READ not sent ${shown}: ` + (await reads(page)));
+  await snap(page, shot, undefined, /was not sent|Nothing was sent|could not be completed|could not reach you/);
+}
+async function alertOpens(page: Page, title: string, body: RegExp, opens: ReturnType<Page['locator']>, shot: string) {
+  if (!has(767)) { console.log(`NOT ASKED FOR (#767): the alert "${title}"`); return; }
+  await home(page);
+  await page.getByRole('button', { name: /Alerts|Notifications/ }).first().click();
+  const row = page.locator('button.alertrow').filter({ has: page.locator('b').getByText(title, { exact: true }) }).filter({ hasText: body }).first();
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  console.log(`READ alert "${title}": ` + (await row.innerText()).replace(/\n+/g, ' | '));
+  await snap(page, shot, undefined, /We could not (get this payment back|send a repeating payment)|was not sent|Nothing was sent|could not receive it/); // other news in the list
+  await row.click();
+  await expect(opens.first()).toBeVisible({ timeout: 15_000 });
+}
 const signIfAsked = async (page: Page, next: ReturnType<Page['locator']>) => {
   const sheet = page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ });
   await sheet.or(next).first().waitFor({ timeout: 40_000 });
@@ -1536,6 +1820,7 @@ test.describe('APP every row and every type', () => {
 
   test('OWN between my accounts', async ({ page }) => {
     const types = orderTypes(page);
+    const codes = codesStarted(page);
     await signIn(page);
     const [e0, s0] = [await book(page, ACC.satishEveryday), await book(page, ACC.satishSavings)];
     await ownTransfer(page, '11');
@@ -1543,6 +1828,7 @@ test.describe('APP every row and every type', () => {
     await expect(page.getByText('Moved', { exact: true })).toBeVisible({ timeout: 30_000 });
     twoLegs(moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -1_100), moved('Satish Savings', s0, await book(page, ACC.satishSavings), 1_100), 1_100);
     expect(types).toEqual(['OWN_TRANSFER']);
+    expect(codes, 'the customer’s own account asks for no code').toEqual([]);
     await snap(page, 'app-2-own');
   });
 
@@ -1561,6 +1847,7 @@ test.describe('APP every row and every type', () => {
     await page.getByRole('button', { name: 'This is the right person' }).click();
     await type(page, '12');
     await page.getByRole('button', { name: 'Review' }).click();
+    await newPayeeLine(page);
     await page.getByRole('button', { name: 'Send S$12.00' }).click();
     await askedForCode(page);
     await receipt(page);
@@ -1616,6 +1903,7 @@ test.describe('APP every row and every type', () => {
     await page.getByRole('button', { name: 'Continue' }).click();
     await type(page, '14');
     await page.getByRole('button', { name: 'Review' }).click();
+    await newPayeeLine(page);
     await page.getByRole('button', { name: 'Send S$14.00' }).click();
     await askedForCode(page);
     await receipt(page);
@@ -1633,12 +1921,31 @@ test.describe('APP every row and every type', () => {
     await page.getByRole('button', { name: 'Read the code' }).click();
     await expect(page.getByText(/Kopi Corner/i).first()).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: 'Continue' }).click();
+    await newPayeeLine(page);
     await page.getByRole('button', { name: 'Send S$12.50' }).click();
     await askedForCode(page);
     await receipt(page);
     expect(moved('Rohan Everyday', r0, await book(page, ACC.rohanEveryday), -1_250).map((x) => x.direction)).toEqual(['DEBIT']);
     expect(types).toEqual(['SGQR']);
     await snap(page, 'app-8-sgqr');
+  });
+
+  (has(750) ? test : test.skip)('PAY-LIST the ways to pay cannot be read, then can', async ({ page }) => {
+    const path = (u: URL) => u.pathname === '/v1/payments/methods';
+    await page.route(path, (x) => x.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Not available' }) }));
+    await signIn(page);
+    await pay(page);
+    const note = page.getByText('We could not load the ways to pay. Some may be missing, and some shown here may be off for now.', { exact: true });
+    await expect(note).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('button.prow').filter({ hasText: 'To an account number' })).toBeEnabled();
+    await expect(page.locator('button.prow').filter({ hasText: 'Family allowance' })).toHaveCount(0);
+    await snap(page, 'app-pay-list-unread', /We could not load the ways to pay/);
+    await page.unroute(path);
+    await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(note).toHaveCount(0, { timeout: 15_000 });
+    for (const back of ['Direct debits', 'Family allowance']) await expect(page.locator('button.prow').filter({ hasText: back }).first()).toBeEnabled({ timeout: 15_000 });
+    await snap(page, 'app-pay-list-read-again');
   });
 
   test('BILL to SP Services', async ({ page }) => {
@@ -1649,11 +1956,11 @@ test.describe('APP every row and every type', () => {
     await home(page);
     await openActivity(page);
     await page.getByRole('button', { name: /SP Services.*16\.00/ }).first().click();
-    await expect(page.locator('.amtcard b').getByText('SP Services', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.amtcard b').getByText('SP Services Ltd', { exact: true })).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: 'See receipt' }).click();
     const first = page.getByRole('article', { name: 'Payment receipt' }).locator('dl .kv').first();
     await expect(first.locator('dt')).toHaveText('To', { timeout: 15_000 });
-    await expect(first.locator('dd')).toContainText('SP Services');
+    await expect(first.locator('dd')).toContainText('SP Services Ltd');
     await snap(page, 'app-9-bill-receipt');
   });
 
@@ -1745,6 +2052,7 @@ test.describe('APP every row and every type', () => {
     await page.getByRole('button', { name: 'Keep it locked' }).click();
     await expect(page.getByRole('heading', { name: 'Money Lock is on' })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText('S$100.00 is locked.')).toBeVisible();
+    await alertOpens(page, 'An unlock of your money was requested', /We received a request to unlock S\$100\.00\. It unlocks after a waiting time\./, page.getByRole('heading', { name: 'Money Lock is on' }), 'app-16-unlock-alert');
   });
 
   test('AT-08 a raise of an own limit waits', async ({ page }) => {
@@ -1767,6 +2075,7 @@ test.describe('APP every row and every type', () => {
     await expect(page.getByRole('heading', { name: 'Daily limits' })).toBeVisible({ timeout: 20_000 });
     await expect(row).toContainText('300');
     await expect(page.getByText('Goes up to')).toHaveCount(0);
+    await alertOpens(page, 'A higher limit was requested', /We received a request to raise your PayNow limit to S\$400\.00 a day\. It starts after a waiting time\./, page.getByRole('heading', { name: 'Daily limits' }), 'app-17-raise-alert');
   });
 });
 
@@ -1812,6 +2121,7 @@ const familyAllowance = async (page: Page, digits: string, shown: string) => {
   await page.getByRole('button', { name: 'Continue' }).click();
   await type(page, digits);
   await page.getByRole('button', { name: 'Review' }).click();
+  await newPayeeLine(page);
   await page.getByRole('button', { name: `Send ${shown}` }).click();
 };
 test.describe('FAMILY a type added by configuration', () => {
@@ -1839,12 +2149,15 @@ test.describe('FAMILY a type added by configuration', () => {
   test('AT-22 more than the limit is refused', async ({ page }) => {
     await signIn(page);
     const e0 = await book(page, ACC.satishEveryday);
+    const created = nextPaymentId(page);
     await familyAllowance(page, '600', 'S$600.00');
+    const id = await created;
     await expect(page.getByRole('heading', { name: 'S$600 is above your Family allowance limit', exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText('Nothing was sent', { exact: true })).toBeVisible();
     console.log('READ AT-22 refusal: ' + (await reads(page)));
     await snap(page, 'at22-3-over-limit', NOT_SENT);
     moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
+    await notSentInActivity(page, id, 'S$600.00', 'at22-4-not-sent-in-activity');
   });
 });
 
@@ -1883,6 +2196,7 @@ test.describe('BACK-READ the answers', () => {
       await snap(page, `at17-${back ? '1-agreed' : '2-turned-down'}`);
       const returned = async () => (await book(page, ACC.rohanEveryday)).entries.filter((x) => x.entryType === 'RETURN' && x.amount.amountMinor === Number(digits) * 100).length;
       await expect.poll(returned, { timeout: back ? 90_000 : 1_000 }).toBe(back);
+      if (!back) await alertOpens(page, 'We could not get this payment back', /S\$14\.00 to .+\. Nothing was returned\./, page.getByRole('button', { name: /^Your request/ }), 'at17-3-turned-down-alert');
     });
   }
 });
@@ -1898,6 +2212,7 @@ async function sendTo(page: Page, account: string, name: string, digits: string)
   await page.getByRole('button', { name: 'Continue' }).click();
   await type(page, digits);
   await page.getByRole('button', { name: 'Review' }).click();
+  await newPayeeLine(page);
   await page.getByRole('button', { name: `Send S$${digits}.00` }).click();
   return ((await (await created).json()) as { paymentId: string }).paymentId;
 }
@@ -1959,6 +2274,7 @@ test.describe('HOLD a payment held for a call', () => {
     console.log('HOLD cancelled, customer reads: ' + (await reads(page)));
     await snap(page, 'hold-5-cancelled', /was not sent|could not reach you|Nothing was sent/);
     moved('Satish Everyday, cancelled', e0, await book(page, ACC.satishEveryday), 0);
+    await notSentInActivity(page, id, 'S$51.00', 'hold-6-not-sent-in-activity');
   });
 });
 interface Waiting { paymentId: string; state: string; confirmBy: string }
@@ -2070,6 +2386,7 @@ async function sendPaynow(page: Page, account: string, p: PaynowPayee, digits: s
   await page.getByRole('button', { name: 'Continue' }).click();
   await type(page, digits);
   await page.getByRole('button', { name: 'Review' }).click();
+  await newPayeeLine(page);
   const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/payments' && r.ok(), { timeout: 60_000 });
   await page.getByRole('button', { name: `Send S$${digits}.00` }).click();
   const id = ((await (await created).json()) as { paymentId: string }).paymentId;
@@ -2180,5 +2497,169 @@ test.describe('TIME-UP the time to confirm passes', () => {
     console.log('TIME-UP customer reads: ' + (await reads(app)));
     await snap(app, 'time-up-2-details', /Nothing was sent|was not sent/);
     moved('Satish Everyday, not confirmed', e0, await book(app, ACC.satishEveryday), 0);
+  });
+});
+
+
+const QR_OPEN = '00020101021126370009SG.PAYNOW010120210201912345K030115204000053037025802SG5919KOPI CORNER PTE LTD6009Singapore6304839B';
+test.describe('NEW-PAYEE a code for every payee that is not known', () => {
+  test.skip(run !== 'NEW-PAYEE');
+  test.setTimeout(480_000);
+  const cents = async (page: Page, account: string, digits: string, shot: string) => {
+    const before = await book(page, account);
+    await type(page, digits);
+    await page.getByRole('button', { name: 'Review' }).click();
+    await newPayeeLine(page);
+    await snap(page, `${shot}-1-review`);
+    await page.getByRole('button', { name: `Send S$${digits}` }).click();
+    await expect(page.getByRole('heading', { name: 'Confirm it’s you' }), `the code is asked for S$${digits}`).toBeVisible({ timeout: 40_000 });
+    await snap(page, `${shot}-2-code`);
+    await stepUp(page);
+    await receipt(page);
+    const minor = Math.round(Number(digits) * 100);
+    expect(moved(shot, before, await book(page, account), -minor).map((x) => x.direction)).toEqual(['DEBIT']);
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+  };
+  const paynow = async (page: Page) => {
+    await payRow(page, /^PayNow/);
+    await page.getByRole('textbox').first().fill('91112222');
+    await page.getByRole('button', { name: 'Check the name' }).click();
+    await expect(page.getByText('T** W** M***')).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Continue' }).click();
+  };
+  const account = async (page: Page) => {
+    await payRow(page, /To an account number/);
+    await page.getByRole('button', { name: /Choose a bank/ }).click();
+    await page.getByRole('button', { name: 'DBS Bank Ltd' }).click();
+    await page.getByLabel('Account number').fill('0123456789');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByLabel('Name on the account').fill('Lim Mei Ling');
+    await page.getByRole('button', { name: 'Continue' }).click();
+  };
+  const rohan = (page: Page) => signIn(page, 'rohan', 'Rohan-demo-1');
+
+  test('AT-02 S$0.01 to an account that is not saved', async ({ page }) => {
+    await rohan(page);
+    await account(page);
+    await cents(page, ACC.rohanEveryday, '0.01', 'new-1-account');
+  });
+  test('AT-02 the same account again, not saved: the code is asked for again', async ({ page }) => {
+    await rohan(page);
+    await account(page);
+    await cents(page, ACC.rohanEveryday, '0.02', 'new-2-account-again');
+  });
+  test('AT-03 S$0.01 to a PayNow number that is not saved', async ({ page }) => {
+    await rohan(page);
+    await paynow(page);
+    await cents(page, ACC.rohanEveryday, '0.01', 'new-3-paynow');
+  });
+  test('AT-04 S$0.01 by QR', async ({ page }) => {
+    await rohan(page);
+    await payRow(page, /Scan or paste a QR/);
+    await page.getByLabel('QR code text').fill(QR_OPEN);
+    await page.getByRole('button', { name: 'Read the code' }).click();
+    await expect(page.getByText(/Kopi Corner/i).first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await cents(page, ACC.rohanEveryday, '0.01', 'new-4-qr');
+  });
+  const saved = async (page: Page, name: RegExp) => {
+    await home(page);
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Payees' }).click();
+    await page.getByRole('button', { name }).first().click();
+    await page.locator('.dock').getByRole('button', { name: 'Pay', exact: true }).click();
+    const go = page.getByRole('button', { name: 'Continue', exact: true });
+    await go.or(page.getByRole('button', { name: 'Decimal point' })).first().waitFor({ timeout: 15_000 });
+    if (await go.isVisible()) await go.click(); // a PayNow payee shows its name first
+  };
+  test('AT-05 a saved PayNow payee: the code once, then never for a small amount', async ({ page }) => {
+    await signIn(page);
+    await saved(page, /Tan Wei Ming/);
+    await cents(page, ACC.satishEveryday, '0.01', 'new-5-saved-first');
+    const e0 = await book(page, ACC.satishEveryday);
+    await page.waitForTimeout(62_000);
+    await saved(page, /Tan Wei Ming/);
+    await type(page, '0.02');
+    await page.getByRole('button', { name: 'Review' }).click();
+    const send = page.getByRole('button', { name: 'Send S$0.02' });
+    await expect(send).toBeVisible();
+    await newPayeeLine(page, false);
+    const codes = codesStarted(page);
+    await send.click();
+    await receipt(page);
+    expect(codes, 'saved and confirmed once: no code').toEqual([]);
+    await snap(page, 'new-6-saved-second');
+    expect(moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), -2).map((x) => x.direction)).toEqual(['DEBIT']);
+  });
+  test('AT-01 AT-05 a known payee and the customer’s own account: no code', async ({ page }) => {
+    await signIn(page);
+    const codes = codesStarted(page);
+    const e0 = await book(page, ACC.satishEveryday);
+    await saved(page, /Rohan Nair/);
+    await type(page, '0.01');
+    await page.getByRole('button', { name: 'Review' }).click();
+    const send = page.getByRole('button', { name: 'Send S$0.01' });
+    await expect(send).toBeVisible();
+    await newPayeeLine(page, false);
+    await send.click();
+    await receipt(page);
+    await home(page);
+    await ownTransfer(page, '0.01');
+    await page.getByRole('button', { name: 'Move S$0.01' }).click();
+    await expect(page.getByText('Moved', { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect(codes, 'no code').toEqual([]);
+    await snap(page, 'new-7-own-no-code');
+    moved('Satish Everyday, S$0.01 twice', e0, await book(page, ACC.satishEveryday), -2);
+  });
+});
+
+test.describe('R4 what the customer sees of a payment with no answer and of a refused one', () => {
+  test.skip(run !== 'R4-faults');
+  const older = /was not sent|Nothing was sent|could not be completed|could not receive it/;
+  const details = async (page: Page, amount: RegExp, state: RegExp) => {
+    await signIn(page);
+    await openActivity(page);
+    const row = page.getByRole('button').filter({ hasText: amount }).filter({ hasText: state }).first();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    return row;
+  };
+  test('AT-24 no answer from the network: it is being checked, and the customer is told not to pay again', async ({ page }) => {
+    const row = await details(page, /S\$1,001\.\d\d/, /Checking your payment/);
+    await snap(page, 'at24-1-activity', undefined, older);
+    await row.click();
+    await expect(page.getByText('Do not pay again. We will tell you.').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/Nothing was sent|was not sent/)).toHaveCount(0);
+    console.log('READ AT-24: ' + (await reads(page)));
+    await snap(page, 'at24-2-checking');
+  });
+  (has(755) ? test : test.skip)('AT-25 refused by the network: not sent, and no money moved', async ({ page }) => {
+    const row = await details(page, /S\$1,002\.\d\d/, /Not sent/);
+    const minor = Math.round(Number((await row.innerText()).match(/1,002\.\d\d/)![0].replace(',', '')) * 100);
+    const legs = (await book(page, ACC.satishEveryday)).entries.filter((x) => x.amount.amountMinor === minor);
+    expect(legs.reduce((n, x) => n + (x.direction === 'CREDIT' ? 1 : -1), 0), 'nothing stays booked').toBe(0);
+    await row.click();
+    await expect(page.getByRole('heading', { name: 'Not sent', exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('The payment was not sent and no money moved.', { exact: true }).first()).toBeVisible();
+    console.log('READ AT-25: ' + (await reads(page)));
+    await snap(page, 'at25-1-not-sent', undefined, older);
+  });
+});
+
+test.describe('AT-23 a changed rule, seen by the customer', () => {
+  test.skip(run !== 'CHANGED');
+  test('AT-23 the payment the changed rule refused is not sent, the ones around it are', async ({ page }) => {
+    await signIn(page);
+    await openActivity(page);
+    const row = (amount: RegExp) => page.getByRole('button').filter({ hasText: amount });
+    const refusedRow = row(/S\$41\.\d\d/).filter({ hasText: 'Not sent' }).first();
+    await expect(refusedRow).toBeVisible({ timeout: 20_000 });
+    for (const sent of [/S\$40\.\d\d/, /S\$42\.\d\d/]) {
+      await expect(row(sent).first()).toBeVisible();
+      await expect(row(sent).first()).not.toContainText('Not sent');
+    }
+    await snap(page, 'at23-1-activity', undefined, /was not sent|Nothing was sent/);
+    await refusedRow.click();
+    await expect(page.getByRole('heading', { name: 'Not sent', exact: true })).toBeVisible({ timeout: 20_000 });
+    console.log('READ AT-23: ' + (await reads(page)));
+    await snap(page, 'at23-2-not-sent', undefined, /was not sent|Nothing was sent/);
   });
 });

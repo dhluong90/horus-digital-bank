@@ -5,6 +5,8 @@ import { resolve } from 'node:path';
 const out = resolve(process.env['SHOTS_DIR'] ?? '../../docs/acceptance/mvp-screens');
 const run = process.env['RUN'] ?? 'R1';
 const base = process.env['E2E_BASE_URL'] ?? 'http://localhost:8083';
+const WITH = new Set((process.env['ACCEPT_WITH'] ?? '').split(/[\s,]+/).filter(Boolean));
+const has = (...prs: number[]) => prs.every((n) => WITH.has(String(n)));
 test.use({ deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
 
 test.setTimeout(120_000);
@@ -209,6 +211,58 @@ test.describe('R1', () => {
     expect(file.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect((await said(print)).replace(/ /g, '')).toBe(file.fingerprint);
     await snap(maker, 'at20-3-evidence');
+  });
+
+  (has(748) ? test : test.skip)('AT-20 who reads the notes in a trace', async ({ browser }) => {
+    const k = kept('at02');
+    const at = async (user: 'mei' | 'op-maker' | 'op-checker') => {
+      const page = await as(browser, user, '/search');
+      await (await findPayment(page, k, 'Settled')).click();
+      await openTrace(page, k);
+      return page;
+    };
+    const openNote = async (page: Page) => {
+      await page.getByTestId('filter-AUDIT').click();
+      await page.getByTestId('step').filter({ hasText: /export/i }).first().click();
+      await expect(page.getByTestId('step-title')).toHaveText(/export/i);
+    };
+    const exported = async (page: Page, unmasked: boolean) => {
+      await page.getByTestId('export-evidence').click();
+      const reason = page.getByLabel('Reason');
+      await reason.selectOption({ index: 2 });
+      const box = page.getByRole('checkbox', { name: 'Include full names and notes' });
+      if (unmasked) await box.check();
+      const saved = page.waitForEvent('download', { timeout: 20_000 });
+      await page.getByTestId('download').click();
+      const file = JSON.parse(readFileSync((await (await saved).path())!, 'utf8')) as { unmasked: boolean; trace: TraceRead };
+      expect(file.unmasked).toBe(unmasked);
+      return JSON.stringify(file.trace);
+    };
+    const maker = await at('op-maker');
+    const viewer = await at('mei');
+    const checker = await at('op-checker');
+    await maker.getByTestId('export-evidence').click();
+    const note = (await maker.getByLabel('Reason').locator('option').nth(1).getAttribute('value'))!;
+    expect(note).toBeTruthy();
+    await maker.goBack();
+    for (const page of [maker, checker]) {
+      await openNote(page);
+      await expect(page.getByText(note, { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText('note recorded')).toHaveCount(0);
+    }
+    await openNote(viewer);
+    await expect(viewer.getByText('note recorded', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(viewer.getByText(note)).toHaveCount(0);
+    await snap(viewer, 'at20-4-viewer-note-recorded');
+    const masked = await exported(viewer, false);
+    expect(masked).toContain('note recorded');
+    expect(masked).not.toContain(note);
+    expect(masked).not.toContain('Lim Mei Ling');
+    await expect(viewer.getByRole('checkbox')).toHaveCount(0);
+    const full = await exported(checker, true);
+    expect(full).toContain(note);
+    expect(full).toContain('Lim Mei Ling');
+    expect(full).not.toContain('note recorded');
   });
 });
 
@@ -518,6 +572,10 @@ test.describe('menu', () => {
           await page.waitForTimeout(2500);
           console.log(`MENU Viewer at ${path}: ` + (await page.locator('h1, h2').allInnerTexts()).join(' | '));
           for (const id of ['approval-row', 'approve', 'send-limit', 'send-switch', 'repair-row', 'claim', 'block-now', 'block-row']) await expect.soft(page.getByTestId(id), `Viewer at ${path} has no ${id}`).toHaveCount(0);
+          if (path === '/repair' && has(748)) {
+            await expect.soft(page.getByTestId('blocked')).toContainText('No access');
+            await expect.soft(page.getByText(/needs? a person/)).toHaveCount(0);
+          }
         }
         await page.goto('/match');
         await expect.soft(page.getByTestId('run-match')).toHaveCount(0);

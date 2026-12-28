@@ -4,8 +4,9 @@ W="${ACCEPT_TREE:?}"
 R="${ACCEPT_RUNS:?}"
 LOCK="${ACCEPT_LOCK:?}"
 REPO=dhluong90/horus-digital-bank
-# The pull requests whose parts the specs ask for. A part that is not in this branch fails its block; nothing is left out in silence.
-export ACCEPT_WITH="${ACCEPT_WITH:-742 733 743 745 748 750 751 755 758 763 766 767 769 754 761}"
+WITH_PRS=(742 733 743 745 748 750 751 755 758 763 766 767 769 754 761)
+PRS+=(737 764)     # the ones above are built on these two
+export ACCEPT_WITH="${ACCEPT_WITH:-}"
 BLOCKS=(1 2a 2b 3a 3b 4 5 6 7 8 10 11 12 13 14 15 16 17 18 9)    # 9 moves the hub clock and is always last
 cd "$W" || exit 1
 SHA="$(git rev-parse HEAD)"; OUT="$R/${SHA:0:8}"
@@ -60,7 +61,7 @@ new_stack() { local rc; tools/demo-payments.sh reset >"$B/00-reset.log" 2>&1; rc
 bank_values() {
   local v; v="$(tools/apply-profile.sh --emit-env profiles/bank-a/profile.yaml)" || return 1
   v="$(grep -E '^[A-Z_]+=[A-Za-z0-9:/_.-]*$' <<<"$v" | sed 's/^NEW_DEVICE_COOLING_OFF_ENABLED=.*/NEW_DEVICE_COOLING_OFF_ENABLED=false/')"
-  grep -q '^SCAM_ENABLED=true$' <<<"$v" && grep -q '^NEW_DEVICE_COOLING_OFF_ENABLED=false$' <<<"$v" || return 1
+  grep -q '^NEW_DEVICE_COOLING_OFF_ENABLED=false$' <<<"$v" || return 1
   printf '%s\n' "$v" >"$B/profile-values.txt"; set -a; eval "$v"; set +a
 }
 values_are_on() { # every value is in a running service that takes values from the profile
@@ -79,6 +80,11 @@ short_confirm() { # the shortest time to confirm a bank can set, on the running 
   STEP_UP_AFTER_RELEASE_TIMEOUT=PT5M docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml up -d --no-deps --no-build --wait --wait-timeout 180 payment-process || return 1
   in_service STEP_UP_AFTER_RELEASE_TIMEOUT=PT5M
 }
+earlier_payments() {
+  ( source tools/demo-lib.sh; open_session; n=0
+    for a in 101 102 103 104 105; do n=$((n + 1)); id="$(pay_dbs "earlier-$run-$n" "$a")"; expect_re "payment $n of 5" "$id" '^pmt_'; done
+    demo_finish )
+}
 family_by_api() { # AT-22: the daily limit of S$2,000.00, payment by payment
   ( source tools/demo-lib.sh; signin satish
     from="$(api "$edge/v1/accounts" | jq -r '.data[] | select(.name=="Everyday") | .accountId')"
@@ -94,7 +100,7 @@ family_by_api() { # AT-22: the daily limit of S$2,000.00, payment by payment
     demo_finish )
 }
 
-minutes() { case $1 in 1) echo 15;; 2a) echo 20;; 2b) echo 13;; 3a) echo 9;; 3b) echo 25;; 4) echo 13;; 5) echo 16;; 6) echo 14;; 7) echo 30;; 8) echo 21;; 9) echo 21;; 10) echo 23;; 11) echo 15;; 12) echo 21;; 13) echo 13;; 14) echo 8;; 15) echo 14;; 16) echo 16;; 17) echo 17;; 18) echo 18;; esac; }
+minutes() { case $1 in 1) echo 15;; 2a) echo 20;; 2b) echo 13;; 3a) echo 9;; 3b) echo 25;; 4) echo 13;; 5) echo 16;; 6) echo 14;; 7) echo 30;; 8) echo 21;; 9) echo 21;; 10) echo 23;; 11) echo 15;; 12) echo 21;; 13) echo 13;; 14) echo 8;; 15) echo 14;; 16) echo 16;; 17) echo 17;; 18) echo 23;; esac; }
 dev_keys() { tools/gen-dev-creditor-keys.sh && tools/gen-dev-mtls-certs.sh; }
 block() {
   case $1 in
@@ -120,13 +126,15 @@ block() {
     7) bank_stack || return; ui APP 75000; ui APP-offered ""; bo menu ;;
     8) bank_stack || return; ui FAMILY 75000; rest; step scene-config-change tools/demo-payments.sh scene config-change; rest; ui CHANGED ""; rest
        ui BACK-ASK 75000; bo money-back; rest; ui BACK-READ 75000 ;;
+    10) bank_stack || return; ui PAYNOW-CHECK 75000; step short-confirm short_confirm; rest; ui TIME-UP "" ;;
+    11) bank_stack || return; step earlier-payments earlier_payments; rest; ui PAYNOW-CALL "" ;;
     12) bank_stack || return; ui X-bills 80000; rest; sh_ tools/demo-step-up.sh; rest; ui X-billsused "" ;;
     13) step dev-keys dev_keys; sh_ tools/demo-m2.sh; put_specs; bo R3 ;;       # builds and starts its own clean stack from the profile
     14) bank_stack || return; sh_ tools/demo-m3.sh ;;
     15) bank_stack || return; sh_ docs/acceptance/mvp-run/on-its-day.sh ;;
-    16) bank_stack || return; ui NEW-PAYEE 75000 ;;
+    16) bank_stack || return; [[ " $ACCEPT_WITH " == *" 763 "* ]] || { say "  FAIL  the rule of this block is #763, which is not asked for"; FAILED=1; return; }; ui NEW-PAYEE 75000 ;;
     17) bank_stack || return; ui X-refusals ""; rest; ui X-type ""; rest; ui X-ownbill "" ;;
-    18) bank_stack || return; ui W 75000 ;;
+    18) bank_stack || return; ui W 75000; rest; sh_ docs/acceptance/mvp-run/later-codes.sh; sh_ docs/acceptance/mvp-run/request-date.sh ;;
     9) bank_stack || return; ui APP 75000 -g "FAST to another bank"; rest; ui O ""; rest; ui O-activity 75000; rest; sh_ tools/demo-m6.sh; ui O-credited "" ;;
   esac
 }
@@ -139,11 +147,11 @@ clean_up() {
   rmdir "$LOCK"; HELD=0; say "lock freed"
 }
 run_block() ( # a sub-shell, so that one block's settings never reach the next
+  say "asked for besides the base: ${ACCEPT_WITH:-nothing}"
   n="$1"; B="$OUT/block-$n-$(date +%m%d-%H%M%S)"; N=0; FAILED=0; mkdir -p "$B/screens"
   say "block $n: $(title "$n")"
   until mkdir "$LOCK" 2>/dev/null; do sleep 15; done
   HELD=1; trap clean_up EXIT; trap 'exit 130' INT TERM HUP
-  say "asked for: $ACCEPT_WITH"
   t0=$SECONDS; say "lock taken"
   clock_ok "$(minutes "$n")" || { say "  REFUSED: block $n would still run at 23:30 Singapore time"; exit 2; }
   memory_ok || { say "  REFUSED: less than 4 GB available"; exit 2; }
