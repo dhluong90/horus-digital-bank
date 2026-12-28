@@ -412,7 +412,17 @@ export async function heldThenSent(s) {
   const { paymentId } = await made;
   const since = Date.now();
   await a.look(1500);
-  await s.offCamera(async () => { await home(a); await a.press('Activity', { exact: true }); await a.press(s.mock ? /Island Telco/ : /S\$56\.00/); await heading(a, 'Checking your payment').waitFor(); });
+  // The list of Activity is read when the page opens, and the new payment is in it a few seconds later: open it again until the row is there.
+  const held = s.mock ? /Island Telco/ : /S\$56\.00/;
+  await s.offCamera(async () => {
+    for (let i = 0; i < 10; i++) {
+      await home(a);
+      await a.press('Activity', { exact: true });
+      if (await a.button(held).first().waitFor({ timeout: 6000 }).then(() => true, () => false)) break;
+    }
+    await a.press(held);
+    await heading(a, 'Checking your payment').waitFor();
+  });
   await s.say('It is held for a check. No money has moved.');
   await a.point(heading(a, 'Checking your payment'));
   await a.look(1500);
