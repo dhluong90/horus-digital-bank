@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Idempotency store for a service's own database (AP-08). One table per service, key {@code (tenant_id, operation, idem_key)}.
@@ -23,8 +25,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * <p>A key keeps its owner until the end. Each claim carries the time it was taken ({@code claimed_at}, which a takeover
  * renews), and the request that took it keeps that value on its own thread. {@link #complete} and {@link #abandon} change
  * only the claim they still own. A request that lost its claim to a takeover gets {@code IDEMPOTENCY_IN_FLIGHT} (409) from
- * {@link #complete}, which rolls back its own effect when it runs inside the effect's transaction, and it leaves the new
- * owner's claim alone. Claim, effect and complete of one request run on one thread, as every caller does.
+ * {@link #complete}. Where the answer is stored in the effect's transaction (the shared {@link IdempotentExecutor}), that
+ * transaction rolls back with it. Where the effect ran outside a transaction and the answer is stored afterwards, the effect
+ * stays and the caller gets the 409. The loser leaves the new owner's claim alone. Claim, effect and complete of one request
+ * run on one thread, as every caller does; a thread without a mark can neither complete nor free a claim.
  *
  * <p>Table columns: tenant_id, operation, idem_key, request_hash, status, response_status, response_body, claimed_at.
  */
@@ -93,33 +97,46 @@ public final class Idempotency {
     }
 
     /**
-     * Stores the result of the claim this request owns. Call it inside the transaction that wrote the effect: when the claim
-     * was taken over meanwhile it fails with {@code IDEMPOTENCY_IN_FLIGHT} (409), and that transaction rolls back.
+     * Stores the result of the claim this request owns. Where the call runs inside the transaction that wrote the effect, a
+     * lost claim fails with {@code IDEMPOTENCY_IN_FLIGHT} (409) and that transaction rolls back. Where the effect ran outside a
+     * transaction and the answer is stored afterwards, the effect stays and the caller gets the 409. A thread that holds no
+     * claim for the key cannot complete it: that is an {@link IllegalStateException}. The owner mark stays until the
+     * surrounding transaction has committed, so a failed commit can still be followed by {@link #abandon}.
      */
     public void complete(String tenantId, String operation, String key, int status, String body) {
-        OffsetDateTime mine = owned.get().get(id(tenantId, operation, key));
+        String id = id(tenantId, operation, key);
+        OffsetDateTime mine = owned.get().get(id);
         if (mine == null) {
-            jdbc.sql("UPDATE " + table + " SET status = 'COMPLETED', response_status = ?, response_body = ? "
-                            + "WHERE tenant_id = ? AND operation = ? AND idem_key = ?")
-                    .params(status, body, tenantId, operation, key).update();
-            return;
+            throw new IllegalStateException("this thread holds no claim on the Idempotency-Key " + operation + "; claim it first");
         }
         int done = jdbc.sql("UPDATE " + table + " SET status = 'COMPLETED', response_status = ?, response_body = ? "
                         + "WHERE tenant_id = ? AND operation = ? AND idem_key = ? AND status = 'IN_PROGRESS' AND claimed_at = ?")
                 .params(status, body, tenantId, operation, key, mine).update();
         if (done == 0) {
+            owned.get().remove(id);
             throw new ProblemException(409, "IDEMPOTENCY_IN_FLIGHT", "Request in progress",
                     "Another request with this Idempotency-Key took over while this one was running. Retry in a second.");
         }
-        owned.get().remove(id(tenantId, operation, key));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            Map<String, OffsetDateTime> marks = owned.get();
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    marks.remove(id);
+                }
+            });
+        } else {
+            owned.get().remove(id);
+        }
     }
 
-    /** Frees a claim whose effect did not happen, so the caller may retry with the same key. Only the owner's claim is freed. */
+    /**
+     * Frees a claim whose effect did not happen, so the caller may retry with the same key. Only the owner's claim is freed;
+     * a thread with no mark frees nothing (the key is free again after {@link #STALE_AFTER_SECONDS} seconds).
+     */
     public void abandon(String tenantId, String operation, String key) {
         OffsetDateTime mine = owned.get().remove(id(tenantId, operation, key));
         if (mine == null) {
-            jdbc.sql("DELETE FROM " + table + " WHERE tenant_id = ? AND operation = ? AND idem_key = ? AND status = 'IN_PROGRESS'")
-                    .params(tenantId, operation, key).update();
             return;
         }
         jdbc.sql("DELETE FROM " + table + " WHERE tenant_id = ? AND operation = ? AND idem_key = ? AND status = 'IN_PROGRESS' AND claimed_at = ?")

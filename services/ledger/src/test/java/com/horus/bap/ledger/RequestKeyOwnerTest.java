@@ -1,6 +1,7 @@
 package com.horus.bap.ledger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
@@ -38,7 +39,8 @@ class RequestKeyOwnerTest {
                     request_hash text NOT NULL, status text NOT NULL, response_status int, response_body text,
                     claimed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (tenant_id, operation, idem_key))""").update();
         jdbc.sql("CREATE TABLE IF NOT EXISTS owner_effect (id serial PRIMARY KEY, who text NOT NULL)").update();
-        jdbc.sql("TRUNCATE owner_idempotency, owner_effect").update();
+        jdbc.sql("CREATE TABLE IF NOT EXISTS owner_deferred (v int, CONSTRAINT owner_deferred_u UNIQUE (v) DEFERRABLE INITIALLY DEFERRED)").update();
+        jdbc.sql("TRUNCATE owner_idempotency, owner_effect, owner_deferred").update();
         executor = new IdempotentExecutor(new Idempotency(jdbc, "owner_idempotency"), new TransactionTemplate(new DataSourceTransactionManager(ds)),
                 new ObjectMapper());
     }
@@ -123,5 +125,32 @@ class RequestKeyOwnerTest {
         assertThat(first.get(30, TimeUnit.SECONDS)).isInstanceOf(IllegalStateException.class);
         assertThat(jdbc.sql("SELECT count(*) FROM owner_idempotency WHERE idem_key = 'key-2' AND status = 'IN_PROGRESS'")
                 .query(Integer.class).single()).isEqualTo(1);
+    }
+
+    /** The commit fails after the answer was stored in the transaction: the owner mark is still there, so the key is freed at once and the retry runs. */
+    @Test
+    void aFailedCommitKeepsTheMarkSoTheOwnerFreesItsClaim() {
+        assertThatThrownBy(() -> executor.execute("bank-a", "post", "key-3", "transfer 300", 201, String.class, () -> {
+            jdbc.sql("INSERT INTO owner_deferred (v) VALUES (1), (1)").update(); // fails only when the transaction commits
+            return "x";
+        })).isInstanceOf(org.springframework.dao.DataAccessException.class);
+        assertThat(jdbc.sql("SELECT count(*) FROM owner_idempotency WHERE idem_key = 'key-3'").query(Integer.class).single()).isZero();
+        var retry = executor.execute("bank-a", "post", "key-3", "transfer 300", 201, String.class, () -> effect("retry"));
+        assertThat(retry.body()).isEqualTo("retry");
+    }
+
+    /** Another thread holds no mark: it cannot complete the claim and frees nothing; the owner still completes. */
+    @Test
+    void aThreadWithoutTheMarkCanNeitherCompleteNorFreeTheClaim() throws Exception {
+        var claims = new Idempotency(jdbc, "owner_idempotency");
+        claims.claim("bank-a", "post", "key-4", Idempotency.hash("transfer 400"));
+        CompletableFuture<Void> other = CompletableFuture.runAsync(() -> {
+            assertThatThrownBy(() -> claims.complete("bank-a", "post", "key-4", 201, "{}")).isInstanceOf(IllegalStateException.class);
+            claims.abandon("bank-a", "post", "key-4");
+        });
+        other.get(10, TimeUnit.SECONDS);
+        assertThat(jdbc.sql("SELECT status FROM owner_idempotency WHERE idem_key = 'key-4'").query(String.class).single()).isEqualTo("IN_PROGRESS");
+        claims.complete("bank-a", "post", "key-4", 201, "{}");
+        assertThat(jdbc.sql("SELECT status FROM owner_idempotency WHERE idem_key = 'key-4'").query(String.class).single()).isEqualTo("COMPLETED");
     }
 }
