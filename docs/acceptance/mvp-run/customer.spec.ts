@@ -2023,7 +2023,12 @@ test.describe('APP every row and every type', () => {
     expect(types).toEqual(['SG_XB_PAYNOW']);
     await snap(page, 'app-11-abroad-arrived');
     await page.getByRole('button', { name: 'Track this payment' }).click();
-    await expect(page.getByRole('list', { name: 'Where it is' }).getByRole('listitem').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('heading', { name: 'Track payment' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('heading', { name: 'Arrived' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/^₹1,000\.00 reached \S.*\.$/)).toBeVisible();
+    await expect(page.getByText('Overseas PayNow link')).toBeVisible();
+    await expect(page.getByText('You paid', { exact: true }).locator('xpath=following-sibling::dd')).toContainText(pays!);
+    await expect(page.getByText('Where it is')).toHaveCount(0);
     console.log('APP abroad tracking: ' + (await reads(page)));
     await snap(page, 'app-12-abroad-tracking');
   });
