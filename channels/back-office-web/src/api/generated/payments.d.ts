@@ -1083,7 +1083,7 @@ export interface paths {
         };
         /**
          * List call-back holds (operator)
-         * @description For the operator who makes the call: who, how much, what scored, the two times, oldest first. Needs `payments:callback-ops`, held by no BFF client (D-101). Never returned to a customer channel.
+         * @description For the operator who makes the call: who, how much, what scored, the two times, oldest first. Needs the maker or the checker role (D-158) and `payments:callback-ops`, held by no BFF client (D-101). Never returned to a customer channel.
          */
         get: operations["listCallBackHolds"];
         put?: never;
@@ -1107,7 +1107,7 @@ export interface paths {
         };
         /**
          * Read one call-back hold (operator)
-         * @description The hold of one payment with its audit-relevant facts. Needs `payments:callback-ops`.
+         * @description The hold of one payment with its audit-relevant facts. Needs the maker or the checker role (D-158) and `payments:callback-ops`.
          */
         get: operations["getCallBackHold"];
         put?: never;
@@ -1271,7 +1271,7 @@ export interface paths {
         };
         /**
          * List proposed kill switch changes
-         * @description Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session only.
+         * @description Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session with the maker or the checker role only (D-158).
          */
         get: operations["listKillSwitchChanges"];
         put?: never;
@@ -1295,7 +1295,7 @@ export interface paths {
         };
         /**
          * Read a proposed kill switch change
-         * @description Returns one change with who proposed and who decided it. Operator session only.
+         * @description Returns one change with who proposed and who decided it. Operator session with the maker or the checker role only (D-158).
          */
         get: operations["getKillSwitchChange"];
         put?: never;
@@ -1355,7 +1355,7 @@ export interface paths {
         };
         /**
          * List the kill switches in force
-         * @description Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now. A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session only.
+         * @description Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now. A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session with the maker or the checker role only (D-158).
          */
         get: operations["listKillSwitches"];
         put?: never;
@@ -1375,7 +1375,7 @@ export interface paths {
         };
         /**
          * Read immutable audit entries for kill switch and operator block changes
-         * @description Returns control audit entries ordered newest-first for the caller's tenant.
+         * @description Returns control audit entries ordered newest-first for the caller's tenant. Needs an operator session with the maker or the checker role (D-158).
          */
         get: operations["listControlAudits"];
         put?: never;
@@ -2417,7 +2417,7 @@ export interface paths {
         };
         /**
          * List repair cases
-         * @description The four-eyes queue, oldest first, in pages. Needs a payments operations role (viewer, maker or checker) and the scope `svc:payments.ops.read`. Tenant comes from the token.
+         * @description The four-eyes queue, oldest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158). Tenant comes from the token.
          */
         get: operations["listRepairCases"];
         put?: never;
@@ -2443,7 +2443,7 @@ export interface paths {
         };
         /**
          * Read a repair case
-         * @description The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised.
+         * @description The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
          */
         get: operations["getRepairCase"];
         put?: never;
@@ -2617,7 +2617,7 @@ export interface paths {
         };
         /**
          * See every step of a payment
-         * @description One list in time order: the process steps, the rule decisions with the rule set and version that decided, the hub calls and answers, and the audit events. Names are masked. Opening a trace is audited with the person and the role (D-128).
+         * @description One list in time order: the process steps, the rule decisions with the rule set and version that decided, the hub calls and answers, and the audit events. Names are masked. Where a colleague wrote a note, `detail` holds the text for a maker or a checker and `note recorded` for a viewer (D-158). Rule steps show stage, rule set and version. Opening a trace is audited with the person and the role (D-128).
          */
         get: operations["getPaymentTrace"];
         put?: never;
@@ -2641,7 +2641,7 @@ export interface paths {
         put?: never;
         /**
          * Export the evidence of a payment
-         * @description Names are masked and a reason is required (D-128). `unmasked: true` needs a checker and the check scope (`403 UNMASKED_EXPORT_FORBIDDEN`); its body is not kept for replay, so a repeat of the key builds the evidence again and is audited again. Audited with the person, the role, the reason and a SHA-256 fingerprint of the content.
+         * @description The file is internal to the bank and says so in `notice`. Names are masked, notes read `note recorded`, and a reason is required (D-128, D-158). `unmasked: true` gives the names and the notes (a money-back request still reads `note recorded`, and a decision on a held payment has no reason) and needs a checker and the check scope (`403 UNMASKED_EXPORT_FORBIDDEN`); its body is not kept for replay, so a repeat of the key builds the evidence again and is audited again. Audited with the person, the role, the reason and a SHA-256 fingerprint of the content.
          */
         post: operations["exportPaymentEvidence"];
         delete?: never;
@@ -2690,6 +2690,26 @@ export interface paths {
          * @description A maker or a checker. Reads the hub's whole order report for the business date outside any transaction, then compares by end-to-end id; the hub's status is the evidence of record (D-126). Changes no order and opens no case. The same report returns the run already stored; a later change at the hub (a return after close) gives a new revision. A partial report ends the call (`503 HUB_REPORT_INCOMPLETE`): nothing is concluded from it. `422 CAPABILITY_NOT_SUPPORTED` when the hub gives no report. Emits `payments.match.completed.v1`.
          */
         post: operations["runMatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/match-days/missed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Days the daily match did not run
+         * @description The daily timer matches the day before at a time the bank sets and tries again while the hub's report is missing or not complete. A day it gave up on, with no run since (an operator may still match it by hand), is listed here, newest first, at most 10. The operations page shows each as "The match for 27 Dec did not run". Reads only.
+         */
+        get: operations["listMissedMatchDays"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2793,7 +2813,7 @@ export interface paths {
         };
         /**
          * List money cases
-         * @description Newest first, in pages.
+         * @description Newest first, in pages. Needs the maker or the checker role and the scope `svc:payments.ops.read`; a viewer gets `403` (D-158).
          */
         get: operations["listMoneyCases"];
         put?: never;
@@ -3004,6 +3024,11 @@ export interface components {
         };
         PaymentEvidence: {
             fileName: string;
+            /**
+             * @description The line at the head of every evidence file, set by the bank. It says the file is internal.
+             * @example Internal to the bank. Do not give to the customer.
+             */
+            notice?: string;
             paymentId: string;
             /** Format: date-time */
             exportedAt: string;
@@ -9973,6 +9998,45 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listMissedMatchDays: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The days that did not run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: date */
+                            businessDate: string;
+                            /** Format: date-time */
+                            dueAt: string;
+                            /** Format: int32 */
+                            attempts: number;
+                            /** @description A short code or fixed text, such as `HUB_REPORT_INCOMPLETE`; never a customer's data. */
+                            reason: string;
+                            /** Format: date-time */
+                            gaveUpAt: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
             503: components["responses"]["Problem503"];
         };
     };

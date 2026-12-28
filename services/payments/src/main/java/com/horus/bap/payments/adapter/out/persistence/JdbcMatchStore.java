@@ -63,11 +63,11 @@ public class JdbcMatchStore implements MatchStore {
     }
 
     @Override
-    public Optional<MatchRun> findByMarker(String tenantId, LocalDate day, Instant lastChangeAt, String oursFingerprint) {
+    public Optional<MatchRun> findByMarker(String tenantId, LocalDate day, String dayStatus, Instant lastChangeAt, String oursFingerprint) {
         return jdbc.sql("""
                 SELECT * FROM pay_match_run WHERE tenant_id = :t AND business_date = :d AND last_change_at IS NOT DISTINCT FROM CAST(:l AS timestamptz)
-                  AND ours_fingerprint = :f""")
-                .param("t", tenantId).param("d", day).param("l", ts(lastChangeAt)).param("f", oursFingerprint).query(this::run).optional();
+                  AND ours_fingerprint = :f AND day_status = :s""")
+                .param("t", tenantId).param("d", day).param("s", dayStatus).param("l", ts(lastChangeAt)).param("f", oursFingerprint).query(this::run).optional();
     }
 
     @Override

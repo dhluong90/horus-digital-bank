@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { ApiError } from '../../api/client';
 import { useSession } from '../../auth/AuthContext';
 import { SCOPE } from '../../config';
 import { Icon } from '../../components/Icon';
 import { Link } from '../../components/Link';
 import { Panes } from '../../components/Shell';
-import { Empty, FourEyes, Kv, LoadError, ProblemNote, Skeleton, Status, type Tone } from '../../components/parts';
+import { Blocked, Empty, FourEyes, Kv, LoadError, ProblemNote, Skeleton, Status, type Tone } from '../../components/parts';
 import { t, type MessageKey } from '../../i18n';
 import { personName, word } from '../../labels';
 import { formatMoney } from '../../money';
@@ -44,6 +45,17 @@ export function RepairScreen({ caseId }: { caseId: string | undefined }) {
   const selected = shown.find((c) => c.caseId === selectedId) ?? (selectedId ? everyCase.find((c) => c.caseId === selectedId) : undefined);
   const loading = open.isLoading || waiting.isLoading;
   const error = open.error ?? waiting.error;
+
+  // The API refused the queue: one plain Blocked page, no count and no tabs beside it (D-158).
+  if (error instanceof ApiError && error.status === 403) {
+    return (
+      <Panes area="repair">
+        <div className="card">
+          <Blocked />
+        </div>
+      </Panes>
+    );
+  }
 
   const list = (
     <>

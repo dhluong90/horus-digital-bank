@@ -78,7 +78,7 @@ public class MatchService implements MatchUseCase {
         Instant to = day.plusDays(1).atStartOfDay(businessZone).toInstant();
         List<MatchEngine.Ours> ours = store.ordersSubmitted(tenantId, from, to);
         String fingerprint = fingerprint(ours);
-        Optional<MatchRun> same = store.findByMarker(tenantId, day, report.lastChangeAt(), fingerprint);
+        Optional<MatchRun> same = store.findByMarker(tenantId, day, report.dayStatus(), report.lastChangeAt(), fingerprint);
         if (same.isPresent()) {
             return new RunResult(same.get(), false);
         }
@@ -106,7 +106,7 @@ public class MatchService implements MatchUseCase {
         return tx.inTransaction(() -> {
             MatchRun withRevision = withRevision(run, store.nextRevision(tenantId, day));
             if (!store.insertRun(withRevision, toStore)) {
-                return new RunResult(store.findByMarker(tenantId, day, report.lastChangeAt(), fingerprint).orElseThrow(), false);
+                return new RunResult(store.findByMarker(tenantId, day, report.dayStatus(), report.lastChangeAt(), fingerprint).orElseThrow(), false);
             }
             moneyCases.audit(tenantId, "RUN_STARTED", withRevision.runId(), actor.id(), actor.name(), actor.roleName(),
                     day + " revision " + withRevision.revision() + ", " + withRevision.mismatched() + " mismatched, " + withRevision.hubOnly() + " hub-only", now);
