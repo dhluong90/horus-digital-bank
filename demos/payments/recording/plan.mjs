@@ -38,6 +38,7 @@ export const scenes = [
   { id: 'recall-request', run: 'R9', ids: 'AT-17', play: c.recallRequest, optional: true },
   { id: 'match', run: 'R9', ids: 'AT-20', play: b.match },
   { id: 'schedule', run: 'R10', ids: 'AT-14', play: c.schedule, optional: true }, // scored on its day, not now
+  { id: 'xb-paynow', run: 'R11', ids: 'AT-21', play: c.xbPayNow }, // 1, before the clock of the hub moves
   { id: 'held-then-sent', run: 'R11', ids: 'AT-10', play: c.heldThenSent, check: 'the words while it is held, and that the wait was longer than the name check' }, // 1
   { id: 'overseas', run: 'R11', ids: 'AT-21', play: c.overseas, check: 'the words of the tracking, and that demo-m6 passed while its page was open' }, // 1, and 2 of demo-m6
 ];
@@ -151,5 +152,5 @@ export const video = {
   8: ['repeat-warning', 'held-payment', 'held-then-sent', 'c-checks'], 9: ['type-switch', 'paused-customer', 'c-screening'], 10: ['money-lock', 'c-lock'],
   11: ['pay-bill', 'bill-cap', 'c-bills'], 12: ['schedule', 'c-later'], 13: ['direct-debit', 'c-debit'],
   14: ['c-lost', 'c-window', 'try-again'], 15: ['recall-request', 'c-recall'], 16: ['money-received', 'c-credit'],
-  17: ['repair', 'trace', 'match', 'c-ops'], 18: ['overseas', 'c-overseas'], 19: ['c-new-type', 'c-change'], 20: ['returned-money', 'c-fails'],
+  17: ['repair', 'trace', 'match', 'c-ops'], 18: ['overseas', 'xb-paynow', 'c-overseas'], 19: ['c-new-type', 'c-change'], 20: ['returned-money', 'c-fails'],
 };

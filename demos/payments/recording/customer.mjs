@@ -692,6 +692,39 @@ export async function overseas(s) {
   await a.point(step(/^Credited/));
   await a.look(2600);
 }
+/** One payment to India by a PayNow link: the name is shown masked, then the rate, the code and "Arrived". No steps are listed for it, by design. @param {Stage} s */
+export async function xbPayNow(s) {
+  const a = await s.person('satish');
+  await pay(a);
+  await a.film();
+  await s.say('Satish sends rupees to India with a PayNow link.');
+  await a.press(/Overseas/);
+  await a.press(/India/);
+  await a.press(/PayNow link/);
+  await a.type(a.page.getByLabel('Mobile number'), '+919876543210');
+  await a.press('Continue');
+  const who = a.page.getByTestId('lookup-name');
+  await a.see(who);
+  await s.say('The bank shows whose number it is, with the name masked.');
+  await a.point(who);
+  await a.look(1200);
+  await a.press('Continue');
+  await a.digits('1000');
+  await a.press('Get my rate');
+  await a.see(heading(a, 'Your quote'));
+  await s.say('He sees the rate, held for him, and what he pays.');
+  await a.look(1600);
+  await a.press('Continue', { exact: true });
+  await a.see(heading(a, 'Check who gets it'));
+  await a.look(1000);
+  await a.press('Confirm and pay');
+  await s.say('He approves with his code.');
+  await confirm(a);
+  const arrived = text(a, 'Arrived', true);
+  await a.see(arrived);
+  await s.say('Arrived.');
+  await a.look(1800);
+}
 /** The minute's commands are used up before the camera starts, with requests that book nothing. The refusal is the edge's own. @param {Stage} s */
 export async function tryAgain(s) {
   const a = await s.person('satish');
