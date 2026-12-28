@@ -160,6 +160,8 @@ const payments = new Map();
 const keys = new Map();
 const streams = new Set();
 let phoneNew = null;
+// How often the held list was read since the last reset: the tests count what a screen asks the bank.
+let heldReads = 0;
 const m6 = createM6({ checkOf: (id) => (lookups.has(id) ? { ...lookups.get(id), value: xbValues.get(id) } : null), push: (p) => push(p), pushTracking: (paymentId) => send('payment.tracking', { paymentId }), tokens, challenges, ulid });
 const m4 = createM4({ abroad: () => m6.asOrders(payments), made: (id) => madeHere(payments.get(id)) });
 const sessions = new Set();
@@ -185,6 +187,7 @@ function toConfirm() {
 }
 function reset() {
   phoneNew = null;
+  heldReads = 0;
   accounts = [
     { accountId: '100-200001-1', name: 'Everyday', maskedNumber: '0001', balance: { currency: 'SGD', amountMinor: 500000 }, availableBalance: { currency: 'SGD', amountMinor: 500000 } },
     { accountId: '100-200002-9', name: 'Savings', maskedNumber: '0002', balance: { currency: 'SGD', amountMinor: 1000000 }, availableBalance: { currency: 'SGD', amountMinor: 1000000 } },
@@ -299,6 +302,7 @@ createServer(async (req, res) => {
     phoneNew = minutes ? { opensAt: new Date(Date.now() + minutes * 60_000).toISOString() } : {};
     return json(res, 204, {});
   }
+  if (req.method === 'GET' && path === '/__held-reads') return json(res, 200, { reads: heldReads });
   if (req.method === 'POST' && path === '/__release-hold') {
     for (const p of payments.values()) if (p.hold || p.inCheck) { delete p.hold; delete p.inCheck; p.released = true; if (p.amount.amountMinor === Number(new URL(req.url, EDGE).searchParams.get('savings')) * 100) p.fromAccountId = accounts[1].accountId; askForCode(p, 'STEP_UP', CONFIRM_AFTER_RELEASE_MS); }
     return json(res, 204, {});
@@ -449,6 +453,7 @@ createServer(async (req, res) => {
   }
   // Held for a call-back (#304): newest first, with the words the BFF fixes. The payee is not named.
   if (path === '/v1/payments/held' && req.method === 'GET') {
+    heldReads += 1;
     const data = [...payments.values()].filter((p) => p.status === 'PENDING' && p.hold).reverse().map((p) => ({ paymentId: p.paymentId, status: p.status, type: p.type, amount: p.amount, createdAt: p.createdAt ?? new Date().toISOString(), hold: p.hold, title: 'A payment is on hold', notice: 'If we cannot reach you by {holdExpiresAt}, we will cancel it' }));
     return json(res, 200, { data, toConfirm: toConfirm() });
   }
