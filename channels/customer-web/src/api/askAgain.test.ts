@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { QueryObserver } from '@tanstack/react-query';
+import { focusManager, QueryObserver } from '@tanstack/react-query';
 import { ApiError, type Problem } from './client';
-import { followUntil, nextRead, type HeldPayments } from './heldApi';
+import { followUntil, IDLE_MS, nextRead, type HeldPayments } from './heldApi';
 import { createQueryClient } from './queryClient';
 import { askAgain, retryRead } from './askAgain';
 import type { ToConfirm } from './toConfirm';
@@ -95,7 +95,6 @@ describe('reading past the time limit of a payment to confirm (#716)', () => {
     expect(nextRead(list([waits()]), T - 60_000)).toBe(60_000);
     expect(nextRead(list([waits()]), T + 1000)).toBe(4000);
     expect(nextRead(list([waits()]), T + 7_200_000)).toBe(60_000);
-    expect(nextRead(list([waits({ timedOut: true })]), T)).toBe(false);
     expect(nextRead(undefined, T)).toBe(false);
   });
 
@@ -103,11 +102,59 @@ describe('reading past the time limit of a payment to confirm (#716)', () => {
     const until = followUntil(list([waits()]), [], T + 1000);
     expect(until).toBe(T + 30_000);
     expect(nextRead(list([], until), T + 1000)).toBe(4000);
-    expect(nextRead(list([], until), T + 30_000)).toBe(false);
+    expect(nextRead(list([], until), T + 30_000)).toBe(IDLE_MS);
   });
 
   it('does not when it was confirmed long before its limit, or is told as not confirmed', () => {
     expect(followUntil(list([waits()]), [], T - 600_000)).toBe(0);
     expect(followUntil(list([waits()]), [waits({ timedOut: true })], T + 1000)).toBe(0);
+  });
+});
+
+describe('reading a list that holds nothing to wait for (#788)', () => {
+  const T = Date.parse('2026-12-28T02:00:00Z');
+  const list = (over: Partial<HeldPayments> = {}): HeldPayments => ({ held: [], toConfirm: [], followUntil: 0, ...over });
+  const timedOut = { paymentId: 'p1', confirmBy: new Date(T).toISOString(), timedOut: true } as ToConfirm;
+
+  it('reads every 30 seconds when the list was read and is empty, holds only call-backs, or holds only payments that ran out of time', () => {
+    expect(IDLE_MS).toBe(30_000);
+    expect(nextRead(list(), T)).toBe(IDLE_MS);
+    expect(nextRead(list({ held: [{ paymentId: 'h1' }] as HeldPayments['held'] }), T)).toBe(IDLE_MS);
+    expect(nextRead(list({ toConfirm: [timedOut] }), T)).toBe(IDLE_MS);
+  });
+
+  it('does not read a list that was never read, nor when Home and Activity are not on screen', () => {
+    expect(nextRead(undefined, T)).toBe(false);
+    expect(nextRead(list(), T, true)).toBe(false);
+  });
+
+  it('keeps the exact timing at a time limit and the quick reads after it', () => {
+    const waits = { paymentId: 'p1', confirmBy: new Date(T + 120_000).toISOString(), timedOut: false } as ToConfirm;
+    expect(nextRead(list({ toConfirm: [waits] }), T)).toBe(120_000);
+    expect(nextRead(list({ toConfirm: [waits] }), T, true)).toBe(120_000);
+    expect(nextRead(list({ followUntil: T + 10_000 }), T, true)).toBe(4000);
+  });
+
+  describe('on a timer', () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+      vi.useRealTimers();
+    });
+
+    it('reads about twice a minute, and not at all while the app is in the background', async () => {
+      const read = vi.fn<() => Promise<HeldPayments>>().mockResolvedValue(list());
+      const qc = createQueryClient();
+      const o = new QueryObserver(qc, { queryKey: ['held'], queryFn: read, retry: false, refetchInterval: askAgain((q) => nextRead(q.state.data as HeldPayments | undefined), true) });
+      const stop = o.subscribe(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(read).toHaveBeenCalledTimes(3);
+      focusManager.setFocused(false);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(read).toHaveBeenCalledTimes(3);
+      stop();
+    });
   });
 });
