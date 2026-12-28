@@ -140,4 +140,18 @@ class RestPaymentProcessOverseasTest {
         assertThat(e.code()).isEqualTo("FX_QUOTE_EXPIRED");
         assertThat(e.getMessage()).doesNotContain("Anand");
     }
+
+    @Test
+    void onlyTheNameCheckOutageIsPassedOnAsNotStartedEveryOther5xxStaysOpen() {
+        var start = new Start("OWN_TRANSFER", "100-200001-1", "100-200002-2", null, Money.ofMinor("SGD", 100), null, null, null, null, null, null);
+        assertThat(failure(start, "NAME_CHECK_UNAVAILABLE")).isInstanceOf(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused.class);
+        assertThat(failure(start, "SERVICE_UNAVAILABLE")).isInstanceOf(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable.class);
+    }
+
+    private Throwable failure(Start start, String code) {
+        server.reset();
+        server.expect(requestTo("http://process/process/v1/payments")).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON).body("{\"status\":503,\"code\":\"" + code + "\"}"));
+        return org.assertj.core.api.Assertions.catchThrowable(() -> adapter.start("bank-a", "C-1001", "k-1", start));
+    }
 }

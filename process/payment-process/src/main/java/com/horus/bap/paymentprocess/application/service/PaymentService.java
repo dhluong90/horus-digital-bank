@@ -8,6 +8,7 @@ import com.horus.bap.paymentprocess.application.port.out.AccountDirectory.OwnedA
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
+import com.horus.bap.paymentprocess.domain.model.CreditorKind;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import com.horus.bap.paymentprocess.domain.model.LimitDecision;
 import com.horus.bap.paymentprocess.domain.model.LimitPosition;
@@ -40,25 +41,14 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     private final java.time.Duration qrPayloadTtl;
     private final com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas;
     private final com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder;
-
-    public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
-                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
-                          com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl) {
-        this(cases, launcher, accounts, decisions, paymentIds, clock, limitZone, types, qrVault, qrPayloadTtl, null);
-    }
-
-    public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
-                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
-                          com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl,
-                          com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas) {
-        this(cases, launcher, accounts, decisions, paymentIds, clock, limitZone, types, qrVault, qrPayloadTtl, overseas, null);
-    }
+    private final PayeeNames names;
 
     public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
                           Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
                           com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl,
                           com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas,
-                          com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder) {
+                          com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder, PayeeNames names) {
+        this.names = names;
         this.binder = binder;
         this.overseas = overseas;
         this.qrVault = qrVault;
@@ -74,23 +64,38 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     }
 
     @Override
-    public PaymentCase start(StartPayment c) {
-        PaymentTypeCatalog.Settings type = types.find(c.paymentType()).orElseThrow(
-                () -> new PaymentFailure("PAYMENT_TYPE_INACTIVE", "This payment type is not active."));
+    public Prepared prepare(StartPayment c) {
+        PaymentTypeCatalog.Settings type = typeOf(c);
         OwnedAccount debtor = accounts.ownedAccount(c.tenantId(), c.customerId(), c.debtorAccountId())
                 .orElseThrow(() -> new PaymentFailure("ACCOUNT_NOT_OWNED", "The account to pay from is not one of your accounts."));
+        if (occurrenceExists(c)) {
+            return new Prepared(c, debtor.currency(), null, null); // it has its payee; no name is read a second time
+        }
+        return new Prepared(c, debtor.currency(), type.creditor() == CreditorKind.OTHER_BANK_ACCOUNT ? otherBankPayee(c) : null,
+                type.creditor() == CreditorKind.OVERSEAS ? overseasPayee(c) : null);
+    }
+
+    private PaymentTypeCatalog.Settings typeOf(StartPayment c) {
+        return types.find(c.paymentType()).orElseThrow(
+                () -> new PaymentFailure("PAYMENT_TYPE_INACTIVE", "This payment type is not active."));
+    }
+
+    @Override
+    public PaymentCase start(Prepared p) {
+        StartPayment c = p.command();
+        PaymentTypeCatalog.Settings type = typeOf(c);
         PaymentCase already = occurrenceCase(c);
         if (already != null) {
             return already; // the same occurrence started again after a crash: one case, and the process is launched if the crash came first
         }
         PaymentCase created = switch (type.creditor()) {
             case OWN_ACCOUNT -> toOwnAccount(c);
-            case OTHER_BANK_ACCOUNT -> toOtherBank(c);
+            case OTHER_BANK_ACCOUNT -> toOtherBank(c, p.creditor());
             case PROXY -> toProxy(c);
             case BILLER -> toBiller(c);
-            case OVERSEAS -> toOverseas(c, type);
+            case OVERSEAS -> toOverseas(c, type, p.overseas());
         };
-        if (!debtor.currency().equals(c.amount().currency().getCurrencyCode())) {
+        if (!p.debtorCurrency().equals(c.amount().currency().getCurrencyCode())) {
             throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
         }
         created = created.withDevice(c.deviceId());
@@ -131,6 +136,12 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         }
     }
 
+    private boolean occurrenceExists(StartPayment c) {
+        ScheduleSpec s = c.schedule();
+        return s != null && s.standingInstructionId() != null && s.occurrence() != null
+                && cases.find(c.tenantId(), occurrenceId(c.tenantId(), s.standingInstructionId(), s.occurrence())).isPresent();
+    }
+
     private PaymentCase occurrenceCase(StartPayment c) {
         ScheduleSpec s = c.schedule();
         if (s == null || s.standingInstructionId() == null || s.occurrence() == null) {
@@ -163,13 +174,16 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
      * The typed values are already bounded and trimmed ({@link ExternalCreditor}). Whether the bank is a FAST participant and
      * the account number fits its format is checked in the process (pay-account-validation-v1), not here.
      */
-    private PaymentCase toOtherBank(StartPayment c) {
+    private ExternalCreditor otherBankPayee(StartPayment c) {
         rejectOverseas(c);
-        ExternalCreditor to = c.creditorAccount();
-        if (c.creditorAccountId() != null || to == null) {
+        if (c.creditorAccountId() != null || c.creditorAccount() == null) {
             throw new PaymentFailure("VALIDATION_FAILED",
                     "This payment type pays an account at another bank: send creditorAccount with accountNumber, bankCode and name.");
         }
+        return names.named(c);
+    }
+
+    private PaymentCase toOtherBank(StartPayment c, ExternalCreditor to) {
         return PaymentCase.open(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(),
                 to.accountNumber(), to.bankCode(), to.name(), c.payeeId(), c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
@@ -215,7 +229,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
      * corridor, the route, the quote and what the beneficiary must carry when the order is created; a refusal there ends the case. What this
      * method makes sure of is that the case keeps the beneficiary's name, bank and country where screening reads them.
      */
-    private PaymentCase toOverseas(StartPayment c, PaymentTypeCatalog.Settings type) {
+    private OverseasCreditor overseasPayee(StartPayment c) {
         OverseasCreditor to = c.overseas();
         if (to == null || c.creditorAccountId() != null || c.creditorAccount() != null || c.proxyLookupId() != null
                 || c.billerCode() != null || overseas == null) {
@@ -228,8 +242,13 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         if (binder == null) {
             throw new com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException("no creditor binder is configured", null);
         }
+        return names.named(c.tenantId(), c.customerId(), to);
+    }
+
+    private PaymentCase toOverseas(StartPayment c, PaymentTypeCatalog.Settings type, OverseasCreditor to) {
         // The digest is made once, here, over exactly what is stored and sent on; nothing downstream normalises or re-reads it. No key means
         // no digest, and the payment is not started (503): there is no fallback to a plain account binding.
+        // The full name is already in, so the digest, the sealed case, screening and the order all have it (#744).
         String paymentId = idFor(c);
         OverseasCreditor bound = to.withCreditorRef(binder.bind(c.tenantId(), paymentId, c.paymentType(), to));
         return PaymentCase.openOverseas(c.tenantId(), paymentId, c.customerId(), c.paymentType(), c.debtorAccountId(), type.route(), bound,

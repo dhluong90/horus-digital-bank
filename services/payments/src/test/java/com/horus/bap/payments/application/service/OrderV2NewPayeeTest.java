@@ -28,6 +28,7 @@ import com.horus.bap.payments.domain.model.QrFacts;
 import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
+import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -78,7 +79,7 @@ class OrderV2NewPayeeTest {
             Clock.fixed(T0, ZoneOffset.UTC), ZoneId.of("Asia/Singapore"), (t, c, k, token, a, b) -> {
                 throw new AssertionError("nothing is signed here");
             }, "PAYMENT_ORDER_SIGN", lookups, payees, (t, p, type) -> Optional.empty(), BillerDirectory.NONE, null,
-            new Scheduling(Map.of("SG_FAST_ACCOUNT", "BANK"), BusinessCalendar.everyDay(), 90, plans, () -> "sin_1"));
+            new Scheduling(Map.of("SG_FAST_ACCOUNT", "BANK"), BusinessCalendar.everyDay(), 90, 3, plans, () -> "sin_1"));
 
     @BeforeEach
     void facts() {
@@ -104,7 +105,7 @@ class OrderV2NewPayeeTest {
     }
 
     private void sign(PaymentOrderV2 o) {
-        store.update(o.awaitingCustomer(LIM, T0).order().signed("sup_1", "PASSKEY", T0, T0).order());
+        store.update(o.awaitingCustomer(LIM, T0).order().signed("sup_1", "PASSKEY", T0, ZoneId.of("Asia/Singapore"), T0).order());
     }
 
     private void refused(String paymentId) {
@@ -228,14 +229,39 @@ class OrderV2NewPayeeTest {
     void aLaterPaymentOfAPlanUsesTheApprovalOfItsFirstPayment() {
         PaymentOrderV2 first = validated("p-1", "SG_FAST_ACCOUNT", null, TO_DBS);
         validated("p-2", "SG_FAST_ACCOUNT", null, TO_DBS);
-        when(plans.linkOf(TENANT, "p-1")).thenReturn(Optional.of(new OrderV2UseCase.Schedule(null, "sin_1", 1)));
-        when(plans.linkOf(TENANT, "p-2")).thenReturn(Optional.of(new OrderV2UseCase.Schedule(null, "sin_1", 2)));
-        when(plans.orderOf(TENANT, "sin_1", 1)).thenReturn(Optional.of("p-1"));
+        plan("SG_FAST_ACCOUNT", TO_DBS);
 
         refused("p-1"); // the first payment asks
         refused("p-2"); // and nothing of the plan runs before it was confirmed
+        assertThat(service.approvalMissing(plans.find(TENANT, "sin_1").orElseThrow())).isTrue();
         sign(first);
         authorised("p-1");
+        assertThat(service.approvalMissing(plans.find(TENANT, "sin_1").orElseThrow())).isFalse();
         authorised("p-2");
+    }
+
+    /** The first payment needed no code and did not go out: the later one is still not to a new payee, and creation says the same. */
+    @Test
+    void aPlanThatNeedsNoApprovalIsNotStoppedByAFirstPaymentThatFailed() {
+        plan("SG_INTERNAL_OWN", Map.of("kind", "ACCOUNT", "accountNumber", OWN));
+        validated("p-1", "SG_INTERNAL_OWN", null, Map.of("kind", "ACCOUNT", "accountNumber", OWN));
+        assertThat(service.approvalMissing(plans.find(TENANT, "sin_1").orElseThrow())).isFalse();
+
+        // The plan does not keep the saved payee, so the later order names none: the first payment's payee decides.
+        plan("SG_FAST_ACCOUNT", TO_DBS);
+        saved(new PayeeRecord(PAYEE, "C-1001", "0123456789", "DBSSSGSG", null, null, false));
+        validated("p-1", "SG_FAST_ACCOUNT", PAYEE, TO_DBS);
+        validated("p-2", "SG_FAST_ACCOUNT", null, TO_DBS);
+        assertThat(service.approvalMissing(plans.find(TENANT, "sin_1").orElseThrow())).isFalse();
+        authorised("p-2");
+    }
+
+    /** Payments p-1 and p-2 are the first two of the customer's plan. */
+    private void plan(String type, Map<String, Object> creditor) {
+        when(plans.find(TENANT, "sin_1")).thenReturn(Optional.of(new StandingInstruction(TENANT, "sin_1", "C-1001", type, "100-200001-1",
+                Money.ofMinor("SGD", 1), creditor, null, null, null, LocalDate.of(2026, 12, 9), StandingInstruction.Status.ACTIVE, 3, null, T0, T0)));
+        when(plans.linkOf(TENANT, "p-1")).thenReturn(Optional.of(new OrderV2UseCase.Schedule(null, "sin_1", 1)));
+        when(plans.linkOf(TENANT, "p-2")).thenReturn(Optional.of(new OrderV2UseCase.Schedule(null, "sin_1", 2)));
+        when(plans.orderOf(TENANT, "sin_1", 1)).thenReturn(Optional.of("p-1"));
     }
 }

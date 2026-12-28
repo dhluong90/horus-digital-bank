@@ -58,6 +58,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - Payments answers with the limit's own name: send `SG_BILL`, read `BILL_PAYMENT`. A bank cap on an unknown type is now `422`.
 
 - **Viewers could approve** limits, switches and blocks, and decide held payments and recalls (#665). A bank with its own realm must change it there itself, in the order given, or every operator is locked out. [Steps](../guides/payments/operations.md).
+- **Viewers no longer read repair and money cases**; the API answers `403` (D-158). Someone who needs them gets the maker or the checker role. A viewer keeps Search, the trace and Match, with "note recorded" in place of a colleague's note. A masked evidence file says the same. Every evidence file is marked as internal to the bank.
 
 - **A payment held for a check now finishes** (#674). Update `payments` before `payment-process`; an older `payments` does not know the step that ends an undecided hold. [Details](../../process/payment-process/README.md).
   - With no decision, the payment ends as refused after `heldPayment.expiryHours` of the bank profile, 24 hours by default.
@@ -96,3 +97,23 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - A bank's own fraud adapter must accept the payee schemes `MOBILE`, `NRIC`, `UEN`, `BILLER` and `OVERSEAS` before the update, and must not keep a refused request under its idempotency key. The fraud adapter contract is 0.2.0 and the payments contract 0.38.0, both additive.
 - A payment to a PayNow proxy is scored only from a confirmed name check of the same customer; a lookup that is unknown, not confirmed or of another customer keeps the step failing.
 - Migration V57 adds the column `kind` to the read audit (`REGISTERED_NAME` for older rows, `PAYEE` for a read of the proxy).
+
+## Upgrade note: later payments of a repeating plan (#732, #740)
+
+- Later payments of repeating plans did not start before this version. Now they do. Install in this order: all `payments` replicas (0.47.0), `payments-bff`, then `payment-process`. It also holds when #716, #701 and #717 are already installed, and goes before the order in the note on alerts (#741) if you install both together; that note says what happens to an alert raised in between.
+- **The first sweep, about a minute after `payment-process` starts, takes up the starts that failed before.** It pays the ones due in the last 3 days (`PAYMENTS_SCHEDULING_CATCH_UP_DAYS`) and tells the customer about each older one, one message for each payment.
+- Look at the list before you install, in the database of `payment-process`: `SELECT tenant_id, party_id, instruction_id, occurrence, claimed_at FROM prc_occurrence_start WHERE payment_id IS NULL AND party_id IS NOT NULL ORDER BY claimed_at;` Warn your service desk if it is long.
+- A payment made for a later date asks for the customer's code at once, not on its day. A switch, freeze or block set before its day then stops it, and the customer is told; one that needed no code is still sent (#653). Payments that already wait keep the old way.
+- Until the first payment of a plan starts, the plan shows it as the next payment. Skip, stop and a new amount now hold for it too. A first payment that already waits when you install is sent with the new amount, but its limit is counted for the amount it was made with.
+
+## Upgrade note: alerts about plans, limits and Money Lock (#741)
+
+- If #716, #701 or #717 is not installed yet, keep their order: all `payments` replicas, `payments-bff`, then `payment-process`. Keep the time between them short: an alert of the new kinds raised in between is in the alerts list, but no message is sent for it. If they are already installed, install `payment-process` before `payments`.
+- Replace all copies of `payments` without a long pause. An older copy cannot read the new alerts, so the alerts list fails for a customer who has one, during the update and after a rollback. Payments are not affected.
+- Only changes after the upgrade raise an alert.
+- Alerts write Singapore dollars as `S$`. Alerts stored before the upgrade keep `SGD`.
+
+## Daily match with the hub (#734)
+
+- The match of our orders with the hub's report now runs by itself each morning for the day before: `PAYMENTS_OPS_MATCHSCHEDULE_TIME` (default `06:00` in `PAYMENTS_BUSINESS_ZONE`), `_ENABLED` to switch it off. It catches up at most 3 days after downtime, never before the timer first saw the bank, and tries again every 15 minutes for 2 hours when the hub's report is missing or not closed. A day it gave up on shows on the match page as "did not run" until someone matches it. The run is started by the system. Payments contract 0.41.0 (additive), migration V60.
+- To confirm with each bank before a pilot: the hub's report for a day is ready by the set time. Set the time later if it is not.

@@ -156,6 +156,13 @@ public final class M4Properties {
      * Alert wording. The text a customer reads for a return reason, by the hub's canonical reason code; a code that is not listed
      * gets {@code defaultReturnText}. {@code recalledText} is used when the return answers the customer's own recall. Wording never
      * mentions scam, fraud or risk (D-105).
+     *
+     * @param planPaymentText   a payment of a repeating plan that was not made; {@code {payment}} is the amount and payee, {@code {date}} its day
+     * @param planLastText      added when no payment of the plan is left
+     * @param limitRaisedText   {@code {limit}} is a name of {@code limitNames} or {@code limitNameOther}, {@code {amount}} the new daily limit
+     * @param limitNames        what the app calls the limit of a payment type
+     * @param lockReleasedText  {@code {amount}} is the amount that was locked
+     * @param currencySigns     how the app writes a currency; one that is not listed shows its code
      */
     @Validated
     @ConfigurationProperties("payments.alerts")
@@ -176,7 +183,21 @@ public final class M4Properties {
                          @NotBlank @DefaultValue("A direct debit was not taken") String debitRefusedTitle,
                          @NotBlank @DefaultValue("was asked for under a direct debit and the bank did not pay it.") String debitRefusedText,
                          @NotBlank @DefaultValue("Your direct debit has ended") String mandateEndedTitle,
-                         @NotBlank @DefaultValue("Your direct debit has ended and nothing more will be taken under it.") String mandateEndedText) {
+                         @NotBlank @DefaultValue("Your direct debit has ended and nothing more will be taken under it.") String mandateEndedText,
+                         @NotBlank @DefaultValue("We did not make a repeating payment") String planMissedTitle,
+                         @NotBlank @DefaultValue("We could not send a repeating payment") String planFailedTitle,
+                         @NotBlank @DefaultValue("{payment} was due on {date}. Nothing was sent. "
+                                 + "If you still want to pay it, make the payment yourself.") String planPaymentText,
+                         @NotBlank @DefaultValue("No more payments are left in this plan.") String planLastText,
+                         @NotBlank @DefaultValue("Your higher limit has started") String limitRaisedTitle,
+                         @NotBlank @DefaultValue("Your {limit} went up to {amount} a day. "
+                                 + "If you did not ask for this, lower it in Limits and contact us.") String limitRaisedText,
+                         Map<String, String> limitNames,
+                         @NotBlank @DefaultValue("daily limit") String limitNameOther,
+                         @NotBlank @DefaultValue("Your locked money is available again") String lockReleasedTitle,
+                         @NotBlank @DefaultValue("The lock on {amount} has ended. "
+                                 + "If you did not ask for this, lock it again in Money Lock and contact us.") String lockReleasedText,
+                         Map<String, String> currencySigns) {
 
         public Alerts {
             if (returnWording == null || returnWording.isEmpty()) {
@@ -188,6 +209,9 @@ public final class M4Properties {
             } else {
                 returnWording = Map.copyOf(returnWording);
             }
+            limitNames = limitNames == null || limitNames.isEmpty()
+                    ? Map.of("SG_P2P", "PayNow limit", "SG_FAST", "bank transfer limit", "BILL_PAYMENT", "bills limit") : Map.copyOf(limitNames);
+            currencySigns = currencySigns == null || currencySigns.isEmpty() ? Map.of("SGD", "S$") : Map.copyOf(currencySigns);
         }
 
         public List<String> knownReturnCodes() {

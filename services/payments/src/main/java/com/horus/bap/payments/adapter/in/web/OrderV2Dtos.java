@@ -2,6 +2,8 @@ package com.horus.bap.payments.adapter.in.web;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.View;
+import com.horus.bap.payments.application.service.OrderV2Service;
+import com.horus.bap.payments.domain.model.HolderNameMask;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import com.horus.bap.payments.domain.model.v2.SubmissionV2;
 import java.time.Instant;
@@ -118,6 +120,10 @@ final class OrderV2Dtos {
         Map<String, Object> shown = new java.util.LinkedHashMap<>(creditor);
         shown.keySet().removeIf(k -> k.startsWith("settlement") || k.equals("billReferenceEnc") || k.equals("billReferenceKey")
                 || k.equals("billerKind") || k.equals("creditorRef"));
+        // The full name of a holder at this bank stays with the bank; the customer confirmed the masked one (#744).
+        if (shown.remove(OrderV2Service.NAME_FROM_BANK) != null && shown.get("name") instanceof String name) {
+            shown.put("name", HolderNameMask.mask(name));
+        }
         if (shown.get("billReference") instanceof String ref) {
             shown.put("billReference", ref.length() <= 4 ? "****" : "*".repeat(ref.length() - 4) + ref.substring(ref.length() - 4));
         }

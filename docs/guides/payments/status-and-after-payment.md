@@ -8,6 +8,7 @@ Satish always knows where his money is. He is told in plain words when a payment
 - **Recall.** For a settled payment within 30 days the customer picks a reason (`MISTAKE`, `WRONG_AMOUNT`, `OTHER`). An operator approves or rejects it. The recall goes to the hub once the approval commits. A step-up applies by the payment rule (D-139).
 - **Returns.** A hub return is applied to the order once, by hub reference. The order becomes `RETURNED`, one `RETURN` entry is booked next to the debit, and the customer gets the alert `PAYMENT_RETURNED`.
 - **Alerts.** Money received (`CREDIT_RECEIVED`, sender name masked) and returns, once per hub reference. A credit to an unknown account alerts nobody.
+- **Alerts about plans, limits and Money Lock.** One alert for each: a payment of a repeating plan that was never made (`PLAN_PAYMENT_MISSED`) or did not go through on its day (`PLAN_PAYMENT_FAILED`), a raised limit that starts (`LIMIT_RAISED`), locked money that is free again (`MONEY_LOCK_RELEASED`). They show in the alerts list and open the screen they are about. What the customer just did on the screen (skip, stop, cancel) raises no alert.
 - **Receipt and activity.** Read from the core on each call and never copied. A core that cannot answer gives `503 CORE_UNAVAILABLE`.
 
 ```mermaid

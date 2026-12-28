@@ -82,7 +82,15 @@ public interface OrdersV2Gateway {
      */
     record Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
                  String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil,
-                 Instant holdEndsAt) {
+                 Instant holdEndsAt, Money amount) {
+
+        /** {@code amount}: what the order pays now; the customer may have changed it while the order waited for its day (#740). */
+        public Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
+                     String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil,
+                     Instant holdEndsAt) {
+            this(paymentId, status, hubPending, submissionState, submittedAt, reasonCode, reasonMessage, isoReasonCode,
+                    projectedDailyTotal, validUntil, holdEndsAt, null);
+        }
 
         /** {@code holdEndsAt}: when payments ends the hold for a check of a held order (#674); null otherwise or when payments does not say. */
         public Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
@@ -141,6 +149,9 @@ public interface OrdersV2Gateway {
     Order validate(String tenantId, String key, String paymentId);
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
+
+    /** {@link #reject} for an order the customer may have cancelled meanwhile: payments' refusal is an answer, not a failure (#740). */
+    Outcome rejectIfOpen(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
     /** VALIDATED to PENDING_REVIEW: the order is held for a check (#305). {@code waitsForDecision}: see {@code OrderV2Steps}. */
     Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId, boolean waitsForDecision);

@@ -184,3 +184,25 @@ test('alerts list money received and a return, and the note is only on the entry
   await expect(page.getByText('Dinner')).toBeVisible();
   await snap(page, '24-in-detail');
 });
+
+test('an alert about a plan, a limit or a Money Lock opens the screen it is about', async ({ page }) => {
+  await signIn(page);
+  const openAlert = async (title: string) => {
+    await page.getByRole('button', { name: 'Alerts', exact: true }).click();
+    await page.getByRole('button', { name: new RegExp(title) }).click();
+  };
+  for (const [title, screen] of [
+    ['We did not make a repeating payment', 'Upcoming'],
+    ['Your higher limit has started', 'Limits'],
+    ['Your locked money is available again', 'Money Lock'],
+  ] as const) {
+    await openAlert(title);
+    await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Back' }).first().click();
+    await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  }
+  await openAlert('We could not send a repeating payment');
+  await expect(page.getByRole('heading', { name: 'Not sent' })).toBeVisible();
+  await expect(page.getByText('Ben L***').first()).toBeVisible();
+  await expect(page.getByText('Money received', { exact: true })).toHaveCount(0);
+});

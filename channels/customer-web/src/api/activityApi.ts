@@ -73,6 +73,7 @@ export interface Receipt {
 
 export interface Alert {
   alertId: string;
+  /** The contract's `topic` when there is one, else its `kind` (D-144). */
   kind: string;
   title: string;
   body: string;
@@ -195,7 +196,7 @@ export function parseAlerts(raw: unknown): AlertPage {
     if (!a || !alertId || !createdAt || Number.isNaN(Date.parse(createdAt))) return undefined;
     return only<Alert>({
       alertId,
-      kind: str(a['kind']) ?? '',
+      kind: str(a['topic']) ?? str(a['kind']) ?? '',
       title: str(a['title']) ?? '',
       body: str(a['body']) ?? '',
       paymentId: str(a['paymentId']),

@@ -100,11 +100,17 @@ class HeldPaymentFlowTest {
         /** The devices bound at another time than {@link #boundAt}. */
         final java.util.Map<String, Instant> others = new java.util.concurrent.ConcurrentHashMap<>();
         volatile boolean down;
+        /** What happens elsewhere while iam has not answered yet; it runs once. */
+        final java.util.concurrent.atomic.AtomicReference<Runnable> meanwhile = new java.util.concurrent.atomic.AtomicReference<>();
 
         @Override
         public Optional<DeviceFacts> deviceFacts(String tenantId, String partyId, String deviceId) {
             if (down) {
                 throw new com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException("iam is down", null);
+            }
+            Runnable first = meanwhile.getAndSet(null);
+            if (first != null) {
+                first.run();
             }
             return Optional.of(new DeviceFacts(deviceId, "ACTIVE", others.getOrDefault(deviceId, boundAt)));
         }
@@ -159,6 +165,7 @@ class HeldPaymentFlowTest {
         iam.boundAt = Instant.now().minus(Duration.ofDays(5));
         iam.others.clear();
         iam.down = false;
+        iam.meanwhile.set(null);
         processes = new PaymentProcessDrain(cases, engine, json);
         jdbc.sql("delete from prc_payment_case").update();
     }
@@ -538,17 +545,18 @@ class HeldPaymentFlowTest {
         assertThat(toConfirm(satish())).isEmpty();
     }
 
-    /** Asked for on one day, held on the day it runs, let go on, and waiting for Satish. */
-    private String scheduledWaiting(String key) throws Exception {
+    private String scheduled(String key) throws Exception {
         String body = toMeiLing(100_000).replaceFirst("}$", ",\"requestedExecutionDate\":\"2027-01-04\"}");
         MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
         assertThat(r.getResponse().getStatus()).as(r.getResponse().getContentAsString()).isEqualTo(202);
-        String id = json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
-        await("order created").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50)).until(() -> downstream.orders.containsKey(id));
-        downstream.activate(id);
-        await("its day").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
-                .until(() -> event("payments.order.activated.v2", id) == OrderEventCorrelator.Result.CORRELATED);
+        return json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
+    }
+
+    /** Its day came before Satish could be asked; held on that day, let go on, and waiting for Satish. */
+    private String scheduledWaiting(String key) throws Exception {
+        iam.meanwhile.set(() -> downstream.activate(downstream.orders.keySet().iterator().next()));
+        String id = scheduled(key);
         await("order held").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50))
                 .until(() -> "PENDING_REVIEW".equals(downstream.statusOf(id, "none")));
         awaitArmed(id, "review-tick");
@@ -618,6 +626,31 @@ class HeldPaymentFlowTest {
         confirm(id);
         assertSentOnce(id);
         assertThat(told()).containsExactly(WAITS);
+    }
+
+    /** D-122: confirmed when it was made, held on its day and let go: Satish is not asked again, and the bank's stops are read before it goes. */
+    @Test
+    void aPaymentConfirmedAheadAndLetGoOnItsDayIsCheckedAndSentWithoutAskingAgain() throws Exception {
+        String id = confirmedAheadAndHeld("k-ahead-held");
+        letGo(id);
+        assertSentOnce(id);
+        assertThat(downstream.sendChecks).containsExactly(id);
+        assertThat(downstream.calls).containsOnlyOnce("requestAuthorisation", "sign");
+        assertThat(told()).as("nothing waits for him").isEmpty();
+    }
+
+    private String confirmedAheadAndHeld(String key) throws Exception {
+        String id = scheduled(key);
+        await("asked when it is made").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50))
+                .until(() -> "PENDING_AUTH".equals(downstream.statusOf(id, "none")));
+        confirm(id);
+        processes.awaitListening(jdbc, id);
+        downstream.activate(id);
+        assertThat(event("payments.order.activated.v2", id)).isEqualTo(OrderEventCorrelator.Result.CORRELATED);
+        await("order held").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(50))
+                .until(() -> "PENDING_REVIEW".equals(downstream.statusOf(id, "none")));
+        awaitArmed(id, "review-tick");
+        return id;
     }
 
     @Test

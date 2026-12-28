@@ -1,10 +1,12 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.ControlGate;
 import com.horus.bap.payments.application.port.in.OrderReturnHooks;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.in.StandingInstructionUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.BillReferenceProtector;
 import com.horus.bap.payments.application.port.out.BillerDirectory;
@@ -66,6 +68,7 @@ public class OrderV2Service implements OrderV2UseCase {
     private static final Set<OrderStateV2> RELEASE_LIMIT = Set.of(OrderStateV2.FAILED, OrderStateV2.REJECTED, OrderStateV2.EXPIRED);
     /** The last compensation step of a FAILED, REJECTED or EXPIRED order finished (#286). */
     static final String COMPENSATED = "payments.order.compensated.v2";
+    private static final String CANCELLED_BY_CUSTOMER = "CANCELLED_BY_CUSTOMER";
     private static final String PROXY_CHANGED_DETAIL = "The payee behind this proxy has changed since you confirmed the name. Nothing was sent. Look the proxy up again.";
     private static final String RECHECK_LIMIT_DETAIL = "The payee of this order was re-checked too many times. Nothing was sent. Look the proxy up again and start a new order.";
     private static final Set<String> CREDITOR_KINDS = Set.of("ACCOUNT", "PROXY", "BILLER", "OVERSEAS");
@@ -179,6 +182,7 @@ public class OrderV2Service implements OrderV2UseCase {
     // ---- create and read --------------------------------------------------------------------------------------------
 
     private volatile OrderReturnHooks returnHooks;
+    private volatile java.util.function.Supplier<PlanAlerts> planAlerts = () -> null;
     private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderRepairHooks> repairHooks = () -> null;
 
     /** Wires the repair queue of #328: an order that becomes UNKNOWN opens a case, and one that leaves UNKNOWN closes it. Looked up at use, so the queue may depend on this service. */
@@ -223,6 +227,11 @@ public class OrderV2Service implements OrderV2UseCase {
             throw ProblemException.unprocessable("CREDITOR_KIND_NOT_ALLOWED", "Creditor not allowed", "This bank does not pay overseas.");
         }
         return o;
+    }
+
+    /** Tells the customer when a payment of a repeating plan did not go through. */
+    public void usePlanAlerts(java.util.function.Supplier<PlanAlerts> alerts) {
+        this.planAlerts = alerts;
     }
 
     /** Wires the return handling of #320: an early return is held, and an applied one alerts the customer. Not set in unit tests. */
@@ -291,61 +300,152 @@ public class OrderV2Service implements OrderV2UseCase {
             case "PROXY" -> proxyCreditor(c);
             case "BILLER" -> billerCreditor(resolve(c));
             case "OVERSEAS" -> overseas().creditor(c, clock.instant());
-            default -> c.creditor();
+            default -> accountCreditor(c.creditor());
         };
         Instant now = clock.instant();
         LocalDate today = now.atZone(businessZone).toLocalDate();
-        StandingInstruction existing = occurrenceOf(c);
-        LocalDate runOn = existing != null ? occurrenceDate(c, existing) : executionDate(c, today);
-        if (existing != null) {
-            requireSamePlan(existing, c, creditor);
+        StandingInstruction seen = occurrenceOf(c, false);
+        LocalDate runOn = seen != null ? occurrenceDate(c, seen, today) : executionDate(c, today);
+        if (seen != null) {
+            requireSamePlan(seen, c, creditor);
         }
-        PaymentOrderV2 order = PaymentOrderV2.create(c.tenantId(), c.paymentId(), c.paymentType(), c.partyId(), c.payeeId(),
+        PlanApproval approval = seen == null ? PlanApproval.NOT_NEEDED : approvalOf(seen); // may ask customer: before the transaction
+        if (approval.missing()) {
+            throw ProblemException.unprocessable("APPROVAL_MISSING", "Approval missing",
+                    "The customer never confirmed this repeating payment, so nothing was made.");
+        }
+        PaymentOrderV2 made = PaymentOrderV2.create(c.tenantId(), c.paymentId(), c.paymentType(), c.partyId(), c.payeeId(),
                 c.debtorAccountId(), c.amount(), creditor, c.remittance(), c.creditorReference(), c.uetr(), c.endToEndId(),
                 runOn, today, now);
+        PaymentOrderV2 order = approval.ref() == null ? made : made.approvedWith(approval.ref(), approval.method(), approval.at());
         // The order, its link to the plan, the plan itself and the event commit together: a refused occurrence leaves nothing behind.
         Schedule link = tx.inTransaction(() -> {
+            // The plan is locked before anything else is written, as stop, skip, the amount change and the report of a missed payment do,
+            // so none of them waits for the other in turn. What was read without the lock is checked again: a stop, a new amount or a
+            // report just before is seen here.
+            StandingInstruction existing = occurrenceOf(c, true);
+            if (existing != null) {
+                occurrenceDate(c, existing, today);
+                requireSamePlan(existing, c, creditor);
+            }
             store.insert(order, c.debtorName());
             if ("OVERSEAS".equals(kind.toString())) {
                 overseas().bind(order, now); // the quote is taken in the transaction that stores the order, once
             }
-            Schedule made = null;
+            Schedule linked = null;
             if (existing != null) {
                 int occurrence = c.schedule().occurrence();
                 if (!scheduling.instructions().linkOrder(c.tenantId(), existing.instructionId(), occurrence, c.paymentId(), now)) {
                     throw ProblemException.conflict("OCCURRENCE_ALREADY_PAID", "This occurrence already has a payment.");
                 }
-                made = new Schedule(null, existing.instructionId(), occurrence);
-                if (existing.status() == StandingInstruction.Status.COMPLETED && occurrence == existing.nextOccurrence() - 1) {
-                    // the last occurrence has its payment: the plan has no further use for the sealed bill reference
-                    scheduling.instructions().purgeReference(c.tenantId(), existing.instructionId());
-                }
+                linked = new Schedule(null, existing.instructionId(), occurrence);
+                scheduling.instructions().purgeReferenceWhenDone(c.tenantId(), existing.instructionId());
             } else if (c.schedule() != null && c.schedule().recurrence() != null) {
-                made = startInstruction(c, order, now);
+                linked = startInstruction(c, order, now);
             }
             String type = order.status() == OrderStateV2.SCHEDULED ? "payments.order.scheduled.v2" : "payments.order.initiated.v2";
             events.orderV2Changed(type, order, null, c.correlationId());
-            return made;
+            return linked;
         });
         return new View(order, view(order).projectedDailyTotal(), link);
     }
 
+    /** The approval a later order of a plan carries: found, not needed, or missing. */
+    private record PlanApproval(boolean missing, String ref, String method, Instant at) {
+        static final PlanApproval NOT_NEEDED = new PlanApproval(false, null, null, null);
+        static final PlanApproval MISSING = new PlanApproval(true, null, null, null);
+    }
+
+    @Override
+    public boolean approvalMissing(StandingInstruction plan) {
+        return approvalOf(plan).missing();
+    }
+
+    @Override
+    public java.util.Map<String, String> firstPayments(String tenantId, java.util.List<String> instructionIds) {
+        return scheduling.instructions().firstOrders(tenantId, instructionIds);
+    }
+
+    /**
+     * The customer approves a plan once, with its first payment, or again when the amount goes up (D-122). A plan whose first payment was
+     * never confirmed has no approval at all. Where nothing was confirmed, the amount floor and the payee say whether something had to be.
+     */
+    private PlanApproval approvalOf(StandingInstruction plan) {
+        PaymentOrderV2 first = scheduling.instructions().orderOf(plan.tenantId(), plan.instructionId(), 1)
+                .flatMap(id -> store.find(plan.tenantId(), id)).orElse(null);
+        if (first == null || first.status() == OrderStateV2.PENDING_AUTH || neverApproved(first)) {
+            return PlanApproval.MISSING;
+        }
+        if (first.authorisationRef() != null && plan.amount().minorUnits() <= first.amount().minorUnits()) {
+            return new PlanApproval(false, first.authorisationRef(), first.authMethod(), first.signedAt());
+        }
+        var raise = scheduling.instructions().raiseApproval(plan.tenantId(), plan.instructionId());
+        if (raise.isPresent()) {
+            return new PlanApproval(false, raise.get().authorisationRef(), null, raise.get().at());
+        }
+        if (policy.signatureRequired(plan.paymentType(), plan.amount()) || first.authorisedAt() == null && paysNewPayee(first)) {
+            return PlanApproval.MISSING;
+        }
+        return PlanApproval.NOT_NEEDED;
+    }
+
+    /** The first payment ended before the customer could approve it: not confirmed in time, or refused because the device was too new. */
+    private static boolean neverApproved(PaymentOrderV2 first) {
+        return first.status() == OrderStateV2.EXPIRED
+                || first.status() == OrderStateV2.REJECTED && DEVICE_TOO_NEW.equals(first.reasonCode()) && first.authorisationRef() == null;
+    }
+
+    /**
+     * Whether the payee of a plan's first payment is new, by the same rule as :authorise: only a saved payee with a confirmed payment, a
+     * biller or the customer's own account is not. When customer cannot be asked the caller repeats, it is not a refusal.
+     */
+    private boolean paysNewPayee(PaymentOrderV2 first) {
+        if (blank(first.payeeId())) {
+            return payeeCheck(first) != PayeeCheck.NOT_APPLICABLE && !paysOwnAccount(first);
+        }
+        try {
+            return payees.find(first.tenantId(), first.partyId(), first.payeeId())
+                    .filter(p -> first.partyId().equals(p.partyId()) && creditorIs(first, p) && !p.newPayee()).isEmpty() && !paysOwnAccount(first);
+        } catch (PayeeRegistry.Unavailable e) {
+            throw ProblemException.unavailable("PAYEE_CHECK_UNAVAILABLE", "The payee could not be checked, so nothing was made. Repeat the call.");
+        }
+    }
+
     /**
      * An occurrence is announced for one day; the order must be for that day, so a caller cannot move it. The day is the plan's own
-     * date for that occurrence after the calendar, never the request's word. Occurrence numbers other than the one announced and not
-     * yet paid are refused, so a skipped or missed number can never be linked.
+     * date for that occurrence after the calendar, never the request's word. An occurrence that was not announced (a skipped one among
+     * them), was reported as missed or is past the catch-up days is refused.
      */
-    private LocalDate occurrenceDate(Create c, StandingInstruction plan) {
+    private LocalDate occurrenceDate(Create c, StandingInstruction plan, LocalDate today) {
         int n = c.schedule().occurrence();
-        if (n != plan.nextOccurrence() - 1 || !scheduling.instructions().occurrenceAnnounced(c.tenantId(), plan.instructionId(), n)) {
-            throw occurrenceMismatch();
+        if (scheduling.instructions().reportedMissed(c.tenantId(), plan.instructionId(), n)) {
+            // The customer was told that nothing was sent and may have paid another way: that word is final (#740).
+            throw ProblemException.unprocessable("OCCURRENCE_REPORTED_MISSED", "Payment was reported as missed",
+                    "This payment was reported as missed, so it is not made any more.");
         }
-        LocalDate expected = scheduling.calendar().roll(plan.recurrence().dateOf(plan.firstDate(), n), plan.recurrence().rule());
+        LocalDate expected = scheduling.announced().find(plan, n, today)
+                .filter(StandingInstructionUseCase.LastDue::payable).orElseThrow(OrderV2Service::occurrenceMismatch).executionDate();
         if (!expected.equals(c.requestedExecutionDate())) {
             throw occurrenceMismatch();
         }
         return expected;
     }
+
+    /**
+     * The name of an account at this bank is the holder's full name, which the customer only saw masked (#744): it is marked, so every read
+     * of the order or its plan masks it. The mark is the service's own; one in the request is dropped.
+     */
+    private Map<String, Object> accountCreditor(Map<String, Object> creditor) {
+        Map<String, Object> stored = new LinkedHashMap<>(creditor);
+        stored.remove(NAME_FROM_BANK);
+        if (stored.get("name") != null && lookups.ownBank(stored.get("bankCode"))) {
+            stored.put(NAME_FROM_BANK, true);
+        }
+        return stored;
+    }
+
+    /** In a stored ACCOUNT creditor: the name is the bank's own record, not what the customer typed. */
+    public static final String NAME_FROM_BANK = "nameFromBank";
 
     /** The order of an occurrence pays what the plan says: the same type, account, amount and creditor. */
     private void requireSamePlan(StandingInstruction plan, Create c, Map<String, Object> creditor) {
@@ -388,6 +488,9 @@ public class OrderV2Service implements OrderV2UseCase {
         if (recurring && date == null) {
             throw ProblemException.validation("requestedExecutionDate", "is required when schedule.recurrence is set");
         }
+        if (recurring && !c.schedule().recurrence().exists(date, 1)) { // the end date is before the first payment (#740)
+            throw ProblemException.validation("schedule.recurrence.endDate", "must not be before the first payment");
+        }
         if (date == null) {
             return null;
         }
@@ -413,8 +516,8 @@ public class OrderV2Service implements OrderV2UseCase {
                 "This payment type cannot be scheduled this way.");
     }
 
-    /** The plan an occurrence order belongs to, checked for the order's own customer; null when the order names no plan. */
-    private StandingInstruction occurrenceOf(Create c) {
+    /** The plan an occurrence order belongs to, checked for the order's own customer; null when it names none. {@code lock} needs a transaction. */
+    private StandingInstruction occurrenceOf(Create c, boolean lock) {
         Schedule sch = c.schedule();
         if (sch == null || sch.standingInstructionId() == null) {
             return null;
@@ -422,7 +525,9 @@ public class OrderV2Service implements OrderV2UseCase {
         if (!scheduling.on() || sch.occurrence() == null || sch.occurrence() < 2 || sch.recurrence() != null) {
             throw ProblemException.validation("schedule", "names a standing instruction and its occurrence number, from 2, and no recurrence");
         }
-        StandingInstruction si = scheduling.instructions().find(c.tenantId(), sch.standingInstructionId())
+        var plans = scheduling.instructions();
+        StandingInstruction si = (lock ? plans.findForUpdate(c.tenantId(), sch.standingInstructionId())
+                : plans.find(c.tenantId(), sch.standingInstructionId()))
                 .filter(i -> i.partyId().equals(c.partyId()))
                 .orElseThrow(() -> ProblemException.notFound("STANDING_INSTRUCTION_NOT_FOUND", "Standing instruction not found."));
         if (si.status() == StandingInstruction.Status.STOPPED) {
@@ -441,7 +546,8 @@ public class OrderV2Service implements OrderV2UseCase {
         scheduling.instructions().insert(plan, "customer:" + c.partyId());
         scheduling.instructions().linkOrder(c.tenantId(), id, 1, c.paymentId(), now);
         events.standingInstructionChanged("payments.standing-instruction.created.v1", c.tenantId(), id, c.correlationId(),
-                StandingInstructionEvents.data(plan, null));
+                StandingInstructionEvents.data(first.status() == OrderStateV2.SCHEDULED ? plan.waitingForFirst(first.requestedExecutionDate())
+                        : plan, null));
         return new Schedule(r, id, 1);
     }
 
@@ -591,14 +697,41 @@ public class OrderV2Service implements OrderV2UseCase {
         if (!order.partyId().equals(partyId)) {
             throw notFound(paymentId); // another customer's order looks like no order
         }
-        if (order.status() == OrderStateV2.REJECTED && "CANCELLED_BY_CUSTOMER".equals(order.reasonCode())) {
+        if (order.status() == OrderStateV2.REJECTED && CANCELLED_BY_CUSTOMER.equals(order.reasonCode())) {
             return view(order); // cancelling a cancelled order is the answer the first cancel gave, with no second event
         }
         if (order.status() != OrderStateV2.SCHEDULED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not SCHEDULED.");
         }
         Instant now = clock.instant();
-        return view(commit(apply(order, o -> o.cancelled("CANCELLED_BY_CUSTOMER", now)), correlationId));
+        return view(commit(apply(order, o -> o.cancelled(CANCELLED_BY_CUSTOMER, now)), correlationId));
+    }
+
+    @Override
+    public Optional<PaymentOrderV2> waiting(String tenantId, String instructionId, boolean lock) {
+        return scheduling.instructions().orderOf(tenantId, instructionId, 1)
+                .flatMap(id -> lock ? store.findForUpdate(tenantId, id) : store.find(tenantId, id))
+                .filter(o -> o.waitsForItsDay(businessZone));
+    }
+
+    @Override
+    public boolean waitsForConfirmation(String tenantId, String instructionId) {
+        return scheduling.instructions().orderOf(tenantId, instructionId, 1).flatMap(id -> store.find(tenantId, id))
+                .filter(o -> o.status() == OrderStateV2.PENDING_AUTH).isPresent();
+    }
+
+    @Override
+    public void end(PaymentOrderV2 first, String correlationId) {
+        Instant now = clock.instant();
+        // An order that waits for a confirmation has one way to end without it, and the Process layer already knows that end.
+        commit(apply(first, o -> o.status() == OrderStateV2.PENDING_AUTH ? o.expired(now) : o.cancelled(CANCELLED_BY_CUSTOMER, now)),
+                correlationId);
+    }
+
+    @Override
+    public void changeAmount(PaymentOrderV2 first, Money amount, CustomerStepUp.Consumed proof) {
+        PaymentOrderV2 changed = first.withAmount(amount, clock.instant());
+        store.updateAmount(proof == null ? changed : changed.approvedWith(proof.authorisationRef(), proof.authMethod(), proof.verifiedAt()));
     }
 
     @Override
@@ -672,6 +805,11 @@ public class OrderV2Service implements OrderV2UseCase {
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not INITIATED.");
         }
+        if (t.step() == Step.REQUEST_AUTHORISATION && order.status() == OrderStateV2.SCHEDULED
+                && !order.requestedExecutionDate().isAfter(now.atZone(businessZone).toLocalDate())) {
+            // Its day has come: it is activated and checked first, and then asked like a payment made now.
+            throw conflict("The day of order " + paymentId + " has come.");
+        }
         if (t.step() == Step.REQUEST_AUTHORISATION && t.limitReservationId() != null) {
             Change asked = apply(order, step); // the state is checked first, so a wrong state is not hidden behind the limit
             try {
@@ -682,8 +820,34 @@ public class OrderV2Service implements OrderV2UseCase {
             return view(commitOne(asked, correlationId, false));
         }
         // No channel transition settles or returns an order, so the return hooks of commit() have nothing to do here.
-        return view(commitOne(apply(order, step), correlationId, t.waitsForDecision()));
+        PaymentOrderV2 moved = commitOne(apply(order, step), correlationId, t.waitsForDecision());
+        if (neverApproved(moved)) {
+            stopUnconfirmedPlan(moved, now, correlationId);
+        }
+        return view(moved);
     }
+
+    /** Nobody could approve the first payment of a plan, so nobody approved the plan: it stops with the payment (D-122). */
+    private void stopUnconfirmedPlan(PaymentOrderV2 ended, Instant now, String correlationId) {
+        if (!scheduling.on()) {
+            return;
+        }
+        String tenantId = ended.tenantId();
+        scheduling.instructions().linkOf(tenantId, ended.paymentId()).filter(l -> l.occurrence() == 1)
+                .flatMap(l -> scheduling.instructions().findForUpdate(tenantId, l.standingInstructionId()))
+                .filter(StandingInstruction::active).ifPresent(plan -> {
+                    StandingInstruction stopped = plan.stopped(now);
+                    scheduling.instructions().update(stopped, "STOPPED", "system:payments", PLAN_NOT_CONFIRMED, now);
+                    scheduling.instructions().purgeReference(tenantId, plan.instructionId());
+                    events.standingInstructionChanged("payments.standing-instruction.stopped.v1", tenantId, plan.instructionId(), correlationId,
+                            StandingInstructionEvents.data(stopped, Map.of("reason", PLAN_NOT_CONFIRMED, "customerAlert",
+                                    StandingInstructionService.MANDATORY_ALERT)));
+                });
+    }
+
+    private static final String PLAN_NOT_CONFIRMED = "NOT_CONFIRMED";
+    /** The code the payment process rejects with while a new device is in its cooling-off. */
+    private static final String DEVICE_TOO_NEW = "COOLING_OFF_ACTIVE";
 
     @Override
     public Optional<Instant> rateEndsAt(PaymentOrderV2 order) {
@@ -755,7 +919,7 @@ public class OrderV2Service implements OrderV2UseCase {
                 LOG.warn("order {} not signed: step-up {} was already used", paymentId, used.authorisationRef());
                 throw stepUpInvalid();
             }
-            return view(commit(apply(current, o -> o.signed(used.authorisationRef(), used.authMethod(), used.verifiedAt(), now)),
+            return view(commit(apply(current, o -> o.signed(used.authorisationRef(), used.authMethod(), used.verifiedAt(), businessZone, now)),
                     correlationId));
         });
     }
@@ -884,7 +1048,7 @@ public class OrderV2Service implements OrderV2UseCase {
         }
         PayeeCheck check = payeeCheck(order);
         boolean known = check == PayeeCheck.ESTABLISHED || check == PayeeCheck.NOT_APPLICABLE;
-        return !known && !paysOwnAccount(order) && !laterPaymentOfAuthorisedPlan(order);
+        return !known && !paysOwnAccount(order) && !laterPaymentOfApprovedPlan(order);
     }
 
     /** The core names the paying customer as the owner of the credited account at this bank. The payment type is only the caller's word. */
@@ -898,24 +1062,23 @@ public class OrderV2Service implements OrderV2UseCase {
             return core.facts(order.tenantId(), account).filter(f -> !blank(f.partyId()) && f.partyId().equals(order.partyId())).isPresent();
         } catch (CoreAccounts.CoreUnavailable e) {
             LOG.warn("order {} not authorised: the owner of the credited account could not be read ({})", order.paymentId(), e.getMessage());
-            throw ProblemException.unavailable("CORE_UNAVAILABLE", "The account could not be checked, so nothing was authorised. Repeat the call.");
+            throw ProblemException.unavailable("CORE_UNAVAILABLE", "The account could not be checked. Repeat the call.");
         }
     }
 
     /**
-     * A later payment of a plan whose first payment was authorised, by this service's own record: the approval was given when the plan
-     * was made (D-122), and creation held the order to the plan's account, creditor and amount.
+     * A later payment of a plan that has its approval, by the same answer that creation gave (D-122): the approval was given when the plan was
+     * made, or none was needed. Creation held the order to the plan's account, creditor and amount.
      */
-    private boolean laterPaymentOfAuthorisedPlan(PaymentOrderV2 order) {
+    private boolean laterPaymentOfApprovedPlan(PaymentOrderV2 order) {
         if (!scheduling.on()) {
             return false;
         }
         var plans = scheduling.instructions();
         return plans.linkOf(order.tenantId(), order.paymentId())
                 .filter(link -> link.occurrence() != null && link.occurrence() > 1)
-                .flatMap(link -> plans.orderOf(order.tenantId(), link.standingInstructionId(), 1))
-                .flatMap(first -> store.find(order.tenantId(), first))
-                .filter(first -> first.authorisedAt() != null).isPresent();
+                .flatMap(link -> plans.find(order.tenantId(), link.standingInstructionId()))
+                .filter(plan -> order.partyId().equals(plan.partyId()) && !approvalOf(plan).missing()).isPresent();
     }
 
     private void requireSignatureWhenDue(PaymentOrderV2 order, boolean firstPaymentToPayee) {
@@ -1342,6 +1505,10 @@ public class OrderV2Service implements OrderV2UseCase {
             events.orderV2Changed(COMPENSATED, c.order(), null, correlationId);
         }
         if (c.order() != null && c.order().status() != c.previous()) {
+            PlanAlerts plans = planAlerts.get();
+            if (plans != null) {
+                plans.orderChanged(c.order(), c.previous(), correlationId);
+            }
             var hooks = repairHooks.get();
             if (hooks != null && c.order().status() == OrderStateV2.UNKNOWN) {
                 hooks.orderUnknown(c.order().tenantId(), c.order().paymentId(), c.order().reasonCode(), correlationId);

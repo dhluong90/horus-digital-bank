@@ -9,6 +9,7 @@ inputs:
   - { name: payeeNew, type: boolean, description: "True unless the customer saved the payee and already confirmed a payment to it; false for an own account, a biller from the bank's list and a later payment of a plan" }
   - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
   - { name: scheduleOccurrence, type: string, description: "Empty for a payment made now or the first payment of a plan; the number (2, 3, ...) for a later occurrence of a repeating payment, started on its day with nobody there (D-122)" }
+  - { name: ahead, type: string, description: "Empty when the rule runs for the first time for a payment; APPROVED on the day of a payment for a later date that this rule already decided when it was made (D-122)" }
   - { name: scamHint, type: string, description: "NONE or hint raised by anti-scam rules (SCAM_WARN, from pay-scam-outcome, #304)" }
 
 outputs:
@@ -22,6 +23,15 @@ rules:
   - id: SU-PLAN-OCCURRENCE-NO-PROMPT
     description: A later occurrence of a plan the customer approved when it was created is never prompted on the day; limits, screening and fraud checks still run before this step (D-122).
     when: { scheduleOccurrence: "not in ['', '1']" }
+    then:
+      outcome: "'NOT_REQUIRED'"
+      authMethod: "'NONE'"
+      authKind: "'NONE'"
+      reasonCode: "'OK'"
+      reasonMessage: "'No confirmation is needed.'"
+  - id: SU-DECIDED-WHEN-MADE
+    description: A payment for a later date was decided, and confirmed where that was needed, when the customer made it. The customer is not asked again on the day; limits, screening and scam checks still run before this step (D-122).
+    when: { ahead: "== 'APPROVED'" }
     then:
       outcome: "'NOT_REQUIRED'"
       authMethod: "'NONE'"

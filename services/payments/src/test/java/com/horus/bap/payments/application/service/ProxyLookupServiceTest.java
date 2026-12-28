@@ -1,5 +1,6 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.payments.application.port.in.OwnBankNameUseCase.KnownAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -178,6 +179,27 @@ class ProxyLookupServiceTest {
         service.spendLookupBudget("bank-b", "C-0");
         clock.advanceSeconds(40);
         service.spendLookupBudget("bank-a", "C-new");
+    }
+
+    @Test
+    void namesReadForKnownPayeesHaveTheirOwnTenantWideCeiling() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-09T09:00:20Z"));
+        ProxyLookupPolicy capped = new ProxyLookupPolicy(Duration.ofMinutes(15), 10, Duration.ofMinutes(1), Map.of(), java.util.Set.of(), Map.of(),
+            25, 3, 2, 1);
+        ProxyLookupService service = new ProxyLookupService(new InMemoryProxyLookupStore(), new InMemoryBudget(), capped, new StubHub(), clock, () -> "X");
+
+        service.spendKnownPayeeRead("bank-a", KnownAs.SAVED_PAYEE);
+        service.spendKnownPayeeRead("bank-a", KnownAs.SAVED_PAYEE);
+        assertThatThrownBy(() -> service.spendKnownPayeeRead("bank-a", KnownAs.SAVED_PAYEE))
+            .isInstanceOfSatisfying(ProxyLookupRateLimited.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(40));
+        // Plans are counted apart: neither uses up the other
+        service.spendKnownPayeeRead("bank-a", KnownAs.PLAN);
+        assertThatThrownBy(() -> service.spendKnownPayeeRead("bank-a", KnownAs.PLAN)).isInstanceOf(ProxyLookupRateLimited.class);
+        // The customers' own lookups and the other tenant go on; the next window starts afresh
+        service.spendLookupBudget("bank-a", "C-1001");
+        service.spendKnownPayeeRead("bank-b", KnownAs.SAVED_PAYEE);
+        clock.advanceSeconds(40);
+        service.spendKnownPayeeRead("bank-a", KnownAs.SAVED_PAYEE);
     }
 
     @Test

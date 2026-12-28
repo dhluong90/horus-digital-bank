@@ -302,6 +302,11 @@ export function useMatchRuns(enabled = true) {
   return useQuery({ queryKey: ['match', 'runs'], enabled, queryFn: () => call(api().GET('/api/v1/ops/match-runs', { params: { query: { limit: 30 } } })) });
 }
 
+/** Days the daily timer gave up on (#734): shown on the match page as "did not run". */
+export function useMissedMatchDays() {
+  return useQuery({ queryKey: ['match', 'missed'], queryFn: () => call(api().GET('/api/v1/ops/match-days/missed', {})) });
+}
+
 export function useMatchItems(runId: string | undefined, needsWorkOnly: boolean) {
   return useQuery({
     queryKey: ['match', 'items', runId, needsWorkOnly],

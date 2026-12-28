@@ -15,6 +15,8 @@ import java.util.Set;
  *                         rotates party ids still meets this ceiling (#390)
  * @param maxRechecksPerOrder how many times one order may ask the hub to re-check its proxy payee at submit (#384); past it the
  *                         submit is refused without calling the hub
+ * @param tenantMaxSavedPayeeReads names read for saved payees of one tenant in one window without a name check (#744)
+ * @param tenantMaxPlanReads the same for payments of plans, so a busy plan morning does not stop customers paying at that moment
  * @param directoryMethods profile method code of each {@code PROXY_DIRECTORY} method to the proxy type it resolves (#292)
  * @param onUsBankCodes    bank codes of this bank: a proxy resolved to one of them is on-us
  * @param qrMethods        profile method code of each {@code QR_DECODER} method to its {@code resolveWith} map: the proxy type found in
@@ -22,13 +24,17 @@ import java.util.Set;
  */
 public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration window, Map<String, String> directoryMethods,
                                 Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods,
-                                int tenantMaxLookups, int maxRechecksPerOrder) {
+                                int tenantMaxLookups, int maxRechecksPerOrder, int tenantMaxSavedPayeeReads, int tenantMaxPlanReads) {
 
     /** Prefix no client-sent party id may carry: it is kept for counters of the service itself (#390). */
     public static final String RESERVED_PREFIX = "~";
 
     /** Party id under which the tenant-wide count is kept in the budget store; no real party id starts with a tilde. */
     public static final String TENANT_COUNTER = RESERVED_PREFIX + "tenant";
+
+    /** The tenant-wide counts of names read without a name check (#744): apart from the customers' lookups, and plans apart from saved payees. */
+    public static final String SAVED_PAYEE_COUNTER = RESERVED_PREFIX + "saved-payee";
+    public static final String PLAN_COUNTER = RESERVED_PREFIX + "plan";
 
     /** Prefix of the per-order re-check counters in the budget store (#384). */
     public static final String RECHECK_PREFIX = RESERVED_PREFIX + "recheck:";
@@ -45,6 +51,12 @@ public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration wind
                              Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods, int tenantMaxLookups) {
         this(validity, maxLookups, window, directoryMethods, onUsBankCodes, qrMethods, tenantMaxLookups,
             DEFAULT_MAX_RECHECKS_PER_ORDER);
+    }
+
+    public ProxyLookupPolicy(Duration validity, int maxLookups, Duration window, Map<String, String> directoryMethods,
+                             Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods, int tenantMaxLookups, int maxRechecksPerOrder) {
+        this(validity, maxLookups, window, directoryMethods, onUsBankCodes, qrMethods, tenantMaxLookups, maxRechecksPerOrder,
+            Integer.MAX_VALUE, Integer.MAX_VALUE);
     }
 
     public ProxyLookupPolicy(Duration validity, int maxLookups, Duration window) {
@@ -72,6 +84,9 @@ public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration wind
         }
         if (maxRechecksPerOrder < 1) {
             throw new IllegalArgumentException("maxRechecksPerOrder must be at least 1");
+        }
+        if (tenantMaxSavedPayeeReads < 1 || tenantMaxPlanReads < 1) {
+            throw new IllegalArgumentException("tenantMaxSavedPayeeReads and tenantMaxPlanReads must be at least 1");
         }
         if (window.toSeconds() < 1) {
             throw new IllegalArgumentException("window must be at least one second");

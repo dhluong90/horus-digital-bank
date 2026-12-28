@@ -14,6 +14,7 @@ import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import com.horus.bap.paymentprocess.domain.model.ScheduleSpec;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -70,8 +71,13 @@ class NewPayeeFactTest {
                 null, "uetr-1", NOW))).isEqualTo(false);
         assertThat(payeeNew(PaymentCase.openBiller("bank-a", "pmt_1", "C-1001", "SG_BILL", "100-200001-1", "SPSERV", "8912345678", ONE_CENT,
                 null, null, "uetr-1", NOW))).isEqualTo(false);
-        assertThat(payeeNew(account(null).withAttrs(new ScheduleSpec(null, null, null, null, null, null, "sin_1", 2).toAttrs())))
-                .isEqualTo(false);
+        PaymentCase later = account(null).withAttrs(new ScheduleSpec(null, null, null, null, null, null, "sin_1", 2).toAttrs());
+        assertThat(payeeNew(later)).isEqualTo(false);
+        assertThat(launcher.variables(later, null).get("ahead")).isEqualTo(Map.of("outcome", "APPROVED", "reasonCode", ""));
+        // The first payment of a plan and a payment for a later date have no approval yet: they are asked when they are made.
+        PaymentCase dated = account(null).withAttrs(new ScheduleSpec(LocalDate.of(2027, 1, 4), null, null, null, null, null, null, null).toAttrs());
+        assertThat(payeeNew(dated)).isEqualTo(true);
+        assertThat(launcher.variables(dated, null).get("ahead")).isEqualTo(Map.of("outcome", "", "reasonCode", ""));
     }
 
     @Test

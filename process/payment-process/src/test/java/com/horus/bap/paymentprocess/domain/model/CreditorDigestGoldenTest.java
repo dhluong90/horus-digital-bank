@@ -61,10 +61,13 @@ class CreditorDigestGoldenTest {
         Map<String, String> f = flat(p, vector + ".creditor.");
         f.putAll(overrides);
         Map<String, Object> tree = nested(f, "");
-        return OverseasCreditor.of((String) tree.get("country"), (Map<String, Object>) tree.get("beneficiary"), (Map<String, Object>) tree.get("bank"),
+        Map<String, Object> beneficiary = (Map<String, Object>) tree.get("beneficiary");
+        OverseasCreditor c = OverseasCreditor.of((String) tree.get("country"), beneficiary, (Map<String, Object>) tree.get("bank"),
                 (String) tree.get("quoteId"), Money.ofMinor(((Map<String, String>) tree.get("creditAmount")).get("currency"),
                         Long.parseLong(((Map<String, String>) tree.get("creditAmount")).get("amountMinor"))),
                 (String) tree.get("chargeBearer"), (String) tree.get("purposeCode"), null);
+        // A PayNow link has no typed name: accept puts in the one of its name check before the digest is made (#744).
+        return c.proxyLookupId() == null ? c : c.withBeneficiaryName((String) beneficiary.get("name"));
     }
 
     private static String ref(Properties p, String vector, String kid, OverseasCreditor c) {

@@ -7,6 +7,7 @@ import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.commons.web.TokenValidators;
+import com.horus.bap.paymentprocess.application.service.PayeeNames;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy;
 import com.horus.bap.paymentprocess.config.NewDeviceProperties;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Facts;
@@ -53,11 +54,13 @@ class PaymentController {
     private final NewDeviceProperties newDevice;
     private final com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds;
     private final com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher;
+    private final PayeeNames names;
 
     PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
                       NewDeviceProperties newDevice, DuplicateAnswers duplicates,
                       com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds,
-                      com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher) {
+                      com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher, PayeeNames names) {
+        this.names = names;
         this.holds = holds;
         this.cipher = cipher;
         this.duplicates = duplicates;
@@ -164,10 +167,10 @@ class PaymentController {
         Result<Accepted> r = idempotent.execute(who.tenantId(), "startPayment:" + customer, key,
                 fingerprint(b, remittance, creditorAccount) + overseasFingerprint(who.tenantId(), overseasCreditor)
                         + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
-                () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
+                () -> payments.prepare(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
                         Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel, who.deviceId(), b.billerCode(), b.billReference(), schedule(b),
-                        overseasCreditor))));
+                        overseasCreditor)), prepared -> Accepted.of(payments.start(prepared)));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {
@@ -267,7 +270,7 @@ class PaymentController {
     }
 
     /** The typed account at another bank, trimmed and bounded; a value outside the limits answers 422 VALIDATION_FAILED. */
-    private static ExternalCreditor creditor(CreditorAccount to) {
+    private ExternalCreditor creditor(CreditorAccount to) {
         if (to == null) {
             return null;
         }
@@ -275,6 +278,9 @@ class PaymentController {
             throw ProblemException.validation("creditorAccount.kind", "must be ACCOUNT or OVERSEAS");
         }
         try {
+            if (names.ownBank(to.bankCode())) {
+                return ExternalCreditor.unnamed(to.accountNumber(), to.bankCode()); // the bank reads the holder's name itself (#744)
+            }
             return ExternalCreditor.of(to.accountNumber(), to.bankCode(), to.name());
         } catch (ExternalCreditor.Invalid e) {
             throw ProblemException.validation("creditorAccount." + e.field(), e.getMessage());
@@ -316,6 +322,10 @@ class PaymentController {
         }
         if (r != null && (r.frequency() == null || r.frequency().isBlank())) {
             throw ProblemException.validation("schedule.recurrence.frequency", "is required");
+        }
+        if (r != null && r.endDate() != null && b.requestedExecutionDate() != null && r.endDate().isBefore(b.requestedExecutionDate())) {
+            // Said now, while the customer is here (#740): the order is made later, and payments would refuse it then.
+            throw ProblemException.validation("schedule.recurrence.endDate", "must not be before the first payment");
         }
         return new com.horus.bap.paymentprocess.domain.model.ScheduleSpec(b.requestedExecutionDate(), r == null ? null : r.frequency(),
                 r == null ? null : r.interval(), r == null ? null : r.count(), r == null ? null : r.endDate(),
@@ -388,6 +398,9 @@ class PaymentController {
                 ? duplicates.waiting(caller.tenantId(), paymentId).map(Dtos.DuplicateDto::of).orElse(null) : null;
         var hold = found.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
                 ? holds.find(caller.tenantId(), paymentId).filter(h -> "HELD".equals(h.status())).map(Dtos.HoldDto::of).orElse(null) : null;
-        return CaseDto.of(found, awaiting, requirement, duplicate, hold);
+        CaseDto view = CaseDto.of(found, awaiting, requirement, duplicate, hold);
+        boolean undecided = "PENDING".equals(view.status()) && view.scheduledFor() != null && found.schedule().occurrence() == null
+                && stepUps.stillToDecide(caller.tenantId(), paymentId, found.createdAt());
+        return undecided ? view.withoutScheduledFor() : view;
     }
 }

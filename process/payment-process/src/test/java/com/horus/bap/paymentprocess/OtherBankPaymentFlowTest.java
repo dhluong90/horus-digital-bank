@@ -421,6 +421,60 @@ class OtherBankPaymentFlowTest {
         assertThat(done.at("/creditorAccount/bankCode").asString()).isEqualTo("HORUSSGSG");
     }
 
+    private static String toRohan(String name, String payeeId) {
+        return "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+                + (payeeId == null ? "" : "\"payeeId\":\"" + payeeId + "\",")
+                + "\"creditorAccount\":{\"accountNumber\":\"100-300001-5\",\"bankCode\":\"HORUSSGSG\",\"name\":\"" + name
+                + "\"},\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":2500}}";
+    }
+
+    /** #744: the app only has the masked name; screening and the order get the full one, the answers never do. */
+    @Test
+    void aCustomerOfThisBankIsPaidWithTheFullNameOfTheNameCheckAndTheAppSeesItMasked() throws Exception {
+        MvcResult accepted = start("k-own-744", toRohan("Rohan N***", null));
+        String id = paymentId(accepted);
+        confirm(id);
+        JsonNode done = awaitFinished(id);
+
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.screened).containsOnly("Rohan Nair");
+        assertThat(downstream.created.get(id).creditorName()).isEqualTo("Rohan Nair");
+        assertThat(downstream.ownBankNameReads).containsExactly("bank-a/C-1001/100-300001-5/null");
+        assertThat(accepted.getResponse().getContentAsString() + done).doesNotContain("Rohan Nair");
+        // the same request again, even with another text for the name, is the same payment
+        MvcResult again = start("k-own-744", toRohan("Mallory", null));
+        assertThat(again.getResponse().getStatus()).isEqualTo(200);
+        assertThat(again.getResponse().getHeader("Idempotency-Replayed")).isEqualTo("true");
+        assertThat(again.getResponse().getContentAsString()).isEqualTo(accepted.getResponse().getContentAsString());
+    }
+
+    @Test
+    void aSavedPayeeOfThisBankIsReadAsKnownAndAnotherCustomersPayeeIsNot() throws Exception {
+        downstream.payeeAccounts.put("pye_01JD0000000000000000000001", java.util.List.of("100-300001-5", "HORUSSGSG"));
+        awaitFinished(paymentId(start("k-own-saved", toRohan("Rohan N***", "pye_01JD0000000000000000000001"))));
+        downstream.payeeOwners.put("pye_01JD0000000000000000000002", "C-2002");
+        downstream.ownBankName = new com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.OwnBankName(null, "NAME_CHECK_REQUIRED");
+        MvcResult refused = start("k-own-foreign", toRohan("Rohan N***", "pye_01JD0000000000000000000002"));
+
+        assertThat(refused.getResponse().getStatus()).isEqualTo(422);
+        assertThat(refused.getResponse().getContentAsString()).contains("NAME_CHECK_REQUIRED").doesNotContain("Rohan");
+        assertThat(downstream.ownBankNameReads).containsExactly("bank-a/C-1001/100-300001-5/SAVED_PAYEE", "bank-a/C-1001/100-300001-5/null");
+    }
+
+    @Test
+    void aNameThatCannotBeReadNowStartsNothingAndTheSameKeyWorksLater() throws Exception {
+        downstream.ownBankNameDown = true;
+        MvcResult down = start("k-own-down", toRohan("Rohan N***", null));
+        assertThat(down.getResponse().getStatus()).isEqualTo(503);
+        assertThat(down.getResponse().getContentAsString()).contains("NAME_CHECK_UNAVAILABLE").doesNotContain("Rohan");
+        assertThat(downstream.created).isEmpty();
+
+        downstream.ownBankNameDown = false;
+        String id = paymentId(start("k-own-down", toRohan("Rohan N***", null)));
+        confirm(id);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
     @Test
     void anOtherBankPaymentWithoutTheAccountIsRefused() throws Exception {
         String noCreditor = "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","

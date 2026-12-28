@@ -72,6 +72,20 @@ if command -v docker >/dev/null 2>&1; then
     | python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["payment-process"]["environment"]; print(e["NEW_DEVICE_COOLING_OFF_ENABLED"],e["NEW_DEVICE_COOLING_OFF_HOURS"],e["NEW_DEVICE_MAX_TOTAL_MINOR"])')"
   [ "$d" = "false 12 20000" ] || { echo "FAIL: compose defaults are '$d'" >&2; exit 1; }
 fi
+# #744: the bank's own codes come from the profile and reach payments and payment-process as one value; a profile without them is refused.
+sed -e 's/^ownBankCodes: \[HORUSSGSG\]/ownBankCodes: [BANKBSGX, BANKBSGY]/' "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/own.yaml"
+"$repo_root/tools/apply-profile.sh" --emit-env "$tmp/own.yaml" > "$tmp/own.env"
+grep -qx PAYMENTS_ON_US_BANK_CODES=BANKBSGX,BANKBSGY "$tmp/own.env" || { echo "FAIL: the bank's codes are not in the environment" >&2; exit 1; }
+if command -v docker >/dev/null 2>&1; then
+  got="$(docker compose --env-file "$tmp/own.env" -f "$repo_root/deploy/compose.yml" config --format json \
+    | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]; print(*(s[n]["environment"]["PAYMENTS_ON_US_BANK_CODES"] for n in ("payments","payment-process")))')"
+  [ "$got" = "BANKBSGX,BANKBSGY BANKBSGX,BANKBSGY" ] || { echo "FAIL: compose gives the bank codes '$got'" >&2; exit 1; }
+fi
+sed -e '/^ownBankCodes:/d' "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/noown.yaml"
+if "$repo_root/tools/apply-profile.sh" --check "$tmp/noown.yaml" >/dev/null 2>"$tmp/err"; then
+  echo "FAIL: a profile without the bank's codes was accepted" >&2; exit 1
+fi
+grep -q OWN_BANK_CODES_INVALID "$tmp/err" || { echo "FAIL: no OWN_BANK_CODES_INVALID" >&2; exit 1; }
 # #340: a payment type added to the profile is validated and leaves one audit event with the digest of the applied file.
 audit="$("$repo_root/tools/apply-profile.sh" --emit-audit "$repo_root/profiles/bank-a/profile.yaml")"
 python3 - "$audit" "$(shasum -a 256 "$repo_root/profiles/bank-a/profile.yaml" | cut -d' ' -f1)" <<'PY' || { echo "FAIL: audit event is wrong: $audit" >&2; exit 1; }

@@ -40,8 +40,10 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         String iso;
         int reads;
         Money total;
+        Money amount;
         Instant validUntil;
         Instant holdEndsAt;
+        boolean askedAhead;
     }
 
     static final String EVERYDAY = "100-200001-1";
@@ -97,6 +99,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         exemptionAudits.clear();
         segment = "PRESTIGE";
         screened.clear();
+        ownBankName = new OwnBankName("Rohan Nair", null);
+        ownBankNameDown = false;
+        ownBankNameReads.clear();
+        proxyScheme = "MOBILE";
+        proxyValue = "+6591234567";
         limitChannels.clear();
         limitTypes.clear();
         limitCaps.clear();
@@ -182,6 +189,21 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     /** Payees owned by someone other than the asking customer; any other payee belongs to the asker. */
     final java.util.Map<String, String> payeeOwners = new java.util.concurrent.ConcurrentHashMap<>();
+
+
+    /** What payments answers for the holder of an account at this bank (#744), and how each read was asked: account and what the payee is known as. */
+    volatile OwnBankName ownBankName = new OwnBankName("Rohan Nair", null);
+    volatile boolean ownBankNameDown;
+    final List<String> ownBankNameReads = java.util.Collections.synchronizedList(new ArrayList<>());
+
+    @Override
+    public synchronized OwnBankName ownBankName(String tenantId, String customerId, String accountId, KnownAs knownAs) {
+        ownBankNameReads.add(tenantId + "/" + customerId + "/" + accountId + "/" + knownAs);
+        if (ownBankNameDown) {
+            throw new com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException("payments is down", null);
+        }
+        return ownBankName;
+    }
 
     @Override
     public synchronized Optional<PayeeFacts> payeeFacts(String tenantId, String partyId, String payeeId) {
@@ -284,7 +306,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     private OrdersV2Gateway.Order view(String paymentId, V2 o) {
         return new OrdersV2Gateway.Order(paymentId, o.status, o.hubPending, o.submittedAt == null ? null : "ACKNOWLEDGED",
                 o.submittedAt, o.reasonCode, o.reasonMessage, o.iso, o.total, o.validUntil,
-                "PENDING_REVIEW".equals(o.status) ? o.holdEndsAt : null);
+                "PENDING_REVIEW".equals(o.status) ? o.holdEndsAt : null, o.amount);
     }
 
     private V2 order(String paymentId) {
@@ -340,6 +362,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         orderAmount.put(o.paymentId(), o.amount());
         V2 created = new V2();
         created.total = total;
+        created.amount = o.amount();
         // payments holds an order for a later date SCHEDULED; the test says when its day came (#311)
         if (o.schedule() != null && o.schedule().executionDate() != null) {
             created.status = "SCHEDULED";
@@ -366,9 +389,18 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return view(paymentId, o);
     }
 
+    /** The customer changes the amount while the order waits for its day (#740). */
+    synchronized void changeAmount(String paymentId, Money amount) {
+        V2 o = order(paymentId);
+        o.total = o.total.minus(o.amount).plus(amount);
+        o.amount = amount;
+        orderAmount.put(paymentId, amount);
+    }
+
     /** What payments does on the day of a scheduled order: SCHEDULED to INITIATED. The test then sends the event it would publish. */
     synchronized void activate(String paymentId) {
         order(paymentId).status = "INITIATED";
+        order(paymentId).askedAhead = false;
     }
 
     @Override
@@ -388,6 +420,20 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         orderAmount.remove(paymentId);
         o.reasonCode = reasonCode;
         return view(paymentId, o);
+    }
+
+    @Override
+    public synchronized Outcome rejectIfOpen(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+        if (!moved(key, order(paymentId), "REJECTED", "SCHEDULED", "INITIATED", "VALIDATED")) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "the order has ended"));
+        }
+        return new Done(reject(tenantId, key, paymentId, reasonCode, reasonMessage));
+    }
+
+    /** The customer cancels a payment that waits for its day; the test then sends the event payments would publish. */
+    synchronized void cancel(String paymentId) {
+        order(paymentId).status = "REJECTED";
+        orderAmount.remove(paymentId);
     }
 
     /** What the screening answers (#305); clear unless a test says otherwise. Not in {@code calls}, so the exact call lists stay as they are. */
@@ -562,7 +608,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         if (limitReservationId != null) {
             pinned.put(paymentId, limitReservationId);
         }
-        if (!moved(key, order(paymentId), "PENDING_AUTH", "VALIDATED")) {
+        order(paymentId).askedAhead = "SCHEDULED".equals(order(paymentId).status) || order(paymentId).askedAhead;
+        if (!moved(key, order(paymentId), "PENDING_AUTH", "VALIDATED", "SCHEDULED")) {
             return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not validated"));
         }
         requestedAt = Instant.now();
@@ -586,7 +633,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         if (!stepUpToken.startsWith("sut_valid")) {
             return new Refused(new Refusal("STEP_UP_INVALID", "iam refused the token"));
         }
-        o.status = "VALIDATED";
+        o.status = o.askedAhead ? "SCHEDULED" : "VALIDATED"; // confirmed before its day, the order goes on waiting for it (D-122)
         return new Done(view(paymentId, o));
     }
 

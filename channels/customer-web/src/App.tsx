@@ -159,7 +159,7 @@ function Signed() {
     return <MoneyLock accounts={accounts} onExit={close} />;
   }
   if (overlay === 'alerts') {
-    return <ActivityHub root="alerts" accounts={accounts} onAgain={(a) => void startAgain(a)} onExit={close} />;
+    return <ActivityHub root="alerts" accounts={accounts} onAgain={(a) => void startAgain(a)} onExit={close} onOpenScreen={setOverlay} />;
   }
   if (overlay === 'bills' && accounts.length >= 1) {
     return <PayBill again={again} accounts={accounts} onExit={close} onUpcoming={() => { setAgain(null); setOverlay('upcoming'); }} onOpenMoneyLock={() => setOverlay('moneylock')} onOpenLimits={() => setOverlay('limits')} />;
