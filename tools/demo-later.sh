@@ -9,7 +9,7 @@ set -uo pipefail
 source "${HORUS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/tools/demo-lib.sh"
 today="$(sgd_date 0)"
 (( $(dow "$today") < 6 )) || die "today ($today) is not a working day"
-c1=$((run % 90 + 10)); once=$((1100 + c1)); plan_a=$((2200 + c1)); plan_b=$((3300 + c1)); plan_t=$((4400 + c1))
+c1=$((run % 90 + 10)); once=$((1100 + c1)); plan_a=$((300000 + c1 * 100)); plan_b=$((3300 + c1)); plan_t=$((4400 + c1))
 later="$(weekday_in 3)"; first="$(weekday_in 6)"
 open_session
 everyday_balance() { api "$edge/v1/accounts" | jq -r '.data[] | select(.name=="Everyday") | .balance.amountMinor'; }
@@ -32,13 +32,16 @@ s="$(waitfor "${ida:-x}" 60 '.status == "PENDING" and .scheduledFor != null')"
 expect "the payment waits for its day" "$(jq -r '"\(.status) \(.scheduledFor)"' <<<"$s")" "PENDING $later" "${ida:-none} (code asked: $asked)"
 expect "it is listed under Upcoming" "$(listed "${ida:-x}")" 1
 
-step "2. A monthly plan of 12 payments from $first, to a new payee"
+step "2. A monthly plan of 12 payments from $first, S$$((plan_a / 100)) a month, to a new payee"
 idb="$(new_payee plan "$plan_a" "$first" "$monthly")"
-asked="$(asked_for "${idb:-x}")"
-expect "the bank asked for the code at set-up" "$asked" yes "${idb:-none}"
+s="$(waitfor "${idb:-x}" 60 '.status == "PENDING_AUTH" or .status == "PENDING"')"
+expect "the bank asks for the code at set-up" "$(jq -r .status <<<"$s")" PENDING_AUTH "${idb:-none}"
+expect "before the code the plan is not active" "$(plan_of "$plan_a" | jq -r '.status // "none"')" none
+sign "$idb"
+waitfor "$idb" 60 '.status == "PENDING" and .scheduledFor != null' >/dev/null
 sleep 5
-s="$(status "${idb:-x}")"
-expect "the code is not asked again" "$(jq -r '.status' <<<"$s")" PENDING "$(jq -c '{status,scheduledFor}' <<<"$s")"
+s="$(status "$idb")"
+expect "after the code the payment waits and the code is not asked again" "$(jq -r '.status' <<<"$s")" PENDING "$(jq -c '{status,scheduledFor}' <<<"$s")"
 p="$(plan_of "$plan_a")"; id_a="$(jq -r '.instructionId // empty' <<<"$p")"
 expect "the plan is listed under Upcoming, its first payment next" "$(jq -r '"\(.status) \(.nextOccurrence) \(.nextRun)"' <<<"$p")" "ACTIVE 1 $first" "$id_a"
 
@@ -53,7 +56,8 @@ p="$(plan_of "$plan_a")"
 expect "the plan is no longer active" "$([[ "$(jq -r '.status' <<<"$p")" != ACTIVE ]] && echo stopped || echo active)" stopped "$(jq -r .status <<<"$p")"
 
 step "4. A new amount is saved"
-idc="$(new_payee change "$plan_b" "$first" "$monthly")"; asked_for "${idc:-x}" >/dev/null
+idc="$(new_payee change "$plan_b" "$first" "$monthly")"
+expect "a small plan (S$$((plan_b / 100))) is not asked for a code" "$(asked_for "${idc:-x}")" no "${idc:-none}"
 p="$(plan_of "$plan_b")"; id_b="$(jq -r '.instructionId // empty' <<<"$p")"
 lower=$((plan_b - 100))
 api -X POST -H "Idempotency-Key: later-$run-amount" -d "{\"amount\":$(money "$lower")}" "$edge/v1/payments/standing-instructions/$id_b:change-amount" >/dev/null
