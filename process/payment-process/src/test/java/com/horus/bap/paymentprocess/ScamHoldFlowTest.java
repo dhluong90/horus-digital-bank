@@ -354,7 +354,7 @@ class ScamHoldFlowTest {
     }
 
     private static String toProxy(String extra) {
-        return "{\"paymentType\":\"SG_P2P\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
+        return "{\"paymentType\":\"SG_P2P\",\"payeeId\":\"" + FakeDownstreams.SAVED_PAYEE + "\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
                 + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\"" + extra
                 + ",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":2500}}";
     }

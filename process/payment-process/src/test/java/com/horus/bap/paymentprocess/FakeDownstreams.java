@@ -167,6 +167,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return Optional.of(new PartyFacts(partyId, "Satish Kumar", status, "CURRENT", segment, false, "PWA"));
     }
 
+    /** A payee the customer saved and already confirmed a payment to: only such a payee is not asked for the code (D-122). */
+    static final String SAVED_PAYEE = "pye_01JD0000000000000000000009";
+
     /** Saved payees the customer record still shows as new (never paid with step-up); any other payee is established. */
     final java.util.Set<String> newPayees = java.util.concurrent.ConcurrentHashMap.newKeySet();
 

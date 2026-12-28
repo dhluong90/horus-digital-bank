@@ -113,7 +113,7 @@ class DuplicatePaymentFlowTest {
     }
 
     private String startPayment(String key, long minor) throws Exception {
-        return startPayment(key, minor, null);
+        return startPayment(key, minor, FakeDownstreams.SAVED_PAYEE);
     }
 
     private String startPayment(String key, long minor, String payeeId) throws Exception {

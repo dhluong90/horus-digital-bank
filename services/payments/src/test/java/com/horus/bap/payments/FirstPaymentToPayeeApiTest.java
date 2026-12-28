@@ -13,13 +13,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.CustomerStepUp.Consumed;
 import com.horus.bap.payments.application.port.out.PayeeRegistry;
 import com.horus.bap.payments.application.port.out.PayeeRegistry.PayeeRecord;
 import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.domain.model.AccountFacts;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -82,11 +85,12 @@ class FirstPaymentToPayeeApiTest {
     @MockitoBean PayeeRegistry payees;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
+    @MockitoBean CoreAccounts core;
 
     @BeforeEach
     void clean() {
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_step_up_use").update();
-        reset(iam, payees);
+        reset(iam, payees, core);
     }
 
     static RequestPostProcessor service() {
@@ -175,9 +179,33 @@ class FirstPaymentToPayeeApiTest {
     }
 
     @Test
-    void anOrderWithoutAPayeeIsDecidedByTheAmountFloorsAsBefore() throws Exception {
+    void anOrderThatNamesNoSavedPayeeNeedsTheCustomersSignatureEachTime() throws Exception {
         validated(P1, null, "100-300001-1");
+        authorise(P1).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONTROL_OUTCOME_MISSING"));
+
+        call(P1, ":request-authorisation", "r-" + P1, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        when(iam.consume(anyString(), eq("C-1001"), anyString(), eq(TOKEN), anyString(), anyMap())).thenReturn(CONSUMED);
+        call(P1, ":sign", "s-" + P1, "{\"stepUpToken\":\"" + TOKEN + "\"}").andExpect(status().isOk());
         authorise(P1).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("AUTHORISED"));
-        verify(payees, never()).find(anyString(), anyString(), anyString());
+
+        // Paid once, but not saved: the next payment to the same account asks again.
+        validated(P2, null, "100-300001-1");
+        authorise(P2).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONTROL_OUTCOME_MISSING"));
+        verify(payees, never()).recordFirstPayment(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void aTransferToTheCustomersOwnAccountNeedsNoSignature() throws Exception {
+        when(core.facts("bank-a", "100-200002-1")).thenReturn(Optional.of(
+                new AccountFacts("100-200002-1", "C-1001", "SAVINGS", "SGD", "ACTIVE", List.of())));
+        validated(P1, null, "100-200002-1");
+        authorise(P1).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("AUTHORISED"));
+    }
+
+    @Test
+    void whenTheCoreIsDownAnOwnAccountTransferWaitsForTheRepeatedCall() throws Exception {
+        when(core.facts("bank-a", "100-200002-1")).thenThrow(new CoreAccounts.CoreUnavailable("core down", null));
+        validated(P1, null, "100-200002-1");
+        authorise(P1).andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("CORE_UNAVAILABLE"));
     }
 }

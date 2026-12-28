@@ -448,9 +448,11 @@ class OrderV2SignApiTest {
     }
 
     @Test
-    void anUnsignedSgd1000TransferBelowTheFloorIsLeftToThePayStepUpRules() throws Exception {
-        validated(S1, "E2E-S1", 100000);
+    void anUnsignedTransferOfOneCentToAnotherCustomersAccountIsNotAuthorised() throws Exception {
+        validated(S1, "E2E-S1", 1);
 
-        authorise(S1, "a-1").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("AUTHORISED"));
+        authorise(S1, "a-1").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONTROL_OUTCOME_MISSING"));
+        assertThat(orderStatus(S1)).isEqualTo("VALIDATED");
+        assertThat(authorisedEvents()).isZero();
     }
 }

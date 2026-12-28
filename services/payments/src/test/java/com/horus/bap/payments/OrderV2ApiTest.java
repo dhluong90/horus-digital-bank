@@ -92,9 +92,13 @@ class OrderV2ApiTest {
     @Autowired ObjectMapper json;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
+    @MockitoBean com.horus.bap.payments.application.port.out.CoreAccounts core;
 
     @BeforeEach
     void clean() {
+        // the credited account is his own: the core names him as its owner
+        org.mockito.Mockito.when(core.facts("bank-a", "0123456789")).thenReturn(java.util.Optional.of(
+                new com.horus.bap.payments.domain.model.AccountFacts("0123456789", "C-1001", "EVERYDAY", "SGD", "ACTIVE", java.util.List.of())));
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox").update();
     }
 
