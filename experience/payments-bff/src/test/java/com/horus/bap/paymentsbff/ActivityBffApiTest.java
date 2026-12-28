@@ -71,7 +71,8 @@ class ActivityBffApiTest {
         var result = mvc.perform(get("/v1/payments/accounts/100-200001-1/activity").with(customer("C-1001")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
         for (int i = 0; i < 3; i++) {
-            result.andExpect(jsonPath("$.notSent[" + i + "].payment.progress.headline").value("Not sent"));
+            result.andExpect(jsonPath("$.notSent[" + i + "].payment.progress.headline").value("Not sent"))
+                    .andExpect(jsonPath("$.notSent[" + i + "].payment.progress.detail").value("The payment was not sent and no money moved."));
         }
     }
 

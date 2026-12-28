@@ -3,7 +3,9 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { setupServer } from 'msw/node';
+import { Icon } from '../../components/Icon';
 import { ActivityHub } from './ActivityHub';
 import { ReceiptView } from './Receipt';
 import { parsePayment, parseReceipt, payerNoteOf } from '../../api/activityApi';
@@ -176,6 +178,7 @@ describe('payments that were not sent stay in the list (#752)', () => {
 
 describe.each(['REJECTED', 'BLOCKED', 'FAILED', 'EXPIRED'])('a payment that was not sent: %s', (status) => {
   const unsent = { ...payment, status, settledAt: undefined, progress: { headline: 'Not sent', detail: 'The payment was not sent and no money moved.' } };
+  const tile = (name: string) => renderToStaticMarkup(<span className={name}><Icon name="info" /></span>);
   const receiptIs = (p: object) => server.use(http.get('*/v1/payments/:paymentId/receipt', () => HttpResponse.json({ payment: p, fromAccountId: '100-1' })));
 
   it('its row and its details show no step and no debit', async () => {
@@ -187,8 +190,11 @@ describe.each(['REJECTED', 'BLOCKED', 'FAILED', 'EXPIRED'])('a payment that was 
     renderHub();
     const row = await screen.findByRole('button', { name: /Ben L/ });
     expect.soft(row.textContent).toMatch(/[^−]S\$250\.00$/);
+    // The clock on green is for a payment that is still open: this one is over (#752).
+    expect.soft(row.querySelector('.ic-arch')?.outerHTML).toBe(tile('ic-arch'));
     await userEvent.click(row);
     expect(await screen.findByRole('heading', { name: /not sent$/i })).toBeInTheDocument();
+    expect.soft(document.querySelector('.sttile')?.outerHTML).toBe(tile('sttile'));
     expect.soft(screen.queryByRole('list', { name: 'Payment' })).not.toBeInTheDocument();
     expect.soft(screen.queryByText(/^Sent/)).not.toBeInTheDocument();
     expect.soft(document.querySelector('.amtbig')?.textContent).toMatch(/^[^−]*S\$250\.00[^−]*$/);

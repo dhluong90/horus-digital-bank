@@ -183,13 +183,14 @@ function RowLine({ what, time }: { what: string; time: string }) {
 
 /** A payment still on its way, or one that was not sent: the server's words for where it stands, plain text under the name. */
 function ProgressRow({ payment, at = payment.createdAt, onOpen }: { payment: ActPayment; at?: string | undefined; onOpen: () => void }) {
-  const out = payment.amount && !isNotSent(payment.status) ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : payment.amount;
+  const over = isNotSent(payment.status);
+  const out = payment.amount && !over ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : payment.amount;
   const abroad = routeOfType(payment.paymentType) !== null;
   return (
     <li className="row act-li">
       <button type="button" className="rowbtn" onClick={onOpen}>
-        <span className="ic-arch tone-wait">
-          <Icon name={abroad ? 'plane' : 'clock'} />
+        <span className={over ? 'ic-arch' : 'ic-arch tone-wait'}>
+          <Icon name={over ? 'info' : abroad ? 'plane' : 'clock'} />
         </span>
         <span className="m">
           <span className="t">{payment.payeeName ?? methodLabel(payment)}</span>

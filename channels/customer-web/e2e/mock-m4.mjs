@@ -12,7 +12,7 @@ const WORDS = {
   SETTLED: ['Sent', 'The money reached the receiving bank.'],
   UNKNOWN: ['Checking your payment', 'Do not pay again. We will tell you.'],
   SENT: ['On its way', 'The payment network has it. This usually takes a few seconds.'],
-  FAILED: ['Not sent', 'The payment could not be completed. No money moved.'],
+  FAILED: ['Not sent', 'The payment was not sent and no money moved.'],
   RETURNED: ['It came back', 'The money is back in your account.'],
   AUTHORISED: ['Checking your payment', 'We are checking it before it goes. No money has moved yet.'],
   EXPIRED: ['The time to confirm has passed', 'Nothing was sent.'],
