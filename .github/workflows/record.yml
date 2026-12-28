@@ -23,7 +23,6 @@ jobs:
         shell: bash
     env:
       TZ: Asia/Singapore
-      PAYNOW_CHECK_SAME: ${{ secrets.LIVE_HELD_FOR_CHECK }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -46,6 +45,15 @@ jobs:
           npm ci --no-audit --no-fund --prefix channels/customer-web
           (cd channels/customer-web && npx playwright install --with-deps chromium)
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Take the payee of the held payment from the secret (R11 only; the parts are masked)
+        if: matrix.run == 'R11'
+        env:
+          ACCEPT_PAYEES: ${{ secrets.ACCEPT_PAYEES }}
+        run: |
+          v=""; while IFS='=' read -r k val; do [[ "$k" == PAYNOW_CHECK_SAME ]] && v="${val%$'\r'}"; done <<<"$ACCEPT_PAYEES"
+          [[ "$v" == *'|'*'|'*'|'* ]] || { echo "PayNow payee: missing"; exit 2; }
+          IFS='|' read -ra parts <<<"$v"; for p in "${parts[@]}"; do echo "::add-mask::$p"; done
+          echo "PAYNOW_CHECK_SAME=$v" >> "$GITHUB_ENV"
       - name: Record (the output stays off the public log)
         run: |
           (while sleep 10; do echo "$(date +%s) $(cut -d' ' -f1-3 /proc/loadavg) $(free -m | awk '/Mem:/{print $3}')"; done >"$RUNNER_TEMP/load.txt") &
