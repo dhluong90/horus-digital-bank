@@ -10,13 +10,13 @@ import { Row } from '../payacct/Sent';
  * The beneficiary as the bank holds it, masked by the process. This is the only view of the beneficiary the app has after
  * the details were sent: no clear name, no clear account, nothing to copy. What the customer confirms here is what is signed.
  */
-export function ConfirmBeneficiary({ view, debit, changed, onConfirm, onCancel }: { view: OverseasCreditorView; debit: Money; changed: boolean; onConfirm: () => void; onCancel: () => void }) {
+export function ConfirmBeneficiary({ view, debit, changed, afterCheck = false, onConfirm, onCancel }: { view: OverseasCreditorView; debit: Money; changed: boolean; afterCheck?: boolean; onConfirm: () => void; onCancel: () => void }) {
   return (
     <div className="view">
       <AppBar title={t('os.confirm.title')} onBack={onCancel} />
       <div className="content">
         <p className="pagesub" style={{ marginTop: 8 }}>
-          {t('os.confirm.line')}
+          {t(afterCheck ? 'os.confirm.found' : 'os.confirm.line')}
         </p>
         {changed ? (
           <p className="banner" role="alert">
