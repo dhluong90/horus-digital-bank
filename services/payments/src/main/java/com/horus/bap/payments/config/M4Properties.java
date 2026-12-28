@@ -215,7 +215,14 @@ public final class M4Properties {
                          @NotBlank @DefaultValue("{organisation} asks to take payments from your account. The last day to answer is {date}. "
                                  + "If you do not know them, decline it.")
                          String mandateRequestedText,
-                         @NotBlank @DefaultValue("An organisation") String mandateOrganisationOther) {
+                         @NotBlank @DefaultValue("An organisation") String mandateOrganisationOther,
+                         @NotBlank @DefaultValue("A repeating payment was stopped") String planStoppedTitle,
+                         @NotBlank @DefaultValue("{payment} will not repeat any more. If this was not you, contact us.") String planStoppedText,
+                         @NotBlank @DefaultValue("A repeating payment was skipped") String planSkippedTitle,
+                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be made. If this was not you, contact us.") String planSkippedText,
+                         @NotBlank @DefaultValue("A scheduled payment was cancelled") String scheduledCancelledTitle,
+                         @NotBlank @DefaultValue("{payment}, due on {date}, will not be made. If this was not you, contact us.")
+                         String scheduledCancelledText) {
 
         public Alerts {
             if (returnWording == null || returnWording.isEmpty()) {

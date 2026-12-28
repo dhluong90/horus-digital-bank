@@ -188,6 +188,32 @@ public class AlertService implements AlertUseCase {
                 fill(props.mandateRequestedText(), Map.of("organisation", organisation, "date", DAY.format(lastDay))), at, correlationId);
     }
 
+    /** A repeating plan was stopped on request (D-122). Once per plan; call inside a transaction. */
+    public boolean planStopped(StandingInstruction plan, String payeeMasked, Instant at, String correlationId) {
+        return notice(plan.tenantId(), plan.partyId(), Kind.PLAN_STOPPED, plan.instructionId(), null, plan.debtorAccountId(), props.planStoppedTitle(),
+                fill(props.planStoppedText(), Map.of("payment", payment(plan.amount(), payeeMasked))), at, correlationId);
+    }
+
+    /** One payment of a plan was skipped on request (D-122). Once per plan and occurrence; call inside a transaction. */
+    public boolean planPaymentSkipped(StandingInstruction plan, int occurrence, LocalDate dueOn, String payeeMasked, Instant at, String correlationId) {
+        return notice(plan.tenantId(), plan.partyId(), Kind.PLAN_PAYMENT_SKIPPED, plan.instructionId() + ":" + occurrence, null,
+                plan.debtorAccountId(), props.planSkippedTitle(), fill(props.planSkippedText(), Map.of("payment",
+                        payment(plan.amount(), payeeMasked), "date", DAY.format(dueOn)))
+                        + (plan.status() == StandingInstruction.Status.COMPLETED ? " " + props.planLastText() : ""), at, correlationId);
+    }
+
+    /** A scheduled payment was cancelled on request before its day (D-122). Once per payment; call inside a transaction. */
+    public boolean scheduledPaymentCancelled(PaymentOrderV2 order, Instant at, String correlationId) {
+        return notice(order.tenantId(), order.partyId(), Kind.SCHEDULED_PAYMENT_CANCELLED, order.paymentId(), order.paymentId(),
+                order.debtorAccountId(), props.scheduledCancelledTitle(), fill(props.scheduledCancelledText(), Map.of("payment",
+                        payment(order.amount(), payees.of(order.tenantId(), order.paymentId())), "date", DAY.format(order.requestedExecutionDate()))), at,
+                correlationId);
+    }
+
+    private String payment(Money amount, String payeeMasked) {
+        return shown(amount) + (payeeMasked == null ? "" : " to " + payeeMasked);
+    }
+
     /** An alert with words only: no money moved, so it has no amount a client could show as money. */
     private boolean notice(String tenantId, String partyId, Kind kind, String source, String paymentId, String accountId, String title, String body,
                            Instant at, String correlationId) {

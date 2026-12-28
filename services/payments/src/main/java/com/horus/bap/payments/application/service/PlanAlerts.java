@@ -12,7 +12,8 @@ import java.util.Set;
 
 /**
  * Tells the customer that a payment of a repeating plan was not made (D-122): it never started, or it started on its day and did not go
- * through. What the customer did themselves is not told again: a plan they stopped, a payment they cancelled or chose not to repeat.
+ * through. A stop, a skip and a cancel are told when they are asked for, so a customer also learns of one that was not theirs. The payment
+ * that then does not happen is not told again: a plan they stopped, a payment they cancelled or chose not to repeat.
  */
 public class PlanAlerts {
 
@@ -35,6 +36,21 @@ public class PlanAlerts {
         this.calendar = calendar;
         this.clock = clock;
         this.businessZone = businessZone;
+    }
+
+    /** The plan was stopped on request. Call inside the transaction of the stop. */
+    void stopped(StandingInstruction plan, String correlationId) {
+        alerts.planStopped(plan, payeeOf(plan), clock.instant(), correlationId);
+    }
+
+    /** One occurrence was skipped on request. Call inside the transaction of the skip. */
+    void skipped(StandingInstruction plan, int occurrence, String correlationId) {
+        alerts.planPaymentSkipped(plan, occurrence, dueOn(plan, occurrence), payeeOf(plan), clock.instant(), correlationId);
+    }
+
+    /** A scheduled payment was cancelled on request. Call inside the transaction of the cancel. */
+    void cancelled(PaymentOrderV2 order, String correlationId) {
+        alerts.scheduledPaymentCancelled(order, clock.instant(), correlationId);
     }
 
     /** The occurrence will never be paid. {@code plan} is the plan after it. Call inside the transaction that records it. */
@@ -69,10 +85,16 @@ public class PlanAlerts {
     }
 
     private void tell(StandingInstruction plan, int occurrence, PaymentOrderV2 failed, String correlationId) {
-        LocalDate dueOn = calendar.roll(plan.recurrence().dateOf(plan.firstDate(), occurrence), plan.recurrence().rule());
-        // The plan's first payment always exists and names the payee the way every alert does.
-        String payee = plans.orderOf(plan.tenantId(), plan.instructionId(), 1).map(first -> payees.of(plan.tenantId(), first)).orElse(null);
         boolean last = plan.status() == StandingInstruction.Status.COMPLETED && occurrence == plan.nextOccurrence() - 1;
-        alerts.planPaymentNotMade(plan, occurrence, dueOn, failed, payee, last, clock.instant(), correlationId);
+        alerts.planPaymentNotMade(plan, occurrence, dueOn(plan, occurrence), failed, payeeOf(plan), last, clock.instant(), correlationId);
+    }
+
+    private LocalDate dueOn(StandingInstruction plan, int occurrence) {
+        return calendar.roll(plan.recurrence().dateOf(plan.firstDate(), occurrence), plan.recurrence().rule());
+    }
+
+    /** The plan's first payment always exists and names the payee the way every alert does. */
+    private String payeeOf(StandingInstruction plan) {
+        return plans.orderOf(plan.tenantId(), plan.instructionId(), 1).map(first -> payees.of(plan.tenantId(), first)).orElse(null);
     }
 }

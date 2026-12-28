@@ -87,6 +87,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             store.update(next, "SKIPPED", "customer:" + partyId, "occurrence " + skipped, now);
             events.standingInstructionChanged("payments.standing-instruction.skipped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(next, Map.of("skippedOccurrence", skipped, "customerAlert", MANDATORY_ALERT)));
+            alerts.skipped(next, skipped, correlationId);
             if (!next.active()) {
                 store.purgeReference(tenantId, instructionId); // nothing is left to pay: the sealed reference goes with the plan
             }
@@ -110,6 +111,7 @@ public class StandingInstructionService implements StandingInstructionUseCase {
             store.purgeReference(tenantId, instructionId);
             events.standingInstructionChanged("payments.standing-instruction.stopped.v1", tenantId, instructionId, correlationId,
                     StandingInstructionEvents.data(stopped, Map.of("customerAlert", MANDATORY_ALERT)));
+            alerts.stopped(stopped, correlationId);
             return stopped;
         });
     }

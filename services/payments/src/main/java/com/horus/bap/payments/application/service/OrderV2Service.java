@@ -597,7 +597,12 @@ public class OrderV2Service implements OrderV2UseCase {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not SCHEDULED.");
         }
         Instant now = clock.instant();
-        return view(commit(apply(order, o -> o.cancelled("CANCELLED_BY_CUSTOMER", now)), correlationId));
+        PaymentOrderV2 cancelled = commit(apply(order, o -> o.cancelled("CANCELLED_BY_CUSTOMER", now)), correlationId);
+        PlanAlerts alerts = planAlerts.get();
+        if (alerts != null) {
+            alerts.cancelled(cancelled, correlationId);
+        }
+        return view(cancelled);
     }
 
     @Override

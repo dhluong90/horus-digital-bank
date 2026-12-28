@@ -18,7 +18,8 @@ import org.springframework.validation.annotation.Validated;
  * @param retryBackoffs waits between tries of a transient failure (customer or notify down, 5xx, timeout); when they run out the event is parked
  * @param kinds   per kind (CREDIT_RECEIVED, PAYMENT_RETURNED, RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED,
  *                PLAN_PAYMENT_MISSED, PLAN_PAYMENT_FAILED, LIMIT_RAISED, MONEY_LOCK_RELEASED, LIMIT_RAISE_REQUESTED,
- *                MONEY_LOCK_UNLOCK_REQUESTED, RECALL_REFUSED, MANDATE_REQUESTED); the topic of an alert that has one
+ *                MONEY_LOCK_UNLOCK_REQUESTED, RECALL_REFUSED, MANDATE_REQUESTED, PLAN_STOPPED, PLAN_PAYMENT_SKIPPED,
+ *                SCHEDULED_PAYMENT_CANCELLED); the topic of an alert that has one
  */
 @Validated
 @ConfigurationProperties("payment-process.alert-notify")

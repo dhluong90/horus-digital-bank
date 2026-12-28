@@ -121,7 +121,10 @@ class AlertTextSentTest {
             PAYMENT_RETURNED | MONEY_LOCK_UNLOCK_REQUESTED | MONEY_LOCK_UNLOCK_REQUESTED | An unlock of your money was requested. If this was not you, open Money Lock in the app to stop it, and contact us.
             PAYMENT_RETURNED | PLAN_PAYMENT_MISSED         | PLAN_PAYMENT_MISSED         | We did not make a repeating payment. Nothing was sent. Open Alerts in the app to see which one.
             PAYMENT_RETURNED | LIMIT_RAISED                | LIMIT_RAISED                | Your higher limit has started. If you did not ask for this, open the app and contact us.
-            PAYMENT_RETURNED | MONEY_LOCK_RELEASED         | MONEY_LOCK_RELEASED         | Your locked money is available again. If you did not ask for this, open the app and contact us.""")
+            PAYMENT_RETURNED | MONEY_LOCK_RELEASED         | MONEY_LOCK_RELEASED         | Your locked money is available again. If you did not ask for this, open the app and contact us.
+            PAYMENT_RETURNED | PLAN_STOPPED                | PLAN_STOPPED                | A repeating payment was stopped. If this was not you, open Alerts in the app to see which one, and contact us.
+            PAYMENT_RETURNED | PLAN_PAYMENT_SKIPPED        | PLAN_PAYMENT_SKIPPED        | A repeating payment was skipped. If this was not you, open Alerts in the app to see which one, and contact us.
+            PAYMENT_RETURNED | SCHEDULED_PAYMENT_CANCELLED | SCHEDULED_PAYMENT_CANCELLED | A scheduled payment was cancelled. If this was not you, open Alerts in the app to see which one, and contact us.""")
     void theMessageIsGeneralAndCarriesNoAmountAndNoName(String kind, String topic, String template, String text) {
         JsonNode body = sent(kind, topic);
         assertThat(body.path("message").asString()).isEqualTo(text);
@@ -134,7 +137,7 @@ class AlertTextSentTest {
 
     @Test
     void everyKindThatIsSentHasATextWithoutAnAmount() {
-        assertThat(props.kinds().values()).filteredOn(AlertNotifyProperties.Route::enabled).hasSize(13)
+        assertThat(props.kinds().values()).filteredOn(AlertNotifyProperties.Route::enabled).hasSize(16)
                 .allSatisfy(r -> assertThat(r.text()).isNotBlank().doesNotContainPattern("[0-9$*{]"));
         assertThat(props.kinds().get("PLAN_PAYMENT_FAILED").enabled()).isFalse(); // the payment's own process has told it
     }

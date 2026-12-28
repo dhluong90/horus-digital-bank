@@ -281,5 +281,14 @@ payment-process:
       MONEY_LOCK_RELEASED:
         channel: PUSH_AND_EMAIL
         text: "Your locked money is available again. If you did not ask for this, open the app and contact us."
+      PLAN_STOPPED:
+        channel: PUSH_AND_EMAIL
+        text: "A repeating payment was stopped. If this was not you, open Alerts in the app to see which one, and contact us."
+      PLAN_PAYMENT_SKIPPED:
+        channel: PUSH_AND_EMAIL
+        text: "A repeating payment was skipped. If this was not you, open Alerts in the app to see which one, and contact us."
+      SCHEDULED_PAYMENT_CANCELLED:
+        channel: PUSH_AND_EMAIL
+        text: "A scheduled payment was cancelled. If this was not you, open Alerts in the app to see which one, and contact us."
       # The process of the payment has told this one already (pay-notify-v1); it is raised for the alert list only.
       PLAN_PAYMENT_FAILED: { enabled: false, channel: PUSH }

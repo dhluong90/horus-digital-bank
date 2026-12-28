@@ -457,13 +457,19 @@ class ScheduledPaymentsApiTest {
     }
 
     @Test
-    void whatTheCustomerDidToAPlanThemselvesRaisesNoAlert() throws Exception {
+    void aCancelASkipAndAStopAreEachToldOnceAndNothingElseIsToldAboutThem() throws Exception {
         String first = pmt();
         String sti = planOf(first);
         send("/api/v2/payment-orders/" + first + ":cancel", "a1", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
         send("/api/v1/standing-instructions/" + sti + ":skip", "a2", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
         send("/api/v1/standing-instructions/" + sti + ":stop", "a3", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
-        assertThat(alerts()).isEmpty();
+        send("/api/v2/payment-orders/" + first + ":cancel", "a4", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        send("/api/v1/standing-instructions/" + sti + ":stop", "a5", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        assertThat(alerts()).hasSize(3).anySatisfy(a -> assertThat(a).startsWith("SCHEDULED_PAYMENT_CANCELLED: S$500.00"))
+                .anySatisfy(a -> assertThat(a).startsWith("PLAN_PAYMENT_SKIPPED: S$500.00").contains("1 Feb 2027"))
+                .anySatisfy(a -> assertThat(a).startsWith("PLAN_STOPPED: S$500.00"));
+        mvc.perform(get("/api/v1/payment-alerts").with(bff()).header("X-Customer-Id", "C-1001")).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data.length()").value(3));
     }
 
     @Test
