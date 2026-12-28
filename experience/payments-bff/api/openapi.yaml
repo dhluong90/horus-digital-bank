@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.27.0
+  version: 0.28.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -1926,7 +1926,8 @@ paths:
         customer's (ADR-0011); if the exchange fails nothing is listed and the answer is `503 SERVICE_UNAVAILABLE`. An empty `data` means no
         banner. Each item has fixed words: `title` for the banner and `notice` for the row, where the app puts the date and time of
         `hold.holdExpiresAt` (in the bank's time zone) in place of `{holdExpiresAt}`. Nothing says why a payment is held: no score, signal
-        or reason, and none is to be shown.
+        or reason, and none is to be shown. `toConfirm` lists every payment that waits for the customer to confirm it, whatever came before
+        (#716, D-155); it is confirmed like any other payment, with `POST /v1/payments/{paymentId}/step-up`.
       security:
       - oidc:
         - payments:read
@@ -1956,6 +1957,20 @@ paths:
                         holdExpiresAt: '2026-12-16T12:42:00Z'
                       title: A payment is on hold
                       notice: If we cannot reach you by {holdExpiresAt}, we will cancel it
+                toConfirm:
+                  value:
+                    data: []
+                    toConfirm:
+                    - paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
+                      type: PAYNOW_PROXY
+                      fromAccountId: 100-200001-1
+                      payeeNameMasked: TAN M** L***
+                      amount:
+                        currency: SGD
+                        amountMinor: 25000
+                      createdAt: '2026-12-28T02:10:00Z'
+                      confirmBy: '2026-12-28T05:40:00Z'
+                      state: WAITING
         '401':
           $ref: '#/components/responses/Problem401'
         '403':
@@ -2715,7 +2730,7 @@ paths:
         step-up. The payment process hands it to `payments`, which spends it at iam; the BFF never spends it. The answer `202` means the
         approval was delivered, not that the payment is sent: follow the payment with `getPayment` or the stream. A token iam refuses
         (another amount, another payee, expired or used) leaves the payment waiting, and the customer may confirm again until the window
-        ends (5 minutes by default), when the payment ends `REJECTED` with `STEP_UP_EXPIRED`. After three refused tokens the payment ends
+        ends (5 minutes by default, or the `confirmBy` listed by `GET /v1/payments/held`), when the payment ends `REJECTED` with `STEP_UP_EXPIRED`. After three refused tokens the payment ends
         `REJECTED` with `STEP_UP_ATTEMPTS_EXCEEDED`. One customer may send at most 5 delivered tokens a minute; more answers `429 STEP_UP_RATE_LIMITED` with `Retry-After`. `STEP_UP_INVALID` is answered here when the value
         is not a step-up token at all. The token is never logged and never echoed.
 
@@ -2770,6 +2785,7 @@ paths:
       - VALIDATION_FAILED
       - PAYMENT_NOT_FOUND
       - PAYMENT_NOT_PENDING
+      - DEVICE_NOT_ALLOWED_YET
       - STEP_UP_INVALID
       - STEP_UP_UNAVAILABLE
       - STEP_UP_RATE_LIMITED
@@ -3589,6 +3605,66 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/HeldPayment'
+        toConfirm:
+          type: array
+          description: >-
+            Every payment of the customer that waits for them to confirm it, the one that ends first at the top, then the ones that were not
+            confirmed in time, newest first (#716, D-155). At most 20 of each. A missing list means the same as an empty one.
+          items:
+            $ref: '#/components/schemas/PaymentToConfirm'
+    PaymentToConfirm:
+      type: object
+      description: >-
+        One of the customer's payments that waits for them to confirm it, or that was not confirmed in time (#716, D-155). Nothing says what
+        came before.
+      required:
+      - paymentId
+      - type
+      - fromAccountId
+      - amount
+      - createdAt
+      - confirmBy
+      - state
+      properties:
+        paymentId:
+          type: string
+        type:
+          type: string
+          description: The payment type, as on the payment read. A new value may appear; clients must tolerate unknown values (D-107).
+        channelType:
+          type: string
+          description: >-
+            Present only for a payment of a PayNow type the bank added by configuration: the channel type that `GET /v1/payments/methods` lists
+            for it. Absent for every other payment.
+        fromAccountId:
+          type: string
+          description: The customer's own account the payment is paid from.
+        toAccountId:
+          type: string
+          description: The receiving account when it is at this bank.
+        payeeNameMasked:
+          type: string
+          description: The payee's name, masked. Absent when the payment has none, such as one between the customer's own accounts.
+        amount:
+          $ref: '#/components/schemas/Money'
+        payeeId:
+          type: string
+          description: >-
+            The customer's saved payee, when the payment was made to one. Absent otherwise. It only fills in a new payment; the payee's name is
+            checked again.
+        createdAt:
+          type: string
+          format: date-time
+        confirmBy:
+          type: string
+          format: date-time
+          description: The time by which the customer must confirm, or, for `NOT_CONFIRMED`, the time that passed.
+        state:
+          type: string
+          description: >-
+            `WAITING`: the customer can still confirm it. `NOT_CONFIRMED`: it was not confirmed in time and nothing was sent; it stays in the
+            list for a time the bank sets. A new value may appear; a client leaves out an item whose value it does not know.
+          example: WAITING
     HeldPayment:
       type: object
       description: One of the customer's payments held for a call-back (#304, D-105). The payee is not named here; open the payment to see it.

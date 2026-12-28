@@ -5,14 +5,14 @@ A back-office user finds any payment, sees every step and the rule versions that
 ## What it does
 
 - **Repair queue.** An order that becomes `UNKNOWN` opens a case. A maker claims it (a 15-minute lease), asks the hub for its status and prepares one action. A checker, a different person, approves or rejects. The hub's answer is the evidence: a maker cannot type "settled". Repair never resubmits to the hub.
-- **Trace.** Search by party, reference, amount, date or status. The trace joins process steps, rule decisions (rule set and version), hub steps and audit rows in time order. Names are masked. An evidence export needs a reason and is audited with the person, role and a SHA-256 fingerprint.
+- **Trace.** Search by party, reference, amount, date or status. The trace joins process steps, rule decisions (rule set and version), hub steps and audit rows in time order. Names are masked. A viewer and a masked file read "note recorded" where a colleague wrote a note; a maker and a checker read the note on the screen, and an unmasked file carries it (D-158). Two exceptions: a request for money back reads "note recorded" in every file, and a decision on a held payment has no reason in it. Rule steps show stage, rule set and version. Every file says at its head that it is internal to the bank: do not give it to the customer. An evidence export needs a reason and is audited with the person, role and a SHA-256 fingerprint.
 - **Match.** A run reads the hub's order report for a business date and compares by end-to-end id. It changes no order. A mismatch becomes work only when a maker takes it into repair. An order only the hub holds becomes a money case. A run is idempotent for the day.
 
 | Role | Scopes | May |
 |---|---|---|
-| `payments-ops-maker` | `svc:payments.ops.read`, `svc:payments.ops.make` | claim, check the hub, prepare, run a match |
-| `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | approve or reject, clear a lapsed lease, export unmasked evidence with a reason |
-| `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace, export masked evidence |
+| `payments-ops-maker` | `svc:payments.ops.read`, `svc:payments.ops.make` | read repair and money cases, claim, check the hub, prepare, run a match |
+| `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | read repair and money cases, approve or reject, clear a lapsed lease, export unmasked evidence with a reason |
+| `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace and the match, export masked evidence; no repair or money cases (D-158) |
 
 Maker and checker also handle limits, switches and blocks, where one asks and a different person approves. Only a checker approves or lifts a block (D-150). Both decide call-back holds and recalls. A payment held for a check needs a maker and a checker, as below. The scopes for this are `payments:operator`, `svc:payments.callback-ops`, `svc:payments.recall-approve` and `svc:payments.held-decisions`. A viewer has none of them.
 
@@ -24,7 +24,9 @@ Two people decide, through the API (D-148, D-149). A back-office screen follows 
 2. A different person with the checker role reads it with `GET /api/v1/held-payment-decisions/{decisionId}`, then calls `:approve`, or `:reject` with a reason. Send the `ETag` of the read as `If-Match`.
 3. After an approval the payment is let go or refused at once. After a `:reject` it stays held, and a maker can propose again.
 
-Before you approve, look at `nameCheckEnded` in the answer. When it is `true`: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. When it is `false`, the name check was still valid when you read it, so read again just before you approve. A payment that needs no name check does not show the field.
+Before you approve, look at `nameCheckEnded` in the answer. When it is `true`: "The name check has ended. If you let this go, it will be refused." Nothing is sent then. When it is `false`, the name check is still valid, or it is renewed before the payment is sent (D-156): the payee is looked up again and must be the same person at the same bank, otherwise nothing is sent. Read again just before you approve. A payment that needs no name check does not show the field.
+
+Set an alert on refused renewals: `sum by (reason) (increase(name_check_renewals_total{outcome="REFUSED"}[15m])) > 0`. The reason is in the metric, in the log of `payments` and in the table `pay_name_check_renewal`; the customer reads one general text. `NO_ANSWER` or `TRIES_USED` points to the hub. For every other reason nothing needs repair: the customer checks the name again and starts a new payment.
 
 The hold ends 24 hours after it began (`HELD_PAYMENT_EXPIRY_HOURS`). A waiting proposal does not stop the clock, and after the end nobody can decide. Every command needs an `Idempotency-Key`; sending it again with the same key gives the first answer and changes nothing.
 
@@ -74,6 +76,7 @@ All under `payments.ops.*`, each with a default and a validation:
 | `match.ours-only-grace` | 5 minutes | Grace before "ours only" counts as a mismatch |
 | `sla.repair-by-kind`, `sla.repair-default` | 4 hours for an `UNKNOWN` order | When a case shows as late |
 | `evidence.min-reason`, `evidence.max-reason` | see `application.yml` | Length of the export reason |
+| `evidence.notice` | "Internal to the bank. Do not give to the customer." | The line at the head of every evidence file |
 
 ### A bank with its own realm: take the operator scopes away from viewers
 

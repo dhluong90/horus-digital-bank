@@ -4,13 +4,17 @@ import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.in.process.ReviewProcessSteps;
 import com.horus.bap.paymentprocess.adapter.out.http.DownstreamProperties;
 import com.horus.bap.paymentprocess.adapter.out.http.RestPaymentStops;
+import com.horus.bap.paymentprocess.adapter.out.process.OverseasLimitProperties;
 import com.horus.bap.paymentprocess.application.port.in.ReviewSteps;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentStops;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.service.NameCheckValidity;
 import com.horus.bap.paymentprocess.application.service.ReviewStepsService;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
+import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
 import java.time.Clock;
+import java.util.Map;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
@@ -25,8 +29,14 @@ class ReviewConfig {
     }
 
     @Bean
-    ReviewSteps reviewSteps(OrdersV2Gateway orders, PaymentStops stops, PaymentsGateway payments, Clock clock) {
-        return new ReviewStepsService(orders, stops, payments, clock);
+    NameCheckValidity nameCheckValidity(PaymentsGateway payments) {
+        return new NameCheckValidity(payments);
+    }
+
+    @Bean
+    ReviewSteps reviewSteps(OrdersV2Gateway orders, PaymentStops stops, NameCheckValidity nameCheck, Clock clock,
+                            StepUpWaitProperties stepUp) {
+        return new ReviewStepsService(orders, stops, nameCheck, clock, stepUp.sendMargin());
     }
 
     @Bean
@@ -42,5 +52,23 @@ class ReviewConfig {
     @Bean
     ServiceAdapter checkStopsStep(ReviewSteps steps) {
         return ReviewProcessSteps.stops(steps);
+    }
+
+    @Bean
+    ServiceAdapter checkBeforeSendingStep(ReviewSteps steps, OverseasLimitProperties overseas) {
+        return ReviewProcessSteps.beforeSending(steps, tenant -> {
+            OverseasLimitProperties.Totals totals = overseas.forTenant(tenant);
+            return Map.of("xbPaynowDailyLimit", totals.paynowCrossBorder(), "swiftOutDailyLimit", totals.swiftOut());
+        });
+    }
+
+    @Bean
+    ServiceTaskHandler lastCheckStoppedStep() {
+        return ReviewProcessSteps.lastCheckStopped();
+    }
+
+    @Bean
+    ServiceTaskHandler withinRuleLimitsStep() {
+        return ReviewProcessSteps.withinRuleLimits();
     }
 }

@@ -18,7 +18,7 @@ public interface MatchStore {
     java.util.Map<String, String> openRepairCases(String tenantId, List<String> paymentIds);
 
     /** The run of the same report (its last-change marker) over the same orders of ours (their fingerprint), if one is stored. */
-    Optional<MatchRun> findByMarker(String tenantId, LocalDate day, Instant lastChangeAt, String oursFingerprint);
+    Optional<MatchRun> findByMarker(String tenantId, LocalDate day, String dayStatus, Instant lastChangeAt, String oursFingerprint);
 
     /** The hub's lines of the latest revision of the day, to mark what changed since; empty for the first run of the day. */
     Optional<MatchEngine.Prior> prior(String tenantId, LocalDate day);

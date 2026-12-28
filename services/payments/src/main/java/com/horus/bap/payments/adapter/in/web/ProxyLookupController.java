@@ -12,6 +12,7 @@ import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Create;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.QrResolution;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Resolution;
 import com.horus.bap.payments.application.port.out.RegisteredNameReadAudit;
+import com.horus.bap.payments.application.service.NameCheckRenewal;
 import com.horus.bap.payments.application.service.ProxyLookupNotFound;
 import com.horus.bap.payments.application.service.ProxyLookupPolicy;
 import com.horus.bap.payments.domain.model.ProxyLookup;
@@ -56,9 +57,12 @@ class ProxyLookupController {
     private final ObjectMapper json;
     private final Clock clock;
     private final RegisteredNameReadAudit nameReads;
+    private final NameCheckRenewal renewal;
 
     ProxyLookupController(ProxyLookupUseCase lookups, IdempotentExecutor idempotent, Idempotency idempotency,
-                          TransactionTemplate tx, ObjectMapper json, Clock clock, RegisteredNameReadAudit nameReads) {
+                          TransactionTemplate tx, ObjectMapper json, Clock clock, RegisteredNameReadAudit nameReads,
+                          NameCheckRenewal renewal) {
+        this.renewal = renewal;
         this.nameReads = nameReads;
         this.lookups = lookups;
         this.idempotent = idempotent;
@@ -195,7 +199,18 @@ class ProxyLookupController {
     @GetMapping("/{lookupId}")
     @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')")
     ProxyLookupDto get(@PathVariable String lookupId) {
-        return ProxyLookupDto.of(lookups.get(Caller.current().tenantId(), lookupId));
+        String tenant = Caller.current().tenantId();
+        return ProxyLookupDto.of(lookups.get(tenant, lookupId), bankService() ? renewal.renewable(tenant, lookupId).orElse(null) : null);
+    }
+
+    /** A token of a bank service that carries no customer scope; only it learns whether a check can be renewed (#701). */
+    private static boolean bankService() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && has(auth, "SCOPE_svc:payments.read") && !has(auth, "SCOPE_svc:payments.customer.read");
+    }
+
+    private static boolean has(Authentication auth, String authority) {
+        return auth.getAuthorities().stream().anyMatch(a -> authority.equals(a.getAuthority()));
     }
 
     /**

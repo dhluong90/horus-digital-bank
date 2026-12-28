@@ -117,7 +117,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     expect(bank.seen.idempotencyKeys).toHaveLength(1);
     expect(bank.seen.idempotencyKeys[0]).toMatch(/^[0-9a-f-]{36}$/);
 
-    const stream = FakeEventSource.instances[0];
+    const stream = FakeEventSource.instances.find((s) => !s.closed);
     expect(stream?.url).toBe('/v1/payments/stream');
     bank.release(PMT1);
     act(() => stream?.emit(bank.finalOf(PMT1)));
@@ -154,7 +154,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     await user.click(screen.getByRole('button', { name: 'Move S$6,000.00' }));
     await screen.findByText('Moving S$6,000.00');
     bank.release(PMT1);
-    act(() => FakeEventSource.instances[0]?.emit(bank.finalOf(PMT1)));
+    act(() => FakeEventSource.instances.find((s) => !s.closed)?.emit(bank.finalOf(PMT1)));
 
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText('Nothing was sent')).toBeInTheDocument();
@@ -183,7 +183,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     bank.release(PMT1);
     const { limit: _omitted, ...pushed } = bank.finalOf(PMT1) ?? {};
     expect(_omitted).toBeDefined();
-    act(() => FakeEventSource.instances[0]?.emit(pushed));
+    act(() => FakeEventSource.instances.find((s) => !s.closed)?.emit(pushed));
     expect(await screen.findByRole('button', { name: 'Send S$3,000 now' })).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('You can still send S$3,000 to Savings today.');
   });
@@ -200,7 +200,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     await user.click(screen.getByRole('button', { name: 'Move S$6,000.00' }));
     await screen.findByText('Moving S$6,000.00');
     plain.release(PMT1);
-    act(() => FakeEventSource.instances[0]?.emit(plain.finalOf(PMT1)));
+    act(() => FakeEventSource.instances.find((s) => !s.closed)?.emit(plain.finalOf(PMT1)));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('This payment would take today past your daily limit.');
     expect(screen.getByText('Your limit refills at midnight.')).toBeInTheDocument();
@@ -289,16 +289,19 @@ describe('the Pay page follows what the bank configures (#681, #682)', () => {
     const user = userEvent.setup();
     renderApp();
     await signIn(user);
-    // The read at sign-in is over (its one more try too) before the visit is counted.
-    await waitFor(() => expect(asked).toBe(2), { timeout: 5000 });
-    await new Promise((ok) => setTimeout(ok, 100));
+    // The first visit may join a read that sign-in started, so only the next visit is counted, once that read is over.
     await user.click(await screen.findByRole('button', { name: 'Pay' }));
     expect(await screen.findByText('We could not load the ways to pay. Some may be missing, and some shown here may be off for now.', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Trying again' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).toBeInTheDocument();
+    const before = asked;
+    await user.click(screen.getByRole('button', { name: 'Home' }));
+    await user.click(screen.getByRole('button', { name: 'Pay' }));
     // The rows can be used while this visit's read is still out: no loading rows a second time.
-    expect(screen.getByRole('button', { name: 'Trying again' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Trying again' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /To an account number/ })).toBeEnabled();
     expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).toBeInTheDocument();
-    expect(asked).toBe(4);
+    expect(asked).toBe(before + 2);
     expect(screen.getByRole('button', { name: /To an account number/ })).toBeEnabled();
     down = false;
     await user.click(screen.getByRole('button', { name: 'Home' }));

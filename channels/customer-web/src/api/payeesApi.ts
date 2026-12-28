@@ -7,9 +7,10 @@ export const payKeys = {
   banks: ['fast-participants'] as const,
 };
 
-export function usePayees() {
+export function usePayees(enabled = true) {
   return useQuery<Payee[], ApiError>({
     queryKey: payKeys.payees,
+    enabled,
     queryFn: async () => {
       const { data, error, response } = await paymentsApi.GET('/v1/payments/payees');
       if (!data) throw toApiError(error, response.status);

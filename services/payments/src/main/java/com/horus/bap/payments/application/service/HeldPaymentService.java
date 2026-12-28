@@ -8,6 +8,7 @@ import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Transition;
 import com.horus.bap.payments.application.port.in.Paged;
 import com.horus.bap.payments.application.port.out.HeldPaymentDecisionStore;
+import com.horus.bap.payments.application.port.out.HeldPaymentDecisionStore.NameCheck;
 import com.horus.bap.payments.application.port.out.HeldPaymentStore;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.domain.model.HeldPaymentDecision;
@@ -47,9 +48,11 @@ public class HeldPaymentService implements HeldPaymentUseCase {
     private final HeldPaymentSteps steps;
     private final OrderV2Store orders;
     private final OrderV2UseCase transitions;
+    private final OrderV2Policy policy;
 
     public HeldPaymentService(HeldPaymentDecisionStore store, HeldPaymentStore holds, HeldPaymentTimes times, HeldPaymentSteps steps,
-                              OrderV2Store orders, OrderV2UseCase transitions) {
+                              OrderV2Store orders, OrderV2UseCase transitions, OrderV2Policy policy) {
+        this.policy = policy;
         this.store = store;
         this.holds = holds;
         this.times = times;
@@ -142,7 +145,7 @@ public class HeldPaymentService implements HeldPaymentUseCase {
         boolean more = rows.size() > limit;
         List<HeldPaymentDecision> page = more ? rows.subList(0, limit) : rows;
         Instant now = holds.now();
-        Map<String, Instant> nameChecks = store.nameCheckEnds(tenantId,
+        Map<String, NameCheck> nameChecks = store.nameChecks(tenantId,
                 page.stream().filter(HeldPaymentDecision::isPending).map(HeldPaymentDecision::paymentId).toList());
         return new Paged<>(page.stream().map(d -> view(d, now, nameChecks)).toList(),
                 more ? OpsSupport.encode(page.getLast().proposedAt(), page.getLast().decisionId()) : null);
@@ -289,12 +292,18 @@ public class HeldPaymentService implements HeldPaymentUseCase {
     }
 
     private View view(HeldPaymentDecision d, Instant now) {
-        return view(d, now, d.isPending() ? store.nameCheckEnds(d.tenantId(), List.of(d.paymentId())) : Map.of());
+        return view(d, now, d.isPending() ? store.nameChecks(d.tenantId(), List.of(d.paymentId())) : Map.of());
     }
 
-    private static View view(HeldPaymentDecision d, Instant now, Map<String, Instant> nameChecks) {
-        Instant end = d.isPending() ? nameChecks.get(d.paymentId()) : null;
-        return new View(d, d.secondsLeft(now), end == null ? null : !now.isBefore(end));
+    private View view(HeldPaymentDecision d, Instant now, Map<String, NameCheck> nameChecks) {
+        NameCheck check = d.isPending() ? nameChecks.get(d.paymentId()) : null;
+        return new View(d, d.secondsLeft(now), check == null ? null : nameCheckEnded(check, now));
+    }
+
+    /** True only when a release would be refused: a check that is renewed after the release (#701) has no end here. */
+    private boolean nameCheckEnded(NameCheck c, Instant now) {
+        boolean renewed = NameCheckRenewal.couldRenew(policy, c.paymentType(), c.creditorKind(), c.partyId(), c.lookup());
+        return renewed ? !c.lookup().comparable() : !now.isBefore(c.lookup().expiresAt());
     }
 
     private static ProblemException notFound(String decisionId) {

@@ -271,7 +271,7 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await phone(page, 'direct-debit-approved');
   await page.getByRole('button', { name: 'See my direct debits' }).click();
   // The region a screen reader listens to is on the page before anything is said in it.
-  await expect(page.getByRole('status')).toHaveText('');
+  await expect(page.locator('.sr-only[role="status"]')).toHaveText('');
   await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
   await expect(page.getByText('S$92.15').first()).toBeVisible();
   await snap(page, 'g-06-detail');

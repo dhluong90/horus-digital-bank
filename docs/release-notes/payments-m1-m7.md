@@ -58,11 +58,17 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - Payments answers with the limit's own name: send `SG_BILL`, read `BILL_PAYMENT`. A bank cap on an unknown type is now `422`.
 
 - **Viewers could approve** limits, switches and blocks, and decide held payments and recalls (#665). A bank with its own realm must change it there itself, in the order given, or every operator is locked out. [Steps](../guides/payments/operations.md).
+- **Viewers no longer read repair and money cases**; the API answers `403` (D-158). Someone who needs them gets the maker or the checker role. A viewer keeps Search, the trace and Match, with "note recorded" in place of a colleague's note. A masked evidence file says the same. Every evidence file is marked as internal to the bank.
 
 - **A payment held for a check now finishes** (#674). Update `payments` before `payment-process`; an older `payments` does not know the step that ends an undecided hold. [Details](../../process/payment-process/README.md).
   - With no decision, the payment ends as refused after `heldPayment.expiryHours` of the bank profile, 24 hours by default.
   - Payments started before the update do not get this. If one is held, it can only be refused, never let go.
 - **Payments held for a check** (#676). Update `payments` before `payment-process`; otherwise a retried hold can answer `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`. Finish the rollout on every replica before you rely on the decision by two people: older replicas still use the earlier rule. [Details](../../services/payments/README.md).
+- **A released payment waits for its customer** (#716, D-155). The app lists it, and the customer has two hours to confirm it instead of five minutes (`releasedPayment.confirmMinutes` of the bank profile). Install in this order: all `payments` replicas; `payments-bff`; then `payment-process`, old replicas stopped before the new ones start. A payment held or waiting before the update keeps five minutes. [Details](../../process/payment-process/README.md).
+  - The wait never outlives the accepted rate of an overseas payment; such a payment ends unsent and is started again.
+  - Payments already waiting at the update keep the earlier time.
+  - Keep the new-device cooling-off (`NEW_DEVICE_COOLING_OFF_ENABLED`) off until the customer's token carries the `device_id` claim. With it on and no claim, no payment can be confirmed.
+- **A released PayNow payment gets a fresh name check** (#701, D-156). Just before sending, `payments` looks the payee up again and sends only when it is the same person at the same bank; otherwise the payment ends unsent with the text of the name check. A QR payment keeps the end of its check. The installation order is the one above; update every `payments` replica before the bank lets PayNow payments go on; hub adapters must meet hub contract 1.5.0, where a `lookupId` pays the account it was resolved to. [Details](../../services/payments/README.md#paying-a-paynow-proxy)
 
 ## Known limits
 
@@ -87,3 +93,8 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 - A bank's own fraud adapter must accept the payee schemes `MOBILE`, `NRIC`, `UEN`, `BILLER` and `OVERSEAS` before the update, and must not keep a refused request under its idempotency key. The fraud adapter contract is 0.2.0 and the payments contract 0.38.0, both additive.
 - A payment to a PayNow proxy is scored only from a confirmed name check of the same customer; a lookup that is unknown, not confirmed or of another customer keeps the step failing.
 - Migration V57 adds the column `kind` to the read audit (`REGISTERED_NAME` for older rows, `PAYEE` for a read of the proxy).
+
+## Daily match with the hub (#734)
+
+- The match of our orders with the hub's report now runs by itself each morning for the day before: `PAYMENTS_OPS_MATCHSCHEDULE_TIME` (default `06:00` in `PAYMENTS_BUSINESS_ZONE`), `_ENABLED` to switch it off. It catches up at most 3 days after downtime, never before the timer first saw the bank, and tries again every 15 minutes for 2 hours when the hub's report is missing or not closed. A day it gave up on shows on the match page as "did not run" until someone matches it. The run is started by the system. Payments contract 0.41.0 (additive), migration V60.
+- To confirm with each bank before a pilot: the hub's report for a day is ready by the set time. Set the time later if it is not.

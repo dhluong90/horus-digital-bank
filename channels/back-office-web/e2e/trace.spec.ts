@@ -23,7 +23,9 @@ test('search, trace with the rule version, and a masked evidence export with a r
   await expect(page.getByTestId('step')).toHaveCount(1);
 
   await page.getByTestId('export-evidence').click();
-  await expect(page.getByLabel('Include names unmasked')).toHaveCount(0);
+  await expect(page.getByLabel('Include full names and notes')).toHaveCount(0);
+  await expect(page.getByText('You can export with a reason. Names stay masked and notes are left out.')).toBeVisible();
+  await expect(page.getByText('Names are masked and notes left out. Including them needs a checker and is logged.')).toBeVisible();
   await page.getByLabel('Reason').selectOption('Audit request');
   const download = page.waitForEvent('download');
   await page.getByTestId('download').click();

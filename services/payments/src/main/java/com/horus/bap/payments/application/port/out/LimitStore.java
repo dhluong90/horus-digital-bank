@@ -33,6 +33,9 @@ public interface LimitStore {
 
     void updateReservation(LimitReservation reservation);
 
+    /** What still counts on the day of this reservation, in its counter, up to and including this reservation. */
+    com.horus.bap.commons.money.Money countedUpTo(LimitReservation reservation);
+
     /** Unpinned RESERVED reservations of every tenant whose expiry has passed by the database clock, oldest first. */
     List<LimitReservation> findDueForSweep(int limit);
 
