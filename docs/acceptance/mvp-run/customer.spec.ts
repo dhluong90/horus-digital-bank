@@ -2306,13 +2306,43 @@ const toConfirm = async (page: Page, id: string) =>
   ((await (await page.request.get('/v1/payments/held')).json()) as { toConfirm?: Waiting[] }).toConfirm?.find((x) => x.paymentId === id);
 async function openedAgain(browser: Browser, user = 'satish', password = 'Satish-demo-1') {
   const app = await second(browser);
+  watchList(app);
   await signIn(app, user, password);
   return app;
+}
+/** What the app itself reads of the list: the time and the number of items. */
+function watchList(app: Page) {
+  const at = Date.now();
+  app.on('response', async (r) => {
+    if (new URL(r.url()).pathname !== '/v1/payments/held') return;
+    const b = (await r.json().catch(() => null)) as { data?: unknown[]; toConfirm?: Waiting[] } | null;
+    console.log(`PROBE app read at ${((Date.now() - at) / 1000).toFixed(1)} s: HTTP ${r.status()}, held ${b?.data?.length ?? '-'}, to confirm ${b?.toConfirm?.map((x) => x.state).join(',') || 'none'}`);
+  });
+}
+/** Asks the bank every second for 90 s, next to the open page: when the payment is listed, and whether Home shows it. The page is not touched. */
+async function probeHome(app: Page, id: string, banner: ReturnType<Page['getByRole']>) {
+  const from = Date.now();
+  let last = '';
+  while (Date.now() - from < 90_000) {
+    const r = await app.request.get('/v1/payments/held');
+    const b = (await r.json().catch(() => ({}))) as { data?: unknown[]; toConfirm?: Waiting[] };
+    const one = (await (await app.request.get(`/v1/payments/${id}`)).json().catch(() => ({}))) as { status?: string };
+    const now = `HTTP ${r.status()}, payment ${one.status}, held ${b.data?.length}, to confirm ${b.toConfirm?.length}, this one ${b.toConfirm?.find((x) => x.paymentId === id)?.state ?? 'not listed'}, on Home ${await banner.count()}`;
+    if (now !== last) console.log(`PROBE bank at ${((Date.now() - from) / 1000).toFixed(1)} s: ${now}`);
+    last = now;
+    await app.waitForTimeout(1_000);
+  }
+  if ((await banner.count()) === 0) {
+    await home(app);
+    await app.waitForTimeout(5_000);
+    console.log(`PROBE opened again: on Home ${await banner.count()}`);
+  }
 }
 async function confirmFromHome(app: Page, id: string, digits: string, shot: string) {
   let sent = 0;
   app.on('request', (q) => { if (q.method() === 'POST' && new URL(q.url()).pathname === `/v1/payments/${id}/step-up`) sent += 1; });
   const banner = app.getByRole('button', { name: new RegExp(`^Confirm (it’s you to send )?S\\$${digits}\\.00`) });
+  await probeHome(app, id, banner);
   await expect(banner).toBeVisible({ timeout: 40_000 });
   await expect(banner).toContainText('Confirm by');
   await noReason(app);
@@ -2510,6 +2540,8 @@ test.describe('TIME-UP the time to confirm passes', () => {
     const app = await openedAgain(browser);
     await expect.poll(async () => (await toConfirm(app, id))?.state, { timeout: 60_000 }).toBe('NOT_CONFIRMED');
     await home(app);
+    const all = ((await (await app.request.get('/v1/payments/held')).json()) as { toConfirm: Waiting[] }).toConfirm;
+    console.log(`PROBE time up: ${all.map((x) => `${x.state}${x.paymentId === id ? ' (this one)' : ''}`).join(', ')}`);
     const over = app.getByRole('button', { name: /^S\$59\.00 was not sent/ });
     await expect(over).toContainText('The time to confirm has passed.', { timeout: 20_000 });
     await snap(app, 'time-up-1-home', /^S\$59\.00 was not sent/);

@@ -29,6 +29,7 @@ page_is_clean() { # PICTURE: the text of the page was kept, and it has no flagge
 }
 for dir in "$OUT/block-$n-"*/; do
   cp "$dir/steps.tsv" "$public/" 2>/dev/null
+  grep -h '^PROBE ' "$dir"*.log | tee -a "$public/run.txt"
   while IFS=$'\t' read -r name code _; do
     [[ "$code" == 0 ]] || cp "$dir"[0-9][0-9]-"$name.log" "$public/"
   done <"${dir}steps.tsv"
