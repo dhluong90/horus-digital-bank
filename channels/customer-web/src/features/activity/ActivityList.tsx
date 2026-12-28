@@ -141,7 +141,7 @@ function Body({ accountId, accounts, held, heldLoading, toConfirm, waitingStale,
           </h2>
           <ul className="rows">
             {held.map((h) => (
-              <HeldRow key={h.paymentId} payment={h} />
+              <HeldRow key={h.paymentId} payment={h} onOpen={() => onOpen({ kind: 'payment', paymentId: h.paymentId })} />
             ))}
             {inProgress.map((p) => (
               <ProgressRow key={p.paymentId} payment={p} onOpen={() => onOpen({ kind: 'payment', paymentId: p.paymentId })} />

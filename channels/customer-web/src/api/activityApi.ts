@@ -265,6 +265,10 @@ export function useAlerts() {
   });
 }
 
+/** When the request of the last answered read of each receipt left: a change told while the request was on its way is not in the answer. */
+const askedAt = new Map<string, number>();
+export const receiptAskedAt = (paymentId: string): number | undefined => askedAt.get(paymentId);
+
 export function useReceipt(paymentId: string) {
   return useQuery<Receipt, ApiError>({
     queryKey: receiptKey(paymentId),
@@ -272,9 +276,11 @@ export function useReceipt(paymentId: string) {
     refetchOnWindowFocus: 'always',
     retry: false,
     queryFn: async () => {
+      const asked = Date.now();
       const { data, error, response } = await paymentsApi.GET('/v1/payments/{paymentId}/receipt', { params: { path: { paymentId } } });
       const receipt = data ? parseReceipt(data) : undefined;
       if (!receipt) throw toApiError(error, response.status);
+      askedAt.set(paymentId, asked);
       return receipt;
     },
   });

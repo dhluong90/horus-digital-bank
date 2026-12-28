@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useQueryClient, type Query } from '@tanstack/react-query';
-import { receiptKey } from '../../api/activityApi';
+import { receiptAskedAt, receiptKey } from '../../api/activityApi';
 import { overseasKeys } from '../../api/overseasApi';
 import { FRESH_MS, keys } from '../../api/queries';
 import { isTerminal, type PaymentState } from '../../api/types';
@@ -59,13 +59,24 @@ export function usePaymentPush(paymentId: string, active: boolean): void {
     const readAt = () => qc.getQueryState(receiptKey(paymentId))?.dataUpdatedAt ?? 0;
     const known = readAt();
     let soon: ReturnType<typeof setTimeout> | undefined;
-    if (known > 0 && changedSince(known, paymentId)) refresh();
+    // The change counts from when the read was asked, not when it was answered: a release told meanwhile is not in the answer.
+    const asked = receiptAskedAt(paymentId) ?? known;
+    if (known > 0 && changedSince(asked, paymentId)) refresh();
     else if (known + FRESH_MS > Date.now()) {
       soon = setTimeout(() => {
         if (readAt() === known) refresh();
       }, known + FRESH_MS - Date.now());
     }
+    // A change told while a read was on its way is not in its answer, and a read that has no answer yet is not asked again by a signal:
+    // when the answer comes, a change told since it was asked is read once more.
+    const key = receiptKey(paymentId);
+    const unwatch = qc.getQueryCache().subscribe((e) => {
+      if (e.type !== 'updated' || e.action.type !== 'success' || e.query.queryKey[0] !== key[0] || e.query.queryKey[1] !== key[1]) return;
+      const at = receiptAskedAt(paymentId);
+      if (at !== undefined && changedSince(at, paymentId)) refresh();
+    });
     return () => {
+      unwatch();
       stop();
       clearTimeout(later);
       clearTimeout(soon);
