@@ -103,6 +103,9 @@ const chapters = [];
 /** @type {string[]} */
 const missing = [];
 const builds = new Set();
+/** @type {Map<string, string[]>} what was recorded on which build */
+const byBuild = new Map();
+const from = (/** @type {string} */ b, /** @type {string} */ what) => { builds.add(b); byBuild.set(b, [...(byBuild.get(b) ?? []), what]); };
 /** A trial file may leave out the check pages of one log (GAP_LOGS=m3). They show a named gap card; the final file has none. */
 const gap = new Set((process.env['GAP_LOGS'] ?? '').split(',').filter(Boolean));
 /** @type {string[]} */
@@ -119,20 +122,30 @@ for (const card of cards) {
   for (const id of video[card.n] ?? []) {
     const page = checks.find((c) => c.id === id);
     if (page && gap.has(page.log)) { gaps.push(page.id); add(await still(`gap-${page.id}`, titlePage(`Gap in this trial file: ${page.title}`, [`The run that proves this page (${page.command}) is not part of this file.`, 'It is recorded last, on the final commit.']), 3)); continue; }
-    if (page) { if (!draft) builds.add(proof(page).build); add(await checkClip(page)); continue; }
+    if (page) { if (!draft) from(proof(page).build, id); add(await checkClip(page)); continue; }
     const scene = scenes.find((s) => s.id === id);
     const dir = resolve(raw, draft ? 'mock' : 'real', id);
     if (!existsSync(resolve(dir, 'meta.json'))) { missing.push(id); if (!draft && !scene?.optional) throw new Error(`the scene ${id} is not recorded`); continue; }
     const meta = JSON.parse(readFileSync(resolve(dir, 'meta.json'), 'utf8'));
     if (!draft && meta.source !== 'real') throw new Error(`${id} was recorded on mock servers and must not be in the video`);
-    builds.add(meta.build);
+    from(meta.build, id);
     add(await moving(id, { ...meta, frames: meta.frames.map((/** @type {{ t: number, file: string }} */ f) => ({ t: f.t, path: resolve(dir, f.file) })) }));
     process.stdout.write('.');
   }
 }
 if (!o.card) add(await still('closing', titlePage('Now it is your turn', ['Your verdict per case goes in REVIEW-PO.md.']), 3));
 await browser.close();
-if (!draft && builds.size > 1) throw new Error(`the scenes come from different builds: ${[...builds].join(', ')}`);
+if (!draft && builds.size > 1) {
+  // Two commits are allowed only when same-product.sh proves that tools/demo-m3.sh is the one difference (run R10 recorded later).
+  const pair = (process.env['TWO_COMMITS'] ?? '').split(/\s+/).filter(Boolean);
+  if (pair.length !== 2) throw new Error(`the scenes come from different builds: ${[...builds].join(', ')}`);
+  const said = execFileSync(resolve(kit, 'same-product.sh'), pair, { encoding: 'utf8' });
+  const ids = pair.map((c) => execFileSync(resolve(kit, 'build-id.sh'), [c], { encoding: 'utf8' }).trim());
+  if (builds.size !== 2 || [...builds].some((b) => !ids.includes(b))) throw new Error(`the builds ${[...builds].join(', ')} are not those of the two commits ${ids.join(', ')}`);
+  const lines = ['Clips of this video come from two commits of the product. They differ only in tools/demo-m3.sh (checked by same-product.sh).', '', said.trimEnd(), ''];
+  for (const [i, c] of pair.entries()) lines.push(`build ${ids[i]} (${c}): ${(byBuild.get(ids[i] ?? '') ?? []).join(', ')}`);
+  writeFileSync(resolve(kit, 'evidence.txt'), `${lines.join('\n')}\n`);
+}
 
 writeFileSync(resolve(work, 'list.txt'), parts.map((p) => `file '${p.mp4}'`).join('\n'));
 const target = draft ? resolve(raw, 'draft-mock.mp4') : resolve(kit, '../review.mp4');
