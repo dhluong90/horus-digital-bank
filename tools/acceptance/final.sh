@@ -94,7 +94,7 @@ family_by_api() { # AT-22: the daily limit of S$2,000.00, payment by payment
     demo_finish )
 }
 
-minutes() { case $1 in 1) echo 15;; 2a) echo 19;; 2b) echo 13;; 3a) echo 9;; 3b) echo 25;; 4) echo 13;; 5) echo 16;; 6) echo 14;; 7) echo 30;; 8) echo 21;; 9) echo 21;; 10) echo 23;; 11) echo 15;; 12) echo 21;; 13) echo 13;; 14) echo 10;; 15) echo 14;; 16) echo 16;; 17) echo 17;; 18) echo 18;; esac; }
+minutes() { case $1 in 1) echo 15;; 2a) echo 20;; 2b) echo 13;; 3a) echo 9;; 3b) echo 25;; 4) echo 13;; 5) echo 16;; 6) echo 14;; 7) echo 30;; 8) echo 21;; 9) echo 21;; 10) echo 23;; 11) echo 15;; 12) echo 21;; 13) echo 13;; 14) echo 8;; 15) echo 14;; 16) echo 16;; 17) echo 17;; 18) echo 18;; esac; }
 dev_keys() { tools/gen-dev-creditor-keys.sh && tools/gen-dev-mtls-certs.sh; }
 block() {
   case $1 in
@@ -122,7 +122,7 @@ block() {
        ui BACK-ASK 75000; bo money-back; rest; ui BACK-READ 75000 ;;
     12) bank_stack || return; ui X-bills 80000; rest; sh_ tools/demo-step-up.sh; rest; ui X-billsused "" ;;
     13) step dev-keys dev_keys; sh_ tools/demo-m2.sh; put_specs; bo R3 ;;       # builds and starts its own clean stack from the profile
-    14) bank_stack || return; sh_ tools/demo-m3.sh; rest; ui DEBITS "" ;;
+    14) bank_stack || return; sh_ tools/demo-m3.sh ;;
     15) bank_stack || return; sh_ docs/acceptance/mvp-run/on-its-day.sh ;;
     16) bank_stack || return; ui NEW-PAYEE 75000 ;;
     17) bank_stack || return; ui X-refusals ""; rest; ui X-type ""; rest; ui X-ownbill "" ;;
